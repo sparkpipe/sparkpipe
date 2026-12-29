@@ -1,3 +1,4 @@
+import "stdlib/codecs.skl2";
 import "stdlib/step5_ops.skl2";
 import "stdlib/math.skl2";
 import "stdlib/nvfp_mma.skl2";
@@ -6,7 +7,7 @@ import "stdlib/inkling2_ops.skl2";
 import "stdlib/inkling2_fa_ops.skl2";
 
 @pdl @concept(norm) template kernel[256, 80] ink_k1_tpl<M>(
-    global f32* block_states, global f32* partial, global f32* queries, global f32* out_states,
+    f32* block_states, f32* partial, f32* queries, f32* out_states,
     u32 rows, u32 rows_stride, u32 hidden, u32 n_blocks, u32 n_queries, f32 eps, f32 inv_sqrt_h) {
     shared f32 sh_w[1024];
     shared f32 sh_inv[256];
@@ -15,20 +16,17 @@ import "stdlib/inkling2_fa_ops.skl2";
     reg u32 vec_h = hidden >> 2;
     reg u32 row;
     reg u32 tid;
-    reg u32 wid = 0;
-    reg u32 lane = 0;
+    reg u32 wid;
+    reg u32 lane;
     pdl_row_prologue(rows, row, tid, wid, lane);
     reg u32 bstride = rows_stride * vec_h;
-    for (reg u32 q_base = 0; q_base < n_queries; q_base += 4) {
+    for (u32 q_base = 0; q_base < n_queries; q_base += 4) {
         reg u32 q_cnt = (n_queries - q_base < 4) ? (n_queries - q_base) : 4;
-        for (reg u32 b = 0; b < total_s; b += 1) {
+        for (u32 b = 0; b < total_s; b += 1) {
             reg f32 sq = 0.0f;
             reg f32 d[4];
-            d[0] = 0.0f;
-            d[1] = 0.0f;
-            d[2] = 0.0f;
-            d[3] = 0.0f;
-            for (reg u32 c = tid; c < vec_h; c += 256) {
+            lin_set_quad(d, 0.0f, 0.0f, 0.0f, 0.0f);
+            for (u32 c = tid; c < vec_h; c += 256) {
                 reg u32x4 v;
                 ink_state_vec(block_states, partial, u64_pack(b, n_blocks), u64_pack(row * vec_h + c, bstride), v);
                 ink_fvec_dot(v, v, sq);
@@ -45,15 +43,12 @@ import "stdlib/inkling2_fa_ops.skl2";
         }
         ink_res_softmax(q_cnt, total_s, sh_w, sh_inv);
         barrier();
-        for (reg u32 c = tid; c < vec_h; c += 256) {
+        for (u32 c = tid; c < vec_h; c += 256) {
             reg f32x4 a[4];
             reg f32x4 zf = pack_f32x4(0.0f, 0.0f, 0.0f, 0.0f);
-            a[0] = zf;
-            a[1] = zf;
-            a[2] = zf;
-            a[3] = zf;
+            lin_set_quad(a, zf, zf, zf, zf);
             reg u64 ro_bs = u64_pack(row * vec_h + c, bstride);
-            for (reg u32 b = 0; b < total_s; b += 1) {
+            for (u32 b = 0; b < total_s; b += 1) {
                 reg u32x4 v;
                 ink_state_vec(block_states, partial, u64_pack(b, n_blocks), ro_bs, v);
                 ink_res_acc(sh_w, b, q_cnt, v, a);
@@ -68,12 +63,12 @@ import "stdlib/inkling2_fa_ops.skl2";
 }
 
 @pdl @concept(norm) template kernel[256, 48] ink_k2_tpl<M>(
-    global f32* h_in, global f32* msg_in, global u16* out_bf16, u32 rows, u32 hidden, f32 eps) {
+    f32* h_in, f32* msg_in, u16* out_bf16, u32 rows, u32 hidden, f32 eps) {
     shared f32 sh_red[8];
     reg u32 row;
-    reg u32 tid = 0;
-    reg u32 wid = 0;
-    reg u32 lane = 0;
+    reg u32 tid;
+    reg u32 wid;
+    reg u32 lane;
     pdl_row_prologue(rows, row, tid, wid, lane);
     reg u32 vec_h = hidden >> 2;
     reg f32 dim_f = u32_to_f32(hidden);
@@ -94,7 +89,7 @@ import "stdlib/inkling2_fa_ops.skl2";
 }
 
 @pdl @concept(norm) template kernel[256, 48] ink_k3_tpl<M>(
-    global f32* h_in, global f32* msg_in, global u16* forget_bf16, global u16* gain_bf16, global f32* out_f32,
+    f32* h_in, f32* msg_in, u16* forget_bf16, u16* gain_bf16, f32* out_f32,
         u32 count) {
     acqbulk();
     if ((ctaid_x() * 256 + tid_x()) >= (count >> 2)) {
@@ -106,16 +101,16 @@ import "stdlib/inkling2_fa_ops.skl2";
 }
 
 @pdl @concept(norm) template kernel[256, 48] ink_rmsnorm_tpl<IN_F32, OUT_F32>(
-    global u32* x_in, global f32* weight, global u32* out_buf, u32 rows, u32 hidden, f32 eps) {
+    u32* x_in, f32* weight, u32* out_buf, u32 rows, u32 hidden, f32 eps) {
     shared f32 sh_red[8];
     reg u32 row;
     reg u32 tid;
-    reg u32 wid = 0;
-    reg u32 lane = 0;
+    reg u32 wid;
+    reg u32 lane;
     pdl_row_prologue(rows, row, tid, wid, lane);
     reg u32 vec_h = hidden >> 2;
     reg f32 sq = 0.0f;
-    for (reg u32 c = tid; c < vec_h; c += 256) {
+    for (u32 c = tid; c < vec_h; c += 256) {
         reg f32 v[4];
         ink_load_vec(IN_F32, x_in, row * vec_h + c, v);
         sq = fma(v[0], v[0], fma(v[1], v[1], fma(v[2], v[2], fma(v[3], v[3], sq))));
@@ -124,7 +119,7 @@ import "stdlib/inkling2_fa_ops.skl2";
     block_reduce_sum_exact(sq, sh_red, wid, lane, total);
     reg f32 inv;
     rsqrt_exact_div(total, u32_to_f32(hidden), eps, inv);
-    for (reg u32 c = tid; c < vec_h; c += 256) {
+    for (u32 c = tid; c < vec_h; c += 256) {
         reg u32 idx = row * vec_h + c;
         reg f32 v[4];
         ink_load_vec(IN_F32, x_in, idx, v);
@@ -147,23 +142,23 @@ instantiate ink_rmsnorm_tpl<1, 0> as ink2_rmsnorm_f32_to_bf16;
 instantiate ink_rmsnorm_tpl<1, 1> as ink2_rmsnorm_f32_to_f32;
 
 @pdl @concept(norm) template kernel[128, 48] ink_k4_tpl<M>(
-    global u16* io_bf16, global f32* scale_f32, global u32* positions, u32 rows, u32 heads,
+    u16* io_bf16, f32* scale_f32, u32* positions, u32 rows, u32 heads,
     u32 head_dim, u32 mode, f32 threshold, f32 log_alpha, f32 log_n_floor, f32 eps) {
     shared f32 sh_red[4];
     acqbulk();
-    reg u32 row = ctaid_x();
-    reg u32 head = ctaid_y();
+     
+     
     reg u32 tid = tid_x();
-    if (row >= rows || head >= heads) {
+    if (ctaid_x() >= rows || ctaid_y() >= heads) {
         preexit();
         return;
     }
-    reg u32 base = (row * heads + head) * head_dim;
+    reg u32 base = (ctaid_x() * heads + ctaid_y()) * head_dim;
     reg f32 v = 0.0f;
     if (tid < head_dim) {
         v = bf16_to_f32(ldg16_stream(ptr_add(io_bf16, base + tid, 2)));
         if ((mode & 1) != 0) {
-            v *= u32_as_f32(ldg32_persist(ptr_add(scale_f32, head * head_dim + tid, 4)));
+            v *= u32_as_f32(ldg32_persist(ptr_add(scale_f32, ctaid_y() * head_dim + tid, 4)));
         }
     }
     reg f32 sq = v * v;
@@ -179,14 +174,14 @@ instantiate ink_rmsnorm_tpl<1, 1> as ink2_rmsnorm_f32_to_f32;
             rsqrt_exact_div(tot, u32_to_f32(head_dim), eps, factor);
         }
         else {
-            reg f32 inv_n = 0.0f;
+            reg f32 inv_n;
             rcp_nr2_f32(maxf(tot, 0.0f) * rsqrt(maxf(tot, 1.0e-30f)) + 1.0e-6f, inv_n);
             factor = minf(threshold * inv_n, 1.0f);
         }
         reg f32 out_v = bf16_lo(f32_to_bf16(v * factor));
         if ((mode & 2) != 0) {
-            reg f32 lr = 0.0f;
-            log_exact_f32(maxf((u32_to_f32(ldg32_persist(ptr_add(positions, row, 4)) + 1)) * rcp(log_n_floor),
+            reg f32 lr;
+            log_exact_f32(maxf((u32_to_f32(ldg32_persist(ptr_add(positions, ctaid_x(), 4)) + 1)) * rcp(log_n_floor),
                 1.0f), lr);
             out_v *= fma(log_alpha, lr, 1.0f);
         }
@@ -196,9 +191,9 @@ instantiate ink_rmsnorm_tpl<1, 1> as ink2_rmsnorm_f32_to_f32;
 }
 
 @pdl @concept(recurrent) template kernel[256, 40] ink_sconv_tpl<IS_DYNAMIC, MODE>(
-    global u16* x_bf16, global f32* weight_f32, if (IS_DYNAMIC == 1) global u16* dyn_w_bf16, global f32* conv_state,
-    global u32* seq_row_begin, global u32* seq_row_indices, global u32* rec_slot,
-    if (MODE == 0) global u32* kept_rows, if (MODE == 1) global u32* parent_rows, global u16* out_bf16,
+    u16* x_bf16, f32* weight_f32, if (IS_DYNAMIC == 1) u16* dyn_w_bf16, f32* conv_state,
+    u32* seq_row_begin, u32* seq_row_indices, u32* rec_slot,
+    if (MODE == 0) u32* kept_rows, if (MODE == 1) u32* parent_rows, u16* out_bf16,
     if (MODE == 0) u32 sequences, u32 width, if (IS_DYNAMIC == 1) u32 kv_heads, if (IS_DYNAMIC == 1) u32 head_dim,
     if (MODE == 0) u32 commit, f32 inv_scale) {
     acqbulk();
@@ -230,7 +225,7 @@ instantiate ink_rmsnorm_tpl<1, 1> as ink2_rmsnorm_f32_to_f32;
         dwp_b = dyn_w_bf16;
     }
     if constexpr (MODE == 1) {
-        for (reg u32 i = t0; i < t1; i += 1) {
+        for (u32 i = t0; i < t1; i += 1) {
             reg u32 r = ldg32_persist(ptr_add(seq_row_indices, i, 4));
             reg f32 th[3];
             ink_sconv_tree(ptr_add(x_bf16, col, 2), parent_rows, u64_pack(r, width), h, th);
@@ -247,19 +242,15 @@ instantiate ink_rmsnorm_tpl<1, 1> as ink2_rmsnorm_f32_to_f32;
     } else {
         reg u32 keep = 0;
         reg f32 kh[3];
-        kh[0] = h[0];
-        kh[1] = h[1];
-        kh[2] = h[2];
+        skinny_set_cr3(kh, h[0], h[1], h[2]);
         if constexpr (MODE == 0) {
             ink_kept_cnt(kept_rows, seq, t1 - beg, keep);
         }
-        for (reg u32 i = t0; i < t1; i += 1) {
+        for (u32 i = t0; i < t1; i += 1) {
             reg u32 r = ldg32_persist(ptr_add(seq_row_indices, i, 4));
             ink_sconv_tok(IS_DYNAMIC, ptr_add(x_bf16, r * width + col, 2), ptr_add(dwp_b, r * u64_hi(hdw)
                 + u64_lo(hdw), 2), ptr_add(out_bf16, r * width + col, 2), wh);
-            h[0] = wh[5];
-            h[1] = wh[6];
-            h[2] = wh[7];
+            skinny_set_cr3(h, wh[5], wh[6], wh[7]);
             ink_sconv_keep(keep, i - beg + 1, h, kh);
         }
         if constexpr (MODE == 0) {
@@ -276,31 +267,31 @@ instantiate ink_sconv_tpl<0, 2> as ink2_sconv_static_par;
 instantiate ink_sconv_tpl<1, 2> as ink2_sconv_dynamic_par;
 
 @pdl @concept(recurrent) template kernel[256, 32] ink_k5_tpl<M>(
-    global u16* x_bf16, global f32* conv_state, global u32* seq_row_begin, global u32* seq_row_indices,
-    global u32* rec_slot, u32 width, u32 commit) {
+    u16* x_bf16, f32* conv_state, u32* seq_row_begin, u32* seq_row_indices,
+    u32* rec_slot, u32 width, u32 commit) {
     acqbulk();
     reg u32 col = ctaid_x() * 256 + tid_x();
-    reg u32 seq = ctaid_y();
+     
     if (commit == 0 || col >= width) {
         preexit();
         return;
     }
-    reg u32 beg = ldg32_persist(ptr_add(seq_row_begin, seq, 4));
-    reg u32 end = ldg32_persist(ptr_add(seq_row_begin, seq + 1, 4));
+    reg u32 beg = ldg32_persist(ptr_add(seq_row_begin, ctaid_y(), 4));
+    reg u32 end = ldg32_persist(ptr_add(seq_row_begin, ctaid_y() + 1, 4));
     if (end <= beg) {
         preexit();
         return;
     }
-    ink_sconv_save(x_bf16, ptr_add(conv_state, (ldg32_persist(ptr_add(rec_slot, seq, 4)) * width + col) * 3, 4),
+    ink_sconv_save(x_bf16, ptr_add(conv_state, (ldg32_persist(ptr_add(rec_slot, ctaid_y(), 4)) * width + col) * 3, 4),
         seq_row_indices, u64_pack(end, end - beg), u64_pack(col, width));
     preexit();
 }
 
 @pdl @concept(attention) template kernel[96, 40] ink_gqa_sink_tpl<IS_TREE, KV_H>(
-    blob[56, 8] kv_view, global u16* query_bf16, global u16* rel_bf16, global f32* rel_proj_t_f32,
-    global u16* sink_bf16, global u16* gate_bf16, global u32* seq_of_row, global u32* ctx_len,
-    global u32* row_pos, if (IS_TREE == 1) global u32* fork_pos, if (IS_TREE == 1) global u32* slot_off,
-    global u16* out_bf16, u32 rows, u32 window, u32 rel_extent, f32 qk_scale) {
+    blob[56, 8] kv_view, u16* query_bf16, u16* rel_bf16, f32* rel_proj_t_f32,
+    u16* sink_bf16, u16* gate_bf16, u32* seq_of_row, u32* ctx_len,
+    u32* row_pos, if (IS_TREE == 1) u32* fork_pos, if (IS_TREE == 1) u32* slot_off,
+    u16* out_bf16, u32 rows, u32 window, u32 rel_extent, f32 qk_scale) {
     acqbulk();
     ureg u32 r = ctaid_x();
     ureg u32 kv_h = ctaid_y();
@@ -312,7 +303,7 @@ instantiate ink_sconv_tpl<1, 2> as ink2_sconv_dynamic_par;
     if (sq < param_u32(kv_view, 20)) {
         ureg u32 rh = r * (KV_H * 3) + (kv_h * 3 + warp_id());
         ureg u32 lm;
-        ureg u32 qp = 0;
+        ureg u32 qp;
         ink_gqa_qpos(ctx_len, row_pos, u64_pack(sq, r), lm, qp);
         ureg u32 st = (window != 0 && lm > window) ? (lm - window) : 0;
         reg f32 gst[14];
@@ -343,15 +334,15 @@ instantiate ink_gqa_sink_tpl<0, 1> as ink2_kv1_gqa_rel_sink;
 instantiate ink_gqa_sink_tpl<1, 1> as ink2_kv1_gqa_rel_sink_tree;
 
 @pdl @concept(attention) template kernel[96, 40] ink_gqa_splitk_tpl<KV_H>(
-    blob[56, 8] kv_view, global u16* query_bf16, global u16* rel_bf16, global f32* rel_proj_t_f32,
-    global u32* seq_of_row, global u32* ctx_len, global u32* row_pos, global f32* split_out,
+    blob[56, 8] kv_view, u16* query_bf16, u16* rel_bf16, f32* rel_proj_t_f32,
+    u32* seq_of_row, u32* ctx_len, u32* row_pos, f32* split_out,
     u32 rows, u32 window, u32 rel_extent, f32 qk_scale) {
     acqbulk();
     ureg u32 row = ctaid_x();
     ureg u32 kv_h = ctaid_y();
-    ureg u32 sp = ctaid_z();
-    reg u32 lane = lane_id();
-    if (row >= rows || warp_id() >= 3 || sp >= INK2_SPLITS) {
+     
+     
+    if (row >= rows || warp_id() >= 3 || ctaid_z() >= INK2_SPLITS) {
         preexit();
         return;
     }
@@ -361,16 +352,16 @@ instantiate ink_gqa_sink_tpl<1, 1> as ink2_kv1_gqa_rel_sink_tree;
         return;
     }
     ureg u32 lim;
-    ureg u32 qpos = 0;
+    ureg u32 qpos;
     ink_gqa_qpos(ctx_len, row_pos, u64_pack(seq, row), lim, qpos);
     ureg u32 start = (window != 0 && lim > window) ? (lim - window) : 0;
     ureg u32 chunk = (lim - start + INK2_SPLITS - 1) >> 5;
-    ureg u32 p0 = start + sp * chunk;
+    ureg u32 p0 = start + ctaid_z() * chunk;
     ureg u32 p1 = (p0 + chunk < lim) ? (p0 + chunk) : lim;
     ureg u32 rh = row * (KV_H * 3) + (kv_h * 3 + warp_id());
-    reg u32 dst_base = (rh * INK2_SPLITS + sp) * 130;
+    reg u32 dst_base = (rh * INK2_SPLITS + ctaid_z()) * 130;
     if (p0 >= p1) {
-        if (lane == 0) {
+        if (lane_id() == 0) {
             stg64(ptr_add(split_out, dst_base + 128, 4), pack_u32x2(INK2_NEG_INF, 0));
         }
         preexit();
@@ -388,15 +379,15 @@ instantiate ink_gqa_splitk_tpl<8> as ink2_gqa_rel_sink_splitk;
 instantiate ink_gqa_splitk_tpl<1> as ink2_kv1_gqa_rel_sink_splitk;
 
 @pdl @concept(attention) template kernel[32, 40] ink_gqa_red_tpl<KV_H>(
-    global f32* split_in, global u16* sink_bf16, global u16* gate_bf16, global u16* out_bf16, u32 rows) {
+    f32* split_in, u16* sink_bf16, u16* gate_bf16, u16* out_bf16, u32 rows) {
     acqbulk();
-    ureg u32 row = ctaid_x();
-    ureg u32 head = ctaid_y();
-    if (row >= rows || head >= KV_H * 3) {
+     
+     
+    if (ctaid_x() >= rows || ctaid_y() >= KV_H * 3) {
         preexit();
         return;
     }
-    ureg u32 rh = row * (KV_H * 3) + head;
+    ureg u32 rh = ctaid_x() * (KV_H * 3) + ctaid_y();
     reg f32 gst[11];
     unroll (i = 5..9) {
         gst[i] = 0.0f;
@@ -411,9 +402,9 @@ instantiate ink_gqa_red_tpl<8> as ink2_gqa_rel_sink_reduce;
 instantiate ink_gqa_red_tpl<1> as ink2_kv1_gqa_rel_sink_reduce;
 
 @pdl @concept(attention) template kernel[96, 56] ink_gqa_pf_tpl<KV_H>(
-    blob[56, 8] kv_view, global u16* query_bf16, global u16* rel_bf16, global f32* rel_proj_t_f32,
-    global u16* sink_bf16, global u16* gate_bf16, global u32* seq_of_row, global u32* ctx_len,
-    global u32* row_pos, global u16* out_bf16, u32 rows, u32 window, u32 rel_extent, f32 qk_scale) {
+    blob[56, 8] kv_view, u16* query_bf16, u16* rel_bf16, f32* rel_proj_t_f32,
+    u16* sink_bf16, u16* gate_bf16, u32* seq_of_row, u32* ctx_len,
+    u32* row_pos, u16* out_bf16, u32 rows, u32 window, u32 rel_extent, f32 qk_scale) {
     shared u32 s_kv[2072];
     acqbulk();
     ureg u32 row0 = ctaid_x() * 4;
@@ -490,9 +481,9 @@ instantiate ink_gqa_pf_tpl<8> as ink2_gqa_rel_sink_prefill;
 instantiate ink_gqa_pf_tpl<1> as ink2_kv1_gqa_rel_sink_prefill;
 
 @pdl @concept(attention) template kernel[128, 168] ink_fa_tc_tpl<KV_H>(
-    blob[56, 8] kv_view, global u16* query_bf16, global u16* rel_bf16, global f32* rel_proj_t_f32,
-    global u16* sink_bf16, global u16* gate_bf16, global u32* seq_of_row, global u32* ctx_len,
-    global u32* row_pos, global u16* out_bf16, u32 rows, u32 window, u32 rel_extent, f32 qk_scale) {
+    blob[56, 8] kv_view, u16* query_bf16, u16* rel_bf16, f32* rel_proj_t_f32,
+    u16* sink_bf16, u16* gate_bf16, u32* seq_of_row, u32* ctx_len,
+    u32* row_pos, u16* out_bf16, u32 rows, u32 window, u32 rel_extent, f32 qk_scale) {
     shared u32 s_kv[8192];
     acqbulk();
     ureg u32 head = ctaid_x();
@@ -515,14 +506,14 @@ instantiate ink_gqa_pf_tpl<1> as ink2_kv1_gqa_rel_sink_prefill;
     }
     ureg u32 lim_seq = shfl_idx(ldg32_persist(ptr_add(ctx_len, seq0, 4)), 0);
     ureg u64 row_rng = u64_pack(row_first, row_end);
-    ureg u64 lim_win = u64_pack(lim_seq, window);
-    reg u64 rp_p = 0;
-    reg u64 tl_p = 0;
-    ink_fa_trange(row_pos, row_rng, lim_win, rp_p, tl_p);
+     
+    reg u64 rp_p;
+    reg u64 tl_p;
+    ink_fa_trange(row_pos, row_rng, u64_pack(lim_seq, window), rp_p, tl_p);
     ureg u32 tile_first = shfl_idx(u64_lo(tl_p), 0);
     ureg u32 tile_end = shfl_idx(u64_hi(tl_p), 0);
     reg u32 bnds[5];
-    ink_fa_lbounds(row_pos, row_rng, lim_win, bnds);
+    ink_fa_lbounds(row_pos, row_rng, u64_pack(lim_seq, window), bnds);
     ureg u32 k_base = smem_base(s_kv);
     ureg u32 v_base = k_base + 16384;
     reg u32x4 q_frag[8];
@@ -562,7 +553,7 @@ instantiate ink_gqa_pf_tpl<1> as ink2_kv1_gqa_rel_sink_prefill;
         }
     }
     reg u64 rh_vm = u64_pack(row_lo * (KV_H * 3) + head, ((KV_H * 3) << 2) | bnds[0]);
-    reg u64 sc_p = 0;
+    reg u64 sc_p;
     ink_fa_sinks(sink_bf16, rh_vm, ms, sc_p);
     ink_fa_finish(gate_bf16, out_bf16, rh_vm, sc_p, out);
     preexit();
@@ -571,21 +562,21 @@ instantiate ink_fa_tc_tpl<8> as ink2_fa_prefill_tc;
 instantiate ink_fa_tc_tpl<1> as ink2_kv1_fa_prefill_tc;
 
 @pdl @concept(moe) template kernel[32, 48] ink_k6_tpl<M>(
-    global u16* logits_bf16, global f32* bias_f32, global u32* out_idx, global f32* out_wt,
+    u16* logits_bf16, f32* bias_f32, u32* out_idx, f32* out_wt,
     u32 rows, u32 experts, u32 top_k, f32 route_scale) {
     warp_sigmoid_topk_kernel_body(1, 4, 0, logits_bf16, bias_f32, out_idx, out_wt, rows, experts, top_k,
         route_scale, 0, experts);
 }
 
 @pdl @concept(moe) template kernel[32, 40] ink_k7_tpl<M>(
-    global u16* logits_bf16, global f32* bias_f32, global u32* out_idx, global f32* out_wt,
+    u16* logits_bf16, f32* bias_f32, u32* out_idx, f32* out_wt,
     u32 rows, u32 experts, u32 top_k, f32 route_scale, u32 first_expert, u32 local_experts) {
     warp_sigmoid_topk_kernel_body(1, 12, 1, logits_bf16, bias_f32, out_idx, out_wt, rows, experts, top_k,
         route_scale, first_expert, local_experts);
 }
 
 @pdl @concept(memory) template kernel[256, REGS] ink_elem_tpl<MODE, REGS>(
-    global u32* src0, if (MODE <= 1) global u32* src1, global u32* dst, u32 count,
+    u32* src0, if (MODE <= 1) u32* src1, u32* dst, u32 count,
     if (MODE == 0) f32 gate_cap, if (MODE == 0) f32 up_cap) {
     acqbulk();
     reg u32 idx = ctaid_x() * 256 + tid_x();
@@ -614,7 +605,7 @@ instantiate ink_elem_tpl<2, 32> as ink2_bf16_to_f32;
 instantiate ink_elem_tpl<3, 32> as ink2_copy_f32;
 
 @pdl @concept(attention) template kernel[256, 48] ink_k8_tpl<M>(
-    blob[56, 8] kv_view, global u16* k_bf16, global u16* v_bf16, global u32* seq_of_row, global u32* row_pos,
+    blob[56, 8] kv_view, u16* k_bf16, u16* v_bf16, u32* seq_of_row, u32* row_pos,
         u32 rows, u32 kv_width) {
     acqbulk();
     reg u32 row = ctaid_x();
@@ -636,8 +627,8 @@ instantiate ink_elem_tpl<3, 32> as ink2_copy_f32;
 }
 
 @pdl @concept(moe) template kernel[256, REGS] ink_moe_wgu_tpl<IS_MXFP8, REGS>(
-    global u8* w1, global u8* w1_scale_blob, global u8* w3, global u8* w3_scale_blob,
-    global u32* act_bf16, global u32* route_idx, global u16* out_inter_bf16,
+    u8* w1, u8* w1_scale_blob, u8* w3, u8* w3_scale_blob,
+    u32* act_bf16, u32* route_idx, u16* out_inter_bf16,
     u32 rows, u32 experts, u32 top_k, u32 hidden, u32 inter, f32 gate_cap, f32 up_cap) {
     reg u32 sw[5];
     reg u32 exp_id;
@@ -687,8 +678,8 @@ instantiate ink_moe_wgu_tpl<0, 40> as ink2_moe_nvfp4_w1w3;
 instantiate ink_moe_wgu_tpl<1, 40> as ink2_moe_mxfp8_w1w3;
 
 @pdl @concept(moe) template kernel[256, REGS] ink_moe_down_tpl<IS_MXFP8, REGS>(
-    global u8* w2, global u8* w2_scale_blob, global u32* inter_bf16, global u32* route_idx, global f32* route_wt,
-    global u16* out_bf16, u32 rows, u32 experts, u32 top_k, u32 hidden, u32 inter) {
+    u8* w2, u8* w2_scale_blob, u32* inter_bf16, u32* route_idx, f32* route_wt,
+    u16* out_bf16, u32 rows, u32 experts, u32 top_k, u32 hidden, u32 inter) {
     reg u32 sw[5];
     moe_subwarp_row_init(4, 1, rows, hidden, sw);
     ureg u32 row = shfl_idx(sw[0], 0);
@@ -731,9 +722,9 @@ instantiate ink_moe_down_tpl<0, 40> as ink2_moe_nvfp4_w2_acc;
 instantiate ink_moe_down_tpl<1, 40> as ink2_moe_mxfp8_w2_acc;
 
 @pdl @concept(moe) template kernel[256, REGS] ink_moe_mma_tpl<IS_MXFP8, FUSED, MAX_M_TILES, K_HALF, STAGES, REGS>(
-    global u8* w1, global u8* w1_scale_blob, global u8* w3, global u8* w3_scale_blob, global u32* act,
-        global u32* output,
-    global u32* group_row_offset, global u32* route_src, u32 groups, u32 input_dim, u32 output_dim, f32 gate_cap,
+    u8* w1, u8* w1_scale_blob, u8* w3, u8* w3_scale_blob, u32* act,
+        u32* output,
+    u32* group_row_offset, u32* route_src, u32 groups, u32 input_dim, u32 output_dim, f32 gate_cap,
         f32 up_cap) {
     shared u32 smem[STAGES * (MAX_M_TILES * (1024 >> K_HALF) + ((2048 >> K_HALF) << IS_MXFP8))];
     acqbulk();
@@ -806,13 +797,13 @@ instantiate ink_moe_mma_tpl<1, 0, 2, 0, 2, 128> as ink2_moe_mxfp8_mma_w2_m32;
 instantiate ink_moe_mma_tpl<1, 1, 4, 1, 2, 80> as ink2_moe_mxfp8_mma_w1w3_m64;
 instantiate ink_moe_mma_tpl<1, 0, 4, 1, 3, 128> as ink2_moe_mxfp8_mma_w2_m64;
 
-@pdl @concept(memory) template kernel[256, 32] ink_tap_tpl<IN_F32>(global u32* src, global u16* dst, u32 rows,
+@pdl @concept(memory) template kernel[256, 32] ink_tap_tpl<IN_F32>(u32* src, u16* dst, u32 rows,
     u32 dim, u64 dst_stride) {
     acqbulk();
-    reg u32 row = ctaid_y();
+     
     reg u32 col = ctaid_x() * 256 + tid_x();
-    if (row < rows && col < dim) {
-        reg u64 sidx = mul_wide_u32(row, dim) + u32_to_u64(col);
+    if (ctaid_y() < rows && col < dim) {
+        reg u64 sidx = mul_wide_u32(ctaid_y(), dim) + u32_to_u64(col);
         reg u32 v = 0;
         if constexpr (IN_F32 == 1) {
             v = f32_to_bf16(u32_as_f32(ldg32_stream(ptr_add(src, sidx, 4))));
@@ -820,7 +811,7 @@ instantiate ink_moe_mma_tpl<1, 0, 4, 1, 3, 128> as ink2_moe_mxfp8_mma_w2_m64;
         else {
             v = ldg16_stream(ptr_add(src, sidx, 2));
         }
-        stg16(ptr_add(dst, u32_to_u64(row) * dst_stride + u32_to_u64(col), 2), v);
+        stg16(ptr_add(dst, u32_to_u64(ctaid_y()) * dst_stride + u32_to_u64(col), 2), v);
     }
     preexit();
 }

@@ -103,25 +103,11 @@
       "max_func_name_words": 7,
       "sibling_collisions": 0
     },
-    "skl2/kernels/hyperconn.skl2": {
-      "long_func_names": 0,
-      "max_func_name_chars": 29,
-      "wordy_func_names": 6,
-      "max_func_name_words": 7,
-      "sibling_collisions": 0
-    },
     "skl2/kernels/indexer.skl2": {
       "long_func_names": 0,
       "max_func_name_chars": 32,
       "wordy_func_names": 18,
       "max_func_name_words": 8,
-      "sibling_collisions": 0
-    },
-    "skl2/kernels/linear.skl2": {
-      "long_func_names": 0,
-      "max_func_name_chars": 31,
-      "wordy_func_names": 10,
-      "max_func_name_words": 11,
       "sibling_collisions": 0
     },
     "skl2/kernels/mma_gemm.skl2": {
@@ -136,13 +122,6 @@
       "max_func_name_chars": 31,
       "wordy_func_names": 83,
       "max_func_name_words": 10,
-      "sibling_collisions": 0
-    },
-    "skl2/kernels/moe_route.skl2": {
-      "long_func_names": 0,
-      "max_func_name_chars": 34,
-      "wordy_func_names": 20,
-      "max_func_name_words": 8,
       "sibling_collisions": 0
     },
     "skl2/kernels/norm_rope.skl2": {

@@ -1,11 +1,12 @@
+import "stdlib/codecs.skl2";
 import "stdlib/math.skl2";
 import "stdlib/inkling2_ops.skl2";
 
-@export macro ink_rel_ptr(rel_proj, qp_pos, rel_extent, out_rp) {
+macro ink_rel_ptr(rel_proj, qp_pos, rel_extent, out_rp) {
     reg u64 qpp = qp_pos;
     reg u32 qp = u64_lo(qpp);
-    reg u32 pos = u64_hi(qpp);
-    reg u32 dist = (qp >= pos) ? (qp - pos) : 0xFFFFFFFF;
+     
+    reg u32 dist = (qp >= u64_hi(qpp)) ? (qp - u64_hi(qpp)) : 0xFFFFFFFF;
     out_rp = 0;
     if (dist < rel_extent) {
         out_rp = ptr_add(rel_proj, dist * 16 + (lane_id() & 15), 4);
@@ -14,14 +15,11 @@ import "stdlib/inkling2_ops.skl2";
 
 @export macro ink_gqa_init(query_bf, rel_bf, rh_qp, qk_ext, gst) {
     reg u32 rh = u64_lo(rh_qp);
-    reg u32 ln = lane_id();
+     
     reg f32 qks = u32_as_f32(u64_lo(qk_ext));
-    reg u32x2 qv = ldg64_persist(ptr_add(query_bf, rh * 32 + ln, 8));
-    gst[0] = bf16_lo(qv[0]) * qks;
-    gst[1] = bf16_hi(qv[0]) * qks;
-    gst[2] = bf16_lo(qv[1]) * qks;
-    gst[3] = bf16_hi(qv[1]) * qks;
-    gst[4] = bf16_to_f32(ldg16_persist(ptr_add(rel_bf, rh * 16 + (ln & 15), 2)));
+    reg u32x2 qv = ldg64_persist(ptr_add(query_bf, rh * 32 + lane_id(), 8));
+    lin_set_quad(gst, bf16_lo(qv[0]) * qks, bf16_hi(qv[0]) * qks, bf16_lo(qv[1]) * qks, bf16_hi(qv[1]) * qks);
+    gst[4] = bf16_to_f32(ldg16_persist(ptr_add(rel_bf, rh * 16 + (lane_id() & 15), 2)));
     unroll (i = 5..9) {
         gst[i] = 0.0f;
     }
@@ -30,7 +28,7 @@ import "stdlib/inkling2_ops.skl2";
     gst[13] = u32_as_f32(u64_hi(qk_ext));
 }
 
-@export macro ink_gqa_step(kv, vv, rel_p, gst) {
+macro ink_gqa_step(kv, vv, rel_p, gst) {
     reg f32 sc = warp_sum(fma(gst[0], bf16_lo(kv[0]), gst[1] * bf16_hi(kv[0])) + fma(gst[2], bf16_lo(kv[1]),
         gst[3] * bf16_hi(kv[1])));
     if ((rel_p[0] | rel_p[1]) != 0) {
@@ -50,16 +48,16 @@ import "stdlib/inkling2_ops.skl2";
 }
 
 @export macro ink_gqa_gate(gst, gate_bf, out_bf, rh) {
-    reg u32 ln = lane_id();
-    reg f32 inv_s = 0.0f;
+     
+    reg f32 inv_s;
     rcp_nr2_f32(gst[10], inv_s);
-    reg u32x2 gv = ldg64_stream(ptr_add(gate_bf, rh * 32 + ln, 8));
+    reg u32x2 gv = ldg64_stream(ptr_add(gate_bf, rh * 32 + lane_id(), 8));
     reg f32 s[4];
     unroll (i = 0..2) {
         sigmoid_exact_f32(bf16_lo(gv[i]), s[i * 2]);
         sigmoid_exact_f32(bf16_hi(gv[i]), s[i * 2 + 1]);
     }
-    stg64(ptr_add(out_bf, rh * 32 + ln, 8), pack_u32x2(
+    stg64(ptr_add(out_bf, rh * 32 + lane_id(), 8), pack_u32x2(
         pack_bf16x2((gst[5] * inv_s) * s[0], (gst[6] * inv_s) * s[1]),
         pack_bf16x2((gst[7] * inv_s) * s[2], (gst[8] * inv_s) * s[3])));
 }
@@ -86,7 +84,7 @@ import "stdlib/inkling2_ops.skl2";
         }
         else {
             ureg u64 kp_u = ptr_add(u64_pack(shfl_idx(sl_r[0], 0), shfl_idx(sl_r[1], 0)), (tag >> 4) * 32, 8);
-            pipeline(2) for (reg u32 off = 0; off < (pg_end - cur); off += 1) {
+            pipeline(2) for (u32 off = 0; off < (pg_end - cur); off += 1) {
                 reg u32x2 kv = ldg64_stream(ptr_add(kp_u, off * (kv_heads * 64) + ln, 8));
                 reg u32x2 vv = ldg64_stream(ptr_add(ptr_add(kp_u, kv_heads * 32, 8), off * (kv_heads * 64) + ln, 8));
                 reg u64 rp = 0;
@@ -111,19 +109,19 @@ import "stdlib/inkling2_ops.skl2";
 @export macro ink_gqa_ttok(kv_view, rel_proj, seq_kh, pos_peff, gst) {
     ureg u32 tag = u64_hi(seq_kh);
     ureg u32 kv_heads = tag & 15;
-    reg u32 ln = lane_id();
+     
     reg u64 slot = 0;
     reg u32 ok = 0;
-    if (ln == 0) {
+    if (lane_id() == 0) {
         kv_shard_slot_addr(kv_view, u64_lo(seq_kh), u64_hi(pos_peff), kv_heads * 512, slot, ok);
     }
     if (shfl_idx(ok, 0) == 0) {
         gst[11] = 0.0f;
     } else {
         ureg u64 kp_u = ptr_add(u64_pack(shfl_idx(slot[0], 0), shfl_idx(slot[1], 0)), (tag >> 4) * 32, 8);
-        reg u32x2 kv = ldg64_stream(ptr_add(kp_u, ln, 8));
-        reg u32x2 vv = ldg64_stream(ptr_add(ptr_add(kp_u, kv_heads * 32, 8), ln, 8));
-        reg u64 rp = 0;
+        reg u32x2 kv = ldg64_stream(ptr_add(kp_u, lane_id(), 8));
+        reg u32x2 vv = ldg64_stream(ptr_add(ptr_add(kp_u, kv_heads * 32, 8), lane_id(), 8));
+        reg u64 rp;
         ink_rel_ptr(rel_proj, u64_pack(f32_as_u32(gst[12]), u64_lo(pos_peff)), f32_as_u32(gst[13]), rp);
         ink_gqa_step(kv, vv, rp, gst);
     }
@@ -133,7 +131,7 @@ import "stdlib/inkling2_ops.skl2";
     reg u32 tag = u64_hi(seq_kh);
     reg u32 kvh = tag >> 4;
     reg u32 kv_heads = tag & 15;
-    for (reg u32 idx = tid_x(); idx < u64_hi(t_rng) * 32; idx += 96) {
+    for (u32 idx = tid_x(); idx < u64_hi(t_rng) * 32; idx += 96) {
         reg u32 tk = idx >> 5;
         reg u32 ln = idx & 31;
         reg u64 slot = 0;
@@ -153,7 +151,7 @@ import "stdlib/inkling2_ops.skl2";
     }
 }
 
-@export macro ink_gqa_pfbnd(lm_qp, win, sq_tag, meta, s_kv) {
+macro ink_gqa_pfbnd(lm_qp, win, sq_tag, meta, s_kv) {
     reg u32 lm = u64_lo(lm_qp);
     reg u32 qp = u64_hi(lm_qp);
     reg u32 tag = u64_hi(sq_tag);
@@ -181,7 +179,7 @@ import "stdlib/inkling2_ops.skl2";
     }
 }
 
-@export macro ink_gqa_pfhdr(seq_r0, ctx_len, pos_r0, ms_win, s_kv) {
+macro ink_gqa_pfhdr(seq_r0, ctx_len, pos_r0, ms_win, s_kv) {
     reg u32 rcnt = u64_hi(ms_win) & 7;
     sts32(s_kv, 2063, rcnt);
     reg u32 meta[4];
@@ -212,17 +210,15 @@ import "stdlib/inkling2_ops.skl2";
     barrier();
 }
 
-@export macro ink_gqa_pfrow(m, s_kv, kvv, rp, pf_st) {
+macro ink_gqa_pfrow(m, s_kv, kvv, rp, pf_st) {
     reg u32 rh = lds32(s_kv, 2065) + warp_id() + m * lds32(s_kv, 2066);
     reg f32 qks = u32_as_f32(lds32(s_kv, 2064));
-    reg u32 ln = lane_id();
-    reg u32x2 qv = ldg64_persist(ptr_add(u64_pack(lds32(s_kv, 2067), lds32(s_kv, 2068)), rh * 32 + ln, 8));
+     
+    reg u32x2 qv = ldg64_persist(ptr_add(u64_pack(lds32(s_kv, 2067), lds32(s_kv, 2068)), rh * 32 + lane_id(), 8));
     reg f32 gst[11];
-    gst[0] = bf16_lo(qv[0]) * qks;
-    gst[1] = bf16_hi(qv[0]) * qks;
-    gst[2] = bf16_lo(qv[1]) * qks;
-    gst[3] = bf16_hi(qv[1]) * qks;
-    gst[4] = bf16_to_f32(ldg16_persist(ptr_add(u64_pack(lds32(s_kv, 2069), lds32(s_kv, 2070)), rh * 16 + (ln & 15),
+    lin_set_quad(gst, bf16_lo(qv[0]) * qks, bf16_hi(qv[0]) * qks, bf16_lo(qv[1]) * qks, bf16_hi(qv[1]) * qks);
+    gst[4] = bf16_to_f32(ldg16_persist(ptr_add(u64_pack(lds32(s_kv, 2069), lds32(s_kv, 2070)), rh * 16
+        + (lane_id() & 15),
         2)));
     unroll (i = 0..6) {
         gst[5 + i] = pf_st[m * 6 + i];
@@ -242,7 +238,7 @@ import "stdlib/inkling2_ops.skl2";
         reg u32x2 vv = lds64(s_kv, 1024 + off);
         unroll (m = 0..4) {
             if (m < rcnt && pos >= lds32(s_kv, 2056 + m) && pos < lds32(s_kv, 2052 + m)) {
-                reg u64 rp = 0;
+                reg u64 rp;
                 reg u32 qpm = lds32(s_kv, 2048 + m);
                 ink_rel_ptr(rel_proj, u64_pack(qpm, pos), f32_as_u32(pf_st[24]), rp);
                 ink_gqa_pfrow(m, s_kv, pack_u32x4(kv[0], kv[1], vv[0], vv[1]), rp, pf_st);
@@ -258,7 +254,7 @@ import "stdlib/inkling2_ops.skl2";
     reg u64 pbase;
     reg u32 pok;
     kv_shard_slot_addr(kv_view, u64_lo(seq_tag), t0, kv_heads * 512, pbase, pok);
-    for (reg u32 idx = tid_x(); idx < 1024; idx += 128) {
+    for (u32 idx = tid_x(); idx < 1024; idx += 128) {
         reg u32 s = idx >> 4;
         reg u32 c = idx & 15;
         reg u32 ok = (pok != 0 && t0 + s < u64_hi(tile_lim)) ? 1 : 0;
@@ -271,7 +267,7 @@ import "stdlib/inkling2_ops.skl2";
 
 @export macro ink_fa_qload(KV_H, query_bf, row_end, k_base, q_frag) {
     reg u32 r_first = ctaid_y() << 6;
-    for (reg u32 idx = tid_x(); idx < 1024; idx += 128) {
+    for (u32 idx = tid_x(); idx < 1024; idx += 128) {
         reg u32 r = idx >> 4;
         reg u32 c = idx & 15;
         reg u32 vr = (r_first + r < row_end) ? 1 : 0;
@@ -281,16 +277,16 @@ import "stdlib/inkling2_ops.skl2";
     ldgdepbar();
     depbar_le(0);
     barrier();
-    reg u32 ln = lane_id();
-    reg u32 mat = ln >> 3;
+     
+    reg u32 mat = lane_id() >> 3;
     unroll (ks = 0..8) {
-        reg u32 ar = (warp_id() << 4) + ((mat & 1) << 3) + (ln & 7);
+        reg u32 ar = (warp_id() << 4) + ((mat & 1) << 3) + (lane_id() & 7);
         q_frag[ks] = ldsm_x4(k_base + (ar << 8) + ((((ks << 1) + (mat >> 1)) ^ (ar & 7)) << 4));
     }
     barrier();
 }
 
-@export macro ink_fa_hmma(qf, bv, score, base) {
+macro ink_fa_hmma(qf, bv, score, base) {
     score[base] = hmma16816_bf16(qf, lo_u32x2(bv), score[base]);
     score[base + 1] = hmma16816_bf16(qf, hi_u32x2(bv), score[base + 1]);
 }
@@ -314,7 +310,7 @@ import "stdlib/inkling2_ops.skl2";
     }
 }
 
-@export macro ink_fa_mscale(v_ok, rs_rp, lim_kp, qk_scale, sv) {
+macro ink_fa_mscale(v_ok, rs_rp, lim_kp, qk_scale, sv) {
     reg u32 kp = u64_hi(lim_kp);
     sv = (v_ok == 0 || kp < u64_lo(rs_rp) || kp > u64_hi(rs_rp) || kp >= u64_lo(lim_kp))
         ? u32_as_f32(INK2_NEG_INF) : (sv * qk_scale);
@@ -340,7 +336,7 @@ import "stdlib/inkling2_ops.skl2";
     }
 }
 
-@export macro ink_fa_pick(score, f, out_sf) {
+macro ink_fa_pick(score, f, out_sf) {
     out_sf = score[0];
     unroll (i = 1..8) {
         if (f == i) {
@@ -349,7 +345,7 @@ import "stdlib/inkling2_ops.skl2";
     }
 }
 
-@export macro ink_fa_put(score, f, sf) {
+macro ink_fa_put(score, f, sf) {
     unroll (i = 0..8) {
         if (f == i) {
             score[i] = sf;
@@ -357,7 +353,7 @@ import "stdlib/inkling2_ops.skl2";
     }
 }
 
-@export macro ink_fa_relone(rel_row, rel_proj, rp, kp_ext, sv) {
+macro ink_fa_relone(rel_row, rel_proj, rp, kp_ext, sv) {
     if (f32_as_u32(sv) != INK2_NEG_INF) {
         reg u32 dist = rp - u64_lo(kp_ext);
         if (dist < u64_hi(kp_ext)) {
@@ -396,14 +392,14 @@ import "stdlib/inkling2_ops.skl2";
     }
 }
 
-@export macro ink_fa_resc(pk, rmax, rsum, sc) {
+macro ink_fa_resc(pk, rmax, rsum, sc) {
     reg f32 nm = maxf(rmax, quad_max(pk));
     sc = (f32_as_u32(rmax) == INK2_NEG_INF) ? 0.0f : exp2_ftz((rmax - nm) * INK2_LOG2E);
     rmax = nm;
     rsum *= sc;
 }
 
-@export macro ink_fa_expone(sv, rm, out_w) {
+macro ink_fa_expone(sv, rm, out_w) {
     out_w = (f32_as_u32(sv) == INK2_NEG_INF) ? 0.0f : exp2_ftz((sv - rm) * INK2_LOG2E);
 }
 
@@ -432,16 +428,16 @@ import "stdlib/inkling2_ops.skl2";
         ink_fa_expone(score[f].y, ms[0], wy);
         ink_fa_expone(score[f].z, ms[1], wz);
         ink_fa_expone(score[f].w, ms[1], ww);
-        ms[2] = ms[2] + wx + wy;
+        ms[2] += wx + wy;
         ms[3] = ms[3] + wz + ww;
         score[f] = pack_f32x4(wx, wy, wz, ww);
     }
 }
 
 @export macro ink_fa_pvpipe(score, v_base, out) {
-    reg u32 ln = lane_id();
-    reg u32 mat = ln >> 3;
-    reg u32 wth = ln & 7;
+     
+    reg u32 mat = lane_id() >> 3;
+    reg u32 wth = lane_id() & 7;
     reg u32 mh = mat >> 1;
     unroll (st = 0..4) {
         reg u32 vrb = (v_base + ((((mat & 1) << 3) + wth) << 8)) + (st << 12);
@@ -453,19 +449,19 @@ import "stdlib/inkling2_ops.skl2";
     }
 }
 
-@export macro ink_fa_sink(sink_p, rmax, rsum, out_is) {
+macro ink_fa_sink(sink_p, rmax, rsum, out_is) {
     out_is = 0.0f;
     if ((sink_p[0] | sink_p[1]) != 0) {
         reg f32 sk = bf16_to_f32(ldg16_persist(sink_p));
         reg f32 fm = maxf(rmax, sk);
         reg f32 rc = (f32_as_u32(rmax) == INK2_NEG_INF) ? 0.0f : exp2_ftz((rmax - fm) * INK2_LOG2E);
-        reg f32 id = 0.0f;
+        reg f32 id;
         rcp_nr2_f32(fma(rsum, rc, exp2_ftz((sk - fm) * INK2_LOG2E)), id);
         out_is = rc * id;
     }
 }
 
-@export macro ink_fa_outpair(gate_row, out_row, cp, vx_s, vy_s) {
+macro ink_fa_outpair(gate_row, out_row, cp, vx_s, vy_s) {
     if ((gate_row[0] | gate_row[1]) != 0) {
         reg u32 gw = ldg32_stream(ptr_add(gate_row, cp, 4));
         reg f32 s0;
@@ -476,7 +472,7 @@ import "stdlib/inkling2_ops.skl2";
     }
 }
 
-@export macro ink_fa_qnorm(qp, lim_seq) {
+macro ink_fa_qnorm(qp, lim_seq) {
     if (qp == 0xFFFFFFFF) {
         qp = (lim_seq > 0) ? (lim_seq - 1) : 0;
     }
@@ -498,17 +494,15 @@ import "stdlib/inkling2_ops.skl2";
     reg u32 lim_s = u64_lo(lim_win);
     reg u32 win = u64_hi(lim_win);
     reg u32 r_lo = u64_lo(row_rng) + (warp_id() << 4) + (lane_id() >> 2);
-    reg u32 v0 = 0;
-    reg u32 v1 = 0;
-    reg u32 rp0 = 0;
-    reg u32 rp1 = 0;
+    reg u32 v0;
+    reg u32 v1;
+    reg u32 rp0;
+    reg u32 rp1;
     load_pos_pair(row_pos, r_lo, r_lo + 8, u64_hi(row_rng), v0, v1, rp0, rp1);
     ink_fa_qnorm(rp0, lim_s);
     ink_fa_qnorm(rp1, lim_s);
-    bnds[0] = v0 | (v1 << 1);
-    bnds[1] = (win != 0 && rp0 + 1 > win) ? (rp0 + 1 - win) : 0;
-    bnds[2] = (win != 0 && rp1 + 1 > win) ? (rp1 + 1 - win) : 0;
-    bnds[3] = rp0;
+    lin_set_quad(bnds, v0 | (v1 << 1), (win != 0 && rp0 + 1 > win) ? (rp0 + 1 - win) : 0, (win != 0 && rp1
+        + 1 > win) ? (rp1 + 1 - win) : 0, rp0);
     bnds[4] = rp1;
 }
 
@@ -525,10 +519,7 @@ import "stdlib/inkling2_ops.skl2";
 }
 
 @export macro ink_fa_initacc(ms, out) {
-    ms[0] = u32_as_f32(INK2_NEG_INF);
-    ms[1] = ms[0];
-    ms[2] = 0.0f;
-    ms[3] = 0.0f;
+    lin_set_quad(ms, u32_as_f32(INK2_NEG_INF), ms[0], 0.0f, 0.0f);
     unroll (f = 0..16) {
         out[f] = pack_f32x4(0.0f, 0.0f, 0.0f, 0.0f);
     }

@@ -23,7 +23,7 @@ macro mesh_hybrid_dma_wqe(dctx, hp_p, pi_v, is_peer) {
 
 macro mesh_hybrid_dma_warps(dctx, peers_p, s_hyb, pcfg, is_peer) {
     reg u32 pcnt_ = lds32(s_hyb, 5);
-    for (reg u32 i_ = pcfg.y; i_ < pcnt_; i_ += pcfg.z) {
+    for (u32 i_ = pcfg.y; i_ < pcnt_; i_ += pcfg.z) {
         reg u64 hp_ = ptr_add(peers_p, i_, 64);
         if (pcfg.x & (1 << ldg8_persist(ptr_add(hp_, 53, 1)))) {
             mesh_hybrid_dma_wqe(dctx, hp_, lds32(s_hyb, 16 + i_), is_peer);
@@ -93,14 +93,14 @@ macro mesh_hybrid_wqe_shift(sq_vec, icfg, vi_v, cur_v, carry_io) {
 }
 
 macro mesh_hybrid_inline_wqe(wctx, hp_p, pcfg, tag_v) {
-    reg u64 sq_vec_ = 0;
+    reg u64 sq_vec_;
     reg u32 icfg_[5];
     mesh_hybrid_inline_hdr(wctx, hp_p, pcfg, sq_vec_, icfg_);
     reg u64 src_p_ = wctx[2];
     reg u64 src_el_ = wctx[3];
     if ((src_el_ << 1) >= wctx[4] && ((u64_lo(src_p_) & 15) | (u64_lo(wctx[4]) & 7)) == 0) {
         reg u32 full_q_ = icfg_[2] >> 2;
-        for (reg u32 vb_ = 0; vb_ < icfg_[3]; vb_ += 32) {
+        for (u32 vb_ = 0; vb_ < icfg_[3]; vb_ += 32) {
             reg u32 vi_ = vb_ + lane_id();
             reg u32x4 cur_ = pack_u32x4(0, 0, 0, 0);
             if (vi_ < full_q_) {
@@ -113,7 +113,7 @@ macro mesh_hybrid_inline_wqe(wctx, hp_p, pcfg, tag_v) {
     } else {
         reg u64 sctx_[2];
         mesh_pair_zero(sctx_, src_p_, src_el_);
-        for (reg u32 vi_11 = lane_id(); vi_11 < icfg_[3]; vi_11 += 32) {
+        for (u32 vi_11 = lane_id(); vi_11 < icfg_[3]; vi_11 += 32) {
         reg u32 ww_11[4];
         unroll (kj_11 = 0..4) {
         mesh_hybrid_slow_word((vi_11 << 2) + kj_11, icfg_, sctx_, tag_v, ww_11[kj_11]);
@@ -126,11 +126,11 @@ macro mesh_hybrid_inline_wqe(wctx, hp_p, pcfg, tag_v) {
 }
 
 macro mesh_hybrid_inline_smem(wctx, hp_p, pcfg, s_buf, tag_v) {
-    reg u64 sq_vec_ = 0;
+    reg u64 sq_vec_;
     reg u32 icfg_[5];
     mesh_hybrid_inline_hdr(wctx, hp_p, pcfg, sq_vec_, icfg_);
     reg u32 full_q_ = icfg_[2] >> 2;
-    for (reg u32 vb_ = 0; vb_ < icfg_[3]; vb_ += 32) {
+    for (u32 vb_ = 0; vb_ < icfg_[3]; vb_ += 32) {
         reg u32 vi_ = vb_ + lane_id();
         reg u32x4 cur_ = pack_u32x4(0, 0, 0, 0);
         if (vi_ < full_q_) {
@@ -206,9 +206,9 @@ macro mesh_hybrid_eval_wqe(hc_p, acfg, hdr, gs_pk, lout) {
         lout[1] = lout[2] ? ((36 + acfg[4] + 15) >> 4) : 3;
         reg u32 nbb_ = (lout[1] + 3) >> 2;
         if (nbb_ && nbb_ <= 15) {
-            reg u32 ag_bb_ = 0;
+            reg u32 ag_bb_;
             mesh_hybrid_eval_ag(mi_, acfg[5], afl_, lout, ag_bb_);
-            reg u32 cred_ = 0;
+            reg u32 cred_;
             mesh_hybrid_eval_cred(hc_p, hdr, gs_pk, nbb_ | (ag_bb_ << 4), cred_);
             lout[0] = (1 | (hdr[3] << 1) | (nbb_ << 6) | (ag_bb_ << 10)) | ((acfg[3] == hdr[4]) << 14)
                 | (cred_ << 15) | ((gs_pk & 1) << 16);
@@ -316,7 +316,7 @@ macro mesh_hybrid_slow_commit(hctx, pk, gen_v, sln, s_hyb) {
             sln[0] ? (sln[2] + 1) : sln[2]);
     }
     if (((pk >> 16) & 1) == 0) {
-        for (reg u32 w_ = ln_; w_ < (pcnt_ << 2); w_ += 32) {
+        for (u32 w_ = ln_; w_ < (pcnt_ << 2); w_ += 32) {
             stg128(ptr_add(hc_p_, 192 + (w_ << 4), 1), ldg128_persist(ptr_add(hctx[1], 768 + (w_ << 4), 1)));
         }
     }

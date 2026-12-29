@@ -1,3 +1,4 @@
+import "stdlib/codecs.skl2";
 import "stdlib/nvfp_mma.skl2";
 import "stdlib/math.skl2";
 
@@ -50,17 +51,17 @@ import "stdlib/math.skl2";
     if (tid < q_cnt) {
         reg f32 rmax = u32_as_f32(INK2_NEG_INF);
         reg f32 rsum = 0.0f;
-        for (reg u32 b = 0; b < total_s; b += 1) {
+        for (u32 b = 0; b < total_s; b += 1) {
             rmax = maxf(rmax, lds32(sh_w, (tid << 8) + b));
         }
-        for (reg u32 b = 0; b < total_s; b += 1) {
+        for (u32 b = 0; b < total_s; b += 1) {
             reg f32 ev = exp2_ftz((lds32(sh_w, (tid << 8) + b) - rmax) * INK2_LOG2E);
             sts32(sh_w, (tid << 8) + b, ev);
             rsum += ev;
         }
-        reg f32 inv_s = 0.0f;
+        reg f32 inv_s;
         rcp_nr2_f32(rsum, inv_s);
-        for (reg u32 b = 0; b < total_s; b += 1) {
+        for (u32 b = 0; b < total_s; b += 1) {
             sts32(sh_w, (tid << 8) + b, lds32(sh_w, (tid << 8) + b) * inv_s * lds32(sh_inv, b));
         }
     }
@@ -88,26 +89,20 @@ import "stdlib/math.skl2";
 @export macro ink_load_vec(IN_F32, x_in, idx, v) {
     if constexpr (IN_F32 == 1) {
         reg u32x4 xv = ldg128_stream(ptr_add(x_in, idx, 16));
-        v[0] = u32_as_f32(xv[0]);
-        v[1] = u32_as_f32(xv[1]);
-        v[2] = u32_as_f32(xv[2]);
-        v[3] = u32_as_f32(xv[3]);
+        lin_set_quad(v, u32_as_f32(xv[0]), u32_as_f32(xv[1]), u32_as_f32(xv[2]), u32_as_f32(xv[3]));
     } else {
         reg u32x2 xv = ldg64_stream(ptr_add(x_in, idx, 8));
-        v[0] = bf16_lo(xv[0]);
-        v[1] = bf16_hi(xv[0]);
-        v[2] = bf16_lo(xv[1]);
-        v[3] = bf16_hi(xv[1]);
+        lin_set_quad(v, bf16_lo(xv[0]), bf16_hi(xv[0]), bf16_lo(xv[1]), bf16_hi(xv[1]));
     }
 }
 
-@export macro ink_load_hist(st_ptr, h) {
+macro ink_load_hist(st_ptr, h) {
     h[0] = u32_as_f32(ldg32_stream(st_ptr));
     h[1] = u32_as_f32(ldg32_stream(ptr_add(st_ptr, 1, 4)));
     h[2] = u32_as_f32(ldg32_stream(ptr_add(st_ptr, 2, 4)));
 }
 
-@export macro ink_load_tail(x_bf, sri, end_w, col, h) {
+macro ink_load_tail(x_bf, sri, end_w, col, h) {
     reg u32 ie = u64_lo(end_w);
     reg u32 w = u64_hi(end_w);
     h[0] = bf16_to_f32(ldg16_stream(ptr_add(x_bf, ldg32_persist(ptr_add(sri, ie - 3, 4)) * w + col, 2)));
@@ -131,10 +126,7 @@ import "stdlib/math.skl2";
         w[3] = u32_as_f32(ldg32_persist(ptr_add(weight_f, width * 3 + col, 4)));
     } else {
         reg u32x4 wv = ldg128_persist(ptr_add(weight_f, col, 16));
-        w[0] = u32_as_f32(wv[0]);
-        w[1] = u32_as_f32(wv[1]);
-        w[2] = u32_as_f32(wv[2]);
-        w[3] = u32_as_f32(wv[3]);
+        lin_set_quad(w, u32_as_f32(wv[0]), u32_as_f32(wv[1]), u32_as_f32(wv[2]), u32_as_f32(wv[3]));
     }
 }
 
@@ -149,15 +141,11 @@ import "stdlib/math.skl2";
     if (p2 != 0xFFFFFFFF) {
         p3 = ldg32_persist(ptr_add(parent_rows, p2, 4));
     }
-    th[0] = h[0];
-    th[1] = h[1];
-    th[2] = h[2];
+    skinny_set_cr3(th, h[0], h[1], h[2]);
     if (p1 != 0xFFFFFFFF) {
         reg f32 x1 = bf16_to_f32(ldg16_stream(ptr_add(x_col_p, p1 * w, 2)));
         if (p2 == 0xFFFFFFFF) {
-            th[0] = h[1];
-            th[1] = h[2];
-            th[2] = x1;
+            skinny_set_cr3(th, h[1], h[2], x1);
         }
         else {
             reg f32 x2 = bf16_to_f32(ldg16_stream(ptr_add(x_col_p, p2 * w, 2)));
@@ -175,7 +163,7 @@ import "stdlib/math.skl2";
     out_d = 0.0f;
     reg u32 wo = u64_lo(wo_ch);
     ureg u64 se = sc_e;
-    pipeline(2) for (reg u32 b = tid_x() & 15; b < u64_hi(wo_ch); b += 16) {
+    pipeline(2) for (u32 b = tid_x() & 15; b < u64_hi(wo_ch); b += 16) {
         reg u32x4 wv = ldg128_stream(ptr_add(w_e, wo + b, 16));
         reg u32 bi = b;
         nvfp_one_w(out_d, ptr_add(se, wo + bi, 2), wv, ptr_add(a_row, bi << 2, 16));
@@ -255,9 +243,7 @@ import "stdlib/math.skl2";
 
 @export macro ink_sconv_keep(keep, idx, h, kh) {
     if (keep != 0 && idx == keep) {
-        kh[0] = h[0];
-        kh[1] = h[1];
-        kh[2] = h[2];
+        skinny_set_cr3(kh, h[0], h[1], h[2]);
     }
 }
 
@@ -280,7 +266,7 @@ import "stdlib/math.skl2";
 @export macro ink_msg_sumsq(h_r, m_r, vec_h, sq) {
     sq[0] = 0.0f;
     sq[1] = 0.0f;
-    for (reg u32 c = tid_x(); c < vec_h; c += 256) {
+    for (u32 c = tid_x(); c < vec_h; c += 256) {
         reg u32x4 hv = ldg128_stream(ptr_add(h_r, c, 16));
         reg u32x4 mv = ldg128_stream(ptr_add(m_r, c, 16));
         ink_fvec_dot(hv, hv, sq[0]);
@@ -291,7 +277,7 @@ import "stdlib/math.skl2";
 @export macro ink_msg_store(h_r, m_r, out_r, vec_h, inv_hm) {
     reg f32 ih = u32_as_f32(u64_lo(inv_hm));
     reg f32 im = u32_as_f32(u64_hi(inv_hm));
-    for (reg u32 c = tid_x(); c < vec_h; c += 256) {
+    for (u32 c = tid_x(); c < vec_h; c += 256) {
         reg u32x4 hv = ldg128_stream(ptr_add(h_r, c, 16));
         reg u32x4 mv = ldg128_stream(ptr_add(m_r, c, 16));
         stg64(ptr_add(out_r, c, 8), pack_u32x2(pack_bf16x2(u32_as_f32(hv[0]) * ih, u32_as_f32(hv[1]) * ih),
@@ -329,9 +315,7 @@ import "stdlib/math.skl2";
     reg u32 col = u64_lo(col_w);
     reg u32 w = u64_hi(col_w);
     reg f32 h[3];
-    h[0] = 0.0f;
-    h[1] = 0.0f;
-    h[2] = 0.0f;
+    skinny_set_cr3(h, 0.0f, 0.0f, 0.0f);
     if (len >= 3) {
         ink_load_tail(x_bf, sri, u64_pack(end, w), col, h);
     }
@@ -348,7 +332,7 @@ import "stdlib/math.skl2";
 }
 
 @export macro ink_gqa_redloop(sb, gst) {
-    pipeline(3) for (reg u32 sp = 0; sp < INK2_SPLITS; sp += 1) {
+    pipeline(3) for (u32 sp = 0; sp < INK2_SPLITS; sp += 1) {
         reg u32x2 ml = ldg64_stream(ptr_add(sb, sp * 130 + 128, 4));
         reg u32x4 pv = ldg128_stream(ptr_add(sb, sp * 130 + (lane_id() << 2), 4));
         reg f32 pl = u32_as_f32(ml[1]);
@@ -368,17 +352,17 @@ import "stdlib/math.skl2";
 
 @export macro ink_splitk_out(split_out, dst_base, gst) {
     if (gst[11] != 0.0f) {
-        reg u32 ln = lane_id();
-        stg128(ptr_add(split_out, dst_base + (ln << 2), 4), pack_u32x4(f32_as_u32(gst[5]), f32_as_u32(gst[6]),
+         
+        stg128(ptr_add(split_out, dst_base + (lane_id() << 2), 4), pack_u32x4(f32_as_u32(gst[5]), f32_as_u32(gst[6]),
             f32_as_u32(gst[7]), f32_as_u32(gst[8])));
-        if (ln == 0) {
+        if (lane_id() == 0) {
             stg64(ptr_add(split_out, dst_base + 128, 4), pack_u32x2(f32_as_u32(gst[9]), f32_as_u32(gst[10])));
         }
     }
 }
 
 @export macro ink_kv_copy(slot, k_bf, v_bf, r_vw, vec_w) {
-    for (reg u32 c = tid_x(); c < vec_w; c += 256) {
+    for (u32 c = tid_x(); c < vec_w; c += 256) {
         stg64(ptr_add(slot, c, 8), ldg64_stream(ptr_add(k_bf, r_vw + c, 8)));
         stg64(ptr_add(slot, vec_w + c, 8), ldg64_stream(ptr_add(v_bf, r_vw + c, 8)));
     }

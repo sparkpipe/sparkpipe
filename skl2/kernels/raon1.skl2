@@ -3,7 +3,7 @@ import "stdlib/raon1_ops.skl2";
 import "kernels/moe_nvfp_b1.skl2";
 
 @pdl @concept(memory) kernel[256, 32] raon1_stream_expand_256(
-    global u16* hidden_bf16, global u16* streams_bf16, u32 rows, u32 hidden) {
+    u16* hidden_bf16, u16* streams_bf16, u32 rows, u32 hidden) {
     acqbulk();
     reg u32 row = ctaid_y();
     reg u32 c = ctaid_x() * 256 + tid_x();
@@ -19,7 +19,7 @@ import "kernels/moe_nvfp_b1.skl2";
 }
 
 @pdl @concept(memory) kernel[256, 32] raon1_tap_copy_256(
-    global u16* src_bf16, global u16* dst_bf16, u32 rows, u32 width, u64 dst_stride) {
+    u16* src_bf16, u16* dst_bf16, u32 rows, u32 width, u64 dst_stride) {
     acqbulk();
     reg u32 row = ctaid_y();
     reg u32 c = ctaid_x() * 256 + tid_x();
@@ -32,8 +32,8 @@ import "kernels/moe_nvfp_b1.skl2";
 }
 
 @pdl @concept(norm) template kernel[256, 80] rao_k1_tpl<M>(
-    global u16* streams_bf16, global u16* z_bf16, global f32* mhc_param, global u16* norm_w,
-    global f32* out_post, global f32* out_res, global u16* out_norm_bf16,
+    u16* streams_bf16, u16* z_bf16, f32* mhc_param, u16* norm_w,
+    f32* out_post, f32* out_res, u16* out_norm_bf16,
     u32 rows, u32 hidden, f32 mhc_eps, f32 rms_eps) {
     shared f32 sh_red[8];
     shared f32 sh_mhc[16];
@@ -61,7 +61,7 @@ import "kernels/moe_nvfp_b1.skl2";
     }
     reg f32 sq_agg = 0.0f;
     reg u64 op = ptr_add(out_norm_bf16, mul_wide_u32(row, vec8), 16);
-    for (reg u32 c = tid; c < vec8; c += 256) {
+    for (u32 c = tid; c < vec8; c += 256) {
         reg u32x4 b[4];
         unroll (i = 0..4) {
             b[i] = ldg128_stream(ptr_add(sp, i * vec8 + c, 16));
@@ -89,8 +89,8 @@ import "kernels/moe_nvfp_b1.skl2";
 }
 
 @pdl @concept(norm) template kernel[256, 40] rao_k2_tpl<M>(
-    global u16* streams_io, global u16* branch_bf16, global f32* mhc_post, global f32* mhc_res,
-    global f32* steer_f32, u32 rows, u32 hidden, f32 steer_alpha) {
+    u16* streams_io, u16* branch_bf16, f32* mhc_post, f32* mhc_res,
+    f32* steer_f32, u32 rows, u32 hidden, f32 steer_alpha) {
     shared f32 sm[20];
     acqbulk();
     ureg u32 row = ctaid_x();
@@ -108,7 +108,7 @@ import "kernels/moe_nvfp_b1.skl2";
     barrier();
     ureg u32 vec8 = hidden >> 3;
     ureg u64 st_p = ptr_add(streams_io, mul_wide_u32(row << 2, vec8), 16);
-    for (reg u32 c = tid; c < vec8; c += 256) {
+    for (u32 c = tid; c < vec8; c += 256) {
         reg u32x4 bv = ldg128_stream(ptr_add(ptr_add(branch_bf16, mul_wide_u32(row, vec8), 16), c, 16));
         if ((((steer_f32[0] | steer_f32[1]) != 0 && steer_alpha != 0.0f) ? 1 : 0) != 0) {
             rao_mhc_steer(steer_f32, steer_alpha, c, bv);
@@ -125,7 +125,7 @@ import "kernels/moe_nvfp_b1.skl2";
 }
 
 @pdl @concept(norm) template kernel[256, 64] rao_k3_tpl<M>(
-    global u16* streams_bf16, global u16* norm_w, global u16* out_bf16, u32 rows, u32 hidden, f32 eps) {
+    u16* streams_bf16, u16* norm_w, u16* out_bf16, u32 rows, u32 hidden, f32 eps) {
     shared f32 sh_red[8];
     reg u32 row;
     reg u32 tid;
@@ -136,7 +136,7 @@ import "kernels/moe_nvfp_b1.skl2";
     reg u64 op = ptr_add(out_bf16, mul_wide_u32(row, vec8), 16);
     reg u32 has_nw = norm_w[0] | norm_w[1];
     reg f32 sq = 0.0f;
-    for (reg u32 c = tid; c < vec8; c += 256) {
+    for (u32 c = tid; c < vec8; c += 256) {
         reg u32x4 s[4];
         unroll (i = 0..4) {
             s[i] = ldg128_stream(ptr_add(ptr_add(streams_bf16, mul_wide_u32(row << 2, vec8), 16), i * vec8 + c, 16));
@@ -163,10 +163,10 @@ import "kernels/moe_nvfp_b1.skl2";
 }
 
 @pdl @concept(recurrent) template kernel[256, 64] rao_k4_tpl<M>(
-    global u16* qkv_in, global u16* conv_w, global u16* conv_state, global u16* qkv_out,
-    global u32* rec_idx, global u32* seq_of_row, global u32* seq_row_begin, global u32* seq_row_indices,
-        global u32* row_count,
-    global u32* state_loads, global u32* state_saves, global u16* conv_snaps,
+    u16* qkv_in, u16* conv_w, u16* conv_state, u16* qkv_out,
+    u32* rec_idx, u32* seq_of_row, u32* seq_row_begin, u32* seq_row_indices,
+        u32* row_count,
+    u32* state_loads, u32* state_saves, u16* conv_snaps,
     u32 sequences, u32 channels, u32 commit) {
     acqbulk();
     reg u32 ch = ctaid_x() * 256 + tid_x();
@@ -188,7 +188,7 @@ import "kernels/moe_nvfp_b1.skl2";
     reg f32 h[4];
     rao_unpack_bf(sr, h);
     reg u64 ch_chan = u64_pack(ch, channels);
-    for (reg u32 i = 0; i < cnt; i += 1) {
+    for (u32 i = 0; i < cnt; i += 1) {
         reg u32 row = beg + i;
         if ((seq_row_indices[0] | seq_row_indices[1]) != 0) {
             row = ldg32_persist(ptr_add(seq_row_indices, beg + i, 4));
@@ -204,11 +204,11 @@ import "kernels/moe_nvfp_b1.skl2";
 }
 
 @pdl @concept(recurrent) template kernel[256, 80] rao_k5_tpl<M>(
-    global f32* state_pool, global u16* qkv_buf, global u16* decay_buf, global u16* bw_buf,
-    global f32* a_log, global f32* dt_bias, global u16* out_bf16,
-    global u32* rec_idx, global u32* seq_of_row, global u32* seq_row_begin, global u32* seq_row_indices,
-        global u32* row_count,
-    global u32* state_loads, global u32* state_saves, global f32* state_snaps,
+    f32* state_pool, u16* qkv_buf, u16* decay_buf, u16* bw_buf,
+    f32* a_log, f32* dt_bias, u16* out_bf16,
+    u32* rec_idx, u32* seq_of_row, u32* seq_row_begin, u32* seq_row_indices,
+        u32* row_count,
+    u32* state_loads, u32* state_saves, f32* state_snaps,
     u32 sequences, u32 heads, u32 commit) {
     shared f32 sh_buf[516];
     acqbulk();
@@ -261,7 +261,7 @@ import "kernels/moe_nvfp_b1.skl2";
 }
 
 @pdl @concept(norm) template kernel[128, 48] rao_k6_tpl<M>(
-    global u16* out_io, global u16* gate_bf16, global u16* o_norm_w, u32 rows, u32 heads, f32 eps) {
+    u16* out_io, u16* gate_bf16, u16* o_norm_w, u32 rows, u32 heads, f32 eps) {
     shared f32 sh_red[4];
     reg u32 row = 0;
     reg u32 h = 0;
@@ -286,8 +286,8 @@ import "kernels/moe_nvfp_b1.skl2";
 }
 
 @pdl @concept(norm_rope) template kernel[256, 64] rao_k7_tpl<M>(
-    global u16* q_lat_io, global u16* q_norm_w, global u16* kv_full_in, global u16* kv_norm_w,
-    global u32* seq_of_row, global u32* store_pos, blob[56, 8] kv_view,
+    u16* q_lat_io, u16* q_norm_w, u16* kv_full_in, u16* kv_norm_w,
+    u32* seq_of_row, u32* store_pos, blob[56, 8] kv_view,
     u32 rows, u32 q_lora, f32 eps) {
     shared f32 sh_red[8];
     reg u32 row = 0;
@@ -330,7 +330,7 @@ import "kernels/moe_nvfp_b1.skl2";
 
 @pdl @concept(attention) template kernel[256, 64] rao_mla_proj_tpl<IS_V, SRC_W, DST_W, K_DIM, SUB_L, SUB_SH, N_SH,
     C_IT, BLKS>(
-    global u16* src_bf16, global u16* w_bf16, if (IS_V == 1) global u16* gate_bf16, global u16* out_bf16, u32 rows,
+    u16* src_bf16, u16* w_bf16, if (IS_V == 1) u16* gate_bf16, u16* out_bf16, u32 rows,
         u32 heads) {
     shared u32 sh_x[K_DIM / 2];
     reg u32 row = 0;
@@ -353,7 +353,7 @@ import "kernels/moe_nvfp_b1.skl2";
     if constexpr (IS_V == 1) {
         go = ptr_add(gate_bf16, mul_wide_u32(row * heads + h, 128), 2);
     }
-    for (reg u32 blk = 0; blk < BLKS; blk += 1) {
+    for (u32 blk = 0; blk < BLKS; blk += 1) {
         reg u32 d = blk * (256 / SUB_L) + (tid >> SUB_SH);
         reg f32 acc = 0.0f;
         unroll (c = 0..C_IT) {
@@ -378,9 +378,9 @@ instantiate rao_mla_proj_tpl<0, 192, 576, 128, 8, 3, 9, 2, 16> as raon1_mla_q_ab
 instantiate rao_mla_proj_tpl<1, 512, 128, 512, 16, 4, 7, 4, 8> as raon1_mla_v_proj_gate_256;
 
 @pdl @concept(attention) template kernel[256, 48] rao_mla_attn_tpl<IS_SPLIT>(
-    blob[56, 8] kv_view, global u16* q_abs, global u32* seq_of_row, global u32* ctx_len,
-    global u32* row_pos, global u32* fork_pos, global u32* slot_off,
-    if (IS_SPLIT == 1) global f32* partials, if (IS_SPLIT == 0) global u16* out_lat,
+    blob[56, 8] kv_view, u16* q_abs, u32* seq_of_row, u32* ctx_len,
+    u32* row_pos, u32* fork_pos, u32* slot_off,
+    if (IS_SPLIT == 1) f32* partials, if (IS_SPLIT == 0) u16* out_lat,
     u32 rows, u32 heads, if (IS_SPLIT == 1) u32 splits, f32 qk_scale) {
     shared f32 sh_q[576];
     shared u32 sh_ml[16];
@@ -444,20 +444,20 @@ instantiate rao_mla_attn_tpl<1> as raon1_mla_splitk_256;
 instantiate rao_mla_attn_tpl<0> as raon1_mla_prefill_256;
 
 @pdl @concept(attention) kernel[256, 40] raon1_mla_reduce_256(
-    global f32* partials, global u16* out_lat, u32 rows, u32 heads, u32 splits) {
+    f32* partials, u16* out_lat, u32 rows, u32 heads, u32 splits) {
     reg u32 row = 0;
     reg u32 h = 0;
     rao_row_head(rows, heads, row, h);
     reg u32 tid = tid_x();
     reg u64 pb = ptr_add(partials, mul_wide_u32((row * heads + h) * splits, R1_MLA_PART_STRIDE), 4);
     reg f32 gmax = u32_as_f32(R1_NEG_INF);
-    for (reg u32 s = 0; s < splits; s += 1) {
+    for (u32 s = 0; s < splits; s += 1) {
         gmax = maxf(gmax, u32_as_f32(ldg32_stream(ptr_add(pb, mul_wide_u32(s, R1_MLA_PART_STRIDE), 4))));
     }
     reg f32 gl = 0.0f;
     reg f32 v0 = 0.0f;
     reg f32 v1 = 0.0f;
-    for (reg u32 s = 0; s < splits; s += 1) {
+    for (u32 s = 0; s < splits; s += 1) {
         reg u64 sp = ptr_add(pb, mul_wide_u32(s, R1_MLA_PART_STRIDE), 4);
         reg u32x2 ml = ldg64_stream(sp);
         reg f32 l = u32_as_f32(ml[1]);
@@ -479,7 +479,7 @@ instantiate rao_mla_attn_tpl<0> as raon1_mla_prefill_256;
 }
 
 @pdl @concept(memory) template kernel[256, 48] rao_act_glu_tpl<USE_SITU>(
-    global u16* gate_bf16, global u16* up_bf16, global u16* out_bf16, u32 count, f32 beta, f32 lin_beta) {
+    u16* gate_bf16, u16* up_bf16, u16* out_bf16, u32 count, f32 beta, f32 lin_beta) {
     acqbulk();
     reg u32 idx = ctaid_x() * 256 + tid_x();
     if (idx < (count >> 2)) {
@@ -510,7 +510,7 @@ instantiate rao_mla_attn_tpl<0> as raon1_mla_prefill_256;
 instantiate rao_act_glu_tpl<1> as raon1_situ_glu_bf16_256;
 instantiate rao_act_glu_tpl<0> as raon1_silu_glu_bf16_256;
 
-@pdl @concept(memory) template kernel[256, 32] rao_k8_tpl<M>(global u16* dst_io, global u16* src_bf16, u32 count) {
+@pdl @concept(memory) template kernel[256, 32] rao_k8_tpl<M>(u16* dst_io, u16* src_bf16, u32 count) {
     acqbulk();
     reg u32 idx = ctaid_x() * 256 + tid_x();
     if (idx < (count >> 3)) {
@@ -523,7 +523,7 @@ instantiate rao_act_glu_tpl<0> as raon1_silu_glu_bf16_256;
 }
 
 @pdl @concept(linear) template kernel[256, 40] rao_k9_tpl<M>(
-    global f32* router_f32, global u16* act_bf16, global f32* out_logits, u32 rows, u32 hidden, u32 experts) {
+    f32* router_f32, u16* act_bf16, f32* out_logits, u32 rows, u32 hidden, u32 experts) {
     acqbulk();
     reg u32 e = ctaid_x() * 8 + warp_id();
     ureg u32 row = ctaid_y();
@@ -533,7 +533,7 @@ instantiate rao_act_glu_tpl<0> as raon1_silu_glu_bf16_256;
         return;
     }
     reg f32 acc = 0.0f;
-    pipeline(3) for (reg u32 c = lane; c < (hidden >> 2); c += 32) {
+    pipeline(3) for (u32 c = lane; c < (hidden >> 2); c += 32) {
         reg u32x4 wv = ldg128_stream(ptr_add(ptr_add(router_f32, mul_wide_u32(e, hidden), 4), c, 16));
         reg u32x2 av = ldg64_persist(ptr_add(ptr_add(act_bf16, mul_wide_u32(row, hidden), 2), c, 8));
         acc = fma(u32_as_f32(wv[0]), bf16_lo(av[0]), fma(u32_as_f32(wv[1]), bf16_hi(av[0]),
@@ -547,15 +547,15 @@ instantiate rao_act_glu_tpl<0> as raon1_silu_glu_bf16_256;
 }
 
 @pdl @concept(route_topk) template kernel[32, 64] rao_k10_tpl<M>(
-    global f32* logits_f32, global f32* bias_f32, global u32* out_idx, global f32* out_wt,
+    f32* logits_f32, f32* bias_f32, u32* out_idx, f32* out_wt,
     u32 rows, u32 experts, u32 first_expert, u32 local_experts, u32 top_k, f32 route_scale) {
     warp_sigmoid_topk_kernel_body(0, 4, 1, logits_f32, bias_f32, out_idx, out_wt, rows, experts, top_k,
         route_scale, first_expert, local_experts);
 }
 
 @pdl @concept(moe) template kernel[256, 40] rao_k11_tpl<M>(
-    global u8* w1, global u8* s1, global u8* w3, global u8* s3,
-    global u16* act_bf16, global u32* route_idx, global u16* out_inter,
+    u8* w1, u8* s1, u8* w3, u8* s3,
+    u16* act_bf16, u32* route_idx, u16* out_inter,
     u32 rows, u32 local_experts, u32 top_k, u32 hidden, u32 inter, f32 beta, f32 lin_beta) {
     reg u32 sw[5];
     reg u32 exp_id;
@@ -579,8 +579,8 @@ instantiate rao_act_glu_tpl<0> as raon1_silu_glu_bf16_256;
 }
 
 @pdl @concept(moe) template kernel[256, 40] rao_k12_tpl<M>(
-    global u8* w2, global u8* s2, global u16* inter_bf16, global u32* route_idx, global f32* route_wt,
-    global u16* shared_bf16, global u16* out_bf16, u32 rows, u32 local_experts, u32 top_k, u32 hidden, u32 inter) {
+    u8* w2, u8* s2, u16* inter_bf16, u32* route_idx, f32* route_wt,
+    u16* shared_bf16, u16* out_bf16, u32 rows, u32 local_experts, u32 top_k, u32 hidden, u32 inter) {
     reg u32 sw[5];
     moe_subwarp_row_init(4, 1, rows, hidden, sw);
     ureg u32 row_u = shfl_idx(sw[0], 0);
@@ -609,8 +609,8 @@ instantiate rao_act_glu_tpl<0> as raon1_silu_glu_bf16_256;
 }
 
 @pdl @concept(moe) template kernel[256, REGS] rao_moe_mma_tpl<FUSED, MAX_M_TILES, K_HALF, STAGES, REGS>(
-    global u8* w1, global u8* s1, global u8* w3, global u8* s3, global u32* act, global u32* output,
-    global u32* group_row_offset, global u32* route_src, u32 groups, u32 input_dim, u32 output_dim, f32 beta,
+    u8* w1, u8* s1, u8* w3, u8* s3, u32* act, u32* output,
+    u32* group_row_offset, u32* route_src, u32 groups, u32 input_dim, u32 output_dim, f32 beta,
         f32 lin_beta) {
     shared u32 smem[STAGES * (MAX_M_TILES * (1024 >> K_HALF) + (4096 >> K_HALF))];
     acqbulk();
@@ -664,7 +664,7 @@ instantiate rao_moe_mma_tpl<1, 4, 1, 2, 80> as raon1_moe_mxfp8_mma_w1w3_m64;
 instantiate rao_moe_mma_tpl<0, 4, 1, 2, 80> as raon1_moe_mxfp8_mma_w2_m64;
 
 @pdl @concept(memory) template kernel[256, 32] rao_k13_tpl<M>(
-    global u16* table_bf16, global u32* token_ids, global u16* out_bf16,
+    u16* table_bf16, u32* token_ids, u16* out_bf16,
     u32 rows, u32 width, u32 vocab_first, u32 vocab_count) {
     acqbulk();
     reg u32 row = ctaid_y();
@@ -684,7 +684,7 @@ instantiate rao_moe_mma_tpl<0, 4, 1, 2, 80> as raon1_moe_mxfp8_mma_w2_m64;
 }
 
 @pdl @concept(norm) template kernel[256, 48] rao_k14_tpl<M>(
-    global u16* proj_bf16, global u16* table_bf16, global u16* norm_w, global u16* out_bf16,
+    u16* proj_bf16, u16* table_bf16, u16* norm_w, u16* out_bf16,
     u32 rows, u32 layers, u32 ple_dim, f32 eps, f32 sqrt_ple) {
     shared f32 sh_red[8];
     reg u32 row = 0;
@@ -694,7 +694,7 @@ instantiate rao_moe_mma_tpl<0, 4, 1, 2, 80> as raon1_moe_mxfp8_mma_w2_m64;
     reg u64 base = mul_wide_u32(row * layers + l, ple_dim);
     reg u64 prp = ptr_add(proj_bf16, base, 2);
     reg f32 sq = 0.0f;
-    for (reg u32 c = tid; c < ple_dim; c += 256) {
+    for (u32 c = tid; c < ple_dim; c += 256) {
         reg f32 px = bf16_to_f32(ldg16_stream(ptr_add(prp, c, 2)));
         sq = fma(px, px, sq);
     }
@@ -702,7 +702,7 @@ instantiate rao_moe_mma_tpl<0, 4, 1, 2, 80> as raon1_moe_mxfp8_mma_w2_m64;
     block_reduce_sum_exact(sq, sh_red, warp_id(), lane_id(), tot);
     reg f32 inv;
     rsqrt_exact_div(tot, u32_to_f32(ple_dim), eps, inv);
-    for (reg u32 c = tid; c < ple_dim; c += 256) {
+    for (u32 c = tid; c < ple_dim; c += 256) {
         reg f32 px = bf16_to_f32(ldg16_stream(ptr_add(prp, c, 2)));
         reg f32 tr = bf16_lo(f32_to_bf16(bf16_to_f32(ldg16_stream(ptr_add(ptr_add(table_bf16, base, 2), c, 2)))
             * sqrt_ple));
@@ -713,7 +713,7 @@ instantiate rao_moe_mma_tpl<0, 4, 1, 2, 80> as raon1_moe_mxfp8_mma_w2_m64;
 }
 
 @pdl @concept(memory) template kernel[256, 48] rao_k15_tpl<M>(
-    global u16* gate_bf16, global u16* ple_all_bf16, global u16* out_bf16,
+    u16* gate_bf16, u16* ple_all_bf16, u16* out_bf16,
     u32 rows, u32 layers, u32 layer_idx, u32 ple_dim) {
     acqbulk();
     reg u32 row = ctaid_x();
@@ -721,7 +721,7 @@ instantiate rao_moe_mma_tpl<0, 4, 1, 2, 80> as raon1_moe_mxfp8_mma_w2_m64;
         preexit();
         return;
     }
-    for (reg u32 c = tid_x(); c < ple_dim; c += 256) {
+    for (u32 c = tid_x(); c < ple_dim; c += 256) {
         reg f32 gy = 0.0f;
         rao_gelu_tanh(bf16_to_f32(ldg16_stream(ptr_add(ptr_add(gate_bf16, mul_wide_u32(row, ple_dim), 2), c, 2))), gy);
         stg16(ptr_add(ptr_add(out_bf16, mul_wide_u32(row, ple_dim), 2), c, 2),
@@ -732,7 +732,7 @@ instantiate rao_moe_mma_tpl<0, 4, 1, 2, 80> as raon1_moe_mxfp8_mma_w2_m64;
 }
 
 @pdl @concept(norm) template kernel[256, 64] rao_k16_tpl<M>(
-    global u16* proj_bf16, global u16* norm_w, global u16* streams_io, u32 rows, u32 hidden, f32 eps) {
+    u16* proj_bf16, u16* norm_w, u16* streams_io, u32 rows, u32 hidden, f32 eps) {
     shared f32 sh_red[8];
     reg f32 inv;
     reg u32 row;
@@ -745,7 +745,7 @@ instantiate rao_moe_mma_tpl<0, 4, 1, 2, 80> as raon1_moe_mxfp8_mma_w2_m64;
     reg u64 pp = ptr_add(proj_bf16, prow, 16);
     rao_inv_rms(pp, vec8, eps, sh_red, inv);
     reg u64 sp = ptr_add(streams_io, prow << 2, 16);
-    for (reg u32 c = tid; c < vec8; c += 256) {
+    for (u32 c = tid; c < vec8; c += 256) {
         reg u32x4 v = ldg128_stream(ptr_add(pp, c, 16));
         reg u32x4 w = ldg128_persist(ptr_add(norm_w, c, 16));
         unroll (k = 0..4) {

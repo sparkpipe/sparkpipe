@@ -3,13 +3,13 @@ import "stdlib/collective_fused_rsag.skl2";
 import "stdlib/collective_tp_piece.skl2";
 
 @concept(allreduce) @pdl template kernel[256, 32] runner_combine_tree_tpl<M>(
-    global u16* r0, global u16* r1, global u16* r2, global u16* r3, global u16* dst, u32 elements
+    u16* r0, u16* r1, u16* r2, u16* r3, u16* dst, u32 elements
 ) {
     acqbulk();
     reg u64 i0;
     reg u64 step;
     mesh_grid_span_u64(256, i0, step);
-    for (reg u64 i = i0; i < u32_to_u64(elements); i += step) {
+    for (u64 i = i0; i < u32_to_u64(elements); i += step) {
         reg f32 a = bf16_to_f32(ldg16_stream(ptr_add(r0, i, 2)));
         a += bf16_to_f32(ldg16_stream(ptr_add(r1, i, 2)));
         reg f32 b = bf16_to_f32(ldg16_stream(ptr_add(r2, i, 2)));
@@ -20,7 +20,7 @@ import "stdlib/collective_tp_piece.skl2";
 }
 
 @concept(allreduce) @pdl template kernel[256, 32] runner_gather_stripes_tpl<M>(
-    blob[128, 8] sources, global u16* dst, u32 rank_count, u32 elements_per_rank
+    blob[128, 8] sources, u16* dst, u32 rank_count, u32 elements_per_rank
 ) {
     acqbulk();
     reg u32 r = ctaid_y();
@@ -29,14 +29,14 @@ import "stdlib/collective_tp_piece.skl2";
         reg u64 e0;
         reg u64 step;
         mesh_grid_span_u64(256, e0, step);
-        for (reg u64 e = e0; e < u32_to_u64(elements_per_rank); e += step) {
+        for (u64 e = e0; e < u32_to_u64(elements_per_rank); e += step) {
             stg16(ptr_add(dst, ((mul_wide_u32(r, elements_per_rank) + e) << 1), 1), ldg16_stream(ptr_add(src, e, 2)));
         }
     }
     preexit();
 }
 @concept(allreduce) @pdl template kernel[256, 48] runner_pass_sum_tpl<M>(
-    global u8* blocks, u64 block_bytes, u64 pitch, global u64* sums
+    u8* blocks, u64 block_bytes, u64 pitch, u64* sums
 ) {
     shared u64 partial[256];
     acqbulk();
@@ -45,7 +45,7 @@ import "stdlib/collective_tp_piece.skl2";
     reg u64 words = ptr_add(blocks, mul_wide_u32(bx, u64_lo(pitch)) + u64_pack(0, bx * u64_hi(pitch)), 1);
     reg u64 nwords = block_bytes >> 2;
     reg u64 sum = 0;
-    for (reg u64 i = u32_to_u64(tid); i < nwords; i += 256) {
+    for (u64 i = u32_to_u64(tid); i < nwords; i += 256) {
         sum += mul_wide_u32(ldg32_stream(ptr_add(words, i, 4)), (u64_lo(i) << 1) + 1);
     }
     sts64(partial, tid, sum);
@@ -63,7 +63,7 @@ import "stdlib/collective_tp_piece.skl2";
 }
 
 @concept(allreduce) @pdl template kernel[256, 32] runner_pass_health_tpl<M>(
-    global u16* hidden, u64 elements, global u32* health
+    u16* hidden, u64 elements, u32* health
 ) {
     acqbulk();
     reg u64 i0;
@@ -71,7 +71,7 @@ import "stdlib/collective_tp_piece.skl2";
     mesh_grid_span_u64(256, i0, step);
     reg u32 nf = 0;
     reg u32 top = 0;
-    for (reg u64 i = i0; i < elements; i += step) {
+    for (u64 i = i0; i < elements; i += step) {
         reg u32 bits = ldg16_stream(ptr_add(hidden, i, 2)) & 0x7FFF;
         if (bits >= 0x7F80) {
             nf += 1;
@@ -89,12 +89,12 @@ import "stdlib/collective_tp_piece.skl2";
 }
 
 @concept(allreduce) @pdl template kernel[256, 40] runner_pass_embed_tpl<M>(
-    blob[128, 8] slices, u32 slice_rows, u32 num_slices, u32 width, global u32* tokens, global u16* hidden, u32 rows
+    blob[128, 8] slices, u32 slice_rows, u32 num_slices, u32 width, u32* tokens, u16* hidden, u32 rows
 ) {
     acqbulk();
-    reg u32 row = ctaid_x();
-    if (row < rows) {
-        reg u32 rem = ldg32_stream(ptr_add(tokens, row, 4));
+     
+    if (ctaid_x() < rows) {
+        reg u32 rem = ldg32_stream(ptr_add(tokens, ctaid_x(), 4));
         reg u32 sl = 0;
         while (sl < num_slices && rem >= slice_rows) {
             rem -= slice_rows;
@@ -104,9 +104,9 @@ import "stdlib/collective_tp_piece.skl2";
         if (src) {
             src = ptr_add(src, mul_wide_u32(rem, width) << 1, 1);
         }
-        reg u64 dst = ptr_add(hidden, mul_wide_u32(row, width) << 1, 1);
+        reg u64 dst = ptr_add(hidden, mul_wide_u32(ctaid_x(), width) << 1, 1);
         reg u32 q = width >> 3;
-        for (reg u32 i = tid_x(); i < q; i += 256) {
+        for (u32 i = tid_x(); i < q; i += 256) {
             reg u32x4 v = pack_u32x4(0, 0, 0, 0);
             if (src) {
                 v = ldg128_stream(ptr_add(src, i, 16));
@@ -118,18 +118,18 @@ import "stdlib/collective_tp_piece.skl2";
 }
 
 @concept(allreduce) @pdl template kernel[256, 40] runner_pass_sum_blocks_tpl<M>(
-    global u16* blocks, u64 block_elements, u64 elements, global u16* out_bf16, global f32* out_f32, u32 accumulate
+    u16* blocks, u64 block_elements, u64 elements, u16* out_bf16, f32* out_f32, u32 accumulate
 ) {
     acqbulk();
     reg u64 i0;
     reg u64 step;
     mesh_grid_span_u64(256, i0, step);
-    for (reg u64 i = i0; i < elements; i += step) {
+    for (u64 i = i0; i < elements; i += step) {
         reg f32 sum = 0.0f;
         if (out_f32 && accumulate) {
             sum = u32_as_f32(ldg32_stream(ptr_add(out_f32, i, 4)));
         }
-        for (reg u32 b = 0; b < 16; b += 1) {
+        for (u32 b = 0; b < 16; b += 1) {
             sum += bf16_to_f32(ldg16_stream(ptr_add(blocks, (mul_wide_u32(b, u64_lo(block_elements)) + u64_pack(0,
                 b * u64_hi(block_elements)) + i), 2)));
         }
@@ -143,14 +143,14 @@ import "stdlib/collective_tp_piece.skl2";
     preexit();
 }
 @concept(allreduce) @pdl template kernel[256, 40] runner_pass_older_keys_tpl<M>(
-    u32 degree, u32 grain, u32 slot_bytes, global u8* gathered,
-    u32 first_local, u32 rows_per_rank, u32 keys, global u8* latent_keys
+    u32 degree, u32 grain, u32 slot_bytes, u8* gathered,
+    u32 first_local, u32 rows_per_rank, u32 keys, u8* latent_keys
 ) {
     acqbulk();
     reg u32 q16 = slot_bytes >> 4;
     reg u32 pow2 = (grain & (grain - 1)) == 0;
     reg u32 sh = ctz(grain);
-    for (reg u32 rem = ctaid_x(); rem < rows_per_rank; rem += grid_x()) {
+    for (u32 rem = ctaid_x(); rem < rows_per_rank; rem += grid_x()) {
         reg u32 loc = first_local + rem;
         reg u32 pos = loc;
         if (degree > 1) {
@@ -167,7 +167,7 @@ import "stdlib/collective_tp_piece.skl2";
         if (pos < keys) {
             reg u64 src = ptr_add(gathered, mul_wide_u32(ctaid_y() * rows_per_rank + rem, slot_bytes), 1);
             reg u64 dst = ptr_add(latent_keys, mul_wide_u32(pos, slot_bytes), 1);
-            for (reg u32 idx = tid_x(); idx < q16; idx += 256) {
+            for (u32 idx = tid_x(); idx < q16; idx += 256) {
                 stg128(ptr_add(dst, idx, 16), ldg128_stream(ptr_add(src, idx, 16)));
             }
         }
@@ -183,7 +183,8 @@ macro tp_wait_timeout_mark(wctx, spins_v, abort_o) {
         tp_atom_exch_wide(wctx[2], wctx[1]);
         abort_o = 1;
     }
-}macro tp_wait_peer_loop(wctx, cne, spins_io, abort_o) {
+}
+macro tp_wait_peer_loop(wctx, cne, spins_io, abort_o) {
     abort_o = 0;
     reg u64 seq_v_ = wctx[1];
     while (1) {
@@ -212,19 +213,21 @@ macro tp_wait_timeout_mark(wctx, spins_v, abort_o) {
 }
 
 @concept(allreduce) template kernel[32, 48] tp_mesh_wait_tpl<M>(
-    global u8* band_base, u64 slot_bytes, global u64* round_seq, u64 slots_per_rank, u32 rank, u32 degree,
-    global u64* error_word, u64 deadline_ns, u64 spin_cap, global u64* diag_word,
-    global u64* cancel_cell, global u64* cancel_expected, global u64* arrival_ring
+    u8* band_base, u64 slot_bytes, u64* round_seq, u64 slots_per_rank, u32 rank, u32 degree,
+    u64* error_word, u64 deadline_ns, u64 spin_cap, u64* diag_word,
+    u64* cancel_cell, u64* cancel_expected, u64* arrival_ring
 ) {
     if (tid_x() || ctaid_x()) {
         return;
     }
     reg u32 has_ce = cancel_expected != 0;
     reg u64 exp_c = 0;
-    if (has_ce != 0) { exp_c = ldg64_sys(cancel_expected); }
+    if (has_ce != 0) {
+        exp_c = ldg64_sys(cancel_expected);
+    }
     reg u64 seq = ldg64_sys(round_seq);
     reg u64 ring = (seq - 1) & (slots_per_rank - 1);
-    reg u64 stop_at = globaltimer_u64() + deadline_ns;
+     
     if (cancel_cell && has_ce && ldg64_sys(cancel_cell) != exp_c) {
         tp_atom_exch_wide(error_word, MESH_ERR_CANCEL | seq);
         return;
@@ -234,8 +237,8 @@ macro tp_wait_timeout_mark(wctx, spins_v, abort_o) {
     reg u64 wctx[11];
     mesh_set_triple(wctx, 1, seq, error_word, diag_word);
     mesh_set_pair(wctx, 4, cancel_cell, u32_to_u64(has_ce));
-    mesh_set_pair(wctx, 9, stop_at, spin_cap);
-    for (reg u32 p = 0; p < degree - 1; p += 1) {
+    mesh_set_pair(wctx, 9, (globaltimer_u64() + deadline_ns), spin_cap);
+    for (u32 p = 0; p < degree - 1; p += 1) {
         reg u32 prk = p < rank ? p : (p + 1);
         reg u64 sidx = u32_to_u64(prk * u64_lo(slots_per_rank)) + ring;
         mesh_own_slot(band_base, sidx, slot_bytes, slot_bytes - 8, wctx[0]);
@@ -262,7 +265,7 @@ macro tp_sum_one_bf16(dst_bf, sources, source_count, idx_v) {
 }
 
 @concept(allreduce) kernel[256, 40] tp_sum_ranks_f32(
-    global u32* dst_bf16, blob[128, 8] sources, u32 source_count, u32 element_count
+    u32* dst_bf16, blob[128, 8] sources, u32 source_count, u32 element_count
 ) {
     reg u32 unal = u64_lo(dst_bf16) & 3;
     unroll (s = 0..16) {
@@ -274,14 +277,14 @@ macro tp_sum_one_bf16(dst_bf, sources, source_count, idx_v) {
         reg u64 i0_;
         reg u64 step_;
         mesh_grid_span_u64(256, i0_, step_);
-        for (reg u64 idx_ = i0_; idx_ < u32_to_u64(element_count); idx_ += step_) {
+        for (u64 idx_ = i0_; idx_ < u32_to_u64(element_count); idx_ += step_) {
             tp_sum_one_bf16(dst_bf16, sources, source_count, idx_);
         }
         return;
     }
     reg u32 pair_count = element_count >> 1;
     reg u32 step = grid_x() * 256;
-    for (reg u32 pair = ctaid_x() * 256 + tid_x(); pair < pair_count; pair += step) {
+    for (u32 pair = ctaid_x() * 256 + tid_x(); pair < pair_count; pair += step) {
         reg f32 acc_x = 0.0f;
         reg f32 acc_y = 0.0f;
         unroll (s = 0..16) {

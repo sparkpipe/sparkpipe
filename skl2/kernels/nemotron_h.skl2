@@ -1,19 +1,20 @@
+import "stdlib/codecs.skl2";
 import "stdlib/nemotron_h_ops.skl2";
 
 @pdl @concept(norm_rope) template kernel[256, 48] nem_rmsnorm_tpl<ADD_RES>(
-    global u16* x_io, if (ADD_RES == 1) global u16* delta_bf16, global u16* w_bf16, global u16* out_bf16,
+    u16* x_io, if (ADD_RES == 1) u16* delta_bf16, u16* w_bf16, u16* out_bf16,
     u32 rows, u32 hidden, f32 eps) {
     shared f32 sh_red[8];
-    reg u32 row = 0;
-    reg u32 tid = 0;
-    reg u32 wid = 0;
-    reg u32 lane = 0;
+    reg u32 row;
+    reg u32 tid;
+    reg u32 wid;
+    reg u32 lane;
     pdl_row_prologue(rows, row, tid, wid, lane);
     reg u32 vec8 = hidden >> 3;
     reg u64 roff = mul_wide_u32(row, vec8);
     reg u64 xrow = ptr_add(x_io, roff, 16);
     reg f32 sq = 0.0f;
-    for (reg u32 c = tid; c < vec8; c += 256) {
+    for (u32 c = tid; c < vec8; c += 256) {
         reg u32x4 xv = ldg128_stream(ptr_add(xrow, c, 16));
         if constexpr (ADD_RES == 1) {
             reg u32x4 dv = ldg128_stream(ptr_add(delta_bf16, roff + u32_to_u64(c), 16));
@@ -22,9 +23,9 @@ import "stdlib/nemotron_h_ops.skl2";
         }
         bf16x8_sumsq(xv, sq);
     }
-    reg f32 total = 0.0f;
+    reg f32 total;
     block_reduce_sum_exact(sq, sh_red, wid, lane, total);
-    reg f32 inv = 0.0f;
+    reg f32 inv;
     rsqrt_exact_div(total, u32_to_f32(hidden), eps, inv);
     nem_scale_store(xrow, w_bf16, ptr_add(out_bf16, roff, 16), vec8, inv);
     preexit();
@@ -33,7 +34,7 @@ instantiate nem_rmsnorm_tpl<0> as nem_rmsnorm_256;
 instantiate nem_rmsnorm_tpl<1> as nem_residual_add_rmsnorm_256;
 
 @pdl @concept(memory) template kernel[256, 32] nem_elem_tpl<MODE>(
-    global u16* src0, if (MODE == 1) global u16* src1, if (MODE == 0) global u16* dst, u32 count) {
+    u16* src0, if (MODE == 1) u16* src1, if (MODE == 0) u16* dst, u32 count) {
     acqbulk();
     ureg u32 base = ctaid_x() * 256;
     if (base >= count) {
@@ -41,10 +42,10 @@ instantiate nem_rmsnorm_tpl<1> as nem_residual_add_rmsnorm_256;
         return;
     }
     ureg u32 rem = (count - base < 256) ? (count - base) : 256;
-    reg u32 tid = tid_x();
+     
     ureg u32 v8 = (((src0[0] | (MODE == 1 ? src1[0] : dst[0])) & 15) == 0) ? (rem >> 3) : 0;
-    if (tid < v8) {
-        reg u32 off = (base >> 3) + tid;
+    if (tid_x() < v8) {
+        reg u32 off = (base >> 3) + tid_x();
         reg u32x4 a = ldg128_stream(ptr_add(src0, off, 16));
         if constexpr (MODE == 0) {
             reg u32x4 o;
@@ -60,7 +61,7 @@ instantiate nem_rmsnorm_tpl<1> as nem_residual_add_rmsnorm_256;
             stg128(ptr_add(src0, off, 16), a);
         }
     }
-    reg u32 idx = base + (v8 << 3) + tid;
+    reg u32 idx = base + (v8 << 3) + tid_x();
     if (idx < base + rem) {
         reg f32 v0 = bf16_to_f32(ldg16_stream(ptr_add(src0, idx, 2)));
         if constexpr (MODE == 0) {
@@ -76,38 +77,38 @@ instantiate nem_rmsnorm_tpl<1> as nem_residual_add_rmsnorm_256;
 instantiate nem_elem_tpl<0> as nem_relu2_256;
 instantiate nem_elem_tpl<1> as nem_add_bf16_256;
 
-@pdl @concept(memory) kernel[256, 32] nem_mamba_state_copy_256(global u32* src, global u32* dst, u32 words) {
+@pdl @concept(memory) kernel[256, 32] nem_mamba_state_copy_256(u32* src, u32* dst, u32 words) {
     acqbulk();
     reg u32 gid = ctaid_x() * 256 + tid_x();
     ureg u32 gstep = grid_x() * 256;
     ureg u32 vec4 = (((src[0] | dst[0]) & 15) == 0) ? (words >> 2) : 0;
-    pipeline(2) for (reg u32 v = gid; v < vec4; v += gstep) {
+    pipeline(2) for (u32 v = gid; v < vec4; v += gstep) {
         reg u32x4 q = ldg128_stream(ptr_add(src, v, 16));
         stg128(ptr_add(dst, v, 16), q);
     }
-    for (reg u32 idx = (vec4 << 2) + gid; idx < words; idx += gstep) {
+    for (u32 idx = (vec4 << 2) + gid; idx < words; idx += gstep) {
         stg32(ptr_add(dst, idx, 4), ldg32_stream(ptr_add(src, idx, 4)));
     }
     preexit();
 }
 
 @pdl @concept(recurrent) template kernel[256, 64] nem_k1_tpl<M>(
-    global u16* proj_bf16, global u16* conv_w_bf16, global u16* conv_b_bf16,
-    global u16* conv_state_bf16, global u16* out_xbc_bf16,
-    global u32* seq_of_row, global u32* seq_row_begin, global u32* seq_row_indices, global u32* row_count,
-    global u32* state_loads, global u32* state_saves, global u16* conv_snapshots,
+    u16* proj_bf16, u16* conv_w_bf16, u16* conv_b_bf16,
+    u16* conv_state_bf16, u16* out_xbc_bf16,
+    u32* seq_of_row, u32* seq_row_begin, u32* seq_row_indices, u32* row_count,
+    u32* state_loads, u32* state_saves, u16* conv_snapshots,
     u32 sequences, u32 local_conv_dim, u32 proj_stride, u32 xbc_offset, u32 commit) {
     acqbulk();
     reg u32 ch = ctaid_x() * 256 + tid_x();
-    reg u32 s = ctaid_y();
-    if (ch >= local_conv_dim || s >= sequences) {
+     
+    if (ch >= local_conv_dim || ctaid_y() >= sequences) {
         preexit();
         return;
     }
     reg u64 sptrs[4];
     set_u64_quad(sptrs, seq_of_row, seq_row_begin, seq_row_indices, row_count);
     reg u32 scfg[4];
-    nem_seq_hdr(sptrs, s, scfg);
+    nem_seq_hdr(sptrs, ctaid_y(), scfg);
     reg u32x2 wr = ldg64_persist(ptr_add(conv_w_bf16, ch, 8));
     reg f32 bias = 0.0f;
     if ((conv_b_bf16[0] | conv_b_bf16[1]) != 0) {
@@ -116,14 +117,11 @@ instantiate nem_elem_tpl<1> as nem_add_bf16_256;
     reg u64 st_ptr = ptr_add(conv_state_bf16, mul_wide_u32(scfg[3], local_conv_dim) + u32_to_u64(ch), 8);
     reg u32x2 sr = ldg64_stream(st_ptr);
     reg f32 sv[4];
-    sv[0] = bf16_lo(sr[0]);
-    sv[1] = bf16_hi(sr[0]);
-    sv[2] = bf16_lo(sr[1]);
-    sv[3] = bf16_hi(sr[1]);
+    lin_set_quad(sv, bf16_lo(sr[0]), bf16_hi(sr[0]), bf16_lo(sr[1]), bf16_hi(sr[1]));
     reg u32 hsl = state_loads[0] | state_loads[1];
     reg u32 hss = state_saves[0] | state_saves[1];
     reg u32 hout = out_xbc_bf16[0] | out_xbc_bf16[1];
-    for (reg u32 it = 0; it < scfg[1]; it += 1) {
+    for (u32 it = 0; it < scfg[1]; it += 1) {
         reg u32 row = scfg[0] + it;
         if (scfg[2] != 0) {
             row = ldg32_persist(ptr_add(seq_row_indices, row, 4));
@@ -135,10 +133,10 @@ instantiate nem_elem_tpl<1> as nem_add_bf16_256;
         sv[3] = bf16_to_f32(ldg16_stream(ptr_add(proj_bf16, mul_wide_u32(row, proj_stride)
             + u32_to_u64(xbc_offset + ch), 2)));
         if (hout != 0) {
-            reg f32 acc = fma(sv[0], bf16_lo(wr[0]), fma(sv[1], bf16_hi(wr[0]), fma(sv[2], bf16_lo(wr[1]),
-                fma(sv[3], bf16_hi(wr[1]), bias))));
+             
             reg f32 y = 0.0f;
-            silu_exact_f32(acc, y);
+            silu_exact_f32((fma(sv[0], bf16_lo(wr[0]), fma(sv[1], bf16_hi(wr[0]), fma(sv[2], bf16_lo(wr[1]),
+                fma(sv[3], bf16_hi(wr[1]), bias))))), y);
             stg16(ptr_add(out_xbc_bf16, mul_wide_u32(row, local_conv_dim) + u32_to_u64(ch), 2), f32_to_bf16(y));
         }
         nem_conv_save(state_saves, conv_snapshots, pack_u32x4(hss, row, local_conv_dim, ch), sv);
@@ -150,14 +148,14 @@ instantiate nem_elem_tpl<1> as nem_add_bf16_256;
 }
 
 @pdl @concept(recurrent) template kernel[128, 80] nem_k2_tpl<M>(
-    global u16* xbc_bf16, global u16* proj_bf16, global f32* a_log_f32, global f32* d_f32, global f32* dt_bias_f32,
-    global f32* ssm_state_f32, global f32* out_y_f32,
-    global u32* seq_of_row, global u32* seq_row_begin, global u32* seq_row_indices, global u32* row_count,
-    global u32* state_loads, global u32* state_saves, global f32* ssm_snapshots,
+    u16* xbc_bf16, u16* proj_bf16, f32* a_log_f32, f32* d_f32, f32* dt_bias_f32,
+    f32* ssm_state_f32, f32* out_y_f32,
+    u32* seq_of_row, u32* seq_row_begin, u32* seq_row_indices, u32* row_count,
+    u32* state_loads, u32* state_saves, f32* ssm_snapshots,
     u32 sequences, u32 local_heads, u32 head_dim, u32 d_state, u32 local_groups, u32 local_conv_dim,
     u32 proj_stride, u32 dt_offset, u32 commit, f32 dt_min, f32 dt_max) {
-    reg u32 head = 0;
-    reg u32 s = 0;
+    reg u32 head;
+    reg u32 s;
     nem_xy_prolog(local_heads, sequences, head, s);
     reg u64 sptrs[4];
     set_u64_quad(sptrs, seq_of_row, seq_row_begin, seq_row_indices, row_count);
@@ -168,7 +166,7 @@ instantiate nem_elem_tpl<1> as nem_add_bf16_256;
     nem_ssm_init(pack_u32x4(head, head_dim, d_state, local_heads),
         pack_u32x4(local_groups, local_conv_dim, proj_stride, dt_offset), icfg, snc);
     icfg[9] = out_y_f32[0] | out_y_f32[1];
-    reg f32 a_exp = 0.0f;
+    reg f32 a_exp;
     reg f32 alv = u32_as_f32(ldg32_persist(ptr_add(a_log_f32, head, 4)));
     exp_exact_f32(alv, a_exp);
     reg f32 fcfg[5];
@@ -179,14 +177,14 @@ instantiate nem_elem_tpl<1> as nem_add_bf16_256;
     fcfg[4] = dt_max;
     reg u64 step_p[4];
     set_u64_quad(step_p, xbc_bf16, proj_bf16, out_y_f32, 0);
-    for (reg u32 d = warp_id(); d < head_dim; d += 4) {
+    for (u32 d = warp_id(); d < head_dim; d += 4) {
         snc[5] = d * d_state;
         icfg[4] = head * head_dim + d;
         reg u64 st_row = ptr_add(ssm_state_f32, mul_wide_u32(scfg[3] * local_heads + head, snc[4])
             + u32_to_u64(snc[5]), 4);
         reg f32 hv[4];
         nem_ssm_ld4(0, st_row, d_state, lane_id(), hv);
-        for (reg u32 it = 0; it < scfg[1]; it += 1) {
+        for (u32 it = 0; it < scfg[1]; it += 1) {
             icfg[0] = scfg[0] + it;
             if (scfg[2] != 0) {
                 icfg[0] = ldg32_persist(ptr_add(seq_row_indices, icfg[0], 4));
@@ -206,13 +204,13 @@ instantiate nem_elem_tpl<1> as nem_add_bf16_256;
 }
 
 @pdl @concept(norm_rope) template kernel[256, 48] nem_k3_tpl<M>(
-    global f32* y_f32, global u16* proj_bf16, global u16* norm_w_bf16, global u16* out_bf16,
+    f32* y_f32, u16* proj_bf16, u16* norm_w_bf16, u16* out_bf16,
     u32 rows, u32 local_d_inner, u32 proj_stride, u32 local_groups, f32 eps) {
     shared f32 sh_red[8];
-    reg u32 row = 0;
-    reg u32 grp = 0;
+    reg u32 row;
+    reg u32 grp;
     nem_xy_prolog(rows, local_groups, row, grp);
-    reg u32 tid = tid_x();
+     
     reg u32 gsz = 0;
     reg u32 grem = 0;
     u32_divmod(local_d_inner, local_groups, gsz, grem);
@@ -220,17 +218,17 @@ instantiate nem_elem_tpl<1> as nem_add_bf16_256;
     reg u64 y_base = mul_wide_u32(row, local_d_inner) + u32_to_u64(gbase);
     reg u64 p_base = mul_wide_u32(row, proj_stride) + u32_to_u64(gbase);
     reg f32 sq = 0.0f;
-    for (reg u32 c = tid; c < gsz; c += 256) {
-        reg f32 yg = 0.0f;
+    for (u32 c = tid_x(); c < gsz; c += 256) {
+        reg f32 yg;
         nem_mamba_silu(y_f32, proj_bf16, y_base + u32_to_u64(c), p_base + u32_to_u64(c), yg);
         sq = fma(yg, yg, sq);
     }
-    reg f32 tot = 0.0f;
+    reg f32 tot;
     block_reduce_sum_exact(sq, sh_red, warp_id(), lane_id(), tot);
-    reg f32 inv = 0.0f;
+    reg f32 inv;
     rsqrt_exact_div(tot, u32_to_f32(gsz), eps, inv);
-    for (reg u32 c = tid; c < gsz; c += 256) {
-        reg f32 yg = 0.0f;
+    for (u32 c = tid_x(); c < gsz; c += 256) {
+        reg f32 yg;
         nem_mamba_silu(y_f32, proj_bf16, y_base + u32_to_u64(c), p_base + u32_to_u64(c), yg);
         stg16(ptr_add(out_bf16, y_base + u32_to_u64(c), 2),
             f32_to_bf16((yg * inv) * bf16_to_f32(ldg16_persist(ptr_add(norm_w_bf16, gbase + c, 2)))));
@@ -239,24 +237,24 @@ instantiate nem_elem_tpl<1> as nem_add_bf16_256;
 }
 
 @pdl @concept(norm_rope) template kernel[256, 48] nem_k4_tpl<M>(
-    global f32* y_f32, global u16* proj_bf16, global f32* yg_out_f32, global f32* local_sq_f32,
+    f32* y_f32, u16* proj_bf16, f32* yg_out_f32, f32* local_sq_f32,
     u32 rows, u32 local_d_inner, u32 proj_stride) {
     shared f32 sh_red[8];
-    reg u32 row = 0;
-    reg u32 tid = 0;
-    reg u32 wid = 0;
-    reg u32 lane = 0;
+    reg u32 row;
+    reg u32 tid;
+    reg u32 wid;
+    reg u32 lane;
     pdl_row_prologue(rows, row, tid, wid, lane);
     reg u64 y_base = mul_wide_u32(row, local_d_inner);
     reg u64 p_base = mul_wide_u32(row, proj_stride);
     reg f32 sq = 0.0f;
-    for (reg u32 c = tid; c < local_d_inner; c += 256) {
-        reg f32 yg = 0.0f;
+    for (u32 c = tid; c < local_d_inner; c += 256) {
+        reg f32 yg;
         nem_mamba_silu(y_f32, proj_bf16, y_base + u32_to_u64(c), p_base + u32_to_u64(c), yg);
         stg32(ptr_add(yg_out_f32, y_base + u32_to_u64(c), 4), f32_as_u32(yg));
         sq = fma(yg, yg, sq);
     }
-    reg f32 tot = 0.0f;
+    reg f32 tot;
     block_reduce_sum_exact(sq, sh_red, wid, lane, tot);
     if (tid == 0) {
         unroll (z = 0..4) {
@@ -267,35 +265,36 @@ instantiate nem_elem_tpl<1> as nem_add_bf16_256;
 }
 
 @pdl @concept(norm_rope) template kernel[256, 48] nem_k5_tpl<M>(
-    global f32* yg_f32, global f32* gathered_sq_f32, global u16* norm_w_bf16, global u16* out_bf16,
+    f32* yg_f32, f32* gathered_sq_f32, u16* norm_w_bf16, u16* out_bf16,
     u32 rows, u32 local_d_inner, u32 full_group_size, u32 rank_begin, u32 rank_count, f32 eps) {
-    reg u32 row = 0;
-    reg u32 tid = 0;
-    reg u32 wid = 0;
-    reg u32 lane = 0;
+    reg u32 row;
+    reg u32 tid;
+    reg u32 wid;
+    reg u32 lane;
     pdl_row_prologue(rows, row, tid, wid, lane);
     reg f32 tot = 0.0f;
-    for (reg u32 k = 0; k < rank_count; k += 1) {
+    for (u32 k = 0; k < rank_count; k += 1) {
         tot = tot + u32_as_f32(ldg32_persist(ptr_add(gathered_sq_f32, (((rank_begin + k) * rows + row) << 2), 4)));
     }
-    reg f32 inv = 0.0f;
+    reg f32 inv;
     rsqrt_exact_div(tot, u32_to_f32(full_group_size), eps, inv);
     reg u64 y_base = mul_wide_u32(row, local_d_inner);
-    for (reg u32 c = tid; c < local_d_inner; c += 256) {
-        reg f32 yg = u32_as_f32(ldg32_stream(ptr_add(yg_f32, y_base + u32_to_u64(c), 4)));
+    for (u32 c = tid; c < local_d_inner; c += 256) {
+         
         stg16(ptr_add(out_bf16, y_base + u32_to_u64(c), 2),
-            f32_to_bf16((yg * inv) * bf16_to_f32(ldg16_persist(ptr_add(norm_w_bf16, c, 2)))));
+            f32_to_bf16(((u32_as_f32(ldg32_stream(ptr_add(yg_f32, y_base + u32_to_u64(c), 4)))) * inv)
+                * bf16_to_f32(ldg16_persist(ptr_add(norm_w_bf16, c, 2)))));
     }
     preexit();
 }
 
 @pdl @concept(attention) template kernel[128, 64] nem_k6_tpl<M>(
-    blob[56, 8] kv_view, global u16* q_io, global u16* k_in, global u16* v_in, global f32* inv_freq,
-    global u32* seq_of_row, global u32* rope_pos, global u32* store_pos,
+    blob[56, 8] kv_view, u16* q_io, u16* k_in, u16* v_in, f32* inv_freq,
+    u32* seq_of_row, u32* rope_pos, u32* store_pos,
     u32 rows, u32 q_heads, u32 kv_heads, u32 rotary_dim, u32 use_rope, u32 page_slots) {
     shared f32 sh_x[128];
-    reg u32 row = 0;
-    reg u32 h = 0;
+    reg u32 row;
+    reg u32 h;
     nem_xy_prolog(rows, q_heads + kv_heads, row, h);
     if (h < q_heads && use_rope == 0) {
         preexit();
@@ -303,8 +302,8 @@ instantiate nem_elem_tpl<1> as nem_add_bf16_256;
     }
     reg u32 is_k = (h >= q_heads) ? 1 : 0;
     reg u32 lh = (is_k != 0) ? (h - q_heads) : h;
-    reg u32 tid = tid_x();
-    reg u64 off = mul_wide_u32((is_k != 0) ? (row * kv_heads + lh) : (row * q_heads + lh), 128) + u32_to_u64(tid);
+     
+    reg u64 off = mul_wide_u32((is_k != 0) ? (row * kv_heads + lh) : (row * q_heads + lh), 128) + u32_to_u64(tid_x());
     reg u32 raw = 0;
     if (is_k != 0) {
         raw = ldg16_stream(ptr_add(k_in, off, 2));
@@ -326,50 +325,45 @@ instantiate nem_elem_tpl<1> as nem_add_bf16_256;
         reg u32 spos = ldg32_persist(ptr_add(store_pos, row, 4));
         kv_shard_slot_addr_gen(kv_view, seq, spos, page_slots, kv_heads * 512, slot, ok);
         if (ok != 0) {
-            stg16(ptr_add(slot, (lh << 7) + tid, 2), out_u16);
-            stg16(ptr_add(slot, ((kv_heads + lh) << 7) + tid, 2), ldg16_stream(ptr_add(v_in, off, 2)));
+            stg16(ptr_add(slot, (lh << 7) + tid_x(), 2), out_u16);
+            stg16(ptr_add(slot, ((kv_heads + lh) << 7) + tid_x(), 2), ldg16_stream(ptr_add(v_in, off, 2)));
         }
     }
     preexit();
 }
 
 @pdl @concept(attention) template kernel[256, 64] nem_k7_tpl<M>(
-    blob[56, 8] kv_view, global u16* q_bf16, global u32* seq_of_row, global u32* ctx_len, global u32* row_pos,
-    global u32* fork_pos, global u32* slot_off, global u16* out_bf16,
+    blob[56, 8] kv_view, u16* q_bf16, u32* seq_of_row, u32* ctx_len, u32* row_pos,
+    u32* fork_pos, u32* slot_off, u16* out_bf16,
     u32 rows, u32 q_heads, u32 kv_heads, u32 page_slots, f32 qk_scale) {
     shared f32 s_m[8];
     shared f32 s_l[8];
     shared f32 s_o[1024];
-    reg u32 row = 0;
-    reg u32 head = 0;
+    reg u32 row;
+    reg u32 head;
     nem_xy_prolog(rows, q_heads, row, head);
-    reg u32 kv_h = 0;
-    reg u32 seq = 0;
-    reg u32 lim = 0;
+    reg u32 kv_h;
+    reg u32 seq;
+    reg u32 lim;
     gqa_row_kv_header(q_heads, kv_heads, head, seq_of_row, row_pos, ctx_len, row, kv_h, seq, lim);
-    reg u32 lane = lane_id();
-    reg u32x2 qv = ldg64_persist(ptr_add(q_bf16, (row * q_heads + head) * 128 + (lane << 2), 2));
+     
+    reg u32x2 qv = ldg64_persist(ptr_add(q_bf16, (row * q_heads + head) * 128 + (lane_id() << 2), 2));
     reg f32 qf[4];
-    qf[0] = bf16_lo(qv[0]);
-    qf[1] = bf16_hi(qv[0]);
-    qf[2] = bf16_lo(qv[1]);
-    qf[3] = bf16_hi(qv[1]);
+    lin_set_quad(qf, bf16_lo(qv[0]), bf16_hi(qv[0]), bf16_lo(qv[1]), bf16_hi(qv[1]));
     reg u32 fk = 0xFFFFFFFF;
     reg u32 soff = 0;
     if ((fork_pos[0] | fork_pos[1]) != 0) {
         fk = ldg32_persist(ptr_add(fork_pos, row, 4));
         soff = ldg32_persist(ptr_add(slot_off, row, 4));
     }
-    reg u32x2 offs = pack_u32x2((kv_h << 7) + (lane << 2), ((kv_heads + kv_h) << 7) + (lane << 2));
+    reg u32x2 offs = pack_u32x2((kv_h << 7) + (lane_id() << 2), ((kv_heads + kv_h) << 7) + (lane_id() << 2));
     reg f32 st[3];
-    st[0] = u32_as_f32(NEM_NEG_INF);
-    st[1] = 0.0f;
-    st[2] = qk_scale;
+    skinny_set_cr3(st, u32_as_f32(NEM_NEG_INF), 0.0f, qk_scale);
     reg f32 af[4];
     unroll (z = 0..4) {
         af[z] = 0.0f;
     }
-    for (reg u32 t = warp_id(); t < lim; t += 8) {
+    for (u32 t = warp_id(); t < lim; t += 8) {
         reg u64 slot = 0;
         reg u32 ok = 0;
         kv_shard_slot_addr_gen(kv_view, seq, (t >= fk) ? (t + soff) : t, page_slots, kv_heads * 512, slot, ok);
@@ -388,7 +382,7 @@ instantiate nem_elem_tpl<1> as nem_add_bf16_256;
 }
 
 @pdl @concept(route_topk) template kernel[256, 64] nem_k8_tpl<M>(
-    global f32* logits_f32, global f32* bias_f32, global u32* out_idx, global f32* out_wt,
+    f32* logits_f32, f32* bias_f32, u32* out_idx, f32* out_wt,
     u32 rows, u32 experts, u32 top_k, u32 n_group, u32 topk_group, u32 norm_topk_prob,
     f32 route_scale, u32 first_expert, u32 local_experts) {
     shared f32 sh_sig[512];
@@ -400,10 +394,10 @@ instantiate nem_elem_tpl<1> as nem_add_bf16_256;
     shared u32 sh_sel_i[32];
     shared f32 sh_sel_w[32];
     shared f32 sh_wsum[1];
-    reg u32 row = 0;
-    reg u32 tid = 0;
-    reg u32 wid = 0;
-    reg u32 lane = 0;
+    reg u32 row;
+    reg u32 tid;
+    reg u32 wid;
+    reg u32 lane;
     pdl_row_prologue(rows, row, tid, wid, lane);
     nem_sig_init(ptr_add(logits_f32, row * experts, 4), bias_f32, sh_sig, sh_sc,
         pack_u32x2(experts, bias_f32[0] | bias_f32[1]));
@@ -414,16 +408,16 @@ instantiate nem_elem_tpl<1> as nem_add_bf16_256;
         sts32(sh_wsum, 0, 0.0f);
     }
     barrier();
-    for (reg u32 k = 0; k < top_k; k += 1) {
+    for (u32 k = 0; k < top_k; k += 1) {
         reg f32 best_s = u32_as_f32(NEM_NEG_INF);
         reg u32 best_i = 0xFFFFFFFF;
-        for (reg u32 e = tid; e < experts; e += 256) {
+        for (u32 e = tid; e < experts; e += 256) {
             reg f32 ev = lds32(sh_sc, e);
             argmax_tiebreak_step(ev, e, best_s, best_i);
         }
         block_argmax_tiebreak_to_smem(best_s, best_i, sh_ws, sh_wi, wid, lane);
         if (tid == 0) {
-            reg f32 bs = 0.0f;
+            reg f32 bs;
             reg u32 bi = 0xFFFFFFFF;
             block_argmax_tiebreak_finish(sh_ws, sh_wi, bs, bi);
             reg f32 pw = 0.0f;
@@ -441,22 +435,19 @@ instantiate nem_elem_tpl<1> as nem_add_bf16_256;
     optrs[0] = ptr_add(out_idx, row * top_k, 4);
     optrs[1] = ptr_add(out_wt, row * top_k, 4);
     reg u32 tcfg[5];
-    tcfg[0] = top_k;
-    tcfg[1] = norm_topk_prob;
-    tcfg[2] = f32_as_u32(route_scale);
-    tcfg[3] = first_expert;
+    lin_set_quad(tcfg, top_k, norm_topk_prob, f32_as_u32(route_scale), first_expert);
     tcfg[4] = local_experts;
     nem_topk_store(sh_sel_i, sh_sel_w, sh_wsum, optrs, tcfg);
     preexit();
 }
 
 @pdl @concept(moe) template kernel[256, 64] nem_tk12_tpl<CODEC>(
-    global u8* up_w, if (CODEC >= 1) global u8* up_scale,
-    global u16* act_bf16, global u32* route_idx, global u16* out_inter_bf16,
+    u8* up_w, if (CODEC >= 1) u8* up_scale,
+    u16* act_bf16, u32* route_idx, u16* out_inter_bf16,
     u32 rows, u32 local_experts, u32 top_k, u32 in_dim, u32 inter) {
-    reg u32 slot_id = 0;
-    reg u32 out_r = 0;
-    reg u32 sub = 0;
+    reg u32 slot_id;
+    reg u32 out_r;
+    reg u32 sub;
     nem_sub16_prolog(rows * top_k, inter, slot_id, out_r, sub);
     reg u32 exp_id = ldg32_persist(ptr_add(route_idx, slot_id, 4));
     if (exp_id >= local_experts) {
@@ -472,7 +463,7 @@ instantiate nem_elem_tpl<1> as nem_add_bf16_256;
     }
     reg u64 cptrs[4];
     set_u64_quad(cptrs, up_w, s_ptr, mul_wide_u32(exp_id, inter) + u32_to_u64(out_r), 0);
-    reg f32 dot = 0.0f;
+    reg f32 dot;
     nem_codec_dot(CODEC, cptrs, pack_u32x4(exp_id, local_experts, in_dim, sub),
         ptr_add(act_bf16, mul_wide_u32(r, in_dim), 2), dot);
     if (sub == 0) {
@@ -486,12 +477,12 @@ instantiate nem_tk12_tpl<1> as nem_moe_relu2_up_fp8;
 instantiate nem_tk12_tpl<2> as nem_moe_relu2_up_nvfp4;
 
 @pdl @concept(moe) template kernel[256, 64] nem_tk13_tpl<CODEC>(
-    global u8* down_w, if (CODEC >= 1) global u8* down_scale,
-    global u16* inter_bf16, global u32* route_idx, global f32* route_wt, global u16* out_bf16,
+    u8* down_w, if (CODEC >= 1) u8* down_scale,
+    u16* inter_bf16, u32* route_idx, f32* route_wt, u16* out_bf16,
     u32 rows, u32 local_experts, u32 top_k, u32 out_dim, u32 inter) {
-    reg u32 row = 0;
-    reg u32 out_r = 0;
-    reg u32 sub = 0;
+    reg u32 row;
+    reg u32 out_r;
+    reg u32 sub;
     nem_sub16_prolog(rows, out_dim, row, out_r, sub);
     reg u64 s_ptr = 0;
     if constexpr (CODEC >= 1) {
@@ -507,7 +498,7 @@ instantiate nem_tk12_tpl<2> as nem_moe_relu2_up_nvfp4;
         reg u32 exp_id = ldg32_persist(ptr_add(route_idx, slot_id, 4));
         if (exp_id < local_experts) {
             cptrs[2] = mul_wide_u32(exp_id, out_dim) + u32_to_u64(out_r);
-            reg f32 dot = 0.0f;
+            reg f32 dot;
             nem_codec_dot(CODEC, cptrs, pack_u32x4(exp_id, local_experts, inter, sub),
                 ptr_add(inter_bf16, mul_wide_u32(slot_id, inter), 2), dot);
             if (sub == 0) {
@@ -525,14 +516,14 @@ instantiate nem_tk13_tpl<1> as nem_moe_relu2_fp8;
 instantiate nem_tk13_tpl<2> as nem_moe_relu2_nvfp4;
 
 @pdl @concept(linear) template kernel[256, 64] nem_quant_linear_tpl<CODEC, OUT_F32>(
-    global u8* w_ptr, global u8* s_ptr, global u16* act_bf16, global u32* out_buf, u32 rows, u32 K, u32 N) {
-    reg u32 row = 0;
-    reg u32 out_r = 0;
-    reg u32 sub = 0;
+    u8* w_ptr, u8* s_ptr, u16* act_bf16, u32* out_buf, u32 rows, u32 K, u32 N) {
+    reg u32 row;
+    reg u32 out_r;
+    reg u32 sub;
     nem_sub16_prolog(rows, N, row, out_r, sub);
     reg u64 cptrs[4];
     set_u64_quad(cptrs, w_ptr, s_ptr, u32_to_u64(out_r), 0);
-    reg f32 val = 0.0f;
+    reg f32 val;
     nem_codec_dot(CODEC, cptrs, pack_u32x4(0, 1, K, sub), ptr_add(act_bf16, mul_wide_u32(row, K), 2), val);
     if (sub == 0) {
         reg u64 o_off = mul_wide_u32(row, N) + u32_to_u64(out_r);
@@ -550,13 +541,13 @@ instantiate nem_quant_linear_tpl<1, 1> as nem_fp8_tensor_linear_f32_256;
 instantiate nem_quant_linear_tpl<2, 0> as nem_nvfp4_linear_256;
 
 @pdl @concept(norm_rope) template kernel[256, 48] nem_k9_tpl<M>(
-    global u16* emb_bf16, global u16* hidden_bf16, global u16* enorm_w, global u16* hnorm_w,
-    global u16* out_bf16, u32 rows, u32 hidden, f32 eps) {
+    u16* emb_bf16, u16* hidden_bf16, u16* enorm_w, u16* hnorm_w,
+    u16* out_bf16, u32 rows, u32 hidden, f32 eps) {
     shared f32 sh_red[8];
-    reg u32 row = 0;
-    reg u32 tid = 0;
-    reg u32 wid = 0;
-    reg u32 lane = 0;
+    reg u32 row;
+    reg u32 tid;
+    reg u32 wid;
+    reg u32 lane;
     pdl_row_prologue(rows, row, tid, wid, lane);
     reg u32 vec8 = hidden >> 3;
     reg u64 orow0 = ptr_add(out_bf16, mul_wide_u32(row, vec8 << 1), 16);
@@ -568,19 +559,19 @@ instantiate nem_quant_linear_tpl<2, 0> as nem_nvfp4_linear_256;
 }
 
 @pdl @concept(head) template kernel[256, 48] nem_k10_tpl<M>(
-    global u16* embed_bf16, global u32* token_ids, global u16* out_bf16,
+    u16* embed_bf16, u32* token_ids, u16* out_bf16,
     u32 rows, u32 hidden, u32 vocab_offset, u32 vocab_count) {
-    reg u32 row = 0;
-    reg u32 tid = 0;
-    reg u32 wid = 0;
-    reg u32 lane = 0;
+    reg u32 row;
+    reg u32 tid;
+    reg u32 wid;
+    reg u32 lane;
     pdl_row_prologue(rows, row, tid, wid, lane);
     reg u32 tok = ldg32_persist(ptr_add(token_ids, row, 4));
     reg u64 dst_r = ptr_add(out_bf16, mul_wide_u32(row, hidden), 2);
     if (tok >= vocab_offset && tok < vocab_offset + vocab_count) {
         copy_bf16_1d(ptr_add(embed_bf16, mul_wide_u32(tok - vocab_offset, hidden), 2), dst_r, hidden, tid, 256);
     } else {
-        for (reg u32 c = tid; c < (hidden >> 3); c += 256) {
+        for (u32 c = tid; c < (hidden >> 3); c += 256) {
             stg128(ptr_add(dst_r, c, 16), pack_u32x4(0, 0, 0, 0));
         }
     }
@@ -588,19 +579,19 @@ instantiate nem_quant_linear_tpl<2, 0> as nem_nvfp4_linear_256;
 }
 
 @pdl @concept(head) template kernel[256, 48] nem_k11_tpl<M>(
-    global f32* logits_f32, global u32* out_tokens, global f32* out_vals, u32 rows, u32 vocab, u32 vocab_offset) {
+    f32* logits_f32, u32* out_tokens, f32* out_vals, u32 rows, u32 vocab, u32 vocab_offset) {
     shared f32 sh_s[8];
     shared u32 sh_i[8];
-    reg u32 row = 0;
-    reg u32 tid = 0;
-    reg u32 wid = 0;
-    reg u32 lane = 0;
+    reg u32 row;
+    reg u32 tid;
+    reg u32 wid;
+    reg u32 lane;
     pdl_row_prologue(rows, row, tid, wid, lane);
     reg u64 rbase = ptr_add(logits_f32, mul_wide_u32(row, vocab), 4);
     reg u32 vec4 = vocab >> 2;
     reg f32 best_s = u32_as_f32(NEM_NEG_INF);
     reg u32 best_i = 0xFFFFFFFF;
-    for (reg u32 c = tid; c < vec4; c += 256) {
+    for (u32 c = tid; c < vec4; c += 256) {
         reg u32x4 v = ldg128_stream(ptr_add(rbase, c, 16));
         reg u32 idx0 = (c << 2) + vocab_offset;
         unroll (k = 0..4) {

@@ -1,9 +1,10 @@
+import "stdlib/codecs.skl2";
 import "stdlib/math.skl2";
 import "stdlib/nvfp_mma.skl2";
 import "stdlib/step5_ops.skl2";
 
 @pdl @concept(memory) template kernel[256, 48] stp_elem_tpl<MODE>(
-    global u32* src0, if (MODE >= 1) global u32* src1, global u32* dst, u32 count, if (MODE == 3) f32 limit) {
+    u32* src0, if (MODE >= 1) u32* src1, u32* dst, u32 count, if (MODE == 3) f32 limit) {
     acqbulk();
     reg u32 idx = ctaid_x() * 256 + tid_x();
     if constexpr (MODE == 3) {
@@ -34,8 +35,8 @@ instantiate stp_elem_tpl<2> as step5_add_bf16_bf16;
 instantiate stp_elem_tpl<3> as step5_clamped_swiglu_bf16;
 
 @pdl @concept(norm_rope) template kernel[256, 64] stp_rmsnorm_tpl<HAS_ADD>(
-    global f32* x_f32, if (HAS_ADD == 1) global u16* add_bf16, global f32* w_f32,
-    if (HAS_ADD == 1) global f32* res_out_f32, global u16* out_bf16,
+    f32* x_f32, if (HAS_ADD == 1) u16* add_bf16, f32* w_f32,
+    if (HAS_ADD == 1) f32* res_out_f32, u16* out_bf16,
     u32 rows, u32 hidden, f32 eps, if (HAS_ADD == 0) u32 round_in) {
     shared f32 sh_red[8];
     reg f32 sq = 0.0f;
@@ -43,18 +44,16 @@ instantiate stp_elem_tpl<3> as step5_clamped_swiglu_bf16;
     reg u32 row;
     reg u32 tid;
     reg u32 wid;
-    reg u32 lane = 0;
+    reg u32 lane;
     pdl_row_prologue(rows, row, tid, wid, lane);
-    for (reg u32 c = tid; c < vec_h; c += 256) {
+    for (u32 c = tid; c < vec_h; c += 256) {
         reg u32 idx = row * vec_h + c;
         reg f32 xv[4];
         if constexpr (HAS_ADD == 1) {
             reg u32x4 rv = ldg128_stream(ptr_add(x_f32, idx, 16));
             reg u32x2 av = ldg64_stream(ptr_add(add_bf16, idx, 8));
-            xv[0] = u32_as_f32(rv[0]) + bf16_lo(av[0]);
-            xv[1] = u32_as_f32(rv[1]) + bf16_hi(av[0]);
-            xv[2] = u32_as_f32(rv[2]) + bf16_lo(av[1]);
-            xv[3] = u32_as_f32(rv[3]) + bf16_hi(av[1]);
+            lin_set_quad(xv, u32_as_f32(rv[0]) + bf16_lo(av[0]), u32_as_f32(rv[1]) + bf16_hi(av[0]),
+                u32_as_f32(rv[2]) + bf16_lo(av[1]), u32_as_f32(rv[3]) + bf16_hi(av[1]));
             stg128(ptr_add(res_out_f32, idx, 16), pack_u32x4(f32_as_u32(xv[0]), f32_as_u32(xv[1]),
                 f32_as_u32(xv[2]), f32_as_u32(xv[3])));
         } else {
@@ -66,7 +65,7 @@ instantiate stp_elem_tpl<3> as step5_clamped_swiglu_bf16;
     block_reduce_sum_exact(sq, sh_red, wid, lane, bsum);
     reg f32 inv;
     rsqrt_exact_div(bsum, u32_to_f32(hidden), eps, inv);
-    for (reg u32 c = tid; c < vec_h; c += 256) {
+    for (u32 c = tid; c < vec_h; c += 256) {
         reg u32 idx = row * vec_h + c;
         reg f32 xv[4];
         if constexpr (HAS_ADD == 1) {
@@ -83,8 +82,8 @@ instantiate stp_rmsnorm_tpl<0> as step5_rmsnorm_f32_to_bf16;
 instantiate stp_rmsnorm_tpl<1> as step5_add_rmsnorm_f32_to_bf16;
 
 @pdl @concept(norm_rope) template kernel[256, 64] stp_k1_tpl<M>(
-    global u16* emb_bf16, global f32* prev_h_f32, global f32* enorm_f32, global f32* hnorm_f32,
-    global u16* out_bf16, u32 rows, u32 hidden, f32 eps) {
+    u16* emb_bf16, f32* prev_h_f32, f32* enorm_f32, f32* hnorm_f32,
+    u16* out_bf16, u32 rows, u32 hidden, f32 eps) {
     shared f32 sh_red[8];
     reg u32 vec_h = hidden >> 2;
     reg f32 sq_e = 0.0f;
@@ -92,9 +91,9 @@ instantiate stp_rmsnorm_tpl<1> as step5_add_rmsnorm_f32_to_bf16;
     reg u32 row;
     reg u32 tid;
     reg u32 wid;
-    reg u32 lane = 0;
+    reg u32 lane;
     pdl_row_prologue(rows, row, tid, wid, lane);
-    for (reg u32 c = tid; c < vec_h; c += 256) {
+    for (u32 c = tid; c < vec_h; c += 256) {
         reg u32 idx = row * vec_h + c;
         reg u32x2 ev = ldg64_stream(ptr_add(emb_bf16, idx, 8));
         reg f32 e0 = bf16_lo(ev[0]);
@@ -115,14 +114,11 @@ instantiate stp_rmsnorm_tpl<1> as step5_add_rmsnorm_f32_to_bf16;
     reg f32 inv_h;
     rsqrt_exact_div(sum_e, u32_to_f32(hidden), eps, inv_e);
     rsqrt_exact_div(sum_h, u32_to_f32(hidden), eps, inv_h);
-    for (reg u32 c = tid; c < vec_h; c += 256) {
+    for (u32 c = tid; c < vec_h; c += 256) {
         reg u32 idx = row * vec_h + c;
         reg u32x2 ev = ldg64_stream(ptr_add(emb_bf16, idx, 8));
         reg f32 ef[4];
-        ef[0] = bf16_lo(ev[0]);
-        ef[1] = bf16_hi(ev[0]);
-        ef[2] = bf16_lo(ev[1]);
-        ef[3] = bf16_hi(ev[1]);
+        lin_set_quad(ef, bf16_lo(ev[0]), bf16_hi(ev[0]), bf16_lo(ev[1]), bf16_hi(ev[1]));
         stp_scale_zc_store(ef, inv_e, ptr_add(enorm_f32, c, 16), ptr_add(out_bf16, row * (vec_h << 1) + c, 8));
         reg f32 hv[4];
         stp_load_fvec(prev_h_f32, idx, 1, hv);
@@ -132,8 +128,8 @@ instantiate stp_rmsnorm_tpl<1> as step5_add_rmsnorm_f32_to_bf16;
 }
 
 @pdl @concept(norm_rope) template kernel[256, 64] stp_k2_tpl<M>(
-    global u16* q_bf16, global u16* k_bf16, global f32* q_norm_f32, global f32* k_norm_f32,
-    global f32* inv_freq_f32, global u32* positions, u32 rows, u32 q_heads, u32 kv_heads, u32 rotary_half, f32 eps) {
+    u16* q_bf16, u16* k_bf16, f32* q_norm_f32, f32* k_norm_f32,
+    f32* inv_freq_f32, u32* positions, u32 rows, u32 q_heads, u32 kv_heads, u32 rotary_half, f32 eps) {
     shared f32 sh_red[8];
     shared f32 sh_h[192];
     acqbulk();
@@ -169,9 +165,9 @@ instantiate stp_rmsnorm_tpl<1> as step5_add_rmsnorm_f32_to_bf16;
 }
 
 @pdl @concept(attention) template kernel[256, 48] stp_kv_store_tpl<IS_RING>(
-    if (IS_RING == 0) blob[56, 8] kv_view, if (IS_RING == 1) global u16* ring_kv_bf16,
-        if (IS_RING == 1) global u32* ring_tags,
-    global u16* k_bf16, global u16* v_bf16, global u32* seq_of_row, global u32* row_pos,
+    if (IS_RING == 0) blob[56, 8] kv_view, if (IS_RING == 1) u16* ring_kv_bf16,
+        if (IS_RING == 1) u32* ring_tags,
+    u16* k_bf16, u16* v_bf16, u32* seq_of_row, u32* row_pos,
     u32 rows, u32 kv_heads, if (IS_RING == 0) u32 page_slots, if (IS_RING == 0) u32 slot_bytes,
     if (IS_RING == 1) u32 window) {
     acqbulk();
@@ -207,27 +203,27 @@ instantiate stp_kv_store_tpl<0> as step5_kv_store_192;
 instantiate stp_kv_store_tpl<1> as step5_kv_ring_store_192;
 
 @pdl @concept(attention) kernel[256, 48] step5_headwise_gate_192(
-    global u16* attn_bf16, global u16* gate_bf16, global u16* out_bf16, u32 rows, u32 heads) {
+    u16* attn_bf16, u16* gate_bf16, u16* out_bf16, u32 rows, u32 heads) {
     acqbulk();
-    reg u32 row = ctaid_x();
-    reg u32 head = ctaid_y();
-    reg u32 tid = tid_x();
-    if (row >= rows || head >= heads || tid >= 192) {
+     
+     
+     
+    if (ctaid_x() >= rows || ctaid_y() >= heads || tid_x() >= 192) {
         preexit();
         return;
     }
     reg f32 sg;
-    sigmoid_exact_f32(bf16_to_f32(ldg16_persist(ptr_add(gate_bf16, row * heads + head, 2))), sg);
-    reg u32 off = (row * heads + head) * 192 + tid;
+    sigmoid_exact_f32(bf16_to_f32(ldg16_persist(ptr_add(gate_bf16, ctaid_x() * heads + ctaid_y(), 2))), sg);
+    reg u32 off = (ctaid_x() * heads + ctaid_y()) * 192 + tid_x();
     stg16(ptr_add(out_bf16, off, 2), f32_to_bf16(bf16_to_f32(ldg16_stream(ptr_add(attn_bf16, off, 2))) * sg));
     preexit();
 }
 
 @pdl @concept(attention) template kernel[256, 80] stp_attn_tpl<MODE>(
-    if (MODE != 1) blob[56, 8] kv_view, if (MODE == 1) global u16* ring_kv_bf16, if (MODE == 1) global u32* ring_tags,
-    global u16* q_bf16, global u16* gate_bf16, if (MODE != 1) global f32* ssmax_s_f32,
-    if (MODE == 2) global u32* selected_regions, if (MODE == 2) global u32* region_counts,
-    global u32* seq_of_row, global u32* ctx_len, global u32* row_pos, global u16* out_bf16,
+    if (MODE != 1) blob[56, 8] kv_view, if (MODE == 1) u16* ring_kv_bf16, if (MODE == 1) u32* ring_tags,
+    u16* q_bf16, u16* gate_bf16, if (MODE != 1) f32* ssmax_s_f32,
+    if (MODE == 2) u32* selected_regions, if (MODE == 2) u32* region_counts,
+    u32* seq_of_row, u32* ctx_len, u32* row_pos, u16* out_bf16,
     u32 rows, u32 q_heads, u32 kv_heads, if (MODE != 2) u32 window, if (MODE == 2) u32 max_sel,
     if (MODE != 1) u32 page_slots, if (MODE != 1) u32 slot_bytes, f32 qk_scale) {
     shared u32 s_ml[16];
@@ -239,11 +235,11 @@ instantiate stp_kv_store_tpl<1> as step5_kv_ring_store_192;
         preexit();
         return;
     }
-    ureg u32 kv_h = 0;
-    ureg u32 seq = 0;
-    ureg u32 lim = 0;
+    ureg u32 kv_h;
+    ureg u32 seq;
+    ureg u32 lim;
     gqa_row_kv_header(q_heads, kv_heads, head, seq_of_row, row_pos, ctx_len, row, kv_h, seq, lim);
-    ureg u32 wid = warp_id();
+     
     ureg u32 rh = row * q_heads + head;
     reg f32 q[6];
     reg f32 acc[9];
@@ -252,19 +248,19 @@ instantiate stp_kv_store_tpl<1> as step5_kv_ring_store_192;
         ureg u32 start;
         stp_swa_start(lim, window, start);
         stp_ssmax_scale(ssmax_s_f32, head, lim - start, acc[8]);
-        for (ureg u32 t = start + wid; t < lim; t += 8) {
-            reg u64 kvp = 0;
+        for (ureg u32 t = start + warp_id(); t < lim; t += 8) {
+            reg u64 kvp;
             stp_attn_paged_addr(kv_view, u64_pack(seq, t), u64_pack(page_slots, slot_bytes), kv_h * 384, kvp);
             stp_attn_dot(kvp, q, acc);
         }
     } else if constexpr (MODE == 1) {
         ureg u32 start;
         stp_swa_start(lim, window, start);
-        for (ureg u32 t = start + wid; t < lim; t += 8) {
+        for (ureg u32 t = start + warp_id(); t < lim; t += 8) {
             reg u32 tq;
             reg u32 rs;
             u32_divmod(t, window, tq, rs);
-            reg u64 kvp = 0;
+            reg u64 kvp;
             stp_attn_ring_addr(ring_kv_bf16, ring_tags, u64_pack(seq * window + rs, t), mul_wide_u32(seq * window
                 + rs, kv_heads * 384) + u32_to_u64(kv_h * 384), kvp);
             stp_attn_dot(kvp, q, acc);
@@ -272,13 +268,13 @@ instantiate stp_kv_store_tpl<1> as step5_kv_ring_store_192;
     } else {
         ureg u32 rg_row = row * kv_heads + kv_h;
         stp_ssmax_scale(ssmax_s_f32, head, lim, acc[8]);
-        for (ureg u32 ri = wid; ri < (shfl_idx(ldg32_persist(ptr_add(region_counts, rg_row, 4)), 0)); ri += 8) {
+        for (ureg u32 ri = warp_id(); ri < (shfl_idx(ldg32_persist(ptr_add(region_counts, rg_row, 4)), 0)); ri += 8) {
             ureg u32 reg_id = shfl_idx(ldg32_persist(ptr_add(selected_regions, rg_row * max_sel + ri, 4)), 0);
             ureg u32 t0;
             ureg u32 t1;
             stp_csa_bounds(reg_id, lim, t0, t1);
             for (ureg u32 t = t0; t < t1; t += 1) {
-                reg u64 kvp = 0;
+                reg u64 kvp;
                 stp_attn_paged_addr(kv_view, u64_pack(seq, t), u64_pack(page_slots, slot_bytes), kv_h * 384, kvp);
                 stp_attn_dot(kvp, q, acc);
             }
@@ -293,8 +289,8 @@ instantiate stp_attn_tpl<1> as step5_ring_swa_attn_192;
 instantiate stp_attn_tpl<2> as step5_csa_sparse_attn_192;
 
 @pdl @concept(norm_rope) template kernel[256, 64] stp_idx_norm_tpl<IS_LN>(
-    global u16* x_bf16, global f32* w_f32, if (IS_LN == 1) global f32* b_f32,
-    global f32* inv_freq_f32, global u32* positions, u32 rows, u32 heads, u32 rotary_half, f32 eps) {
+    u16* x_bf16, f32* w_f32, if (IS_LN == 1) f32* b_f32,
+    f32* inv_freq_f32, u32* positions, u32 rows, u32 heads, u32 rotary_half, f32 eps) {
     shared f32 sh_red[8];
     shared f32 sh_h[256];
     acqbulk();
@@ -302,12 +298,12 @@ instantiate stp_attn_tpl<2> as step5_csa_sparse_attn_192;
     reg u32 wid = warp_id();
     reg u32 lane = lane_id();
     reg u32 row = ctaid_x();
-    reg u32 head = ctaid_y();
-    if (row >= rows || head >= heads) {
+     
+    if (row >= rows || ctaid_y() >= heads) {
         preexit();
         return;
     }
-    reg u64 base = ptr_add(x_bf16, (row * heads + head) * 256, 2);
+    reg u64 base = ptr_add(x_bf16, (row * heads + ctaid_y()) * 256, 2);
     reg f32 val = bf16_to_f32(ldg16_stream(ptr_add(base, tid, 2)));
     reg f32 sq = val * val;
     reg f32 sum_sq;
@@ -339,8 +335,8 @@ instantiate stp_idx_norm_tpl<0> as step5_indexer_q_norm_rope;
 instantiate stp_idx_norm_tpl<1> as step5_indexer_k_ln_rope;
 
 @pdl @concept(indexer) template kernel[256, 64] stp_k3_tpl<M>(
-    global u16* ik_bf16, global u16* iz_bf16, global u32* token_starts, global u32* token_counts,
-    global f32* out_summary_f32, global u8* out_summary_fp8, u32 num_regions) {
+    u16* ik_bf16, u16* iz_bf16, u32* token_starts, u32* token_counts,
+    f32* out_summary_f32, u8* out_summary_fp8, u32 num_regions) {
     shared f32 sh_red[8];
     acqbulk();
     reg u32 region = ctaid_x();
@@ -352,13 +348,13 @@ instantiate stp_idx_norm_tpl<1> as step5_indexer_k_ln_rope;
         preexit();
         return;
     }
-    reg u32 tid = tid_x();
+     
     reg u32 n = (count < 8) ? count : 8;
     reg f32 zs[8];
     reg f32 ks[8];
     unroll (t = 0..8) {
         if (t < n) {
-            reg u32 off = ((ldg32_persist(ptr_add(token_starts, region, 4))) + t) * 256 + tid;
+            reg u32 off = ((ldg32_persist(ptr_add(token_starts, region, 4))) + t) * 256 + tid_x();
             zs[t] = bf16_to_f32(ldg16_stream(ptr_add(iz_bf16, off, 2)));
             ks[t] = bf16_to_f32(ldg16_stream(ptr_add(ik_bf16, off, 2)));
         } else {
@@ -368,7 +364,7 @@ instantiate stp_idx_norm_tpl<1> as step5_indexer_k_ln_rope;
     }
     reg f32 sum_v;
     stp_csa_reduce(zs, ks, n, sh_red, sum_v);
-    reg u32 ooff = region * 256 + tid;
+    reg u32 ooff = region * 256 + tid_x();
     if ((out_summary_f32[0] | out_summary_f32[1]) != 0) {
         stg32(ptr_add(out_summary_f32, ooff, 4), f32_as_u32(sum_v));
     }
@@ -377,8 +373,8 @@ instantiate stp_idx_norm_tpl<1> as step5_indexer_k_ln_rope;
 }
 
 @pdl @concept(indexer) template kernel[256, 64] stp_k4_tpl<M>(
-    global u16* ik_bf16, global u16* iz_bf16, global u32* seq_row_begin, global u32* seq_row_indices,
-    global u32* row_pos, global u16* tail_ring_bf16, global u8* summary_fp8,
+    u16* ik_bf16, u16* iz_bf16, u32* seq_row_begin, u32* seq_row_indices,
+    u32* row_pos, u16* tail_ring_bf16, u8* summary_fp8,
     u32 sequences, u32 ring_cap, u32 max_regions) {
     shared f32 sh_red[8];
     acqbulk();
@@ -389,7 +385,7 @@ instantiate stp_idx_norm_tpl<1> as step5_indexer_k_ln_rope;
     }
     reg u32 tid = tid_x();
     reg u64 ring_seq = ptr_add(tail_ring_bf16, mul_wide_u32(seq * ring_cap, 512), 2);
-    for (reg u32 it = ldg32_persist(ptr_add(seq_row_begin, seq, 4)); it < (ldg32_persist(ptr_add(seq_row_begin,
+    for (u32 it = ldg32_persist(ptr_add(seq_row_begin, seq, 4)); it < (ldg32_persist(ptr_add(seq_row_begin,
         seq + 1, 4)));
         it += 1) {
         reg u32 row = ldg32_persist(ptr_add(seq_row_indices, it, 4));
@@ -420,13 +416,13 @@ instantiate stp_idx_norm_tpl<1> as step5_indexer_k_ln_rope;
 }
 
 @pdl @concept(indexer) template kernel[256, 64] stp_k5_tpl<M>(
-    global u16* iq_bf16, global f32* iw_f32, global u8* summary_fp8,
-    global u32* seq_of_row, global u32* row_pos, global f32* out_scores_f32,
+    u16* iq_bf16, f32* iw_f32, u8* summary_fp8,
+    u32* seq_of_row, u32* row_pos, f32* out_scores_f32,
     u32 rows, u32 kv_groups, u32 heads_per_group, u32 max_regions, u32 score_stride, f32 weight_prescale) {
     shared f32 sh_q[1024];
     shared f32 sh_w[4];
     acqbulk();
-    reg u32 tid = tid_x();
+     
     reg u32 rg = ctaid_x();
     reg u32 reg_base = ctaid_y() << 3;
     if (rg >= rows * kv_groups) {
@@ -448,13 +444,14 @@ instantiate stp_idx_norm_tpl<1> as step5_indexer_k_ln_rope;
         return;
     }
     stp_idx_stage_q(iq_bf16, rg * heads_per_group, heads_per_group, sh_q);
-    if (tid < heads_per_group) {
-        sts32(sh_w, tid, u32_as_f32(ldg32_persist(ptr_add(iw_f32, rg * heads_per_group + tid, 4))) * weight_prescale);
+    if (tid_x() < heads_per_group) {
+        sts32(sh_w, tid_x(), u32_as_f32(ldg32_persist(ptr_add(iw_f32, rg * heads_per_group + tid_x(), 4)))
+            * weight_prescale);
     }
     barrier();
     reg u32 reg_id = reg_base + warp_id();
     if (reg_id < hist_regs && reg_id < score_stride) {
-        reg f32 total = 0.0f;
+        reg f32 total;
         stp_idx_score_warp(ptr_add(summary_fp8, mul_wide_u32(seq, max_regions) + u32_to_u64(reg_id), 256),
             heads_per_group, sh_q, sh_w, total);
         if (lane_id() == 0) {
@@ -465,7 +462,7 @@ instantiate stp_idx_norm_tpl<1> as step5_indexer_k_ln_rope;
 }
 
 @pdl @concept(indexer) template kernel[256, 64] stp_k6_tpl<M>(
-    global f32* scores_f32, global u32* row_pos, global u32* out_regions, global u32* out_counts,
+    f32* scores_f32, u32* row_pos, u32* out_regions, u32* out_counts,
     u32 rows, u32 kv_groups, u32 score_stride, u32 topk) {
     shared u32 sh[2320];
     acqbulk();
@@ -489,7 +486,7 @@ instantiate stp_idx_norm_tpl<1> as step5_indexer_k_ln_rope;
     }
     reg u32 cur_reg = rpos >> 3;
     if (cur_reg <= topk) {
-        for (reg u32 i = tid; i <= cur_reg; i += 256) {
+        for (u32 i = tid; i <= cur_reg; i += 256) {
             stg32(ptr_add(dst, i, 4), i);
         }
         if (tid == 0) {
@@ -510,15 +507,15 @@ instantiate stp_idx_norm_tpl<1> as step5_indexer_k_ln_rope;
 }
 
 @pdl @concept(route_topk) template kernel[32, 40] stp_k7_tpl<M>(
-    global f32* logits_f32, global f32* bias_f32, global u32* out_idx, global f32* out_wt,
+    f32* logits_f32, f32* bias_f32, u32* out_idx, f32* out_wt,
     u32 rows, u32 experts, u32 top_k, f32 route_scale, u32 first_expert, u32 local_experts) {
     warp_sigmoid_topk_kernel_body(0, 12, 1, logits_f32, bias_f32, out_idx, out_wt, rows, experts, top_k,
         route_scale, first_expert, local_experts);
 }
 
 @pdl @concept(moe) template kernel[256, 48] stp_moe_wgu_tpl<IS_FP8>(
-    global u8* w1, if (IS_FP8 == 1) global f32* s1, global u8* w3, if (IS_FP8 == 1) global f32* s3,
-    global u32* act_bf16, global u32* route_idx, global u16* out_inter_bf16,
+    u8* w1, if (IS_FP8 == 1) f32* s1, u8* w3, if (IS_FP8 == 1) f32* s3,
+    u32* act_bf16, u32* route_idx, u16* out_inter_bf16,
     u32 rows, u32 local_experts, u32 top_k, u32 hidden, u32 inter, f32 limit) {
     reg u32 sw[5];
     reg u32 exp_id;
@@ -535,7 +532,7 @@ instantiate stp_idx_norm_tpl<1> as step5_indexer_k_ln_rope;
         reg u64 w1_r = ptr_add(w1, e_row, hidden);
         reg u64 w3_r = ptr_add(w3, e_row, hidden);
         reg u64 s_base = mul_wide_u32(exp_id * ((inter + 127) >> 7) + (ro >> 7), (hidden + 127) >> 7);
-        for (reg u32 c = sub; c < (hidden >> 4); c += 8) {
+        for (u32 c = sub; c < (hidden >> 4); c += 8) {
             reg u32 kb = c >> 3;
             reg f32 sc = u32_as_f32(ldg32_persist(ptr_add(s1, s_base + u32_to_u64(kb), 4)));
             reg u32x4 vw = ldg128_stream(ptr_add(w1_r, c, 16));
@@ -547,7 +544,7 @@ instantiate stp_idx_norm_tpl<1> as step5_indexer_k_ln_rope;
     } else {
         reg u64 w1_r = ptr_add(w1, e_row, hidden << 1);
         reg u64 w3_r = ptr_add(w3, e_row, hidden << 1);
-        for (reg u32 c = sub; c < (hidden >> 3); c += 8) {
+        for (u32 c = sub; c < (hidden >> 3); c += 8) {
             reg u32x4 av = ldg128_persist(ptr_add(a_row, c, 16));
             reg u32x4 vw = ldg128_stream(ptr_add(w1_r, c, 16));
             bf16_dot8_regs(acc_g, vw, av);
@@ -568,8 +565,8 @@ instantiate stp_moe_wgu_tpl<1> as step5_moe_fp8_b128_w1w3;
 instantiate stp_moe_wgu_tpl<0> as step5_moe_bf16_w1w3;
 
 @pdl @concept(moe) template kernel[256, 80] stp_moe_down_tpl<IS_FP8>(
-    global u8* w2, if (IS_FP8 == 1) global f32* s2, global u32* inter_bf16, global u32* route_idx,
-    global f32* route_wt, global u16* shared_bf16, global u16* out_bf16,
+    u8* w2, if (IS_FP8 == 1) f32* s2, u32* inter_bf16, u32* route_idx,
+    f32* route_wt, u16* shared_bf16, u16* out_bf16,
     u32 rows, u32 local_experts, u32 top_k, u32 hidden, u32 inter) {
     reg u32 sw[5];
     moe_subwarp_row_init(4, 1, rows, hidden, sw);
@@ -578,7 +575,7 @@ instantiate stp_moe_wgu_tpl<0> as step5_moe_bf16_w1w3;
     reg u32 out_r = sw[3];
     reg u32 ro = sw[4];
     reg f32 total = 0.0f;
-    for (reg u32 k = 0; k < top_k; k += 1) {
+    for (u32 k = 0; k < top_k; k += 1) {
         reg u32 slot_id = row * top_k + k;
         reg u32 exp_id = ldg32_persist(ptr_add(route_idx, slot_id, 4));
         if (exp_id < local_experts) {
@@ -612,30 +609,30 @@ instantiate stp_moe_down_tpl<1> as step5_moe_fp8_b128_w2_acc;
 instantiate stp_moe_down_tpl<0> as step5_moe_bf16_w2_acc;
 
 @pdl @concept(head) template kernel[256, 48] stp_k8_tpl<M>(
-    global u16* embed_bf16, global u32* token_ids, global u16* out_bf16,
+    u16* embed_bf16, u32* token_ids, u16* out_bf16,
     u32 rows, u32 hidden, u32 vocab_offset, u32 vocab_count) {
     acqbulk();
-    reg u32 row = ctaid_x();
-    if (row >= rows) {
+     
+    if (ctaid_x() >= rows) {
         preexit();
         return;
     }
-    reg u32 tok = ldg32_persist(ptr_add(token_ids, row, 4));
+    reg u32 tok = ldg32_persist(ptr_add(token_ids, ctaid_x(), 4));
     reg u32 in_range = (tok >= vocab_offset && tok < vocab_offset + vocab_count) ? 1 : 0;
     reg u32 vec_h = hidden >> 2;
-    for (reg u32 c = tid_x(); c < vec_h; c += 256) {
+    for (u32 c = tid_x(); c < vec_h; c += 256) {
         reg u32x2 v = pack_u32x2(0, 0);
         if (in_range != 0) {
             v = ldg64_stream(ptr_add(embed_bf16, mul_wide_u32((in_range != 0) ? (tok - vocab_offset) : 0, vec_h)
                 + u32_to_u64(c), 8));
         }
-        stg64(ptr_add(out_bf16, mul_wide_u32(row, vec_h) + u32_to_u64(c), 8), v);
+        stg64(ptr_add(out_bf16, mul_wide_u32(ctaid_x(), vec_h) + u32_to_u64(c), 8), v);
     }
     preexit();
 }
 
 @pdl @concept(head) template kernel[256, 48] stp_k9_tpl<M>(
-    global f32* logits_f32, global u32* out_tokens, global f32* out_vals, u32 rows, u32 vocab, u32 vocab_offset) {
+    f32* logits_f32, u32* out_tokens, f32* out_vals, u32 rows, u32 vocab, u32 vocab_offset) {
     shared f32 sh_s[8];
     shared u32 sh_i[8];
     reg f32 best_s = u32_as_f32(S5_NEG_INF);
@@ -643,15 +640,15 @@ instantiate stp_moe_down_tpl<0> as step5_moe_bf16_w2_acc;
     reg u32 row;
     reg u32 tid;
     reg u32 wid;
-    reg u32 lane = 0;
+    reg u32 lane;
     pdl_row_prologue(rows, row, tid, wid, lane);
-    for (reg u32 c = tid; c < vocab; c += 256) {
+    for (u32 c = tid; c < vocab; c += 256) {
         reg f32 v = u32_as_f32(ldg32_stream(ptr_add(ptr_add(logits_f32, row * vocab, 4), c, 4)));
         argmax_tiebreak_step(v, c + vocab_offset, best_s, best_i);
     }
     block_argmax_tiebreak_to_smem(best_s, best_i, sh_s, sh_i, wid, lane);
     if (tid == 0) {
-        reg f32 bs = 0.0f;
+        reg f32 bs;
         reg u32 bi = 0xFFFFFFFF;
         block_argmax_tiebreak_finish(sh_s, sh_i, bs, bi);
         if ((((out_vals[0] | out_vals[1]) != 0) ? 1 : 0) != 0) {

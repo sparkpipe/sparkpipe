@@ -1,10 +1,9 @@
+import "stdlib/codecs.skl2";
 import "stdlib/math.skl2";
 import "stdlib/rq_quant_ops.skl2";
 
 @export macro mx_set_oct(arr, lo_a, lo_b, hi_a, hi_b) {
-    arr[4] = lo_a;
-    arr[5] = lo_b;
-    arr[6] = hi_a;
+    lin_set_tail(arr, lo_a, lo_b, hi_a);
     arr[7] = hi_b;
     if constexpr (0 != 0) {
         arr[0] = 0;
@@ -12,13 +11,13 @@ import "stdlib/rq_quant_ops.skl2";
 }
 
 @export macro mx_ring_step(off, step, limit) {
-    off = off + step;
+    off += step;
     if (off == limit) {
         off = 0;
     }
 }
 
-@export macro mx_skip_row_bound(skip_len, skip_seq, skip_bound, r, out_b) {
+macro mx_skip_row_bound(skip_len, skip_seq, skip_bound, r, out_b) {
     out_b = ldg32_persist(ptr_add(skip_len, ldg32_persist(ptr_add(skip_seq, r, 4)), 4));
     if ((skip_bound[0] | skip_bound[1]) != 0) {
         reg u32 rp = ldg32_persist(ptr_add(skip_bound, r, 4));
@@ -27,10 +26,10 @@ import "stdlib/rq_quant_ops.skl2";
     }
 }
 
-@export macro mx_skip_scan_rows(sptrs, scfg, out_any) {
+macro mx_skip_scan_rows(sptrs, scfg, out_any) {
     out_any = 0;
-    for (reg u32 r = scfg[1]; r < scfg[2]; r += 1) {
-        reg u32 b = 0;
+    for (u32 r = scfg[1]; r < scfg[2]; r += 1) {
+        reg u32 b;
         mx_skip_row_bound(sptrs[1], sptrs[0], sptrs[2], r, b);
         if (b > scfg[0]) {
             out_any = 1;
@@ -42,7 +41,7 @@ import "stdlib/rq_quant_ops.skl2";
 @export macro mx_skip_check(sptrs, scfg, out_skip) {
     out_skip = 0;
     if (scfg[0] != 0 && (sptrs[0][0] | sptrs[0][1]) != 0 && (sptrs[1][0] | sptrs[1][1]) != 0) {
-        reg u32 any_s = 0;
+        reg u32 any_s;
         mx_skip_scan_rows(sptrs, scfg, any_s);
         if (any_s == 0) {
             out_skip = 1;
@@ -50,12 +49,12 @@ import "stdlib/rq_quant_ops.skl2";
     }
 }
 
-@export macro mx_issue_mat(CFG, st_off, k_idx, pcfg, ptr) {
-    reg u32 tid = tid_x();
+macro mx_issue_mat(CFG, st_off, k_idx, pcfg, ptr) {
+     
     reg u32 rb = ((CFG >> 24) == 0) ? pcfg[4] : pcfg[5];
     reg u32 rl = ((CFG >> 24) == 0) ? pcfg[6] : pcfg[7];
     unroll (q = 0..((((CFG >> 12) & 4095) * 8) / (CFG & 4095))) {
-        reg u32 ch = tid + q * (CFG & 4095);
+        reg u32 ch = tid_x() + q * (CFG & 4095);
         reg u32 r = ch >> 3;
         reg u32 c = ch & 7;
         reg u32 live = (rb + r < rl) ? 1 : 0;
@@ -64,7 +63,7 @@ import "stdlib/rq_quant_ops.skl2";
     }
 }
 
-@export macro mx_small_issue_stg(CFG, st_off, k_idx, pcfg, ptrs) {
+macro mx_small_issue_stg(CFG, st_off, k_idx, pcfg, ptrs) {
     mx_issue_mat(((CFG >> 20) << 12) | (CFG & 4095), st_off, k_idx, pcfg, ptrs[0]);
     mx_issue_mat((1 << 24) | (((CFG >> 12) & 255) << 12) | (CFG & 4095),
         st_off + (((CFG >> 20) & 255) << 7), k_idx, pcfg, ptrs[2]);
@@ -81,31 +80,31 @@ import "stdlib/rq_quant_ops.skl2";
     }
 }
 
-@export macro mx_small_lda(MF_STEP, st, a_row0, lane, af) {
+macro mx_small_lda(MF_STEP, st, a_row0, lane, af) {
     unroll (i = 0..(MF_STEP >> 4)) {
         reg u32 ar = a_row0 + (i << 4);
         af[i] = ldsm_x4(st + (ar << 7) + (((((MF_STEP & 15) << 1) + (lane >> 4)) ^ (ar & 7)) << 4));
     }
 }
 
-@export macro mx_small_ldb_one(b_base, b_row0, lane, step, bv) {
+macro mx_small_ldb_one(b_base, b_row0, lane, step, bv) {
     bv = ldsm_x2(b_base + (b_row0 << 7) + ((((step << 1) + ((lane >> 3) & 1)) ^ (b_row0 & 7)) << 4));
 }
 
-@export macro mx_small_ldb_pair(NF_STEP, b_base, b_row0, lane, bvp) {
+macro mx_small_ldb_pair(NF_STEP, b_base, b_row0, lane, bvp) {
     unroll (jp = 0..((NF_STEP >> 4) / 2)) {
         reg u32 br = b_row0 + (jp << 4);
         bvp[jp] = ldsm_x4(b_base + (br << 7) + (((((NF_STEP & 15) << 1) + ((lane >> 3) & 1)) ^ (br & 7)) << 4));
     }
 }
 
-@export macro mx_small_mma_one(CFG, af, bv, sc_ab, total) {
+macro mx_small_mma_one(CFG, af, bv, sc_ab, total) {
     unroll (i = 0..(CFG >> 4)) {
         total[i] = qmma_mxf8_e4m3(af[i], bv, total[i], sc_ab[i], sc_ab[CFG >> 4], CFG & 15, CFG & 15);
     }
 }
 
-@export macro mx_small_mma_pair(CFG, af, bvp, sc_ab, total) {
+macro mx_small_mma_pair(CFG, af, bvp, sc_ab, total) {
     unroll (jp = 0..(((CFG >> 4) & 15) / 2)) {
         unroll (i = 0..(CFG >> 8)) {
             total[i * ((CFG >> 4) & 15) + jp * 2] = qmma_mxf8_e4m3(af[i], lo_u32x2(bvp[jp]),
@@ -117,7 +116,7 @@ import "stdlib/rq_quant_ops.skl2";
     }
 }
 
-@export macro mx_small_mma_nf_one(MF_AB, st, ab_row0, sc_ab, total) {
+macro mx_small_mma_nf_one(MF_AB, st, ab_row0, sc_ab, total) {
     reg u32 lane = lane_id();
     reg u32 b_base = st + ((MF_AB & 4095) << 7);
     reg u32x4 af0[MF_AB >> 12];
@@ -138,7 +137,7 @@ import "stdlib/rq_quant_ops.skl2";
     mx_small_mma_one(((MF_AB >> 12) << 4) | 3, af1, bv1, sc_ab, total);
 }
 
-@export macro mx_small_mma_quad(st, pcfg, lane, sc_ab, total) {
+macro mx_small_mma_quad(st, pcfg, lane, sc_ab, total) {
     reg u32 a_row0 = (pcfg[2] << 6) + (lane & 15);
     reg u32 b_row0 = (pcfg[3] << 5) + ((lane >> 4) << 3) + (lane & 7);
     reg u32x4 af0[4];
@@ -161,7 +160,7 @@ import "stdlib/rq_quant_ops.skl2";
     }
 }
 
-@export macro mx_small_mma_gen(MNF_TM, st, ab_row0, sc_ab, total) {
+macro mx_small_mma_gen(MNF_TM, st, ab_row0, sc_ab, total) {
     reg u32 lane = lane_id();
     reg u32 b_base = st + ((MNF_TM & 4095) << 7);
     reg u32 b_r0 = ab_row0 & 65535;
@@ -183,7 +182,7 @@ import "stdlib/rq_quant_ops.skl2";
     mx_small_mma_pair(((MNF_TM >> 12) << 4) | 3, af1, bvp1, sc_ab, total);
 }
 
-@export macro mx_small_load_scales(CFG, st, pcfg, lane, sc_ab) {
+macro mx_small_load_scales(CFG, st, pcfg, lane, sc_ab) {
     reg u32 grp = lane >> 2;
     reg u32 sa_off = st + ((((CFG >> 16) & 255) + ((CFG >> 8) & 255)) << 7);
     unroll (i = 0..(CFG >> 28)) {
@@ -196,7 +195,7 @@ import "stdlib/rq_quant_ops.skl2";
     }
 }
 
-@export macro mx_small_mma_stg(CFG, st, pcfg, total) {
+macro mx_small_mma_stg(CFG, st, pcfg, total) {
     reg u32 lane = lane_id();
     reg u32 sc_ab[(CFG >> 28) + ((CFG >> 24) & 15)];
     mx_small_load_scales(CFG, st, pcfg, lane, sc_ab);
@@ -226,7 +225,7 @@ import "stdlib/rq_quant_ops.skl2";
     }
 }
 
-@export macro mx_store_bf_pair(dst_, has_two, v0, v1) {
+macro mx_store_bf_pair(dst_, has_two, v0, v1) {
     if (has_two != 0 && (dst_[0] & 3) == 0) {
         stg32(dst_, pack_bf16x2(v0, v1));
     } else {
@@ -237,7 +236,7 @@ import "stdlib/rq_quant_ops.skl2";
     }
 }
 
-@export macro mx_small_store_elem(OUT_F32, out_ptr, scfg, pair_v) {
+macro mx_small_store_elem(OUT_F32, out_ptr, scfg, pair_v) {
     if (scfg[0] < scfg[2] && scfg[1] < scfg[3]) {
         reg u32 two = (scfg[1] + 1 < scfg[3]) ? 1 : 0;
         if constexpr (OUT_F32 == 1) {
@@ -251,9 +250,9 @@ import "stdlib/rq_quant_ops.skl2";
 }
 
 @export macro mx_small_store(CFG, out_ptr, pcfg, total) {
-    reg u32 lane = lane_id();
-    reg u32 grp = lane >> 2;
-    reg u32 quad = lane & 3;
+     
+    reg u32 grp = lane_id() >> 2;
+    reg u32 quad = lane_id() & 3;
     reg u32 nf = (CFG >> 20) & 15;
     reg u32 nsh = (nf == 2) ? 1 : 0;
     nsh = (nf == 4) ? 2 : nsh;
@@ -272,7 +271,7 @@ import "stdlib/rq_quant_ops.skl2";
     }
 }
 
-@export macro mx_gemm_k_two(CFG, pcfg, ptrs, st_pc, total) {
+macro mx_gemm_k_two(CFG, pcfg, ptrs, st_pc, total) {
     ureg u32 k = 0;
     while (k + 1 < pcfg[1]) {
         mx_small_issue_stg((((CFG >> 16) & 255) << 20) | (((CFG >> 8) & 255) << 12) |
@@ -287,7 +286,7 @@ import "stdlib/rq_quant_ops.skl2";
         mx_ring_step(st_pc[1], (((CFG >> 16) & 255) + ((CFG >> 8) & 255)) * 132,
             2 * (((CFG >> 16) & 255) + ((CFG >> 8) & 255)) * 132);
         barrier();
-        k = k + 1;
+        k += 1;
     }
     if (k < pcfg[1]) {
         depbar_le(0);
@@ -297,14 +296,14 @@ import "stdlib/rq_quant_ops.skl2";
     }
 }
 
-@export macro mx_gemm_mma_adv(CFG, STAGES, pcfg, st_c, total) {
+macro mx_gemm_mma_adv(CFG, STAGES, pcfg, st_c, total) {
     mx_small_mma_stg(((((CFG >> 16) & 255) / (((CFG >> 4) & 15) * 16)) << 28) |
         ((((CFG >> 8) & 255) / ((CFG & 15) * 8)) << 24) | CFG, pcfg[0] + st_c, pcfg, total);
     mx_ring_step(st_c, (((CFG >> 16) & 255) + ((CFG >> 8) & 255)) * 132,
         STAGES * (((CFG >> 16) & 255) + ((CFG >> 8) & 255)) * 132);
 }
 
-@export macro mx_gemm_k_multi(CFG, STAGES, pcfg, ptrs, total) {
+macro mx_gemm_k_multi(CFG, STAGES, pcfg, ptrs, total) {
     ureg u32 st_p = ((STAGES - 1) * (((CFG >> 16) & 255) + ((CFG >> 8) & 255)) * 132);
     ureg u32 st_c = 0;
     ureg u32 k = 0;
@@ -317,14 +316,14 @@ import "stdlib/rq_quant_ops.skl2";
             STAGES * (((CFG >> 16) & 255) + ((CFG >> 8) & 255)) * 132);
         ldgdepbar();
         mx_gemm_mma_adv(CFG, STAGES, pcfg, st_c, total);
-        k = k + 1;
+        k += 1;
     }
     unroll (dr = 0..(STAGES - 1)) {
         if (k < pcfg[1]) {
             depbar_le(STAGES - 2 - dr);
             barrier();
             mx_gemm_mma_adv(CFG, STAGES, pcfg, st_c, total);
-            k = k + 1;
+            k += 1;
         }
     }
 }
@@ -364,10 +363,8 @@ import "stdlib/rq_quant_ops.skl2";
     }
     reg u32 gm = (member < 8) ? member : 0;
     reg u32 g8 = gm << 3;
-    ptrs[0] = param_u64(desc, g8);
-    ptrs[1] = param_u64(desc, 64 + g8);
-    ptrs[2] = param_u64(desc, 128 + g8);
-    ptrs[3] = param_u64(desc, 192 + g8);
+    lin_set_quad(ptrs, param_u64(desc, g8), param_u64(desc, 64 + g8), param_u64(desc, 128 + g8), param_u64(desc,
+        192 + g8));
     out_pos[0] = param_u32(desc, 256 + (gm << 2));
     reg u32 band = 0;
     reg u32 within = 0;
@@ -381,15 +378,15 @@ import "stdlib/rq_quant_ops.skl2";
     out_pos[2] = (((band & 1) != 0) ? (tcfg[3] - 1 - qn) : qn) * tn;
 }
 
-@export macro mx_dense_tile_reg(CFG, desc, out_bf16, tcfg, dcfg) {
+macro mx_dense_tile_reg(CFG, desc, out_bf16, tcfg, dcfg) {
     reg u64 ptrs[4];
     reg u32 pos[3];
     mx_dense_sel_tile((CFG >> 8) & 65535, desc, tcfg, ptrs, pos);
     reg f32x4 total[(((CFG >> 16) & 255) / (((CFG >> 4) & 15) * 16)) * (((CFG >> 8) & 255) / ((CFG & 15) * 8))];
-    reg u32 wid = warp_id();
+     
     reg u32 wn_sh = ((CFG & 15) == 4) ? 2 : 1;
     reg u32 pcfg[9];
-    rq_set_quad(pcfg, dyn_smem_base(), dcfg[1] >> 7, wid >> wn_sh, wid & ((CFG & 15) - 1));
+    rq_set_quad(pcfg, dyn_smem_base(), dcfg[1] >> 7, warp_id() >> wn_sh, warp_id() & ((CFG & 15) - 1));
     mx_set_oct(pcfg, pos[1], pos[2], dcfg[0], dcfg[2]);
     pcfg[8] = dcfg[1];
     mx_gemm_k_pipe(CFG, 3, pcfg, ptrs, total);
@@ -415,13 +412,13 @@ import "stdlib/rq_quant_ops.skl2";
     reg u32 count = param_u32(desc, 288);
     reg u32 group_tiles = row_tiles * neuron_tiles;
     reg u32 total_tiles = group_tiles * count;
-    reg u32 gstep = grid_x();
-    for (reg u32 whole = ctaid_x(); whole < total_tiles; whole += gstep) {
+     
+    for (u32 whole = ctaid_x(); whole < total_tiles; whole += grid_x()) {
         reg u32 tcfg[5];
         rq_set_quad(tcfg, whole, group_tiles, row_tiles, neuron_tiles);
         tcfg[4] = count;
         mx_dense_tile_reg(CFG, desc, out_bf16, tcfg, dcfg);
-        if (whole + gstep < total_tiles) {
+        if (whole + grid_x() < total_tiles) {
             barrier();
         }
     }
@@ -439,10 +436,8 @@ import "stdlib/rq_quant_ops.skl2";
     }
     reg u32 g4 = (gcfg[0] < 4) ? (gcfg[0] << 2) : 0;
     reg u32 g8 = g4 << 1;
-    ptrs[0] = param_u64(desc, g8);
-    ptrs[1] = param_u64(desc, 32 + g8);
-    ptrs[2] = param_u64(desc, 64 + g8);
-    ptrs[3] = param_u64(desc, 96 + g8);
+    lin_set_quad(ptrs, param_u64(desc, g8), param_u64(desc, 32 + g8), param_u64(desc, 64 + g8), param_u64(desc,
+        96 + g8));
     ptrs[4] = param_u64(desc, 128 + g8);
     gcfg[2] = param_u32(desc, 160 + g4);
     gcfg[3] = param_u32(desc, 176 + g4);
@@ -503,7 +498,7 @@ import "stdlib/rq_quant_ops.skl2";
     }
 }
 
-@export macro mx_batch_sum_warp(N_FRAGS, smem, j_idx_ln, init, out_v) {
+macro mx_batch_sum_warp(N_FRAGS, smem, j_idx_ln, init, out_v) {
     reg u32 base = (j_idx_ln[0] * 4 + j_idx_ln[1]) << 5;
     reg u32 step = (N_FRAGS * 4) << 5;
     reg u32 ln = j_idx_ln[2];
@@ -511,16 +506,14 @@ import "stdlib/rq_quant_ops.skl2";
         u32_as_f32(lds32(smem, base + step + ln)) + u32_as_f32(lds32(smem, base + 2 * step + ln));
 }
 
-@export macro mx_batch_store_pair(H_NF, smem, out_ptr, ecfg, total_j) {
+macro mx_batch_store_pair(H_NF, smem, out_ptr, ecfg, total_j) {
     reg u32 r = ecfg[0] + (ecfg[6] >> 2) + ((H_NF >> 4) << 3);
     reg u32 col = ecfg[1] + (ecfg[7] << 3) + ((ecfg[6] & 3) << 1);
     if (r < ecfg[2] && col < ecfg[3]) {
         reg u32 jil[3];
-        jil[0] = ecfg[7];
-        jil[1] = (H_NF >> 4) * 2;
-        jil[2] = ecfg[6];
-        reg f32 v0 = 0.0f;
-        reg f32 v1 = 0.0f;
+        skinny_set_cr3(jil, ecfg[7], (H_NF >> 4) * 2, ecfg[6]);
+        reg f32 v0;
+        reg f32 v1;
         mx_batch_sum_warp(H_NF & 15, smem, jil, total_j[(H_NF >> 4) * 2], v0);
         jil[1] = (H_NF >> 4) * 2 + 1;
         mx_batch_sum_warp(H_NF & 15, smem, jil, total_j[(H_NF >> 4) * 2 + 1], v1);
@@ -530,18 +523,18 @@ import "stdlib/rq_quant_ops.skl2";
 }
 
 @export macro mx_batch_epilogue(N_FRAGS, smem, out_ptr, ecfg, total) {
-    reg u32 warp_k = warp_id();
-    reg u32 lane = lane_id();
-    if (warp_k != 0) {
+     
+     
+    if (warp_id() != 0) {
         unroll (j = 0..N_FRAGS) {
             unroll (e = 0..4) {
-                sts32(smem, ((((warp_k - 1) * N_FRAGS + j) * 4 + e) << 5) + lane, f32_as_u32(total[j][e]));
+                sts32(smem, ((((warp_id() - 1) * N_FRAGS + j) * 4 + e) << 5) + lane_id(), f32_as_u32(total[j][e]));
             }
         }
     }
     barrier();
-    if (warp_k == 0) {
-        ecfg[6] = lane;
+    if (warp_id() == 0) {
+        ecfg[6] = lane_id();
         unroll (j = 0..N_FRAGS) {
             ecfg[7] = j;
             unroll (h = 0..2) {

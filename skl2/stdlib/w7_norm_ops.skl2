@@ -1,3 +1,4 @@
+import "stdlib/codecs.skl2";
 import "stdlib/math.skl2";
 
 @export macro rope_pair_packed(raw_pair, pos_f, inv_freq, pr, out_pair) {
@@ -10,8 +11,5 @@ import "stdlib/math.skl2";
 }
 
 @export macro set_u64_quad(arr, v0, v1, v2, v3) {
-    arr[0] = v0;
-    arr[1] = v1;
-    arr[2] = v2;
-    arr[3] = v3 + 0;
+    lin_set_quad(arr, v0, v1, v2, v3 + 0);
 }

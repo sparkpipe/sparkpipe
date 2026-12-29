@@ -1,7 +1,8 @@
+import "stdlib/codecs.skl2";
 import "stdlib/math.skl2";
 import "stdlib/mxfp_dense_ops.skl2";
 
-@export macro mx_idx_load_half(qptrs, hcfg, a_out, sw_out) {
+macro mx_idx_load_half(qptrs, hcfg, a_out, sw_out) {
     reg u32 h0 = hcfg[0] + hcfg[1];
     reg u32 h1 = h0 + 8;
     reg u32 c = hcfg[2];
@@ -31,14 +32,10 @@ import "stdlib/mxfp_dense_ops.skl2";
         kv_shard_local_keys(qcfg[3], qcfg[4], qcfg[5], rb, qsw[4]);
         reg u32 lane = lane_id();
         reg u64 qptrs[3];
-        qptrs[0] = ptr_add(ptrs[1], qcfg[0], 2048);
-        qptrs[1] = ptr_add(ptrs[2], qcfg[0], 128);
-        qptrs[2] = ptr_add(ptrs[3], qcfg[0], 64);
+        skinny_set_cr3(qptrs, ptr_add(ptrs[1], qcfg[0], 2048), ptr_add(ptrs[2], qcfg[0], 128), ptr_add(ptrs[3],
+            qcfg[0], 64));
         reg u32 hcfg[4];
-        hcfg[0] = 0;
-        hcfg[1] = lane >> 2;
-        hcfg[2] = lane & 3;
-        hcfg[3] = ((lane & 1) << 3) + (lane >> 2);
+        lin_set_quad(hcfg, 0, lane >> 2, lane & 3, ((lane & 1) << 3) + (lane >> 2));
         reg u32x4 h_a[2];
         reg u32 h_sw[2];
         mx_idx_load_half(qptrs, hcfg, h_a, h_sw);
@@ -77,7 +74,7 @@ import "stdlib/mxfp_dense_ops.skl2";
     ldgdepbar();
 }
 
-@export macro mx_idx_half_acc(ROUND_BF16, acc_v, w_pk, lh) {
+macro mx_idx_half_acc(ROUND_BF16, acc_v, w_pk, lh) {
     reg f32 w0_ = bf16_lo(w_pk);
     reg f32 w1_ = bf16_hi(w_pk);
     unroll (j_ = 0..2) {
@@ -91,14 +88,14 @@ import "stdlib/mxfp_dense_ops.skl2";
     }
 }
 
-@export macro mx_idx_store_pair(scores, scfg, v0, v1) {
+macro mx_idx_store_pair(scores, scfg, v0, v1) {
     if (scfg[2] < scfg[1]) {
         reg u64 dst_ = ptr_add(ptr_add(scores, scfg[0], scfg[1] << 2), scfg[2], 4);
         mx_store_flt_pair(dst_, (scfg[2] + 1 < scfg[1]) ? 1 : 0, u32_as_f32(v0), u32_as_f32(v1));
     }
 }
 
-@export macro mx_idx_mma_red(ROUND_BF16, bv_sb, qa, qsw, lh) {
+macro mx_idx_mma_red(ROUND_BF16, bv_sb, qa, qsw, lh) {
     lh[0] = 0.0f;
     lh[1] = 0.0f;
     reg u32x2 blo = pack_u32x2(bv_sb[0], bv_sb[1]);
@@ -111,17 +108,17 @@ import "stdlib/mxfp_dense_ops.skl2";
     acc = omma_mxf4(qa[3], bhi, acc, qsw[1] >> 16, sb >> 16);
     mx_idx_half_acc(ROUND_BF16, acc, qsw[3], lh);
     unroll (j_ = 0..2) {
-        lh[j_] = lh[j_] + shfl_xor(lh[j_], 4);
+        lh[j_] += shfl_xor(lh[j_], 4);
         lh[j_] = lh[j_] + shfl_xor(lh[j_], 8);
         if constexpr (ROUND_BF16 == 1) {
             lh[j_] = bf16_lo(f32_to_bf16(lh[j_] + shfl_xor(lh[j_], 16)));
         } else {
-            lh[j_] = lh[j_] + shfl_xor(lh[j_], 16);
+            lh[j_] += shfl_xor(lh[j_], 16);
         }
     }
 }
 
-@export macro mx_idx_check_mask(ucfg, mask_ptr, out_masked) {
+macro mx_idx_check_mask(ucfg, mask_ptr, out_masked) {
     out_masked = (ucfg[12] >= ucfg[7]) ? 1 : 0;
     if (out_masked == 0 && ucfg[10] != 0) {
         ureg u32 blk = ucfg[12] >> 3;
@@ -131,16 +128,14 @@ import "stdlib/mxfp_dense_ops.skl2";
     }
 }
 
-@export macro mx_idx_tile_step(ROUND_BF16, ucfg, mptrs, qa, qsw) {
-    reg u32 lane = lane_id();
-    reg u32 g = lane >> 2;
-    reg u32 written = ucfg[12] + ((lane & 3) << 1);
-    ureg u32 masked = 0;
+macro mx_idx_tile_step(ROUND_BF16, ucfg, mptrs, qa, qsw) {
+     
+    reg u32 g = lane_id() >> 2;
+    reg u32 written = ucfg[12] + ((lane_id() & 3) << 1);
+    ureg u32 masked;
     mx_idx_check_mask(ucfg, mptrs[0], masked);
     reg u32 scfg[3];
-    scfg[0] = ucfg[8];
-    scfg[1] = ucfg[5];
-    scfg[2] = written;
+    skinny_set_cr3(scfg, ucfg[8], ucfg[5], written);
     if (masked != 0) {
         if (g == 0) {
             mx_idx_store_pair(mptrs[1], scfg, 0xFF800000, 0xFF800000);
@@ -148,10 +143,7 @@ import "stdlib/mxfp_dense_ops.skl2";
     } else {
         reg u32x4 bv = ldsm_x4(ucfg[13] + ucfg[14] * 640);
         reg u32 bv_sb[5];
-        bv_sb[0] = bv[0];
-        bv_sb[1] = bv[1];
-        bv_sb[2] = bv[2];
-        bv_sb[3] = bv[3];
+        lin_set_quad(bv_sb, bv[0], bv[1], bv[2], bv[3]);
         bv_sb[4] = lds32_addr(ucfg[9] + (((ucfg[15] << 6) + (ucfg[14] << 3) + g) << 2));
         reg f32 lh[2];
         mx_idx_mma_red(ROUND_BF16, bv_sb, qa, qsw, lh);
@@ -164,8 +156,8 @@ import "stdlib/mxfp_dense_ops.skl2";
 }
 
 @export macro mx_idx_consume(ROUND_BF16, ucfg, mptrs, qa, qsw) {
-    reg u32 lane = lane_id();
-    ucfg[13] = ucfg[0] + ucfg[15] * 5120 + (((lane & 7) * 20 + ((lane >> 3) << 2)) << 2);
+     
+    ucfg[13] = ucfg[0] + ucfg[15] * 5120 + (((lane_id() & 7) * 20 + ((lane_id() >> 3) << 2)) << 2);
     for (ureg u32 t = 0; t < 8; t += 1) {
         ureg u32 tl_first = ucfg[16] + (t << 3);
         ureg u32 g_first = ucfg[4] + tl_first;
