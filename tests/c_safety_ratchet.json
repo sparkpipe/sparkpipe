@@ -91,14 +91,6 @@
     "tools/sparkpipe_pack.c": {
       "bare_int_types": 60,
       "hot_heap_allocs": 158
-    },
-    "tools/sparkpipe_pack_nemotron.h": {
-      "bare_int_types": 5,
-      "hot_heap_allocs": 50
-    },
-    "tools/sparkpipe_pack_qwen4.h": {
-      "bare_int_types": 3,
-      "hot_heap_allocs": 57
     }
   }
 }

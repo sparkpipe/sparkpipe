@@ -130,7 +130,7 @@ current authority.
   operations procedure), incident recovery, new-node bring-up, management
   route failover, the hub host and the fabric (`network/FLEET_FABRIC.md`).
 - [`TOOL_REFERENCE.md`](TOOL_REFERENCE.md): purpose, usage and exit codes
-  of the standalone C and CUDA tools (hy4 host references and GPU tests,
+  of the standalone pure-C11 and SKL2 tools (hy4 host references and GPU tests,
   mesh registration repros, NVFP4 smokes).
 - [`PARALLEL_DRIVER_DEBUG.md`](PARALLEL_DRIVER_DEBUG.md): queue v2 contract
   and PR evidence.

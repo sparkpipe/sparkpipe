@@ -15,7 +15,6 @@ deployment/rtx5090_speculation/*.local.json
 staging/
 tools/fleet/lanes/*.log
 tools/fleet/lanes/*.state.md
-staging/
 .rt/
 runs/
 .dsv4pro_binary_cache/
@@ -28,3 +27,8 @@ mock-pipeline-deployment.json
 /SHA256SUMS
 /prefix_index.spi
 /prefix_index_batch.spi
+*.t1r
+*.cubin
+*.fatbin
+qualification/runs/
+qualification/*.tar.gz

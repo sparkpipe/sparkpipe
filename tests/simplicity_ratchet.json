@@ -539,24 +539,6 @@
       "max_ternary_depth": 2,
       "assign_in_cond": 8,
       "goto_count": 13
-    },
-    "tools/sparkpipe_pack_nemotron.h": {
-      "max_nesting": 4,
-      "max_cognitive": 96,
-      "max_params": 10,
-      "max_bool_ops": 26,
-      "max_ternary_depth": 2,
-      "assign_in_cond": 4,
-      "goto_count": 0
-    },
-    "tools/sparkpipe_pack_qwen4.h": {
-      "max_nesting": 3,
-      "max_cognitive": 64,
-      "max_params": 10,
-      "max_bool_ops": 31,
-      "max_ternary_depth": 2,
-      "assign_in_cond": 5,
-      "goto_count": 0
     }
   }
 }

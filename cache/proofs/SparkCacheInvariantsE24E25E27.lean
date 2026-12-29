@@ -30,3 +30,18 @@ theorem e27_expired_rejected (age : Nat) (h : 86400000 < age) :
     ttl_ok age = false := by
   unfold ttl_ok
   exact decide_eq_false (Nat.not_le_of_gt h)
+
+/-- Fixed-width C11 BitVec 32/64 wraparound-guarded specifications (SP-11) -/
+theorem e24_bv32_table_entry_clamp (entries blocks : BitVec 32) (h : entries <= blocks) :
+    (if entries <= blocks then entries else blocks) = entries := by
+  simp [h]
+
+theorem e25_bv32_cow_no_alias (pg pin : BitVec 32)
+    (hpin : 1#32 < pin) (hpg : pg < 0xFFFFFFFF#32) :
+    (if 1#32 < pin then pg + 1#32 else pg) ≠ pg := by
+  bv_omega
+
+theorem e27_bv64_expired_rejected (age : BitVec 64)
+    (h : 86400000#64 < age) :
+    (age <= 86400000#64) = False := by
+  bv_omega

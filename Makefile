@@ -404,7 +404,8 @@ TEST_NAMES := test_status test_score_dump_keys test_launch test_arena test_model
     test_k3_kv_binding \
     test_dsv41_flash_pack_directory \
     test_named_pack_bind \
-    test_row_file
+    test_row_file \
+    test_spark_io_rt12
 
 ifneq ($(UNAME_S),Darwin)
 TEST_NAMES += test_stage_kv_shared_prefix
@@ -2517,3 +2518,6 @@ build/obj/runtime/model_batch_engine.o: runtime/model_batch_engine.c runtime/mod
 
 build/test_wave10d_rw01_06_11: tests/test_wave10d_rw01_06_11.c runtime/model_batch_engine.c runtime/model_batch_engine_types.h runtime/model_batch_engine_complete.h runtime/model_batch_engine_setup.h runtime/model_batch_engine_select.h runtime/model_batch_engine_lanes.h runtime/model_batch_engine_draft.h runtime/model_batch_engine_batch.h $(RUNTIME_LIBRARY) $(MODEL_COMMON_LIBRARY) $(CORE_LIBRARY) | build
 	$(CC) $(CPPFLAGS) $(CFLAGS) -Iruntime tests/test_wave10d_rw01_06_11.c $(RUNTIME_LIBRARY) $(MODEL_COMMON_LIBRARY) $(CORE_LIBRARY) $(LDFLAGS) $(LDLIBS) -lpthread -lm -o $@
+
+build/test_spark_io_rt12: tests/test_spark_io_rt12.c $(CORE_LIBRARY) | build
+	$(CC) $(CORE_INCLUDE_FLAGS) $(CFLAGS) tests/test_spark_io_rt12.c $(CORE_LIBRARY) $(LDFLAGS) $(LDLIBS) -lpthread -lm -o $@
