@@ -39,19 +39,22 @@ static SparkStatus OpsConv(SparkDeviceOps *o, SparkDeviceQueue *q, const SparkOp
 	const SparkConvParams *p = c->p;
 	const SparkOpsSequences *sq = c->seq;
 	const SparkTensor *bias = c->opt[0];
-	if (!p->channels || !p->sequences || !p->kernel_taps || p->kernel_taps > 8u)
+	const uint32_t bad_c = !sq || !p->channels || p->row_stride < p->channels;
+	if (bad_c || !p->sequences || !p->kernel_taps || p->kernel_taps > 8u)
 		return OpsRefuse("causal_conv", "invalid conv channels or taps");
+	const uint64_t wb = 2ULL * p->channels * SPARK_CONV_SPAN(p->kernel_taps, p->dilation), cb = 2ULL * p->channels;
 	if (SPARK_CONV_SPAN(p->kernel_taps, p->dilation) > SPARK_CONV_SPAN_MAX
 			|| p->sequences != sq->sequences || p->commit != sq->commit)
 		return OpsRefuse("causal_conv", "invalid conv span or sequence tables");
 	SparkConvParams lp = *p;
 	lp.has_bias = !!bias;
+	lp.state_slots = OpsCapSlots(c->t[0], wb);
 	const OpsSlot slots[8] = {
-		{c->t[0], 2ULL * p->channels * SPARK_CONV_SPAN(p->kernel_taps, p->dilation), OPS_RW},
+		{c->t[0], OPS_SEQ_SLOTS(p->sequences, p->tree) * wb, OPS_RW},
 		{sq->state_index, 4ULL * p->sequences, OPS_R}, {sq->row_begin, 4ULL * (p->sequences + 1u), OPS_R},
-		OPS_BND(c->t[1], OPS_R), {c->t[2], 1ULL * p->channels * p->kernel_taps * (p->weight_f32 ? 4u : 2u), OPS_R},
-		OPS_BND(c->t[3], OPS_W), OPS_BND(p->tree ? sq->parent_rows : sq->row_begin, OPS_R),
-		OPS_OPT(bias, c->t[2], 2ULL * p->channels, OPS_R)
+		{c->t[1], cb, OPS_R}, {c->t[2], 1ULL * p->channels * p->kernel_taps * (p->weight_f32 ? 4u : 2u), OPS_R},
+		{c->t[3], cb, OPS_W}, {p->tree ? sq->parent_rows : sq->row_begin, 4ULL, OPS_R | (p->tree ? 0u : OPS_SKIP)},
+		OPS_OPT(bias, c->t[2], cb, OPS_R)
 	};
 	const SparkStatus st = OpsCheckSlots("causal_conv", slots, 8u);
 	if (st != SPARK_STATUS_OK)
@@ -62,42 +65,96 @@ static SparkStatus OpsConv(SparkDeviceOps *o, SparkDeviceQueue *q, const SparkOp
 	return OpsExec(o, q, &g, slots, 8u);
 }
 
+static uint32_t OpsSsmScanOk(const SparkOpsSequences *sq, const SparkSsmParams *p, uint64_t d_in, uint64_t xw)
+{
+	if (!sq || !p->rows || !p->sequences || !d_in)
+		return 0u;
+	if (!p->state_dimension || p->state_dimension > 128u || !p->groups || p->heads % p->groups != 0u)
+		return 0u;
+	if (p->conv_stride < xw || p->proj_stride < 1ULL * p->dt_offset + p->heads || (p->tree && p->commit))
+		return 0u;
+	if (p->sequences != sq->sequences || p->commit != sq->commit || p->tree != sq->tree)
+		return 0u;
+	return !p->tree || (sq->state_loads.range.buffer && sq->state_saves.range.buffer && sq->snapshots.range.buffer);
+}
+
 static SparkStatus OpsSsmScan(SparkDeviceOps *o, SparkDeviceQueue *q, const SparkOpsCall *c)
 {
 	const SparkOpsSequences *sq = c->seq;
 	const SparkSsmParams *p = c->p;
 	const uint64_t d_in = 1ULL * p->heads * p->head_dimension, h4 = 4ULL * p->heads;
-	const uint32_t bad_dim = !p->rows || !p->sequences || !d_in || !p->state_dimension || p->state_dimension > 128u;
-	const uint32_t bad_seq = p->sequences != sq->sequences || p->commit != sq->commit || p->tree != sq->tree;
-	if (bad_dim || !p->groups || p->heads % p->groups != 0u || bad_seq)
+	const uint64_t xw = d_in + 2ULL * p->groups * p->state_dimension, stb = 4ULL * d_in * p->state_dimension;
+	if (!OpsSsmScanOk(sq, p, d_in, xw))
 		return OpsRefuse("ssm_scan", "invalid ssm_scan geometry or sequence tables");
-	const OpsGrid g = {SPARK_OPS_SSM_SCAN, p->heads, p->sequences, 1u, 128u, sizeof(*p), p};
-	return OPS_RUN(o, q, g, {c->t[0], 4ULL * d_in * p->state_dimension, OPS_RW},
-		OPS_BND(sq->state_index, OPS_R), OPS_BND(sq->row_begin, OPS_R), OPS_BND(c->t[1], OPS_R), OPS_BND(c->t[2], OPS_R),
+	SparkSsmParams lp = *p;
+	lp.state_slots = OpsCapSlots(c->t[0], stb);
+	const uint32_t tsk = p->tree ? 0u : OPS_SKIP;
+	const OpsGrid g = {SPARK_OPS_SSM_SCAN, p->heads, p->sequences, 1u, 128u, sizeof(lp), &lp};
+	return OPS_RUN(o, q, g, {c->t[0], OPS_SEQ_SLOTS(p->sequences, p->tree) * stb, OPS_RW},
+		{sq->state_index, 4ULL * p->sequences, OPS_R}, {sq->row_begin, 4ULL * (p->sequences + 1u), OPS_R},
+		{c->t[1], OpsRowsBytes(p->rows, p->conv_stride, (uint32_t)xw, 2u), OPS_R},
+		{c->t[2], OpsRowsBytes(p->rows, p->proj_stride, p->dt_offset + p->heads, 2u), OPS_R},
 		{c->t[3], h4, OPS_R}, {c->t[4], h4, OPS_R}, {c->t[5], h4, OPS_R}, {c->t[6], 4ULL * p->rows * d_in, OPS_W},
-		OPS_BND(p->tree ? sq->state_loads : sq->row_begin, OPS_R),
-		OPS_BND(p->tree ? sq->state_saves : sq->row_begin, OPS_R),
-		OPS_BND(p->tree ? sq->snapshots : c->t[0], OPS_RW));
+		{p->tree ? sq->state_loads : sq->row_begin, 4ULL * p->rows, OPS_R | tsk},
+		{p->tree ? sq->state_saves : sq->row_begin, 4ULL * p->rows, OPS_R | tsk},
+		{p->tree ? sq->snapshots : c->t[0], SPARK_DELTA_SNAPSHOT_MAX * stb, OPS_RW | tsk});
 }
 
 static SparkStatus OpsSsmGate(SparkDeviceOps *o, SparkDeviceQueue *q, const SparkOpsCall *c)
 {
 	const SparkSsmParams *p = c->p;
 	const uint64_t d_in = 1ULL * p->heads * p->head_dimension;
-	if (!p->rows || !d_in || !p->groups || d_in % p->groups != 0u)
+	const uint32_t bad_g = !p->rows || !d_in || !p->groups;
+	if (bad_g || d_in % p->groups != 0u || p->proj_stride < d_in)
 		return OpsRefuse("ssm_norm_gate", "invalid ssm_norm_gate dimensions");
 	const OpsGrid g = {SPARK_OPS_SSM_NORM_GATE, p->rows, p->groups, 1u, 256u, sizeof(*p), p};
-	return OPS_RUN(o, q, g, {c->t[0], 4ULL * p->rows * d_in, OPS_R}, OPS_BND(c->t[1], OPS_R),
+	return OPS_RUN(o, q, g, {c->t[0], 4ULL * p->rows * d_in, OPS_R},
+		{c->t[1], OpsRowsBytes(p->rows, p->proj_stride, (uint32_t)d_in, 2u), OPS_R},
 		{c->t[2], 2ULL * d_in, OPS_R}, {c->t[3], 2ULL * p->rows * d_in, OPS_W});
+}
+
+static uint32_t OpsDeltaMixWidth(const SparkDeltaParams *p)
+{
+	const uint32_t qk = p->key_heads * p->key_dimension, vw = p->value_heads * p->value_dimension;
+	const uint32_t m0 = (p->query_offset > p->key_offset ? p->query_offset : p->key_offset) + qk;
+	return p->value_offset + vw > m0 ? p->value_offset + vw : m0;
 }
 
 static uint32_t OpsDeltaBaseOk(const SparkOpsSequences *sq, const SparkDeltaParams *p)
 {
-	if (!p->rows || !p->key_heads || p->key_dimension != SPARK_OPS_DELTA_KEY_DIM)
+	if (!sq || !p->rows || !p->sequences || !p->key_heads)
 		return 0u;
-	if (!p->value_dimension || (p->value_dimension & 3u))
+	if (p->key_dimension != SPARK_OPS_DELTA_KEY_DIM || !p->value_dimension || (p->value_dimension & 3u))
+		return 0u;
+	if (p->mix_stride < OpsDeltaMixWidth(p))
 		return 0u;
 	return p->sequences == sq->sequences && p->commit == sq->commit;
+}
+
+static SparkStatus OpsDeltaSeqCheck(const char *op, const SparkOpsSequences *sq, const SparkDeltaParams *p,
+	SparkTensor st_t, uint64_t stb)
+{
+	const uint64_t r4 = 4ULL * p->rows;
+	const OpsSlot s[6] = {
+		{st_t, OPS_SEQ_SLOTS(p->sequences, p->tree) * stb, 0u},
+		{sq->state_index, 4ULL * p->sequences, 0u}, {sq->row_begin, 4ULL * (p->sequences + 1u), 0u},
+		OPS_CHK_IF(p->tree, sq->state_loads, r4), OPS_CHK_IF(p->tree, sq->state_saves, r4),
+		OPS_CHK_IF(p->tree, sq->snapshots, SPARK_DELTA_SNAPSHOT_MAX * stb)
+	};
+	return OpsCheckSlots(op, s, 6u);
+}
+
+static void OpsDeltaSlices(const SparkTensor *t, uint32_t ch, uint64_t vc, uint64_t sc, SparkTensor io[7])
+{
+	const SparkTensor scr = t[5u + ch];
+	const uint64_t c2 = ch ? vc : sc;
+	io[0] = t[0];
+	io[1] = t[1];
+	io[2] = t[6u + ch];
+	io[3] = SparkTensorSlice(scr, 0u, vc);
+	io[4] = SparkTensorSlice(scr, vc, vc);
+	io[5] = SparkTensorSlice(scr, 2u * vc, c2);
+	io[6] = SparkTensorSlice(scr, 2u * vc + c2, sc);
 }
 
 static SparkStatus OpsDeltaRule(SparkDeviceOps *o, SparkDeviceQueue *q, const SparkOpsSequences *sq,
@@ -115,7 +172,6 @@ static SparkStatus OpsDeltaRule(SparkDeviceOps *o, SparkDeviceQueue *q, const Sp
 		p->sequences, 128u, sizeof(*p), p};
 	return OpsLaunchGrid(o, q, &rg, b, p->channel_decay ? 9u : 12u);
 }
-
 static uint32_t OpsGatedDeltaOk(const SparkOpsSequences *sq, const SparkDeltaParams *p)
 {
 	if (!OpsDeltaBaseOk(sq, p) || p->value_heads % p->key_heads != 0u || p->value_heads / p->key_heads > 128u)
@@ -130,20 +186,25 @@ static SparkStatus OpsGatedDelta(SparkDeviceOps *o, SparkDeviceQueue *q, const S
 	const SparkOpsSequences *sq = c->seq;
 	const SparkDeltaParams *p = c->p;
 	const SparkTensor *t = c->t;
-	if (!OpsGatedDeltaOk(sq, p))
+	const uint32_t gw = (p->decay_offset > p->beta_offset ? p->decay_offset : p->beta_offset) + p->value_heads;
+	if (!OpsGatedDeltaOk(sq, p) || p->gate_stride < gw)
 		return OpsRefuse("gated_delta", "invalid gated_delta dimensions or tree buffers");
 	const uint64_t vc = 4ULL * p->rows * p->key_heads * p->key_dimension, vh4 = 4ULL * p->value_heads;
-	const uint64_t sc = p->rows * vh4, stb = vh4 * p->key_dimension * p->value_dimension, r4 = 4ULL * p->rows;
-	const SparkTensor io[7] = {t[0], t[1], t[6], SparkTensorSlice(t[5], 0u, vc),
-		SparkTensorSlice(t[5], vc, vc), SparkTensorSlice(t[5], 2u * vc, sc), SparkTensorSlice(t[5], 2u * vc + sc, sc)};
-	const OpsGrid pg = {SPARK_OPS_DELTA_PREPARE, p->key_heads, p->rows, 1u, p->key_dimension, sizeof(*p), p};
-	const SparkStatus st = OPS_RUN(o, q, pg, {t[5], 2u * (vc + sc), 0u}, {t[0], stb, 0u},
-		OPS_BND(t[1], OPS_R), OPS_BND(t[2], OPS_R), {t[3], vh4, OPS_R}, {t[4], vh4, OPS_R},
-		{t[6], OpsRowsBytes(p->rows, p->output_stride, p->value_heads * p->value_dimension, 2u), 0u},
-		OPS_CHK_IF(p->tree, sq->state_loads, r4), OPS_CHK_IF(p->tree, sq->state_saves, r4),
-		OPS_CHK_IF(p->tree, sq->snapshots, SPARK_DELTA_SNAPSHOT_MAX * stb),
+	const uint64_t sc = p->rows * vh4, stb = vh4 * p->key_dimension * p->value_dimension;
+	if (OpsDeltaSeqCheck("spark_gated_delta_prepare", sq, p, t[0], stb) != SPARK_STATUS_OK)
+		return SPARK_STATUS_INVALID_ARGUMENT;
+	SparkDeltaParams lp = *p;
+	lp.state_slots = OpsCapSlots(t[0], stb);
+	SparkTensor io[7];
+	OpsDeltaSlices(t, 0u, vc, sc, io);
+	const OpsGrid pg = {SPARK_OPS_DELTA_PREPARE, p->key_heads, p->rows, 1u, p->key_dimension, sizeof(lp), &lp};
+	const uint64_t ob = OpsRowsBytes(p->rows, p->output_stride, p->value_heads * p->value_dimension, 2u);
+	const SparkStatus st = OPS_RUN(o, q, pg, {t[5], 2u * (vc + sc), 0u},
+		{t[1], OpsRowsBytes(p->rows, p->mix_stride, OpsDeltaMixWidth(p), 2u), OPS_R},
+		{t[2], OpsRowsBytes(p->rows, p->gate_stride, gw, 2u), OPS_R}, {t[3], vh4, OPS_R},
+		{t[4], vh4, OPS_R}, {t[6], ob, 0u},
 		OPS_BND(io[3], OPS_W), OPS_BND(io[4], OPS_W), OPS_BND(io[5], OPS_W), OPS_BND(io[6], OPS_W));
-	return st != SPARK_STATUS_OK ? st : OpsDeltaRule(o, q, sq, p, io);
+	return st != SPARK_STATUS_OK ? st : OpsDeltaRule(o, q, sq, &lp, io);
 }
 
 static SparkStatus OpsChanDelta(SparkDeviceOps *o, SparkDeviceQueue *q, const SparkOpsCall *c)
@@ -152,18 +213,24 @@ static SparkStatus OpsChanDelta(SparkDeviceOps *o, SparkDeviceQueue *q, const Sp
 	const SparkDeltaParams *p = c->p;
 	const SparkTensor *t = c->t;
 	const uint32_t kh = p->key_heads, kd = kh * p->key_dimension;
-	if (!OpsDeltaBaseOk(sq, p) || p->value_heads != kh || p->gate_stride < kd || p->beta_stride < kh)
+	const uint32_t bad = p->tree || sq->tree || p->value_heads != kh;
+	if (!OpsDeltaBaseOk(sq, p) || bad || p->gate_stride < kd || p->beta_stride < kh)
 		return OpsRefuse("channel_delta", "invalid channel_delta geometry");
+	const uint64_t vc = 4ULL * p->rows * kd, sc = 4ULL * p->rows * kh, stb = 4ULL * kd * p->value_dimension;
+	if (OpsDeltaSeqCheck("spark_channel_delta_prepare", sq, p, t[0], stb) != SPARK_STATUS_OK)
+		return SPARK_STATUS_INVALID_ARGUMENT;
 	SparkDeltaParams lp = *p;
 	lp.channel_decay = 1u;
-	const uint64_t vc = 4ULL * p->rows * kd, sc = 4ULL * p->rows * kh;
-	const SparkTensor io[7] = {t[0], t[1], t[7], SparkTensorSlice(t[6], 0u, vc),
-		SparkTensorSlice(t[6], vc, vc), SparkTensorSlice(t[6], 2u * vc, vc), SparkTensorSlice(t[6], 3u * vc, sc)};
+	lp.state_slots = OpsCapSlots(t[0], stb);
+	SparkTensor io[7];
+	OpsDeltaSlices(t, 1u, vc, sc, io);
 	const OpsGrid pg = {SPARK_OPS_CHANNEL_DELTA_PREPARE, kh, p->rows, 1u, p->key_dimension, sizeof(lp), &lp};
-	const SparkStatus st = OPS_RUN(o, q, pg, {t[6], 3u * vc + sc, 0u}, {t[0], 4ULL * kd * p->value_dimension, 0u},
-		OPS_BND(t[1], OPS_R), {t[2], OpsRowsBytes(p->rows, p->gate_stride, kd, 2u), OPS_R},
+	const uint64_t ob = OpsRowsBytes(p->rows, p->output_stride, kh * p->value_dimension, 2u);
+	const SparkStatus st = OPS_RUN(o, q, pg, {t[6], 3u * vc + sc, 0u},
+		{t[1], OpsRowsBytes(p->rows, p->mix_stride, OpsDeltaMixWidth(p), 2u), OPS_R},
+		{t[2], OpsRowsBytes(p->rows, p->gate_stride, kd, 2u), OPS_R},
 		{t[3], OpsRowsBytes(p->rows, p->beta_stride, kh, 2u), OPS_R}, {t[4], 4ULL * kh, OPS_R},
-		{t[5], 4ULL * kd, OPS_R}, {t[7], OpsRowsBytes(p->rows, p->output_stride, kh * p->value_dimension, 2u), 0u},
+		{t[5], 4ULL * kd, OPS_R}, {t[7], ob, 0u},
 		OPS_BND(io[3], OPS_W), OPS_BND(io[4], OPS_W), OPS_BND(io[5], OPS_W), OPS_BND(io[6], OPS_W));
 	return st != SPARK_STATUS_OK ? st : OpsDeltaRule(o, q, sq, &lp, io);
 }

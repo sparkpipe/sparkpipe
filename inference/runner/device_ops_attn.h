@@ -3,34 +3,51 @@
 
 static uint32_t OpsPagedMatch(const SparkOpsPaged *pg, uint32_t kvh, uint32_t ps, uint32_t pps, uint32_t pp)
 {
-	return pg && kvh == pg->kv_heads && ps == pg->page_slots
-		&& pps == pg->pages_per_sequence && pp == pg->pool_pages;
+	if (!pg || !kvh || !ps || !pps)
+		return 0u;
+	if (!pp || kvh != pg->kv_heads || ps != pg->page_slots)
+		return 0u;
+	return pps == pg->pages_per_sequence && pp == pg->pool_pages;
+}
+
+static SparkStatus OpsPagedSlotsOk(const char *op, const SparkOpsPaged *pg, uint32_t rows,
+	uint32_t hd_vd, uint32_t seqs)
+{
+	const uint64_t r4 = 4ULL * rows, ptb = 4ULL * (seqs ? seqs : 1u) * pg->pages_per_sequence;
+	const uint64_t pb = 2ULL * pg->pool_pages * pg->page_slots * pg->kv_heads * hd_vd;
+	const OpsSlot s[6] = {
+		{pg->pool, pb, 0u}, {pg->page_table, ptb, 0u}, {pg->sequence_of_row, r4, 0u}, {pg->positions, r4, 0u},
+		OPS_CHK_IF(pg->tree, pg->fork_positions, r4), OPS_CHK_IF(pg->tree, pg->slot_offsets, r4)
+	};
+	return OpsCheckSlots(op, s, 6u);
 }
 
 static SparkStatus OpsKv(SparkDeviceOps *o, SparkDeviceQueue *q, const SparkOpsCall *c)
 {
 	const SparkOpsPaged *pg = c->pg;
 	const SparkKvParams *p = c->p;
-	if (!p->rows || !p->head_dimension
-			|| !OpsPagedMatch(pg, p->kv_heads, p->page_slots, p->pages_per_sequence, p->pool_pages))
+	const uint32_t hd = p->head_dimension, vd = p->value_dimension ? p->value_dimension : hd;
+	if (!p->rows || !hd || !OpsPagedMatch(pg, p->kv_heads, p->page_slots, p->pages_per_sequence, p->pool_pages))
 		return OpsRefuse("kv_paged", "geometry must match paged pool");
-	const uint32_t th = OpsThreads((p->head_dimension + 7u) / 8u, 256u);
+	const uint32_t th = OpsThreads((hd + 7u) / 8u, 256u);
+	const uint64_t r4 = 4ULL * p->rows, ptb = 4ULL * pg->pages_per_sequence;
+	const uint64_t pb = 2ULL * pg->pool_pages * pg->page_slots * pg->kv_heads * (hd + vd);
+	SparkKvParams lp = *p;
+	lp.table_sequences = OpsCapSlots(pg->page_table, ptb);
 	if (c->u[0])
 	{
-		const OpsGrid gm = {SPARK_OPS_KV_MOVE, p->rows, p->kv_heads, 1u, th, sizeof(*p), p};
-		return OPS_RUN(o, q, gm, OPS_BND(pg->sequence_of_row, OPS_R), {c->t[0], 4ULL * p->rows, OPS_R},
-			{c->t[1], 4ULL * p->rows, OPS_R}, OPS_BND(pg->page_table, OPS_R),
-			OPS_BND(pg->pool, OPS_RW), OPS_BND(OpsErrorWord(o), OPS_RW));
+		const OpsGrid gm = {SPARK_OPS_KV_MOVE, p->rows, p->kv_heads, 1u, th, sizeof(lp), &lp};
+		return OPS_RUN(o, q, gm, {pg->sequence_of_row, r4, OPS_R}, {c->t[0], r4, OPS_R},
+			{c->t[1], r4, OPS_R}, {pg->page_table, ptb, OPS_R},
+			{pg->pool, pb, OPS_RW}, {OpsErrorWord(o), 4ULL, OPS_RW});
 	}
-	const uint32_t vd = p->value_dimension ? p->value_dimension : p->head_dimension;
 	const OpsGrid gs = {p->skip ? SPARK_OPS_KV_STORE_SKIP : SPARK_OPS_KV_STORE, p->rows, p->kv_heads, 1u,
-		th, sizeof(*p), p};
-	return OPS_RUN(o, q, gs, {c->t[0], OpsRowsBytes(p->rows, p->key_stride, p->kv_heads * p->head_dimension, 2u), OPS_R},
+		th, sizeof(lp), &lp};
+	const uint64_t kb = OpsRowsBytes(p->rows, p->key_stride, p->kv_heads * p->head_dimension, 2u);
+	return OPS_RUN(o, q, gs, {c->t[0], kb, OPS_R},
 		{c->t[1], OpsRowsBytes(p->rows, p->value_stride, p->value_offset + p->kv_heads * vd, 2u), OPS_R},
-		OPS_BND(pg->sequence_of_row, OPS_R), OPS_BND(pg->tree ? pg->slots : pg->positions, OPS_R),
-		OPS_BND(pg->page_table, OPS_R),
-		{pg->pool, 2ULL * pg->pool_pages * pg->page_slots * pg->kv_heads * (p->head_dimension + vd), OPS_RW},
-		OPS_BND(OpsErrorWord(o), OPS_RW));
+		{pg->sequence_of_row, r4, OPS_R}, {pg->tree ? pg->slots : pg->positions, r4, OPS_R},
+		{pg->page_table, ptb, OPS_R}, {pg->pool, pb, OPS_RW}, {OpsErrorWord(o), 4ULL, OPS_RW});
 }
 
 static uint32_t OpsAttnValDim(const SparkAttentionParams *p)
@@ -190,6 +207,9 @@ static SparkStatus OpsAttnCheckCommon(const char *op, const SparkAttentionParams
 	const SparkOpsCall *c)
 {
 	const uint32_t vd = OpsAttnValDim(p);
+	const SparkStatus pst = OpsPagedSlotsOk(op, c->pg, p->rows, p->head_dimension + vd, 1u);
+	if (pst != SPARK_STATUS_OK)
+		return pst;
 	const uint32_t gw = p->gate_offset + (p->heads - 1u) * p->gate_head_stride + (c->u[5] ? vd : p->head_dimension);
 	const OpsSlot chk[5] = {
 		{c->t[2], pb, 0u}, {c->t[0], OpsRowsBytes(p->rows, p->query_stride, p->heads * p->head_dimension, 2u), 0u},
@@ -200,17 +220,24 @@ static SparkStatus OpsAttnCheckCommon(const char *op, const SparkAttentionParams
 	return OpsCheckSlots(op, chk, 5u);
 }
 
-static void OpsAttnScanRows(uint32_t rows, const uint32_t *hp, const uint32_t *hs, uint32_t *longest, uint32_t *widest)
+static uint32_t OpsAttnScanRows(uint32_t rows, const uint32_t *hp, const uint32_t *hs, uint32_t out[3])
 {
-	uint32_t l = 0u, w = 0u, run = 0u;
+	uint32_t l = 0u, w = 0u, s = 0u, run = 0u;
+	if (!hp || !hs)
+		return 0u;
 	for (uint32_t r = 0u; r < rows; r++)
 	{
+		if (hp[r] == UINT32_MAX || hs[r] == UINT32_MAX)
+			return 0u;
 		run = (r && hs[r] == hs[r - 1u]) ? run + 1u : 1u;
 		w = run > w ? run : w;
 		l = hp[r] + 1u > l ? hp[r] + 1u : l;
+		s = hs[r] + 1u > s ? hs[r] + 1u : s;
 	}
-	*longest = l;
-	*widest = w;
+	out[0] = l;
+	out[1] = w;
+	out[2] = s;
+	return 1u;
 }
 
 static SparkStatus OpsAttnPlan(const SparkDeviceOps *o, const SparkAttentionParams *p, const SparkOpsCall *c,
@@ -218,10 +245,15 @@ static SparkStatus OpsAttnPlan(const SparkDeviceOps *o, const SparkAttentionPara
 {
 	const SparkOpsPaged *pg = c->pg;
 	*lp = *p;
-	if (!OpsAttnBaseOk(pg, p, &lp->group, c->opt[0]) || !OpsAttnKnown(p) || !c->host[0] || !c->host[1])
+	uint32_t sw[3] = {0u, 0u, 0u};
+	if (!OpsAttnBaseOk(pg, p, &lp->group, c->opt[0]) || !OpsAttnKnown(p)
+			|| !OpsAttnScanRows(p->rows, c->host[0], c->host[1], sw))
 		return OpsRefuse("attention", "invalid attention geometry or host row tables");
-	uint32_t longest = 0u, widest = 0u;
-	OpsAttnScanRows(p->rows, c->host[0], c->host[1], &longest, &widest);
+	const uint32_t longest = sw[0], widest = sw[1];
+	const SparkStatus pst = OpsPagedSlotsOk("attention", pg, p->rows, p->head_dimension + OpsAttnValDim(p), sw[2]);
+	if (pst != SPARK_STATUS_OK)
+		return pst;
+	lp->table_sequences = OpsCapSlots(pg->page_table, 4ULL * pg->pages_per_sequence);
 	if (longest > 1ULL * p->pages_per_sequence * p->page_slots)
 		return OpsRefuse("attention", "row position exceeds sequence pages");
 	const uint32_t dec = widest <= OPS_DECODE_ROWS_PER_SEQUENCE || p->row_exact || pg->tree;
@@ -315,6 +347,7 @@ static SparkStatus OpsAttnExtraPlan(const SparkAttentionParams *p, const SparkOp
 	lp->extra_partitions = ((gather ? p->gather_keys : ex_longest) + lp->partition_keys - 1u) / lp->partition_keys;
 	lp->partitions = *prim_out + lp->extra_partitions;
 	lp->partition_base = lp->row_offset = 0u;
+	lp->table_sequences = OpsCapSlots(c->pg->page_table, 4ULL * c->pg->pages_per_sequence);
 	if (gather)
 	{
 		lp->tree = 0u;
@@ -356,13 +389,18 @@ static SparkStatus OpsAttnExtra(SparkDeviceOps *o, SparkDeviceQueue *q, const Sp
 	if (st != SPARK_STATUS_OK)
 		return st;
 	const uint32_t w = p->heads * p->head_dimension;
-	const OpsSlot chk[5] = {
+	const uint64_t pb2 = 4ULL * c->pg2->pool_pages * c->pg2->page_slots
+		* c->pg2->kv_heads * SPARK_OPS_ATTENTION_WIDE_HEAD_DIM;
+	const OpsSlot chk[7] = {
 		{t[1], 4ULL * p->rows * p->heads * lp.partitions * (SPARK_OPS_ATTENTION_WIDE_HEAD_DIM + 2u), 0u},
 		{t[0], OpsRowsBytes(p->rows, p->query_stride, w, 2u), 0u},
 		{t[2], OpsRowsBytes(p->rows, p->output_stride, w, 2u), 0u},
+		{c->pg2->pool, pb2, 0u}, {c->pg2->positions, 4ULL * p->rows, 0u},
 		OPS_OPT(c->opt[0], t[1], 4ULL * p->heads, 0u), OPS_CHK_IF(c->u[0], t[3], 4ULL * p->rows * p->gather_keys)
 	};
-	st = OpsCheckSlots("attention_extra", chk, 5u);
+	st = OpsPagedSlotsOk("attention_extra", c->pg, p->rows, 2u * SPARK_OPS_ATTENTION_WIDE_HEAD_DIM, 1u);
+	if (st == SPARK_STATUS_OK)
+		st = OpsCheckSlots("attention_extra", chk, 7u);
 	if (st == SPARK_STATUS_OK)
 		st = OpsAttnExtraPass(o, q, &lp, prim, c);
 	if (st != SPARK_STATUS_OK)
@@ -393,12 +431,13 @@ static SparkStatus OpsAttnGather(SparkDeviceOps *o, SparkDeviceQueue *q, const S
 	lp.tree = lp.row_offset = lp.partition_base = lp.extra_partitions = lp.window_partitions = 0u;
 	lp.partition_keys = SPARK_ATTENTION_DECODE_PARTITION_KEYS;
 	lp.partitions = (p->gather_keys + lp.partition_keys - 1u) / lp.partition_keys;
+	lp.table_sequences = OpsCapSlots(pg->page_table, 4ULL * pg->pages_per_sequence);
 	SparkOpsCall cc = {.pg = pg, .opt = {c->opt[0]}, .t = {t[0], t[1], t[3], t[4]}, .u = {[5] = 1u}};
-	SparkStatus st = OpsAttnCheckCommon("attention_gather", p,
-		SparkOpsAttentionGatherScratchBytes(p->rows, p->heads, OpsAttnValDim(p), p->gather_keys), &cc);
-	const OpsSlot ex[2] = {{t[2], 4ULL * p->rows * p->gather_keys, 0u}, {pg->positions, 4ULL * p->rows, 0u}};
+	const uint64_t sb = SparkOpsAttentionGatherScratchBytes(p->rows, p->heads, OpsAttnValDim(p), p->gather_keys);
+	SparkStatus st = OpsAttnCheckCommon("attention_gather", p, sb, &cc);
+	const OpsSlot ex[1] = {{t[2], 4ULL * p->rows * p->gather_keys, 0u}};
 	if (st == SPARK_STATUS_OK)
-		st = OpsCheckSlots("attention_gather", ex, 2u);
+		st = OpsCheckSlots("attention_gather", ex, 1u);
 	if (st != SPARK_STATUS_OK)
 		return st;
 	uint32_t gh;
@@ -425,6 +464,13 @@ static uint64_t OpsIdxWeightBytes(const SparkIndexerParams *p)
 {
 	const uint32_t elem = p->weight_f32 ? 4u : 2u;
 	return !p->weight_stride ? 1ULL * p->heads * elem : OpsRowsBytes(p->rows, p->weight_stride, p->heads, elem);
+}
+
+static uint64_t OpsIdxTableNeed(const SparkIndexerParams *p, uint64_t pt1)
+{
+	const uint32_t psq = (p->pool_pages + p->pages_per_sequence - 1u) / p->pages_per_sequence;
+	const uint32_t sq = p->sequences ? p->sequences : psq;
+	return (sq ? sq : 1ULL) * pt1;
 }
 
 static uint64_t OpsIdxPoolBytes(const SparkIndexerParams *p)
@@ -457,13 +503,16 @@ static SparkStatus OpsIdxStore(SparkDeviceOps *o, SparkDeviceQueue *q, const Spa
 	const SparkIndexerParams *p = c->p;
 	if (!OpsIdxStoreOk(p, c->opt))
 		return OpsRefuse("indexer_store_keys", "invalid indexer store_keys geometry");
-	const uint64_t r4 = 4ULL * p->rows, d4 = 4ULL * p->head_dimension;
-	const OpsGrid g = {SPARK_OPS_INDEXER_STORE_KEYS, p->rows, 1u, 1u, OpsThreads(p->head_dimension, 256u), sizeof(*p), p};
+	const uint64_t r4 = 4ULL * p->rows, d4 = 4ULL * p->head_dimension, pt1 = 4ULL * p->pages_per_sequence;
+	SparkIndexerParams lp = *p;
+	lp.table_sequences = OpsCapSlots(c->t[4], pt1);
+	const OpsGrid g = {SPARK_OPS_INDEXER_STORE_KEYS, p->rows, 1u, 1u,
+		OpsThreads(p->head_dimension, 256u), sizeof(lp), &lp};
 	return OPS_RUN(o, q, g,
 		{c->t[0], OpsRowsBytes(p->rows, p->key_stride, p->head_dimension, 2u), OPS_R},
 		OPS_OPT(c->opt[1], c->t[0], d4, OPS_R), OPS_OPT(c->opt[2], c->t[0], d4, OPS_R),
 		{c->t[1], r4, OPS_R}, {c->t[2], r4, OPS_R}, {c->t[3], r4, OPS_R},
-		{c->t[4], 4ULL * p->pages_per_sequence, OPS_R}, {c->t[5], OpsIdxPoolBytes(p), OPS_RW},
+		{c->t[4], OpsIdxTableNeed(p, pt1), OPS_R}, {c->t[5], OpsIdxPoolBytes(p), OPS_RW},
 		OPS_BND(OpsErrorWord(o), OPS_RW),
 		OPS_OPT(c->opt[0], c->t[0], OpsRowsBytes(p->rows, p->gate_stride, p->head_dimension, 2u), OPS_R));
 }
@@ -486,14 +535,16 @@ static SparkStatus OpsIdxScore(SparkDeviceOps *o, SparkDeviceQueue *q, const Spa
 		return OpsRefuse("indexer_score", "invalid indexer_score geometry");
 	if (!p->heads_in_order && p->weight_scale == 0.0f && (p->heads & 15u))
 		return OpsRefuse("indexer_score", "unscaled unordered heads require multiple of 16");
-	const uint64_t r4 = 4ULL * p->rows;
+	const uint64_t r4 = 4ULL * p->rows, pt1 = 4ULL * p->pages_per_sequence;
+	SparkIndexerParams lp = *p;
+	lp.table_sequences = OpsCapSlots(c->t[3], pt1);
 	const OpsGrid g = {SPARK_OPS_INDEXER_SCORE,
 		(p->score_stride + SPARK_INDEXER_SCORE_BLOCK_POSITIONS - 1u) / SPARK_INDEXER_SCORE_BLOCK_POSITIONS,
-		p->rows, 1u, SPARK_INDEXER_SCORE_THREADS, sizeof(*p), p};
+		p->rows, 1u, SPARK_INDEXER_SCORE_THREADS, sizeof(lp), &lp};
 	return OPS_RUN(o, q, g,
 		{c->t[0], OpsRowsBytes(p->rows, p->query_stride, p->heads * p->head_dimension, 2u), OPS_R},
 		{c->t[1], OpsIdxWeightBytes(p), OPS_R}, {c->t[2], OpsIdxPoolBytes(p), OPS_R},
-		{c->t[3], 4ULL * p->pages_per_sequence, OPS_R}, {c->t[4], r4, OPS_R}, {c->t[5], r4, OPS_R},
+		{c->t[3], OpsIdxTableNeed(p, pt1), OPS_R}, {c->t[4], r4, OPS_R}, {c->t[5], r4, OPS_R},
 		{c->t[6], 4ULL * p->rows * p->score_stride, OPS_W}, OPS_BND(OpsErrorWord(o), OPS_RW));
 }
 
@@ -504,13 +555,15 @@ static SparkStatus OpsIdxPooled(SparkDeviceOps *o, SparkDeviceQueue *q, const Sp
 			|| p->key_ratio > SPARK_INDEXER_KERNEL_MAX_RATIO || p->weight_scale == 0.0f)
 		return OpsRefuse("indexer_score_pooled", "invalid pooled indexer score geometry");
 	const SparkTensor *w = c->pnorm ? c->pnorm->weight : 0, *b = c->pnorm ? c->pnorm->bias : 0;
-	const uint64_t nb4 = 4ULL * p->head_dimension, r4 = 4ULL * p->rows;
+	const uint64_t nb4 = 4ULL * p->head_dimension, r4 = 4ULL * p->rows, pt1 = 4ULL * p->pages_per_sequence;
+	SparkIndexerParams lp = *p;
+	lp.table_sequences = OpsCapSlots(c->t[4], pt1);
 	const OpsGrid g = {SPARK_OPS_INDEXER_SCORE_POOLED, p->score_stride, p->rows, 1u,
-		OpsThreads(p->head_dimension, 256u), sizeof(*p), p};
+		OpsThreads(p->head_dimension, 256u), sizeof(lp), &lp};
 	return OPS_RUN(o, q, g,
 		{c->t[0], OpsRowsBytes(p->rows, p->query_stride, p->heads * p->head_dimension, 2u), OPS_R},
 		{c->t[1], OpsIdxWeightBytes(p), OPS_R}, {c->t[3], OpsIdxPoolBytes(p), OPS_R},
-		{c->t[4], 4ULL * p->pages_per_sequence, OPS_R}, {c->t[5], r4, OPS_R}, {c->t[6], r4, OPS_R},
+		{c->t[4], OpsIdxTableNeed(p, pt1), OPS_R}, {c->t[5], r4, OPS_R}, {c->t[6], r4, OPS_R},
 		{c->t[7], 4ULL * p->rows * p->score_stride, OPS_W}, OPS_BND(OpsErrorWord(o), OPS_RW),
 		{c->t[2], p->key_ratio * nb4, OPS_R}, OPS_OPT(w, c->t[2], nb4, OPS_R), OPS_OPT(b, c->t[2], nb4, OPS_R));
 }
@@ -557,12 +610,14 @@ static SparkStatus OpsIdxPoolKeys(SparkDeviceOps *o, SparkDeviceQueue *q, const 
 		return OpsRefuse("indexer_pool_keys", "invalid rows or key_stride");
 	if (p->key_ratio < 2u || p->key_ratio > SPARK_INDEXER_KERNEL_MAX_RATIO)
 		return OpsRefuse("indexer_pool_keys", "invalid key_ratio");
+	const uint64_t wb = 2ULL * (p->key_ratio - 1u) * p->head_dimension;
 	SparkIndexerParams lp = *p;
 	lp.sequences = sq->sequences;
 	lp.commit = sq->commit;
+	lp.state_slots = OpsCapSlots(c->t[0], wb);
 	const OpsGrid g = {SPARK_OPS_INDEXER_POOL_KEYS, (p->head_dimension + 255u) / 256u, sq->sequences, 1u,
 		OpsThreads(p->head_dimension, 256u), sizeof(lp), &lp};
-	return OPS_RUN(o, q, g, {c->t[0], 2ULL * (p->key_ratio - 1u) * p->head_dimension, OPS_RW},
+	return OPS_RUN(o, q, g, {c->t[0], 1ULL * sq->sequences * wb, OPS_RW},
 		{sq->state_index, 4ULL * sq->sequences, OPS_R}, {sq->row_begin, 4ULL * (sq->sequences + 1u), OPS_R},
 		{c->t[1], OpsRowsBytes(p->rows, p->key_stride, p->head_dimension, 2u), OPS_R},
 		{c->t[2], 2ULL * p->rows * p->head_dimension, OPS_W});

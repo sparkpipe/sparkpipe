@@ -238,10 +238,22 @@ static uint64_t D41FileBytes(const char *path)
 	return b;
 }
 
-static void D41Sibling(const char *p, const char *n, char *out, size_t cap)
+static SparkStatus D41Sibling(const char *p, const char *n, char *out, size_t cap)
 {
+	if (!p || !n || !out || !cap)
+		SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
 	const char *sl = strrchr(p, '/');
-	snprintf(out, cap, "%.*s/%s", sl ? (int32_t)(sl - p) : 1, sl ? p : ".", n);
+	const size_t dl = sl ? (size_t)(sl - p) : 1u, nl = strlen(n);
+	if (dl > (size_t)INT32_MAX || dl >= cap || nl >= cap - dl - 1u) {
+		out[0] = '\0';
+		SPARK_FAIL(SPARK_STATUS_CAPACITY_EXCEEDED);
+	}
+	const int32_t rc = snprintf(out, cap, "%.*s/%s", (int32_t)dl, sl ? p : ".", n);
+	if (rc < 0 || (size_t)rc >= cap) {
+		out[0] = '\0';
+		SPARK_FAIL(SPARK_STATUS_CAPACITY_EXCEEDED);
+	}
+	return SPARK_STATUS_OK;
 }
 
 static inline uint32_t D41BackupRank(uint32_t c, uint32_t o, uint32_t sl)
@@ -349,9 +361,11 @@ static uint32_t DfReadPlacement(const char *path, uint32_t placed, uint16_t *ids
 
 static SparkStatus df_open_placement(D41ModelState *s, const char *pack_path)
 {
+	char path[1024];
+	D41_TRY(D41Sibling(pack_path, "expert_placement.bin", path, sizeof(path)));
 	uint64_t tbl = (uint64_t)D41_LAYERS * D41_EXPERTS, mb = (3u + D41_BACKUP_COPIES) * tbl;
 	uint16_t *ids = malloc(tbl * sizeof(*ids));
-	uint8_t *maps = calloc(mb, 1u);
+	uint8_t *maps = calloc(mb, sizeof(*maps));
 	if (!ids || !maps) {
 		free(ids);
 		free(maps);
@@ -359,8 +373,6 @@ static SparkStatus df_open_placement(D41ModelState *s, const char *pack_path)
 	}
 	for (uint64_t i = 0u; i < tbl; ++i)
 		ids[i] = (uint16_t)(i % D41_EXPERTS);
-	char path[1024];
-	D41Sibling(pack_path, "expert_placement.bin", path, sizeof(path));
 	uint32_t placed = (s->header.flags & SPARK_DSV41_FLASH_STAGEPACK_FLAG_PLACED_EXPERTS) != 0u;
 	uint32_t valid = DfReadPlacement(path, placed, ids, maps);
 	free(ids);
@@ -414,7 +426,7 @@ static SparkStatus df_open_engram_tables(D41ModelState *s, const char *pack_path
 	uint64_t rows[2];
 	int64_t num[8 + 48 + 48];
 	size_t mb = D41_VOCAB * sizeof(int32_t);
-	D41Sibling(pack_path, "engram_tables.bin", path, sizeof(path));
+	D41_TRY(D41Sibling(pack_path, "engram_tables.bin", path, sizeof(path)));
 	uint32_t rd_ok = D41ReadFile(path, 0u, head, sizeof(head)) == SPARK_STATUS_OK &&
 		D41ReadFile(path, sizeof(head), rows, sizeof(rows)) == SPARK_STATUS_OK &&
 		D41ReadFile(path, sizeof(head) + sizeof(rows), num, sizeof(num)) == SPARK_STATUS_OK;
@@ -440,8 +452,10 @@ static SparkStatus DfOpenEngramShard(D41ModelState *s, const char *pack_path)
 {
 	char sha_path[1100];
 	D41PackHeader h = {0};
-	D41Sibling(pack_path, "engram.spengram", s->engram_path, sizeof(s->engram_path));
-	snprintf(sha_path, sizeof(sha_path), "%s.digest", s->engram_path);
+	D41_TRY(D41Sibling(pack_path, "engram.spengram", s->engram_path, sizeof(s->engram_path)));
+	const int32_t sn = snprintf(sha_path, sizeof(sha_path), "%s.digest", s->engram_path);
+	if (sn < 0 || (size_t)sn >= sizeof(sha_path))
+		SPARK_FAIL(SPARK_STATUS_CAPACITY_EXCEEDED);
 	s->engram_bytes = D41FileBytes(s->engram_path);
 	memset(s->engram_sha256, 0, sizeof(s->engram_sha256));
 	FILE *f = fopen(sha_path, "rb");

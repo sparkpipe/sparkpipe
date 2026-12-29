@@ -1,15 +1,9 @@
 #!/usr/bin/env python3
-"""Every rank of a DSV4.1 lane takes the same path whether or not it captures taps.
-
-Only the tap rank holds a tap slab (`tap_slab`), so a path choice that reads it sends that rank
-down a different sequence of collectives from its peers and the lane hangs. The slab may be read
-only by the tap hook, which writes rows into it, and by the tap plan, which sets it. The flag
-that taps are on (`taps`) is set on every rank by the tap plan, so the owned-rows gather in the
-tap hook runs on every rank alike.
-"""
-
+import os
 import re
+import subprocess
 import sys
+import tempfile
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -62,6 +56,38 @@ def functions(text):
     return result
 
 
+def run_fm08_c11_sanitizer() -> int:
+    cc = os.environ.get("CC", "cc")
+    subprocess.run(
+        ["make", "-s", "build/skl2_dsv41_embedded.h", "build/skl2_norm_embedded.h",
+         "build/skl2_linear_embedded.h", "build/skl2_route_embedded.h", "build/skl2_head_embedded.h",
+         "build/skl2_allreduce_embedded.h", "build/skl2_allreduce_policy.h", "build/skl2_attn_shared_embedded.h",
+         "build/libsparkpipe_runtime.a", "build/libsparkpipe_model_common.a", "build/libsparkpipe_core.a"],
+        cwd=ROOT, check=True,
+    )
+    with tempfile.TemporaryDirectory() as td:
+        probe_c, probe_b, exe = Path(td) / "p.c", Path(td) / "p", Path(td) / "fm08"
+        probe_c.write_text("int main(void){return 0;}\n")
+        san = ["-fsanitize=address,undefined", "-fno-omit-frame-pointer"]
+        has_san = subprocess.run([cc, "-std=c11", *san, str(probe_c), "-o", str(probe_b)], capture_output=True).returncode == 0
+        cmd = [
+            cc, "-std=c11", "-O1", "-g", "-Wall", "-Wextra", "-Werror", "-D_GNU_SOURCE",
+            "-DSPARKPIPE_SKL2_HOST_LAUNCH", "-DDSV41_FLASH_TP_DEGREE=16u", '-DDSV41_FLASH_CONTRACT_SHA256="0000"',
+            *(san if has_san else []), "-I.", "-Ibuild", "-Iinclude", "-Isrc", "-Itests/cuda_stub",
+            "-Imodules/dsv41_flash_resident_decode_stage/include", "-Imodel-families/dsv41_flash/source",
+            "-Imodel-families/dsv41_flash/include", "-Imodel-families/common/include",
+            "tests/test_dsv41_fm08_stage.c", "tests/cuda_stub/cuda_runtime_stub.c", "tests/cuda_stub/device_stub.c",
+            "runtime/device/device.c", "runtime/device/program.c", "build/libsparkpipe_runtime.a",
+            "build/libsparkpipe_model_common.a", "build/libsparkpipe_core.a", "-ldl", "-lm", "-pthread", "-o", str(exe),
+        ]
+        subprocess.run(cmd, cwd=ROOT, check=True)
+        res = subprocess.run([str(exe)], cwd=ROOT, capture_output=True, text=True)
+        if res.returncode != 0 or "PASS test_dsv41_fm08_stage" not in res.stdout:
+            sys.stderr.write(res.stdout + res.stderr)
+            return 1
+    return 0
+
+
 def main():
     text = strip(SOURCE.read_text())
     bodies = functions(text)
@@ -86,6 +112,8 @@ def main():
     for failure in failures:
         print(f"FAIL {failure}")
     if failures:
+        return 1
+    if run_fm08_c11_sanitizer() != 0:
         return 1
     print(f"PASS dsv41 tap paths: tap_slab read only by {sorted(name for name in readers if name)}")
     return 0

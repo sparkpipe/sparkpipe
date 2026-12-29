@@ -27,8 +27,11 @@ kernel void spark_causal_conv_silu(constant SparkConvParams &p [[buffer(0)]], de
 	const uint dilation = p.dilation != 0u ? p.dilation : 1u, span = SPARK_CONV_SPAN(taps_count, dilation);
 	if ( channel >= p.channels || sequence >= p.sequences || taps_count > SPARK_CONV_TAPS_MAX || span > SPARK_CONV_SPAN_MAX )
 		return;
+	const uint state_slot = state_index[sequence];
+	if ( state_slot >= p.state_slots )
+		return;
 	const float cb = p.has_bias != 0u ? SparkMathBf16ToFloat(bias[channel]) : 0.0f;
-	device ushort *slot = window + ((ulong)state_index[sequence] * p.channels + channel) * span;
+	device ushort *slot = window + ((ulong)state_slot * p.channels + channel) * span;
 	const uint begin = row_begin[sequence], end = row_begin[sequence + 1u];
 	if ( p.tree == 0u && dilation == 1u && taps_count == 4u )
 	{
@@ -360,14 +363,17 @@ kernel void spark_gated_delta_rule(constant SparkDeltaParams &p [[buffer(0)]], d
 	if ( col0 >= V || sequence >= p.sequences || K != 128u )
 		return;
 	const uint simd_col = col0 + simd * SPARK_DELTA_COLS_PER_SIMD;
+	const uint state_slot = state_index[sequence];
+	if ( state_slot >= p.state_slots )
+		return;
 	const bool simd_valid = simd_col < V;
-	device float *s_base = state + (((ulong)state_index[sequence] * p.value_heads + head) * K) * V;
+	device float *s_base = state + (((ulong)state_slot * p.value_heads + head) * K) * V;
 	float4 cell[SPARK_DELTA_COLS_PER_SIMD];
 	SparkDeltaLoadState(s_base, col0, V, tid, lane, simd, st, cell);
 	const uint begin = row_begin[sequence], end = row_begin[sequence + 1u];
 	for ( uint row = begin; row < end; row++ )
 	{
-		if ( p.tree != 0u && state_loads[row] != 0u )
+		if ( p.tree != 0u && state_loads[row] != 0u && state_loads[row] <= SPARK_DELTA_SNAPSHOT_MAX )
 		{
 			device const float *snap = snapshots + (((ulong)(state_loads[row] - 1u) * p.value_heads + head) * K) * V;
 			threadgroup_barrier(mem_flags::mem_threadgroup);
@@ -469,7 +475,9 @@ kernel void spark_ssm_scan(constant SparkSsmParams &p [[buffer(0)]], device floa
 	const uint D = p.head_dimension, N = p.state_dimension, d_inner = p.heads * D;
 	const uint grp = head / (p.heads / p.groups), b_off = d_inner + grp * N, c_off = d_inner + (p.groups + grp) * N;
 	const float a_neg = -SPARK_MATH_EXP(a_log[head]), ds = d_skip[head], dtb = dt_bias[head];
-	const ulong hd_ds = (ulong)D * N, base_slot = ((ulong)state_index[seq] * p.heads + head) * hd_ds;
+	const uint state_slot = state_index[seq];
+	if ( state_slot >= p.state_slots ) return;
+	const ulong hd_ds = (ulong)D * N, base_slot = ((ulong)state_slot * p.heads + head) * hd_ds;
 	for ( uint d = simd; d < D; d += 4u )
 	{
 		device float *st_row = state + base_slot + (ulong)d * N;
@@ -477,7 +485,7 @@ kernel void spark_ssm_scan(constant SparkSsmParams &p [[buffer(0)]], device floa
 		SparkSsmLoad4(st_row, N, lane, h);
 		for ( uint row = begin; row < end; row++ )
 		{
-			if ( p.tree != 0u && state_loads[row] != 0u )
+			if ( p.tree != 0u && state_loads[row] != 0u && state_loads[row] <= SPARK_DELTA_SNAPSHOT_MAX )
 			{
 				const ulong sbase = ((ulong)(state_loads[row] - 1u) * p.heads + head) * hd_ds + (ulong)d * N;
 				SparkSsmLoad4(snapshots + sbase, N, lane, h);

@@ -153,11 +153,12 @@ static SparkStatus OpsKvSave(SparkDeviceOps *o, SparkDeviceQueue *q, const Spark
 		return OpsRefuse("kv_compress_save", "invalid kv_compress_save geometry");
 	SparkCompressParams lp = *p;
 	lp.mapped = !!rm;
+	lp.state_slots = OpsCapSlots(c->t[2], 4ULL * p->state_stride);
 	const uint64_t rw4 = 4ULL * p->rows * p->width, r4 = 4ULL * p->rows;
 	const uint32_t sk = rm ? OPS_SKIP : 0u;
 	const OpsGrid g = {SPARK_OPS_KV_COMPRESS_SAVE, OpsVecGrid(p->width, 4u), p->sequences, 1u, 256u, sizeof(lp), &lp};
 	return OPS_RUN(o, q, g, {c->t[0], rw4, OPS_R | sk}, {c->t[1], rw4, OPS_R | sk},
-		{c->t[2], 4ULL * p->state_stride, OPS_RW}, {c->t[3], r4, OPS_R | sk},
+		{c->t[2], 4ULL * p->sequences * p->state_stride, OPS_RW}, {c->t[3], r4, OPS_R | sk},
 		{sq->row_begin, 4ULL * (p->sequences + 1u), OPS_R}, {sq->state_index, 4ULL * p->sequences, OPS_R},
 		OPS_OPT(rm, c->t[3], r4, OPS_R));
 }
@@ -170,9 +171,11 @@ static SparkStatus OpsKvComp(SparkDeviceOps *o, SparkDeviceQueue *q, const Spark
 		return OpsRefuse("kv_compress", "invalid kv_compress geometry");
 	const uint64_t rw4 = 4ULL * p->rows * p->width;
 	const uint32_t r2 = p->ratio == 2u, sk = r2 ? 0u : OPS_SKIP;
-	const OpsGrid g = {SPARK_OPS_KV_COMPRESS, OpsVecGrid(p->width, 4u), p->rows, 1u, 256u, sizeof(*p), p};
+	SparkCompressParams lp = *p;
+	lp.state_slots = r2 ? OpsCapSlots(c->t[2], 4ULL * p->state_stride) : 0u;
+	const OpsGrid g = {SPARK_OPS_KV_COMPRESS, OpsVecGrid(p->width, 4u), p->rows, 1u, 256u, sizeof(lp), &lp};
 	const SparkStatus st = OPS_RUN(o, q, g, {c->t[0], rw4, OPS_R}, {r2 ? c->t[1] : c->t[0], rw4, OPS_R | sk},
-		{r2 ? c->t[2] : c->t[0], 4ULL * p->state_stride, OPS_R | sk}, {c->t[3], 4ULL * p->rows, OPS_R},
+		{r2 ? c->t[2] : c->t[0], 4ULL * p->sequences * p->state_stride, OPS_R | sk}, {c->t[3], 4ULL * p->rows, OPS_R},
 		{sq->row_begin, 4ULL * (p->sequences + 1u), OPS_R}, {sq->state_index, 4ULL * p->sequences, OPS_R},
 		{c->t[4], 2ULL * p->rows * p->width, OPS_W});
 	if (st != SPARK_STATUS_OK || !r2 || !p->commit)
@@ -209,13 +212,15 @@ static SparkStatus OpsNgramHash(SparkDeviceOps *o, SparkDeviceQueue *q, const Sp
 	const SparkStatus st = OpsNgramOk("ngram_hash", p, c->seq);
 	if (st != SPARK_STATUS_OK)
 		return st;
-	const uint64_t cols = 1ULL * p->orders * p->heads, r4 = 4ULL * p->rows;
+	const uint64_t cols = 1ULL * p->orders * p->heads, r4 = 4ULL * p->rows, hb = 4ULL * p->history_stride;
+	SparkNgramParams lp = *p;
+	lp.state_slots = OpsCapSlots(c->t[2], hb);
 	const uint32_t mp = c->u[0];
 	const OpsGrid g = {mp ? SPARK_OPS_NGRAM_HASH_MAPPED : SPARK_OPS_NGRAM_HASH,
-		(p->rows + 63u) / 64u, 1u, 1u, 64u, sizeof(*p), p};
+		(p->rows + 63u) / 64u, 1u, 1u, 64u, sizeof(lp), &lp};
 	return OPS_RUN(o, q, g, {c->t[0], r4, OPS_R}, {c->t[1], r4, OPS_R},
 		{c->seq->row_begin, 4ULL * (p->sequences + 1u), OPS_R}, {c->seq->state_index, 4ULL * p->sequences, OPS_R},
-		OPS_BND(c->t[2], OPS_R), {c->t[3], 8ULL * (p->orders + 1u), OPS_R}, {c->t[4], 8ULL * cols, OPS_R},
+		{c->t[2], p->sequences * hb, OPS_R}, {c->t[3], 8ULL * (p->orders + 1u), OPS_R}, {c->t[4], 8ULL * cols, OPS_R},
 		{c->t[5], 8ULL * cols, OPS_R}, {c->t[6], 8ULL * p->rows * cols, OPS_W},
 		{mp ? c->t[7] : c->t[0], 0u, (mp ? OPS_R : 0u) | OPS_SKIP});
 }
@@ -244,15 +249,16 @@ static SparkStatus OpsNgramHist(SparkDeviceOps *o, SparkDeviceQueue *q, const Sp
 	const SparkStatus st = OpsNgramOk("ngram_history", p, c->seq);
 	if (st != SPARK_STATUS_OK)
 		return st;
+	const uint64_t r4 = 4ULL * p->rows, hb = 4ULL * p->history_stride;
 	SparkNgramParams lp = *p;
 	lp.mapped = !!c->opt[0];
-	const uint64_t r4 = 4ULL * p->rows;
+	lp.state_slots = OpsCapSlots(c->t[1], hb);
 	const uint32_t tm = c->u[0];
 	const OpsGrid g = {tm ? SPARK_OPS_NGRAM_HISTORY_MAPPED : SPARK_OPS_NGRAM_HISTORY,
 		(p->sequences + 63u) / 64u, 1u, 1u, 64u, sizeof(lp), &lp};
 	return OPS_RUN(o, q, g, {c->t[0], r4, OPS_R | (c->opt[0] ? OPS_SKIP : 0u)},
 		{c->seq->row_begin, 4ULL * (p->sequences + 1u), OPS_R}, {c->seq->state_index, 4ULL * p->sequences, OPS_R},
-		OPS_BND(c->t[1], OPS_RW), OPS_OPT(c->opt[0], c->t[0], r4, OPS_R),
+		{c->t[1], p->sequences * hb, OPS_RW}, OPS_OPT(c->opt[0], c->t[0], r4, OPS_R),
 		{tm ? c->t[2] : c->t[0], 0u, (tm ? OPS_R : 0u) | OPS_SKIP});
 }
 
