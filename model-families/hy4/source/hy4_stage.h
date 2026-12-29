@@ -6,7 +6,7 @@
 #include <stdlib.h>
 #include <string.h>
 
-#include "sparkpipe/spark_cuda_stage_common.h"
+#include "sparkpipe/spark_stage_family_dry.h"
 #include "sparkpipe/spark_tp_device_collective.h"
 #include "sparkpipe/spark_weight_codec.h"
 #include "inference/kernels/attn.h"
@@ -17,7 +17,6 @@
 #include "inference/kernels/project.h"
 #include "inference/kernels/topk_exact.h"
 #include "inference/kernels/topk_exact_plan.h"
-#include "inference/kernels/topk_group.h"
 #include "sparkpipe/spark_hy4_family.h"
 #include "sparkpipe/spark_gpu.h"
 #include "skl2_hy4_embedded.h"
@@ -29,7 +28,12 @@
 #define HY_MAX_LAYERS 80u
 #define HY_MAX_INDEX_LAYERS 24u
 
-typedef enum HyWeightCodec { HY_CODEC_MXFP8 = 0u, HY_CODEC_FP8_BLOCK128 = 1u, HY_CODEC_BF16 = 2u } HyWeightCodec;
+typedef enum HyWeightCodec
+{
+	HY_CODEC_MXFP8 = 0u,
+	HY_CODEC_FP8_BLOCK128 = 1u,
+	HY_CODEC_BF16 = 2u
+} HyWeightCodec;
 
 typedef struct HyConfig
 {
@@ -38,44 +42,49 @@ typedef struct HyConfig
 	float rope_theta;
 	uint32_t index_heads, index_dim, index_topk, index_layers, dense_layers, experts, local_experts, top_k, moe_inter;
 	float route_scale, swiglu_limit, epsilon, index_norm_epsilon, hc_epsilon, hc_magnitude;
-	uint32_t page_slots;
-	uint32_t swa_heads, sliding_window, index_kpool, moe_hidden, sandwich_norm;
+	uint32_t page_slots, swa_heads, sliding_window, index_kpool, moe_hidden, sandwich_norm;
 	float swa_rope_theta;
 	uint32_t engram_layers, engram_heads_per_order, engram_head_dim, engram_pad_id;
 } HyConfig;
 
-static inline bool HyIndexerLayer(uint32_t layer) { return layer == 0u || layer % 4u == 1u; }
-static inline bool HyLayerIsSwa(const HyConfig *g, uint32_t layer) { return g->sliding_window != 0u && !HyIndexerLayer(layer); }
-static inline uint32_t HyLayerHeads(const HyConfig *g, uint32_t layer) { return HyLayerIsSwa(g, layer) ? g->swa_heads : g->heads; }
-static inline uint32_t HyLayerRankHeads(const HyConfig *g, uint32_t layer) { return HyLayerHeads(g, layer) / g->tp_degree; }
-static inline uint32_t HyMaxRankHeads(const HyConfig *g) { return (g->swa_heads > g->heads ? g->swa_heads : g->heads) / g->tp_degree; }
-static inline float HyLayerRopeTheta(const HyConfig *g, uint32_t layer) { return HyLayerIsSwa(g, layer) ? g->swa_rope_theta : g->rope_theta; }
-static inline uint32_t HyMoeHidden(const HyConfig *g) { return g->moe_hidden != 0u ? g->moe_hidden : g->hidden; }
-static inline uint32_t HyIndexKvLayers(const HyConfig *g) { return g->index_kpool > 1u ? 2u * g->index_layers : g->index_layers; }
-static inline int32_t HyEngramSlot(const HyConfig *g, uint32_t layer) { return (g->engram_layers != 0u && (layer == 1u || layer == 11u || layer == 21u || layer == 31u)) ? (int32_t)(layer / 10u) : -1; }
-static inline uint32_t HyEngramTotalHeads(const HyConfig *g) { return 2u * g->engram_heads_per_order; }
-static inline uint32_t HyEngramLocalHeads(const HyConfig *g) { return g->engram_layers != 0u ? HyEngramTotalHeads(g) / g->tp_degree : 0u; }
-static inline uint32_t HyEngramWidth(const HyConfig *g) { return HyEngramTotalHeads(g) * g->engram_head_dim; }
-static inline uint32_t HyQkDim(const HyConfig *g) { return g->nope + g->rope; }
-static inline uint32_t HySlot(const HyConfig *g) { return g->latent + g->rope; }
-static inline uint32_t HyResidual(const HyConfig *g) { return g->streams * g->hidden; }
-static inline uint32_t HyIndexWidth(const HyConfig *g) { return g->index_heads * g->index_dim; }
-static inline uint32_t HyRecord(const HyConfig *g) { return LM_LATENT_SHARD_RECORD_FLOATS(g->latent); }
-static inline uint32_t HyKvSlotBytes(const HyConfig *g) { return HySlot(g) * 2u; }
-static inline uint32_t HyIndexSlotBytes(const HyConfig *g) { return g->index_dim * 2u; }
+#define HyIndexerLayer(l) ((l) == 0u || (l) % 4u == 1u)
+#define HyLayerIsSwa(g, l) ((g)->sliding_window && !HyIndexerLayer(l))
+#define HyLayerHeads(g, l) (HyLayerIsSwa(g, l) ? (g)->swa_heads : (g)->heads)
+#define HyLayerRankHeads(g, l) (HyLayerHeads(g, l) / (g)->tp_degree)
+#define HyMaxRankHeads(g) (((g)->swa_heads > (g)->heads ? (g)->swa_heads : (g)->heads) / (g)->tp_degree)
+#define HyLayerRopeTheta(g, l) (HyLayerIsSwa(g, l) ? (g)->swa_rope_theta : (g)->rope_theta)
+#define HyMoeHidden(g) ((g)->moe_hidden ? (g)->moe_hidden : (g)->hidden)
+#define HyIndexKvLayers(g) ((g)->index_kpool > 1u ? 2u * (g)->index_layers : (g)->index_layers)
+#define HyEngramSlot(g, l) (((g)->engram_layers && ((l) % 10u == 1u) && (l) <= 31u) ? (int32_t)((l) / 10u) : -1)
+#define HyEngramTotalHeads(g) (2u * (g)->engram_heads_per_order)
+#define HyEngramLocalHeads(g) ((g)->engram_layers ? HyEngramTotalHeads(g) / (g)->tp_degree : 0u)
+#define HyEngramWidth(g) (HyEngramTotalHeads(g) * (g)->engram_head_dim)
+#define HyQkDim(g) ((g)->nope + (g)->rope)
+#define HySlot(g) ((g)->latent + (g)->rope)
+#define HyResidual(g) ((g)->streams * (g)->hidden)
+#define HyIndexWidth(g) ((g)->index_heads * (g)->index_dim)
+#define HyRecord(g) LM_LATENT_SHARD_RECORD_FLOATS((g)->latent)
+#define HyKvSlotBytes(g) (HySlot(g) * 2u)
+#define HyIndexSlotBytes(g) ((g)->index_dim * 2u)
 
-typedef struct HyScaled { const void *weight, *scale; uint8_t codec; } HyScaled;
+typedef struct HyScaled
+{
+	const void *weight, *scale;
+	uint8_t codec;
+} HyScaled;
 
 typedef struct HyLayer
 {
-	const float *attn_hc_fn, *attn_hc_base, *attn_hc_scale, *mlp_hc_fn, *mlp_hc_base, *mlp_hc_scale;
-	const float *sinks, *index_k_norm, *index_k_bias, *index_k_val, *index_k_gate, *index_ape, *router_bias;
-	const uint16_t *input_norm, *post_norm, *attn_post_norm, *mlp_post_norm, *q_norm, *kv_norm, *uk, *uv, *index_weights, *index_tok_norm, *router;
-	const uint16_t *moe_down_proj, *moe_up_proj;
+	const float *attn_hc_fn, *attn_hc_base, *attn_hc_scale, *mlp_hc_fn, *mlp_hc_base, *mlp_hc_scale,
+		*sinks, *index_k_norm, *index_k_bias, *index_k_val, *index_k_gate, *index_ape, *router_bias;
+	const uint16_t *input_norm, *post_norm, *attn_post_norm, *mlp_post_norm, *q_norm, *kv_norm,
+		*uk, *uv, *index_weights, *index_tok_norm, *router, *moe_down_proj, *moe_up_proj;
 	const void *engram_table, *engram_table_scale;
 	const uint64_t *engram_mult, *engram_primes, *engram_offsets;
-	const uint16_t *engram_head_norms, *engram_kv_w, *engram_kv_b, *engram_norm_k, *engram_norm_q, *engram_pre_gamma, *engram_hc_scales;
-	HyScaled q_a, q_b, kv_a, gate, out, index_q, index_k, ffn_gate_up, ffn_down, moe_w1, moe_w3, moe_w2, shared_gate_up, shared_down;
+	const uint16_t *engram_head_norms, *engram_kv_w, *engram_kv_b, *engram_norm_k,
+		*engram_norm_q, *engram_pre_gamma, *engram_hc_scales;
+	HyScaled q_a, q_b, kv_a, gate, out, index_q, index_k, ffn_gate_up, ffn_down;
+	HyScaled moe_w1, moe_w3, moe_w2, shared_gate_up, shared_down;
 	uint32_t index_slot;
 	uint8_t engram_table_codec;
 } HyLayer;
@@ -83,826 +92,497 @@ typedef struct HyLayer
 typedef struct HyState
 {
 	CudaStagePackStateC pack;
-	uint32_t ffn_rows, shared_rows, expert_first, context_capacity, local_capacity, bitmap_words, indexing_units_max, collective_capacity, engram_pad_compressed;
-	uint32_t engram_table_rows[4];
+	uint32_t ffn_rows, shared_rows, expert_first, context_capacity, local_capacity, bitmap_words;
+	uint32_t indexing_units_max, collective_capacity, engram_pad_compressed, engram_table_rows[4];
 	uint64_t partial_stride;
 	HyLayer layers[HY_MAX_LAYERS];
 	const float *head_hc_fn, *head_hc_base, *head_hc_scale;
 	const uint32_t *engram_lookup_table;
-	uint16_t *streams, *normed, *partial, *q_resid, *q, *query, *kv, *gathered, *latent, *value, *gate, *index_q, *index_k;
-	uint16_t *gate_up, *intermediate, *expert_gate, *expert_up, *expert_act, *expert_out, *shared_gate_up, *shared_act, *shared_out;
-	uint16_t *routed_in, *routed_latent, *engram_local, *engram_embed, *engram_kv;
-	float *hc_post, *hc_partial, *send, *received, *index_weights, *index_scores, *router_logits, *route_weight, *packed_weight;
-	uint32_t *index_bitmaps, *selected, *split_positions, *split_offsets, *gather_seq, *gather_offset, *gather_context;
-	uint32_t *group_pos, *group_ctx, *recalled_groups, *engram_history, *row_lane, *row_ordinal;
+	uint16_t *streams;
+	float *hc_post, *hc_partial;
+	uint16_t *normed, *partial, *q_resid, *q, *query, *kv, *gathered;
+	float *send, *received;
+	uint16_t *latent, *value, *gate, *index_q, *index_k;
+	float *index_weights, *index_scores;
+	uint32_t *index_bitmaps, *selected, *split_positions, *split_offsets,
+		*gather_seq, *gather_offset, *gather_context, *group_pos, *group_ctx, *recalled_groups;
+	uint16_t *gate_up, *intermediate;
+	float *router_logits;
+	uint32_t *route_expert, *route_global;
+	float *route_weight;
+	uint32_t *group_row_offset, *route_packed_row, *route_source_token, *tile_prefix_up, *tile_prefix_down;
+	float *packed_weight;
+	uint16_t *expert_gate, *expert_up, *expert_act, *expert_out, *routed_in, *routed_latent,
+		*shared_gate_up, *shared_act, *shared_out, *engram_local, *engram_embed, *engram_kv;
 	uint64_t *engram_ids;
-	uint32_t *route_expert, *route_global, *group_row_offset, *route_packed_row, *route_source_token, *tile_prefix_up, *tile_prefix_down;
+	uint32_t *row_lane, *row_ordinal, *engram_history;
 	LmKvShardView kv_views[HY_MAX_LAYERS], index_views[HY_MAX_INDEX_LAYERS];
 } HyState;
+static_assert(offsetof(HyState, engram_history) - offsetof(HyState, streams) == 56u * sizeof(void *),
+	"HyState arena pointers must remain contiguous");
 
-typedef struct HyFrame { const SparkStageRunnerStep *step; SparkGpuStream stream; } HyFrame;
-
-static inline CudaStageState *HyBase(HyState *s) { return (CudaStageState *)&s->pack; }
-static inline const CudaStageState *HyBaseC(const HyState *s) { return (const CudaStageState *)&s->pack; }
-static inline const HyConfig *HyCfg(const HyState *s) { return (const HyConfig *)HyBaseC(s)->spec->cfg; }
-static inline LmWeightFormat HyToFormat(uint8_t c) { return c == HY_CODEC_BF16 ? LM_FMT_BF16 : (c == HY_CODEC_FP8_BLOCK128 ? LM_FMT_FP8 : LM_FMT_MXFP8); }
-
-static inline LmScaleTensor HyScales(const HyScaled *w, uint32_t groups, uint32_t rows, uint32_t in_dim)
-{ return w->codec == HY_CODEC_FP8_BLOCK128 ? LmScaleTensorBuild(w->scale, LM_SCALE_ENCODING_F32, groups, rows, in_dim, 1u, HY_FP8_BLOCK) : (w->codec == HY_CODEC_MXFP8 ? LmScaleTensorBuild(w->scale, LM_SCALE_ENCODING_UE8M0, groups, rows, in_dim, 1u, HY_SCALE_GROUP) : LmScaleTensorNone()); }
-
-static inline int32_t HySkinnyMulti(uint8_t codec, const LmSkinnyDenseTarget *targets, uint32_t count, const uint16_t *src, uint32_t rows,
-	uint32_t in_dim, SparkGpuStream stream, uint32_t exact, uint32_t skip_part, const SparkStageRunnerStep *skip_step, uint32_t skip_max_ctx)
+typedef struct HyFrame
 {
-	return LmSkinnyDenseMultiC(HyToFormat(codec), targets, count, src, rows, in_dim, stream, exact, 0u, skip_part,
-		skip_step != 0 ? skip_step->sequence_of_row : 0, skip_step != 0 ? skip_step->context_length : 0,
-		skip_step != 0 ? skip_step->positions : 0, skip_max_ctx);
-}
+	const SparkStageRunnerStep *step;
+	SparkGpuStream stream;
+} HyFrame;
 
-static inline int32_t HyDispatchMultiLinearMma(bool fp8_f32, const HyScaled *weights, uint16_t *const *dests, const uint32_t *dims, uint32_t count,
-	const uint16_t *source, uint32_t rows, uint32_t K, SparkGpuStream stream)
-{
-	uint32_t n64 = 0u, n128 = 0u;
-	for ( uint32_t t = 0u; t < count; ++t ) { n64 += (dims[t] + 63u) / 64u; n128 += (dims[t] + 127u) / 128u; }
-	const bool use_128 = rows > 96u && n128 * ((rows + 127u) / 128u) >= 24u;
-	const uint32_t tile_n = use_128 ? 128u : 64u;
-	LmStreamMulti128Args args;
-	memset(&args, 0, sizeof(args));
-	args.cnt = count;
-	for ( uint32_t t = 0u; t < count; ++t ) { args.w[t] = (const uint8_t *)weights[t].weight; args.sc[t] = weights[t].scale; args.out[t] = dests[t]; args.n[t] = dims[t]; args.tp[t + 1u] = args.tp[t] + (dims[t] + tile_n - 1u) / tile_n; }
-	uint32_t tm = 64u, stg = 2u, id = fp8_f32 ? (uint32_t)HY4SKL2_hy4_multi_linear_fp8_64x64 : (uint32_t)HY4SKL2_hy4_multi_linear_mxfp8_64x64;
-	if ( use_128 ) { tm = 128u; id = fp8_f32 ? (uint32_t)HY4SKL2_hy4_multi_linear_fp8_128x128 : (uint32_t)HY4SKL2_hy4_multi_linear_mxfp8_128x128; }
-	else if ( rows <= 16u ) { tm = 16u; stg = 3u; id = fp8_f32 ? (uint32_t)HY4SKL2_hy4_multi_linear_fp8_16x64 : (uint32_t)HY4SKL2_hy4_multi_linear_mxfp8_16x64; }
-	else if ( rows <= 48u || n64 * ((rows + 63u) / 64u) < 48u ) { tm = 32u; stg = 3u; id = fp8_f32 ? (uint32_t)HY4SKL2_hy4_multi_linear_fp8_32x64 : (uint32_t)HY4SKL2_hy4_multi_linear_mxfp8_32x64; }
-	const SparkGpuArg a[4] = { SparkGpuArgBuf(&args, 136u, 8u), SparkGpuArgP(source), SparkGpuArgU32(rows), SparkGpuArgU32(K) };
-	const uint32_t sh = (use_128 && !fp8_f32) ? 101376u : stg * (tm * 256u + tile_n * 128u);
-	return Hy4Skl2LaunchArgs(id, (rows + tm - 1u) / tm, args.tp[args.cnt], 1u, 256u, 1u, sh, stream, a, 4u) == SPARK_GPU_SUCCESS ? LM_LAUNCH_OK : LM_LAUNCH_ERR_LAUNCH;
-}
+#define HyBase(s) ((CudaStageState *)&(s)->pack)
+#define HyBaseC(s) ((const CudaStageState *)&(s)->pack)
+#define HyCfg(s) StageCfg(HyConfig, (s))
 
-static inline int32_t HyLinear(const HyScaled *w, const uint16_t *src, uint16_t *dst, uint32_t rows, uint32_t in_dim,
-	uint32_t out_dim, const SparkStageRunnerStep *step, SparkGpuStream stream, uint32_t skip_max_ctx)
+#define HyToFormat(c) ((c) == HY_CODEC_BF16 ? LM_FMT_BF16 : ((c) == HY_CODEC_FP8_BLOCK128 ? LM_FMT_FP8 \
+	: LM_FMT_MXFP8))
+
+#define HyScales(w, g, r, id) ((w)->codec == HY_CODEC_FP8_BLOCK128 \
+	? LmScaleTensorBuild((w)->scale, LM_SCALE_ENCODING_F32, (g), (r), (id), 1u, HY_FP8_BLOCK) \
+	: ((w)->codec == HY_CODEC_MXFP8 \
+		? LmScaleTensorBuild((w)->scale, LM_SCALE_ENCODING_UE8M0, (g), (r), (id), 1u, HY_SCALE_GROUP) \
+		: LmScaleTensorNone()))
+typedef struct HySkinnyReq
 {
-	const uint32_t exact = step->commit == 0u ? 1u : 0u;
-	const bool force_stream = CudaStagePrefillUnified(step) || (exact == 0u && (rows > 16u || (rows > 8u && out_dim >= (w->codec == HY_CODEC_BF16 ? 4096u : 2048u))));
-	const LmScaleTensor sc = HyScales(w, 1u, out_dim, in_dim);
-	if ( !force_stream && skip_max_ctx != 0u && rows == 1u )
+	uint8_t codec;
+	const LmSkinnyDenseTarget *targets;
+	uint32_t count;
+	const uint16_t *src;
+	uint32_t rows, in_dim, exact, skip_part, skip_max_ctx;
+} HySkinnyReq;
+
+#define HySkinnyRun(r, s0, s1, s2, sm) LmSkinnyDenseMultiC(HyToFormat((r)->codec), (r)->targets, \
+	(r)->count, (r)->src, (r)->rows, (r)->in_dim, (sm), (r)->exact, 0u, (r)->skip_part, (s0), (s1), (s2), \
+		(r)->skip_max_ctx)
+typedef struct HyMultiMmaReq
+{
+	bool fp8_f32;
+	const HyScaled *weights;
+	uint16_t *const *dests;
+	const uint32_t *dims;
+	uint32_t count;
+	const uint16_t *source;
+	uint32_t rows, k_dim;
+} HyMultiMmaReq;
+
+static const uint32_t kHyMultiIds[2][4] = {
+	{ HY4SKL2_hy4_multi_linear_mxfp8_64x64, HY4SKL2_hy4_multi_linear_mxfp8_128x128,
+		HY4SKL2_hy4_multi_linear_mxfp8_16x64, HY4SKL2_hy4_multi_linear_mxfp8_32x64 },
+	{ HY4SKL2_hy4_multi_linear_fp8_64x64, HY4SKL2_hy4_multi_linear_fp8_128x128,
+		HY4SKL2_hy4_multi_linear_fp8_16x64, HY4SKL2_hy4_multi_linear_fp8_32x64 }
+};
+
+static inline int32_t HyMultiMma(const HyMultiMmaReq *r, SparkGpuStream sm)
+{
+	uint32_t n64 = 0u, n128 = 0u, fi = r->fp8_f32 ? 1u : 0u;
+	for ( uint32_t t = 0u; t < r->count; ++t )
 	{
-		const LmSkinnyDenseTarget t = { w->weight, dst, 0, out_dim, out_dim, 0u, sc };
-		const int32_t st = HySkinnyMulti(w->codec, &t, 1u, src, rows, in_dim, stream, exact, 0u, step, skip_max_ctx);
+		n64 += (r->dims[t] + 63u) / 64u;
+		n128 += (r->dims[t] + 127u) / 128u;
+	}
+	bool u128 = r->rows > 96u && n128 * ((r->rows + 127u) / 128u) >= 24u;
+	uint32_t mode = 0u, tn = u128 ? 128u : 64u;
+	if ( u128 ) mode = 1u;
+	else if ( r->rows <= 16u ) mode = 2u;
+	else if ( r->rows <= 48u || n64 * ((r->rows + 63u) / 64u) < 48u ) mode = 3u;
+	static const uint32_t kTm[4] = { 64u, 128u, 16u, 32u }, kStg[4] = { 2u, 2u, 3u, 3u };
+	LmStreamMulti128Args args = { .cnt = r->count };
+	for ( uint32_t t = 0u; t < r->count; ++t )
+	{
+		args.w[t] = r->weights[t].weight;
+		args.sc[t] = r->weights[t].scale;
+		args.out[t] = r->dests[t];
+		args.n[t] = r->dims[t];
+		args.tp[t + 1u] = args.tp[t] + (r->dims[t] + tn - 1u) / tn;
+	}
+	const SparkGpuArg a[4] = { SGB(&args, 136u, 8u), SGP(r->source), SGU(r->rows), SGU(r->k_dim) };
+	uint32_t sh = (u128 && !r->fp8_f32) ? 101376u : kStg[mode] * (kTm[mode] * 256u + tn * 128u);
+	return Hy4Skl2LaunchArgs(kHyMultiIds[fi][mode], (r->rows + kTm[mode] - 1u) / kTm[mode], args.tp[args.cnt],
+		1u, 256u, 1u, sh, sm, a, 4u) == SPARK_GPU_SUCCESS ? LM_LAUNCH_OK : LM_LAUNCH_ERR_LAUNCH;
+}
+#define HyForceStream(st, r, od, th) (CudaStagePrefillUnified(st) || ((st)->commit && ((r) > 16u || ((r) > 8u && ( \
+	od) >= (th)))))
+static inline int32_t HyLinearRun(const HyScaled *w, void *const p[2],
+	const uint32_t u[4], const SparkStageRunnerStep *step, SparkGpuStream sm)
+{
+	uint32_t rw = u[0], id = u[1], od = u[2], sk = u[3], ex = !step->commit, fs = HyForceStream(step, rw, od,
+		w->codec == HY_CODEC_BF16 ? 4096u : 2048u);
+	LmScaleTensor sc = HyScales(w, 1u, od, id);
+	if ( !fs && sk && rw == 1u )
+	{
+		LmSkinnyDenseTarget t = StageScaledTgt(w->weight, p[1], od, sc);
+		HySkinnyReq sr = { w->codec, &t, 1u, p[0], rw, id, ex, 0u, sk };
+		int32_t st = HySkinnyRun(&sr, step->sequence_of_row, step->context_length, step->positions, sm);
 		if ( st != LM_LAUNCH_ERR_SHAPE ) return st;
 	}
-	if ( force_stream && w->codec == HY_CODEC_MXFP8 && in_dim >= 2048u && (in_dim % 128u) == 0u && out_dim >= 1536u && (out_dim & 1u) == 0u )
+	bool mok = w->codec == HY_CODEC_MXFP8 && id >= 2048u && !(id % 128u);
+	if ( fs && mok && od >= 1536u && !(od & 1u) )
 	{
-		uint16_t *d1[1] = { dst };
-		const uint32_t n1[1] = { out_dim };
-		return HyDispatchMultiLinearMma(false, w, d1, n1, 1u, src, rows, in_dim, stream);
+		uint16_t *d1[1] = { p[1] };
+		HyMultiMmaReq mr = { false, w, d1, &u[2], 1u, p[0], rw, id };
+		return HyMultiMma(&mr, sm);
 	}
-	return LmLinearDispatchC(HyToFormat(w->codec), w->weight, sc, src, dst, 0, rows, in_dim, out_dim, force_stream, exact, step->multiprocessors, stream);
+	return LmLinearDispatchC(HyToFormat(w->codec), w->weight, sc, p[0], p[1], 0,
+		rw, id, od, fs, ex, step->multiprocessors, sm);
 }
-
-static inline int32_t HyLinearPair(const HyScaled *a, const HyScaled *b, const uint16_t *src, uint16_t *da, uint16_t *db,
-	uint32_t rows, uint32_t in_dim, uint32_t na, uint32_t nb, const SparkStageRunnerStep *step, SparkGpuStream stream)
+#define HyLinear(w, src, dst, rows, in_d, out_d, step, sm, sk) \
+	HyLinearRun((w), (void *const[2]){ (void *)(uintptr_t)(src), (dst) }, (const uint32_t[4]){ (rows), (in_d), ( \
+		out_d), (sk) }, (step), (sm))
+static inline int32_t HyDense16Run(void *const p[4], const uint32_t u[4],
+	const SparkStageRunnerStep *step, SparkGpuStream sm)
 {
-	const uint32_t exact = step->commit == 0u ? 1u : 0u;
-	if ( !CudaStagePrefillUnified(step) && a->codec == b->codec && (rows <= (a->codec == HY_CODEC_BF16 ? 16u : 8u) || exact != 0u) )
+	uint32_t ex = !step->commit, fs = HyForceStream(step, u[0], u[2], 4096u);
+	if ( !fs && u[3] && u[0] == 1u )
 	{
-		const LmSkinnyDenseTarget t[2] = { { a->weight, da, 0, na, na, 0u, HyScales(a, 1u, na, in_dim) }, { b->weight, db, 0, nb, nb, 0u, HyScales(b, 1u, nb, in_dim) } };
-		const int32_t st = HySkinnyMulti(a->codec, t, 2u, src, rows, in_dim, stream, exact, LM_SKINNY_MULTI_MAX, 0, 0u);
+		LmSkinnyArguments a = { .weight = p[0], .activation = p[1], .output_bf16 = p[2], .output_f32 = p[3],
+			.scale = LmScaleTensorNone(), .rows = u[0], .input_dimension = u[1], .output_dimension = u[2],
+			.skip_sequence_of_row = step->sequence_of_row, .skip_context_length = step->context_length,
+			.skip_row_position = step->positions, .skip_max_context = u[3] };
+		int32_t st = LmSkinnyLaunchC(LM_FMT_BF16, &a, sm, ex, 0u);
 		if ( st != LM_LAUNCH_ERR_SHAPE ) return st;
 	}
-	const int32_t st = HyLinear(a, src, da, rows, in_dim, na, step, stream, 0u);
-	return st != LM_LAUNCH_OK ? st : HyLinear(b, src, db, rows, in_dim, nb, step, stream, 0u);
+	return LmLinearDispatchC(LM_FMT_BF16, p[0], LmScaleTensorNone(), p[1], p[2], p[3],
+		u[0], u[1], u[2], fs, ex, step->multiprocessors, sm);
 }
-
-static inline int32_t HyDense16(const uint16_t *w, const uint16_t *src, uint16_t *dst, float *dst_f32, uint32_t rows,
-	uint32_t in_dim, uint32_t out_dim, const SparkStageRunnerStep *step, SparkGpuStream stream, uint32_t skip_max_ctx)
+#define HyDense16(w, src, dst, df, rows, in_d, out_d, step, sm, sk) \
+	HyDense16Run((void *const[4]){ (void *)(uintptr_t)(w), (void *)(uintptr_t)(src), (dst), (df) }, \
+		(const uint32_t[4]){ (rows), (in_d), (out_d), (sk) }, (step), (sm))
+static inline SparkStatus HyMergeRun(HyState *st, SparkKvShard sh, void *const p[5],
+	const uint64_t u[5], SparkGpuStream sm)
 {
-	const uint32_t exact = step->commit == 0u ? 1u : 0u;
-	const bool force_stream = CudaStagePrefillUnified(step) || (exact == 0u && (rows > 16u || (rows > 8u && out_dim >= 4096u)));
-	if ( !force_stream && skip_max_ctx != 0u && rows == 1u )
+	const SparkStageRunnerStep *step = p[1];
+	for ( uint32_t f = 0u; f < (uint32_t)u[4]; f += HY_SELECT_CHUNK )
 	{
-		LmSkinnyArguments args;
-		memset(&args, 0, sizeof(args));
-		args.weight = (const uint8_t *)w; args.activation = src; args.output_bf16 = dst; args.output_f32 = dst_f32;
-		args.scale = LmScaleTensorNone(); args.rows = rows; args.input_dimension = in_dim; args.output_dimension = out_dim;
-		args.skip_sequence_of_row = step->sequence_of_row; args.skip_context_length = step->context_length;
-		args.skip_row_position = step->positions; args.skip_max_context = skip_max_ctx;
-		const int32_t st = LmSkinnyLaunchC(LM_FMT_BF16, &args, stream, exact, 0u);
-		if ( st != LM_LAUNCH_ERR_SHAPE ) return st;
-	}
-	return LmLinearDispatchC(LM_FMT_BF16, w, LmScaleTensorNone(), src, dst, dst_f32, rows, in_dim, out_dim, force_stream, exact, step->multiprocessors, stream);
-}
-
-static inline int32_t HyExpertProjection(const HyConfig *g, const LmLocalExpertRoutes *routes, const HyScaled *w, const uint16_t *act,
-	uint16_t *out, uint32_t down, uint32_t in_dim, uint32_t out_dim, uint32_t exact, SparkGpuStream stream, uint32_t force_stream)
-{
-	const LmWeightFormat fmt = HyToFormat(w->codec);
-	const LmScaleTensor scale = HyScales(w, g->local_experts, out_dim, in_dim);
-	if ( exact == 0u && (routes->rows >= 16u || force_stream != 0u) )
-	{
-		const uint32_t expected_local = (uint32_t)(((uint64_t)routes->routes * g->local_experts + g->experts - 1u) / g->experts);
-		const int32_t launch = LmStreamGemmGroupedC(fmt, w->weight, scale, act, out, routes->group_row_offset,
-			down != 0u ? (const uint32_t *)0 : routes->route_source_token, routes->local_experts, expected_local, in_dim, out_dim, routes->multiprocessors, stream);
-		if ( launch != LM_LAUNCH_ERR_SHAPE ) return launch;
-	}
-	return down != 0u ? LmLocalExpertsDownC(fmt, routes, w->weight, scale, act, out, in_dim, out_dim, stream, exact)
-		: LmLocalExpertsUpC(fmt, routes, w->weight, scale, act, out, in_dim, out_dim, stream, exact);
-}
-
-static inline SparkStatus HyMergeChunked(HyState *state, SparkKvShard shard, const void *cands, uint64_t rank_stride, uint32_t keep,
-	const SparkStageRunnerStep *step, const uint32_t *ctx_len, const uint32_t *row_pos, uint32_t top_k, uint32_t row_off, uint32_t row_cnt,
-	uint32_t *dst_sel, SparkGpuStream stream)
-{
-	for ( uint32_t first = 0u; first < row_cnt; first += HY_SELECT_CHUNK )
-	{
-		const uint32_t count = row_cnt - first < HY_SELECT_CHUNK ? row_cnt - first : HY_SELECT_CHUNK;
-		if ( LmIndexSelectMergeLaunchC((const uint8_t *)cands + (uint64_t)first * keep * LM_INDEX_SHARD_CANDIDATE_BYTES, rank_stride, shard, keep,
-				step->sequence_of_row + row_off + first, ctx_len, row_pos + row_off + first, top_k, top_k, count,
-				state->bitmap_words, state->index_bitmaps, dst_sel + (uint64_t)first * top_k, HyBase(state)->kv_error, stream) != SPARK_GPU_SUCCESS )
-			SPARK_FAIL(SPARK_STATUS_INTERNAL_ERROR);
+		uint32_t c = (uint32_t)u[4] - f < HY_SELECT_CHUNK ? (uint32_t)u[4] - f : HY_SELECT_CHUNK, tk = (uint32_t)u[2];
+		const uint8_t *src = (const uint8_t *)p[0] + (uint64_t)f * u[1] * LM_INDEX_SHARD_CANDIDATE_BYTES;
+		STG_GPU(LmIndexSelectMergeLaunchC(src, u[0], sh, (uint32_t)u[1], step->sequence_of_row + u[3] + f,
+			p[2], (const uint32_t *)p[3] + u[3] + f, tk, tk, c, st->bitmap_words, st->index_bitmaps,
+			(uint32_t *)p[4] + (uint64_t)f * tk, HyBase(st)->kv_error, sm));
 	}
 	return SPARK_STATUS_OK;
 }
-
-static inline SparkStatus HyProjectAttnIn(HyState *state, const HyLayer *layer, const SparkStageRunnerStep *step, SparkGpuStream stream, uint32_t rank_heads, bool has_idx, bool host_dense)
-{
-	const HyConfig *g = HyCfg(state);
-	const uint32_t rows = step->rows, exact = step->commit == 0u ? 1u : 0u, slot = HySlot(g);
-	const bool prefill = CudaStagePrefillUnified(step);
-	bool gate_done = false, idx_k_done = false, q_kv_done = false, kv_done = false;
-	if ( !prefill && (rows <= (layer->q_a.codec == HY_CODEC_BF16 ? 16u : 8u) || exact != 0u) && layer->q_a.codec == layer->kv_a.codec )
-	{
-		LmSkinnyDenseTarget t[4];
-		uint32_t cnt = 0u;
-		t[cnt++] = (LmSkinnyDenseTarget){ layer->q_a.weight, state->q_resid, 0, g->q_lora, g->q_lora, 0u, HyScales(&layer->q_a, 1u, g->q_lora, g->hidden) };
-		t[cnt++] = (LmSkinnyDenseTarget){ layer->kv_a.weight, state->kv, 0, slot, slot, 0u, HyScales(&layer->kv_a, 1u, slot, g->hidden) };
-		const bool add_gate = layer->gate.codec == layer->q_a.codec, add_ik = has_idx && layer->index_k.codec == layer->q_a.codec;
-		if ( add_gate ) t[cnt++] = (LmSkinnyDenseTarget){ layer->gate.weight, state->gate, 0, rank_heads * g->value_dim, rank_heads * g->value_dim, 0u, HyScales(&layer->gate, 1u, rank_heads * g->value_dim, g->hidden) };
-		if ( add_ik ) t[cnt++] = (LmSkinnyDenseTarget){ layer->index_k.weight, state->index_k, 0, g->index_dim, g->index_dim, 0u, HyScales(&layer->index_k, 1u, g->index_dim, g->hidden) };
-		if ( HySkinnyMulti(layer->q_a.codec, t, cnt, state->normed, rows, g->hidden, stream, exact, LM_SKINNY_MULTI_MAX, 0, 0u) == LM_LAUNCH_OK )
-			{ q_kv_done = kv_done = true; gate_done = add_gate; idx_k_done = add_ik; }
-	}
-	else if ( (prefill || (exact == 0u && rows > 8u)) && layer->q_a.codec != HY_CODEC_BF16 && layer->q_a.codec == layer->kv_a.codec && (g->hidden % 128u) == 0u )
-	{
-		HyScaled ws[4]; uint16_t *ds[4]; uint32_t ns[4], cnt = 0u;
-		ws[cnt] = layer->q_a; ds[cnt] = state->q_resid; ns[cnt++] = g->q_lora;
-		ws[cnt] = layer->kv_a; ds[cnt] = state->kv; ns[cnt++] = slot;
-		const bool add_gate = layer->gate.codec == layer->q_a.codec, add_ik = has_idx && layer->index_k.codec == layer->q_a.codec;
-		if ( add_gate ) { ws[cnt] = layer->gate; ds[cnt] = state->gate; ns[cnt++] = rank_heads * g->value_dim; }
-		if ( add_ik ) { ws[cnt] = layer->index_k; ds[cnt] = state->index_k; ns[cnt++] = g->index_dim; }
-		if ( HyDispatchMultiLinearMma(layer->q_a.codec == HY_CODEC_FP8_BLOCK128, ws, ds, ns, cnt, state->normed, rows, g->hidden, stream) != LM_LAUNCH_OK )
-			SPARK_FAIL(SPARK_STATUS_INTERNAL_ERROR);
-		q_kv_done = kv_done = true; gate_done = add_gate; idx_k_done = add_ik;
-	}
-	else if ( !prefill && exact == 0u && rows <= 16u && has_idx && layer->kv_a.codec == layer->index_k.codec )
-	{
-		const LmSkinnyDenseTarget t[2] = {
-			{ layer->kv_a.weight, state->kv, 0, slot, slot, 0u, HyScales(&layer->kv_a, 1u, slot, g->hidden) },
-			{ layer->index_k.weight, state->index_k, 0, g->index_dim, g->index_dim, 0u, HyScales(&layer->index_k, 1u, g->index_dim, g->hidden) }
-		};
-		if ( HySkinnyMulti(layer->kv_a.codec, t, 2u, state->normed, rows, g->hidden, stream, 0u, LM_SKINNY_MULTI_MAX, 0, 0u) == LM_LAUNCH_OK )
-			kv_done = idx_k_done = true;
-	}
-	if ( !q_kv_done && (kv_done
-			? HyLinear(&layer->q_a, state->normed, state->q_resid, rows, g->hidden, g->q_lora, step, stream, 0u)
-			: HyLinearPair(&layer->q_a, &layer->kv_a, state->normed, state->q_resid, state->kv, rows, g->hidden, g->q_lora, slot, step, stream)) != LM_LAUNCH_OK )
-		SPARK_FAIL(SPARK_STATUS_INTERNAL_ERROR);
-	if ( !gate_done && HyLinear(&layer->gate, state->normed, state->gate, rows, g->hidden, rank_heads * g->value_dim, step, stream, 0u) != LM_LAUNCH_OK )
-		SPARK_FAIL(SPARK_STATUS_INTERNAL_ERROR);
-	if ( has_idx && !idx_k_done && HyLinear(&layer->index_k, state->normed, state->index_k, rows, g->hidden, g->index_dim, step, stream, 0u) != LM_LAUNCH_OK )
-		SPARK_FAIL(SPARK_STATUS_INTERNAL_ERROR);
-	if ( has_idx && !host_dense )
-	{
-		if ( !prefill && (rows <= 64u || exact != 0u) )
-		{
-			if ( Hy4Skl2_glm52_index_head_skip_256(g->index_heads, (rows + 7u) / 8u, 1u, 0u, 1u, stream, layer->index_weights, state->normed, state->index_weights, step->sequence_of_row, step->context_length, step->positions, rows, g->hidden, g->index_heads, g->index_topk) != SPARK_GPU_SUCCESS )
-				SPARK_FAIL(SPARK_STATUS_INTERNAL_ERROR);
-		}
-		else if ( HyDense16(layer->index_weights, state->normed, 0, state->index_weights, rows, g->hidden, g->index_heads, step, stream, rows == 1u ? g->index_topk : 0u) != LM_LAUNCH_OK )
-			SPARK_FAIL(SPARK_STATUS_INTERNAL_ERROR);
-	}
-	return SPARK_STATUS_OK;
-}
-
+#define HyMergeChunked(st, sh, cd, rs, kp, step, cl, rp, tk, ro, rc, ds, sm) \
+	HyMergeRun((st), (sh), (void *const[5]){ (void *)(uintptr_t)(cd), (void *)(uintptr_t)(step), \
+		(void *)(uintptr_t)(cl), (void *)(uintptr_t)(rp), (ds) }, \
+		(const uint64_t[5]){ (rs), (kp), (tk), (ro), (rc) }, (sm))
 #include "hy4_stage_attn_helpers.h"
 
-static inline SparkStatus HyAttention(HyState *state, const HyFrame *frame, const HyLayer *layer, uint32_t index) {
-    HyAttnCtx ctx;
-    HyAttnCtxInit(&ctx, state, frame, layer, index);
-    if (ctx.base->kv_attached == 0u || ctx.partial_stride > state->partial_stride) {
-        SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
-    }
-    SparkStatus status = HyProjectAttnIn(
-        state, layer, ctx.step, ctx.stream, ctx.rank_heads, ctx.has_idx, ctx.host_dense);
-    if (status != SPARK_STATUS_OK) {
-        return status;
-    }
-    status = HyAttnProjectQ(&ctx);
-    if (status != SPARK_STATUS_OK) {
-        return status;
-    }
-    status = HyAttnRunIndexQ(&ctx);
-    if (status != SPARK_STATUS_OK) {
-        return status;
-    }
-    status = HyAttnQueryRope(&ctx);
-    if (status != SPARK_STATUS_OK) {
-        return status;
-    }
-    status = HyAttnKvStore(&ctx);
-    if (status != SPARK_STATUS_OK) {
-        return status;
-    }
-    if (ctx.use_kv_gather) {
-        status = HyAttnGatherPrefill(&ctx);
-    } else {
-        status = HyAttnShardAttend(&ctx);
-    }
-    if (status != SPARK_STATUS_OK) {
-        return status;
-    }
-    return HyAttnValueOut(&ctx);
-}
-
-static inline SparkStatus HyDense(HyState *state, const HyFrame *frame, const HyLayer *layer)
+static inline SparkStatus HyAttnFusedIn(const HyAttnCtx *ctx, bool mma, bool done[3])
 {
-	const HyConfig *g = HyCfg(state);
-	if ( HyLinear(&layer->ffn_gate_up, state->normed, state->gate_up, frame->step->rows, g->hidden, 2u * state->ffn_rows, frame->step, frame->stream, 0u) != LM_LAUNCH_OK ||
-		Hy4Skl2_ling_silu_mul_limit_256(frame->step->rows, 1u, 1u, 0u, 1u, frame->stream, state->gate_up, state->intermediate, state->ffn_rows, 0u, INFINITY) != SPARK_GPU_SUCCESS ||
-		HyLinear(&layer->ffn_down, state->intermediate, state->partial, frame->step->rows, state->ffn_rows, g->hidden, frame->step, frame->stream, 0u) != LM_LAUNCH_OK )
-		SPARK_FAIL(SPARK_STATUS_INTERNAL_ERROR);
-	return SPARK_STATUS_OK;
-}
-
-static inline SparkStatus HyDispatchFusedMoePair(const HyConfig *g, bool fp8_f32, const HyState *state, const HyLayer *layer, const uint16_t *normed,
-	uint32_t expected_local, uint32_t sms, SparkGpuStream stream)
-{
-	const uint32_t moe_h = HyMoeHidden(g);
-	const uint32_t mean = (expected_local + g->local_experts - 1u) / g->local_experts;
-	const uint32_t idx = mean > 40u ? 3u : (mean > 24u ? 2u : (mean > 10u ? 1u : 0u));
-	static const uint32_t kTm[4] = { 16u, 32u, 64u, 96u }, kSt1[4] = { 2u, 2u, 3u, 2u }, kSt2[4] = { 2u, 2u, 3u, 3u }, kTn2[4] = { 128u, 128u, 128u, 64u };
-	static const uint32_t kId1[2][4] = {
-		{ HY4SKL2_hy4_moe_mma_w1w3_mxfp8_m16, HY4SKL2_hy4_moe_mma_w1w3_mxfp8_m32, HY4SKL2_hy4_moe_mma_w1w3_mxfp8_m64, HY4SKL2_hy4_moe_mma_w1w3_mxfp8_m96 },
-		{ HY4SKL2_hy4_moe_mma_w1w3_fp8_m16, HY4SKL2_hy4_moe_mma_w1w3_fp8_m32, HY4SKL2_hy4_moe_mma_w1w3_fp8_m64, HY4SKL2_hy4_moe_mma_w1w3_fp8_m96 }
-	};
-	static const uint32_t kId2[2][4] = {
-		{ HY4SKL2_hy4_moe_mma_w2_mxfp8_m16, HY4SKL2_hy4_moe_mma_w2_mxfp8_m32, HY4SKL2_hy4_moe_mma_w2_mxfp8_m64, HY4SKL2_hy4_moe_mma_w2_mxfp8_m96 },
-		{ HY4SKL2_hy4_moe_mma_w2_fp8_m16, HY4SKL2_hy4_moe_mma_w2_fp8_m32, HY4SKL2_hy4_moe_mma_w2_fp8_m64, HY4SKL2_hy4_moe_mma_w2_fp8_m96 }
-	};
-	const uint32_t tm = kTm[idx], tn2 = kTn2[idx], extra = (g->local_experts + 1u) * (uint32_t)sizeof(uint32_t);
-	const uint32_t sh1 = kSt1[idx] * (tm * 256u + 16384u) + extra, sh2 = kSt2[idx] * (tm * 256u + tn2 * 128u) + extra;
-	uint32_t b1 = CudaStagePersistentBlocks(sms, sh1), b2 = CudaStagePersistentBlocks(sms, sh2);
-	const uint64_t tb1 = ((uint64_t)expected_local / tm + g->local_experts) * (g->moe_inter / 64u), tb2 = ((uint64_t)expected_local / tm + g->local_experts) * (moe_h / tn2);
-	if ( tb1 < b1 ) b1 = (uint32_t)tb1;
-	if ( tb2 < b2 ) b2 = (uint32_t)tb2;
-	const SparkGpuArg a1[13] = {
-		SparkGpuArgP(layer->moe_w1.weight), SparkGpuArgP(layer->moe_w1.scale), SparkGpuArgP(layer->moe_w3.weight), SparkGpuArgP(layer->moe_w3.scale),
-		SparkGpuArgP(normed), SparkGpuArgP(state->packed_weight), SparkGpuArgP(state->route_source_token), SparkGpuArgP(state->group_row_offset),
-		SparkGpuArgP(state->expert_act), SparkGpuArgU32(g->local_experts), SparkGpuArgU32(moe_h), SparkGpuArgU32(g->moe_inter), SparkGpuArgF32(g->swiglu_limit)
-	};
-	const SparkGpuArg a2[8] = {
-		SparkGpuArgP(layer->moe_w2.weight), SparkGpuArgP(layer->moe_w2.scale), SparkGpuArgP(state->expert_act),
-		SparkGpuArgP(state->group_row_offset), SparkGpuArgP(state->expert_out), SparkGpuArgU32(g->local_experts), SparkGpuArgU32(g->moe_inter), SparkGpuArgU32(moe_h)
-	};
-	if ( Hy4Skl2LaunchArgs(kId1[fp8_f32 ? 1u : 0u][idx], b1, 1u, 1u, 256u, 1u, sh1, stream, a1, 13u) != SPARK_GPU_SUCCESS ||
-		Hy4Skl2LaunchArgs(kId2[fp8_f32 ? 1u : 0u][idx], b2, 1u, 1u, 256u, 1u, sh2, stream, a2, 8u) != SPARK_GPU_SUCCESS )
-		SPARK_FAIL(SPARK_STATUS_INTERNAL_ERROR);
-	return SPARK_STATUS_OK;
-}
-
-static inline SparkStatus HySharedFfn(HyState *state, const HyLayer *layer, const uint16_t *normed, const SparkStageRunnerStep *step, SparkGpuStream stream)
-{
-	const HyConfig *g = HyCfg(state);
-	const uint32_t rows = step->rows, exact = step->commit == 0u ? 1u : 0u;
-	if ( !CudaStagePrefillUnified(step) && (rows <= 8u || exact != 0u) )
+	const HyState *st = ctx->state;
+	const HyLayer *ly = ctx->layer;
+	const HyConfig *g = ctx->cfg;
+	bool ag = ly->gate.codec == ly->q_a.codec, ak = ctx->has_idx && ly->index_k.codec == ly->q_a.codec;
+	HyScaled ws[4] = { ly->q_a, ly->kv_a };
+	uint16_t *ds[4] = { st->q_resid, st->kv };
+	uint32_t ns[4] = { g->q_lora, ctx->slot }, cnt = 2u;
+	if ( ag )
 	{
-		const uint32_t blocks = (state->shared_rows + 1u) / 2u;
-		const SparkGpuError err = layer->shared_gate_up.codec == HY_CODEC_BF16
-			? Hy4Skl2_hy4_shared_gate_up_silu_bf16_64(blocks, 1u, 1u, 0u, 1u, stream, layer->shared_gate_up.weight, normed, state->shared_act, g->hidden, state->shared_rows, rows)
-			: (layer->shared_gate_up.codec == HY_CODEC_FP8_BLOCK128 ? Hy4Skl2_hy4_shared_gate_up_silu_fp8_64 : Hy4Skl2_hy4_shared_gate_up_silu_mxfp8_64)(
-				blocks, 1u, 1u, 0u, 1u, stream, layer->shared_gate_up.weight, layer->shared_gate_up.scale, normed, state->shared_act, g->hidden, state->shared_rows, rows);
-		if ( err != SPARK_GPU_SUCCESS ) SPARK_FAIL(SPARK_STATUS_INTERNAL_ERROR);
+		ws[cnt] = ly->gate;
+		ds[cnt] = st->gate;
+		ns[cnt++] = ctx->rank_heads * g->value_dim;
 	}
-	else if ( HyLinear(&layer->shared_gate_up, normed, state->shared_gate_up, rows, g->hidden, 2u * state->shared_rows, step, stream, 0u) != LM_LAUNCH_OK ||
-		Hy4Skl2_ling_silu_mul_limit_256(rows, 1u, 1u, 0u, 1u, stream, state->shared_gate_up, state->shared_act, state->shared_rows, 0u, INFINITY) != SPARK_GPU_SUCCESS )
-		SPARK_FAIL(SPARK_STATUS_INTERNAL_ERROR);
-	if ( HyLinear(&layer->shared_down, state->shared_act, state->shared_out, rows, state->shared_rows, g->hidden, step, stream, 0u) != LM_LAUNCH_OK )
-		SPARK_FAIL(SPARK_STATUS_INTERNAL_ERROR);
-	return SPARK_STATUS_OK;
-}
-
-static inline SparkStatus HyExperts(HyState *state, const HyFrame *frame, const HyLayer *layer)
-{
-	const HyConfig *g = HyCfg(state);
-	const SparkStageRunnerStep *step = frame->step;
-	SparkGpuStream stream = frame->stream;
-	const uint32_t rows = step->rows, routes = rows * g->top_k, exact = step->commit == 0u ? 1u : 0u;
-	const uint32_t moe_h = HyMoeHidden(g);
-	const bool latent_moe = g->moe_hidden != 0u;
-	const uint16_t *normed = state->normed, *moe_in = normed;
-	if ( HyDense16(layer->router, normed, 0, state->router_logits, rows, g->hidden, g->experts, step, stream, 0u) != LM_LAUNCH_OK )
-		SPARK_FAIL(SPARK_STATUS_INTERNAL_ERROR);
-	const uint32_t tile_m = LmLaunchGroupedTileM(rows, g->top_k, g->local_experts + 1u);
-	const uint32_t n_up = (g->moe_inter + LM_MOE_GEMM_TILE_N - 1u) / LM_MOE_GEMM_TILE_N, n_down = (moe_h + LM_MOE_GEMM_TILE_N - 1u) / LM_MOE_GEMM_TILE_N;
-	if ( routes <= 32u && g->top_k <= 8u )
+	if ( ak )
 	{
-		if ( Hy4Skl2_hy4_sigmoid_route_small_256(1u, 1u, 1u, 0u, 1u, stream, state->router_logits, layer->router_bias, rows, g->experts, state->expert_first, g->local_experts, g->route_scale, step->route_fault, state->route_expert, state->route_weight, state->route_global, state->group_row_offset, state->route_packed_row, state->route_source_token, state->packed_weight, tile_m, n_up, state->tile_prefix_up, n_down, state->tile_prefix_down) != SPARK_GPU_SUCCESS )
-			SPARK_FAIL(SPARK_STATUS_INTERNAL_ERROR);
+		ws[cnt] = ly->index_k;
+		ds[cnt] = st->index_k;
+		ns[cnt++] = g->index_dim;
+	}
+	if ( mma )
+	{
+		HyMultiMmaReq mr = { ly->q_a.codec == HY_CODEC_FP8_BLOCK128, ws, ds, ns, cnt, st->normed, ctx->rows, g->hidden };
+		STG_LM(HyMultiMma(&mr, ctx->stream));
 	}
 	else
 	{
-		const SparkGpuError rerr = g->top_k > 8u
-			? Hy4Skl2_hy4_flash_sigmoid_topk16_32(rows, 1u, 1u, 0u, 1u, stream, state->router_logits, layer->router_bias, rows, g->experts, g->top_k, state->expert_first, g->local_experts, g->route_scale, state->route_expert, state->route_weight)
-			: Hy4Skl2_ling_group_topk_256((rows + (HY_THREADS / LM_WARP_LANES) - 1u) / (HY_THREADS / LM_WARP_LANES), 1u, 1u, 0u, 1u, stream, state->router_logits, layer->router_bias, rows, g->experts, 1u, 1u, state->expert_first, g->local_experts, g->route_scale, step->route_fault, state->route_expert, state->route_weight);
-		if ( rerr != SPARK_GPU_SUCCESS || Hy4Skl2_moe_route_build_packed_256(1u, 1u, 1u, 0u, 1u, stream, state->route_expert, state->route_weight, routes, g->top_k, g->local_experts + 1u, state->group_row_offset, state->route_packed_row, state->route_source_token, state->route_global, state->packed_weight, tile_m, n_up, state->tile_prefix_up, n_down, state->tile_prefix_down) != SPARK_GPU_SUCCESS )
-			SPARK_FAIL(SPARK_STATUS_INTERNAL_ERROR);
+		LmSkinnyDenseTarget t[4];
+		for ( uint32_t i = 0u; i < cnt; ++i )
+			t[i] = StageScaledTgt(ws[i].weight, ds[i], ns[i], HyScales(&ws[i], 1u, ns[i], g->hidden));
+		HySkinnyReq sr = { ly->q_a.codec, t, cnt, st->normed, ctx->rows, g->hidden, ctx->exact, LM_SKINNY_MULTI_MAX, 0u };
+		if ( HySkinnyRun(&sr, 0, 0, 0, ctx->stream) != LM_LAUNCH_OK ) return SPARK_STATUS_OK;
 	}
-	if ( HySharedFfn(state, layer, normed, step, stream) != SPARK_STATUS_OK ) SPARK_FAIL(SPARK_STATUS_INTERNAL_ERROR);
-	if ( latent_moe )
+	done[0] = true;
+	done[1] = ag;
+	done[2] = ak;
+	return SPARK_STATUS_OK;
+}
+static inline SparkStatus HyAttnFinishIn(const HyAttnCtx *ctx, const bool done[3], bool kv_only, bool prefill)
+{
+	const HyLayer *ly = ctx->layer;
+	const HyConfig *g = ctx->cfg;
+	const SparkStageRunnerStep *sp = ctx->step;
+	SparkGpuStream sm = ctx->stream;
+	uint16_t *nm = ctx->state->normed;
+	uint32_t rw = ctx->rows, h = g->hidden;
+	if ( !done[0] )
 	{
-		if ( HyDense16(layer->moe_down_proj, normed, state->routed_in, 0, rows, g->hidden, moe_h, step, stream, 0u) != LM_LAUNCH_OK )
-			SPARK_FAIL(SPARK_STATUS_INTERNAL_ERROR);
-		moe_in = state->routed_in;
+		STG_LM(HyLinear(&ly->q_a, nm, ctx->state->q_resid, rw, h, g->q_lora, sp, sm, 0u));
+		if ( !kv_only ) STG_LM(HyLinear(&ly->kv_a, nm, ctx->state->kv, rw, h, ctx->slot, sp, sm, 0u));
 	}
-	const uint32_t force_stream = CudaStagePrefillUnified(step) ? 1u : 0u, sms = step->multiprocessors != 0u ? step->multiprocessors : 48u;
-	const uint32_t expected_local = (uint32_t)(((uint64_t)routes * g->local_experts + g->experts - 1u) / g->experts);
-	const bool uniform_quant = layer->moe_w1.codec != HY_CODEC_BF16 && layer->moe_w1.codec == layer->moe_w3.codec && layer->moe_w1.codec == layer->moe_w2.codec;
-	if ( force_stream == 0u && (exact != 0u || rows <= 8u) && uniform_quant )
+	if ( !done[1] ) STG_LM(HyLinear(&ly->gate, nm, ctx->state->gate, rw, h, ctx->rank_heads * g->value_dim, sp, sm, 0u));
+	if ( !ctx->has_idx ) return SPARK_STATUS_OK;
+	if ( !done[2] ) STG_LM(HyLinear(&ly->index_k, nm, ctx->state->index_k, rw, h, g->index_dim, sp, sm, 0u));
+	if ( ctx->host_dense ) return SPARK_STATUS_OK;
+	if ( !prefill && (rw <= 64u || ctx->exact) )
 	{
-		const uint32_t pblk = sms * 4u, dn_lanes = (g->moe_inter / 16u) >= 32u ? 32u : 16u, dn_cols = (128u / dn_lanes) * 4u;
-		const bool fp8_f32 = layer->moe_w1.codec == HY_CODEC_FP8_BLOCK128;
-		const SparkGpuError w13_err = (fp8_f32 ? Hy4Skl2_hy4_moe_fast_w1w3_fp8_128 : Hy4Skl2_hy4_moe_fast_w1w3_mxfp8_128)(
-			pblk, 1u, 1u, 0u, 1u, stream, layer->moe_w1.weight, layer->moe_w1.scale, layer->moe_w3.weight, layer->moe_w3.scale,
-			moe_in, state->packed_weight, state->route_source_token, state->group_row_offset, state->expert_act, g->local_experts, moe_h, g->moe_inter, rows, g->swiglu_limit);
-		if ( w13_err != SPARK_GPU_SUCCESS ) SPARK_FAIL(SPARK_STATUS_INTERNAL_ERROR);
-		if ( rows == 1u && !latent_moe )
-		{
-			const uint32_t gx = (moe_h + dn_cols - 1u) / dn_cols;
-			const SparkGpuError ferr = (dn_lanes == 32u
-				? (fp8_f32 ? Hy4Skl2_hy4_moe_small_w2_finalize_fp8_l32_128 : Hy4Skl2_hy4_moe_small_w2_finalize_mxfp8_l32_128)
-				: (fp8_f32 ? Hy4Skl2_hy4_moe_small_w2_finalize_fp8_l16_128 : Hy4Skl2_hy4_moe_small_w2_finalize_mxfp8_l16_128))(
-				gx, 1u, 1u, 0u, 1u, stream, layer->moe_w2.weight, layer->moe_w2.scale, state->expert_act,
-				state->route_packed_row, state->route_expert, state->shared_out, state->partial, g->top_k, g->local_experts, g->moe_inter, moe_h);
-			return ferr == SPARK_GPU_SUCCESS ? SPARK_STATUS_OK : SPARK_STATUS_INTERNAL_ERROR;
-		}
-		const SparkGpuError w2_err = (dn_lanes == 32u
-			? (fp8_f32 ? Hy4Skl2_hy4_moe_fast_w2_fp8_l32_128 : Hy4Skl2_hy4_moe_fast_w2_mxfp8_l32_128)
-			: (fp8_f32 ? Hy4Skl2_hy4_moe_fast_w2_fp8_l16_128 : Hy4Skl2_hy4_moe_fast_w2_mxfp8_l16_128))(
-			pblk, 1u, 1u, 0u, 1u, stream, layer->moe_w2.weight, layer->moe_w2.scale, state->expert_act,
-			state->group_row_offset, state->expert_out, g->local_experts, g->moe_inter, moe_h);
-		if ( w2_err != SPARK_GPU_SUCCESS ) SPARK_FAIL(SPARK_STATUS_INTERNAL_ERROR);
-	}
-	else if ( exact == 0u && (force_stream != 0u || rows > 8u) && uniform_quant )
-	{
-		const SparkStatus st = HyDispatchFusedMoePair(g, layer->moe_w1.codec == HY_CODEC_FP8_BLOCK128, state, layer, moe_in, expected_local, sms, stream);
-		if ( st != SPARK_STATUS_OK ) return st;
-	}
-	else
-	{
-		const LmLocalExpertRoutes er = { state->group_row_offset, state->route_source_token, state->tile_prefix_up, state->tile_prefix_down, rows, routes, g->top_k, g->local_experts, step->multiprocessors };
-		if ( HyExpertProjection(g, &er, &layer->moe_w1, moe_in, state->expert_gate, 0u, moe_h, g->moe_inter, exact, stream, force_stream) != LM_LAUNCH_OK ||
-			HyExpertProjection(g, &er, &layer->moe_w3, moe_in, state->expert_up, 0u, moe_h, g->moe_inter, exact, stream, force_stream) != LM_LAUNCH_OK ||
-			Hy4Skl2_ling_silu_clamp_packed_256(LmVecBlocksC(g->moe_inter, HY_THREADS), routes, 1u, 0u, 1u, stream, state->expert_gate, state->expert_up, state->packed_weight, state->group_row_offset, g->local_experts, state->expert_act, g->moe_inter, 6u, g->swiglu_limit) != SPARK_GPU_SUCCESS ||
-			HyExpertProjection(g, &er, &layer->moe_w2, state->expert_act, state->expert_out, 1u, g->moe_inter, moe_h, exact, stream, force_stream) != LM_LAUNCH_OK )
-			SPARK_FAIL(SPARK_STATUS_INTERNAL_ERROR);
-	}
-	if ( latent_moe )
-	{
-		if ( Hy4Skl2_g4_moe_local_finalize_256(LmVecBlocksC(moe_h, HY_THREADS), rows, 1u, 0u, 1u, stream, state->expert_out, state->route_packed_row, state->route_expert, state->routed_latent, state->routed_latent, g->top_k, g->local_experts, moe_h, 0u) != SPARK_GPU_SUCCESS ||
-			HyDense16(layer->moe_up_proj, state->routed_latent, state->partial, 0, rows, moe_h, g->hidden, step, stream, 0u) != LM_LAUNCH_OK ||
-			Hy4Skl2_hy4_flash_add_bf16_256((rows * g->hidden + HY_THREADS - 1u) / HY_THREADS, 1u, 1u, 0u, 1u, stream, state->partial, state->shared_out, rows * g->hidden) != SPARK_GPU_SUCCESS )
-			SPARK_FAIL(SPARK_STATUS_INTERNAL_ERROR);
+		STG_GPU(Hy4Skl2_glm52_index_head_skip_256(S2D(g->index_heads, (rw + 7u) / 8u, sm), ly->index_weights,
+			nm, ctx->state->index_weights, sp->sequence_of_row, sp->context_length, sp->positions, rw, h, g->index_heads,
+				g->index_topk));
 		return SPARK_STATUS_OK;
 	}
-	return Hy4Skl2_ling_moe_local_finalize_256(LmVecBlocksC(g->hidden, HY_THREADS), rows, 1u, 0u, 1u, stream, state->expert_out, state->route_packed_row, state->route_expert, 0, state->shared_out, state->partial, g->top_k, g->local_experts, g->hidden, 0u) == SPARK_GPU_SUCCESS
-		? SPARK_STATUS_OK : SPARK_STATUS_INTERNAL_ERROR;
-}
-
-static inline SparkStatus HyEngram(HyState *state, const HyFrame *frame, const HyLayer *layer)
-{
-	const HyConfig *g = HyCfg(state);
-	const CudaStageState *base = HyBaseC(state);
-	const SparkStageRunnerStep *step = frame->step;
-	SparkGpuStream stream = frame->stream;
-	const uint32_t rows = step->rows, total_heads = HyEngramTotalHeads(g), local_heads = HyEngramLocalHeads(g);
-	const uint32_t head_dim = g->engram_head_dim, local_cols = local_heads * head_dim, width = HyEngramWidth(g);
-	const uint32_t head_first = base->tp_rank * local_heads;
-	if ( !step->token_ids ) SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
-	const SparkGpuError herr = step->tree != 0u
-		? Hy4Skl2_d41_tree_ngram_hash_64((rows + 63u) / 64u, 1u, 1u, 0u, 1u, stream, step->token_ids, state->engram_lookup_table, step->positions, step->parent_rows, step->recurrent_index, state->engram_history, 4u, layer->engram_mult, layer->engram_primes, layer->engram_offsets, state->engram_ids, rows, 2u, g->engram_heads_per_order, state->engram_pad_compressed)
-		: Hy4Skl2_ngram_hash_64((rows + 63u) / 64u, 1u, 1u, 0u, 1u, stream, step->token_ids, state->engram_lookup_table, step->positions, state->row_lane, state->row_ordinal, step->sequence_row_begin, step->sequence_row_indices, step->recurrent_index, state->engram_history, 4u, layer->engram_mult, layer->engram_primes, layer->engram_offsets, state->engram_ids, rows, 2u, g->engram_heads_per_order, state->engram_pad_compressed, 0xFFFFFFFFu, 99u);
-	if ( herr != SPARK_GPU_SUCCESS ) SPARK_FAIL(SPARK_STATUS_INTERNAL_ERROR);
-	const SparkGpuError gerr = layer->engram_table_codec == HY_CODEC_FP8_BLOCK128
-		? Hy4Skl2_hy4_flash_engram_gather_norm_fp8_128(rows, local_heads, 1u, 0u, 1u, stream, state->engram_ids, layer->engram_table, layer->engram_table_scale, layer->engram_head_norms, state->engram_local, head_first, local_heads, total_heads, head_dim)
-		: Hy4Skl2_hy4_flash_engram_gather_norm_bf16_128(rows, local_heads, 1u, 0u, 1u, stream, state->engram_ids, layer->engram_table, layer->engram_head_norms, state->engram_local, head_first, local_heads, total_heads, head_dim);
-	if ( gerr != SPARK_GPU_SUCCESS ) SPARK_FAIL(SPARK_STATUS_INTERNAL_ERROR);
-	const uint16_t *embed_src = state->engram_local;
-	if ( base->tp_degree > 1u )
-	{
-		const uint32_t units = (uint32_t)(((uint64_t)rows * local_cols + g->hidden - 1u) / g->hidden);
-		SparkStatus st = CudaStageRound(base, stream, SPARK_TP_DEVICE_COLLECTIVE_OPERATION_ALL_GATHER, units, 0u, state->engram_local, state->gathered);
-		if ( st != SPARK_STATUS_OK ) return st;
-		if ( Hy4Skl2_hy4_flash_engram_unpack_256(rows, base->tp_degree, 1u, 0u, 1u, stream, state->gathered, state->engram_embed, rows, base->tp_degree, local_cols, (uint64_t)units * g->hidden) != SPARK_GPU_SUCCESS )
-			SPARK_FAIL(SPARK_STATUS_INTERNAL_ERROR);
-		embed_src = state->engram_embed;
-	}
-	if ( HyDense16(layer->engram_kv_w, embed_src, state->engram_kv, 0, rows, width, (g->streams + 1u) * g->hidden, step, stream, 0u) != LM_LAUNCH_OK ||
-		Hy4Skl2_hy4_flash_engram_gate_add_256(rows, 1u, 1u, 0u, 1u, stream, state->streams, state->engram_kv, layer->engram_kv_b, layer->engram_norm_k, layer->engram_norm_q, layer->engram_pre_gamma, layer->engram_hc_scales, step->token_ids, rows, g->hidden, g->streams, g->engram_pad_id) != SPARK_GPU_SUCCESS )
-		SPARK_FAIL(SPARK_STATUS_INTERNAL_ERROR);
+	STG_LM(HyDense16(ly->index_weights, nm, 0, ctx->state->index_weights, rw, h, g->index_heads, sp, sm, rw == 1u
+		? g->index_topk : 0u));
 	return SPARK_STATUS_OK;
 }
-
-static inline SparkStatus HyHyperStep(HyState *state, const HyFrame *frame, const HyLayer *layer, HyHyperPart part, bool has_post)
+static inline SparkStatus HyProjectAttnIn(const HyAttnCtx *ctx)
 {
-	const HyConfig *g = HyCfg(state);
-	const bool ffn = part == HY_FFN_PART;
-	const uint32_t rows = frame->step->rows;
-	const float *fn = ffn ? layer->mlp_hc_fn : layer->attn_hc_fn, *hc_scale = ffn ? layer->mlp_hc_scale : layer->attn_hc_scale, *hc_base = ffn ? layer->mlp_hc_base : layer->attn_hc_base;
-	const uint16_t *norm_w = ffn ? layer->post_norm : layer->input_norm;
-	if ( g->streams == 4u && (g->hidden % (HY_THREADS * 8u)) == 0u && rows > 512u )
+	HyState *st = ctx->state;
+	const HyLayer *ly = ctx->layer;
+	const HyConfig *g = ctx->cfg;
+	uint32_t rw = ctx->rows, h = g->hidden, qc = ly->q_a.codec;
+	bool pf = CudaStagePrefillUnified(ctx->step), sq = qc == ly->kv_a.codec, um = pf || (!ctx->exact && rw > 8u);
+	bool kvi = !pf && !ctx->exact && rw <= 16u, done[3] = { false, false, false }, kv_only = false;
+	if ( !pf && sq && (rw <= (qc == HY_CODEC_BF16 ? 16u : 8u) || ctx->exact) )
+		(void)HyAttnFusedIn(ctx, false, done);
+	else if ( sq && qc != HY_CODEC_BF16 && !(h % 128u) && um )
+		STG_OK(HyAttnFusedIn(ctx, true, done));
+	else if ( kvi && ctx->has_idx && ly->kv_a.codec == ly->index_k.codec )
 	{
-		const uint32_t hc_smem = g->streams * g->hidden * (uint32_t)sizeof(uint16_t);
-		const SparkGpuError err = has_post
-			? Hy4Skl2_hy4_hc_fused_single_pass_p1(rows, 1u, 1u, hc_smem, 1u, frame->stream, state->streams, state->hc_post, state->partial, fn, hc_base, hc_scale, state->hc_post, norm_w, state->normed, g->hidden, g->epsilon, g->hc_epsilon, g->hc_magnitude)
-			: Hy4Skl2_hy4_hc_fused_single_pass_p0(rows, 1u, 1u, hc_smem, 1u, frame->stream, state->streams, fn, hc_base, hc_scale, state->hc_post, norm_w, state->normed, g->hidden, g->epsilon, g->hc_epsilon, g->hc_magnitude);
-		return err == SPARK_GPU_SUCCESS ? SPARK_STATUS_OK : SPARK_STATUS_INTERNAL_ERROR;
+		const LmSkinnyDenseTarget t[2] = {
+			StageScaledTgt(ly->kv_a.weight, st->kv, ctx->slot, HyScales(&ly->kv_a, 1u, ctx->slot, h)),
+			StageScaledTgt(ly->index_k.weight, st->index_k, g->index_dim, HyScales(&ly->index_k, 1u, g->index_dim, h)) };
+		HySkinnyReq sr = { ly->kv_a.codec, t, 2u, st->normed, rw, h, 0u, LM_SKINNY_MULTI_MAX, 0u };
+		kv_only = done[2] = HySkinnyRun(&sr, 0, 0, 0, ctx->stream) == LM_LAUNCH_OK;
 	}
-	float *hc_buf = rows <= LM_HC_MIX_SPLIT_ROWS ? state->hc_partial : (float *)state->expert_out;
-	const uint32_t dgx = rows <= 16u ? rows : (rows + 7u) / 8u;
-	const SparkGpuError dot_err = has_post
-		? (rows <= 16u ? Hy4Skl2_hy4_hc_post_dot_small_p1(dgx, 16u, 1u, 0u, 1u, frame->stream, state->streams, state->hc_post, state->partial, fn, hc_buf, g->hidden)
-			: Hy4Skl2_hy4_hc_post_dot_tile_p1(dgx, 16u, 1u, 0u, 1u, frame->stream, state->streams, state->hc_post, state->partial, fn, hc_buf, g->hidden, rows))
-		: (rows <= 16u ? Hy4Skl2_hy4_hc_post_dot_small_p0(dgx, 16u, 1u, 0u, 1u, frame->stream, state->streams, fn, hc_buf, g->hidden)
-			: Hy4Skl2_hy4_hc_post_dot_tile_p0(dgx, 16u, 1u, 0u, 1u, frame->stream, state->streams, fn, hc_buf, g->hidden, rows));
-	if ( dot_err != SPARK_GPU_SUCCESS ||
-		Hy4Skl2_hy4_hc_mix_norm_256(rows, 1u, 1u, 0u, 1u, frame->stream, state->streams, hc_buf, hc_base, hc_scale, state->hc_post, norm_w, state->normed, g->hidden, g->epsilon, g->hc_epsilon, g->hc_magnitude) != SPARK_GPU_SUCCESS )
-		SPARK_FAIL(SPARK_STATUS_INTERNAL_ERROR);
-	return SPARK_STATUS_OK;
+	return HyAttnFinishIn(ctx, done, kv_only, pf);
+}
+#include "hy4_stage_moe.h"
+static inline SparkStatus HyAttention(
+	HyState *state, const HyFrame *frame, const HyLayer *layer, uint32_t index)
+{
+	if ( index > 0u && HyEngramSlot(HyCfg(state), index) >= 0 )
+	{
+		STG_OK(HyEngram(state, frame, layer));
+		STG_OK(HyHyperStep(state, frame, layer, HY_ATTENTION_PART, false));
+	}
+	HyAttnCtx ctx;
+	HyAttnCtxInit(&ctx, state, frame, layer, index);
+	STG_REQ(ctx.base->kv_attached && ctx.partial_stride <= state->partial_stride,
+		SPARK_STATUS_INVALID_ARGUMENT);
+	STG_OK(HyProjectAttnIn(&ctx));
+	STG_OK(HyAttnProjectQ(&ctx));
+	STG_OK(HyAttnRunIndexQ(&ctx));
+	STG_OK(HyAttnQueryRope(&ctx));
+	STG_OK(HyAttnKvStore(&ctx));
+	STG_OK(ctx.use_kv_gather ? HyAttnGatherPrefill(&ctx) : HyAttnShardAttend(&ctx));
+	return HyAttnValueOut(&ctx);
 }
 
-static inline SparkStatus HyStepBegin(void *model, const SparkStageRunnerStep *step, void *frame_void, void *queue)
+
+static inline SparkStatus HyStepBegin(
+	void *model, const SparkStageRunnerStep *step, void *frame_void, void *queue)
 {
-	HyState *state = (HyState *)model;
-	HyFrame *frame = (HyFrame *)frame_void;
-	const CudaStageState *base = HyBaseC(state);
-	const HyConfig *g = HyCfg(state);
-	SparkStatus status = CudaStageCheckTreeBeginC(step, false, 0);
-	if ( status != SPARK_STATUS_OK ) return status;
-	if ( step->rows == 0u || step->rows > base->max_rows || step->sequences > base->slots ) SPARK_FAIL(SPARK_STATUS_CAPACITY_EXCEEDED);
-	frame->step = step; frame->stream = (SparkGpuStream)queue;
-	if ( Hy4Skl2_hy4_hc_expand_256(LmVecBlocksC(g->hidden, HY_THREADS), step->rows, 1u, 0u, 1u, frame->stream, step->hidden_bf16, state->streams, g->hidden) != SPARK_GPU_SUCCESS )
-		SPARK_FAIL(SPARK_STATUS_INTERNAL_ERROR);
-	if ( g->engram_layers != 0u && step->tree == 0u )
-	{
-		if ( Hy4Skl2_ngram_row_lanes_256(step->sequences, 1u, 1u, 0u, 1u, frame->stream, step->sequence_row_begin, step->sequence_row_indices, state->row_lane, state->row_ordinal) != SPARK_GPU_SUCCESS )
-			SPARK_FAIL(SPARK_STATUS_INTERNAL_ERROR);
-	}
-	if ( HyEngramSlot(g, 0u) >= 0 )
-	{
-		status = HyEngram(state, frame, &state->layers[0]);
-		if ( status != SPARK_STATUS_OK ) return status;
-	}
-	return HyHyperStep(state, frame, &state->layers[0], HY_ATTENTION_PART, false);
+	HyState *st = (HyState *)model;
+	HyFrame *fr = (HyFrame *)frame_void;
+	const CudaStageState *base = HyBaseC(st);
+	const HyConfig *g = HyCfg(st);
+	STG_OK(CudaStageCheckTreeBeginC(step, false, 0));
+	STG_REQ(step->rows && step->rows <= base->max_rows && step->sequences <= base->slots,
+		SPARK_STATUS_CAPACITY_EXCEEDED);
+	fr->step = step;
+	fr->stream = (SparkGpuStream)queue;
+	STG_GPU(Hy4Skl2_hy4_hc_expand_256(S2D(LmVecBlocksC(g->hidden, HY_THREADS), step->rows, fr->stream),
+		step->hidden_bf16, st->streams, g->hidden));
+	if ( g->engram_layers && !step->tree )
+		STG_GPU(Hy4Skl2_ngram_row_lanes_256(S1D(step->sequences, fr->stream),
+			step->sequence_row_begin, step->sequence_row_indices, st->row_lane, st->row_ordinal));
+	if ( HyEngramSlot(g, 0u) >= 0 ) STG_OK(HyEngram(st, fr, &st->layers[0]));
+	return HyHyperStep(st, fr, &st->layers[0], HY_ATTENTION_PART, false);
 }
 
 static inline SparkStatus HyStepLayer(void *model, void *frame_void, uint32_t index, void *queue)
 {
-	HyState *state = (HyState *)model;
-	const HyFrame *frame = (const HyFrame *)frame_void;
-	const HyConfig *g = HyCfg(state);
-	const HyLayer *layer = &state->layers[index];
-	SparkStatus status = SPARK_STATUS_OK;
+	HyState *st = (HyState *)model;
+	const HyFrame *fr = (const HyFrame *)frame_void;
+	const HyConfig *g = HyCfg(st);
+	const CudaStageState *bs = HyBaseC(st);
+	const HyLayer *ly = &st->layers[index];
+	SparkGpuStream sm = fr->stream;
+	uint32_t rw = fr->step->rows, h = g->hidden;
 	(void)queue;
-	if ( index > 0u && HyEngramSlot(g, index) >= 0 )
+	STG_OK(HyAttention(st, fr, ly, index));
+	STG_OK(CudaStageAllReduceSum(bs, sm, st->partial, rw));
+	if ( g->sandwich_norm ) STG_GPU(Hy4Skl2_bf16_rmsnorm_pdl_bf16x8(S1D(rw, sm), st->partial, ly->attn_post_norm,
+		st->partial, h, h, g->epsilon));
+	STG_OK(HyHyperStep(st, fr, ly, HY_FFN_PART, true));
+	if ( index < g->dense_layers )
 	{
-		status = HyEngram(state, frame, layer);
-		if ( status == SPARK_STATUS_OK ) status = HyHyperStep(state, frame, layer, HY_ATTENTION_PART, false);
+		STG_LM(HyLinear(&ly->ffn_gate_up, st->normed, st->gate_up, rw, h, 2u * st->ffn_rows, fr->step, sm, 0u));
+		STG_GPU(Hy4Skl2_ling_silu_mul_limit_256(S1D(rw, sm), st->gate_up, st->intermediate, st->ffn_rows, 0u, INFINITY));
+		STG_LM(HyLinear(&ly->ffn_down, st->intermediate, st->partial, rw, st->ffn_rows, h, fr->step, sm, 0u));
 	}
-	if ( status == SPARK_STATUS_OK ) status = HyAttention(state, frame, layer, index);
-	if ( status == SPARK_STATUS_OK ) status = CudaStageAllReduceSum(HyBaseC(state), frame->stream, state->partial, frame->step->rows);
-	if ( status == SPARK_STATUS_OK && g->sandwich_norm != 0u &&
-		Hy4Skl2_bf16_rmsnorm_pdl_bf16x8(frame->step->rows, 1u, 1u, 0u, 1u, frame->stream, state->partial, layer->attn_post_norm, state->partial, g->hidden, g->hidden, g->epsilon) != SPARK_GPU_SUCCESS )
-		status = SPARK_STATUS_INTERNAL_ERROR;
-	if ( status == SPARK_STATUS_OK ) status = HyHyperStep(state, frame, layer, HY_FFN_PART, true);
-	if ( status == SPARK_STATUS_OK ) status = index < g->dense_layers ? HyDense(state, frame, layer) : HyExperts(state, frame, layer);
-	if ( status == SPARK_STATUS_OK ) status = CudaStageAllReduceSum(HyBaseC(state), frame->stream, state->partial, frame->step->rows);
-	if ( status == SPARK_STATUS_OK && g->sandwich_norm != 0u &&
-		Hy4Skl2_bf16_rmsnorm_pdl_bf16x8(frame->step->rows, 1u, 1u, 0u, 1u, frame->stream, state->partial, layer->mlp_post_norm, state->partial, g->hidden, g->hidden, g->epsilon) != SPARK_GPU_SUCCESS )
-		status = SPARK_STATUS_INTERNAL_ERROR;
-	if ( status == SPARK_STATUS_OK )
-	{
-		if ( index + 1u < g->layers && HyEngramSlot(g, index + 1u) < 0 )
-			status = HyHyperStep(state, frame, &state->layers[index + 1u], HY_ATTENTION_PART, true);
-		else if ( Hy4Skl2_hy4_hc_post_256(LmVecBlocksC(g->hidden, HY_THREADS), frame->step->rows, 1u, 0u, 1u, frame->stream, state->streams, state->partial, state->hc_post, g->hidden) != SPARK_GPU_SUCCESS )
-			status = SPARK_STATUS_INTERNAL_ERROR;
-	}
-	if ( status == SPARK_STATUS_OK ) status = CudaStageLaunched();
-	if ( status == SPARK_STATUS_OK ) CudaStageLayerDone(HyBaseC(state), index);
-	return status;
+	else STG_OK(HyExperts(st, fr, ly));
+	STG_OK(CudaStageAllReduceSum(bs, sm, st->partial, rw));
+	if ( g->sandwich_norm ) STG_GPU(Hy4Skl2_bf16_rmsnorm_pdl_bf16x8(S1D(rw, sm), st->partial, ly->mlp_post_norm,
+		st->partial, h, h, g->epsilon));
+	if ( index + 1u < g->layers && HyEngramSlot(g, index + 1u) < 0 )
+		STG_OK(HyHyperStep(st, fr, &st->layers[index + 1u], HY_ATTENTION_PART, true));
+	else
+		STG_GPU(Hy4Skl2_hy4_hc_post_256(S2D(LmVecBlocksC(h, HY_THREADS), rw, sm), st->streams, st->partial, st->hc_post, h));
+	STG_OK(CudaStageLaunched());
+	CudaStageLayerDone(bs, index);
+	return SPARK_STATUS_OK;
 }
-
 static inline SparkStatus HyStepEnd(void *model, void *frame_void, SparkStatus status, void *queue)
 {
-	HyState *state = (HyState *)model;
-	const HyFrame *frame = (const HyFrame *)frame_void;
-	const HyConfig *g = HyCfg(state);
+	HyState *st = (HyState *)model;
+	const HyFrame *fr = (const HyFrame *)frame_void;
+	const SparkStageRunnerStep *sp = fr->step;
+	const HyConfig *g = HyCfg(st);
 	(void)queue;
 	if ( status != SPARK_STATUS_OK ) return status;
-	if ( g->engram_layers != 0u && frame->step->commit != 0u )
-	{
-		if ( Hy4Skl2_ngram_history_64((frame->step->sequences + 63u) / 64u, 1u, 1u, 0u, 1u, frame->stream, frame->step->token_ids, state->engram_lookup_table, frame->step->sequence_row_begin, frame->step->sequence_row_indices, frame->step->recurrent_index, state->engram_history, 4u, frame->step->sequences, 2u, 1u, 0) != SPARK_GPU_SUCCESS )
-			SPARK_FAIL(SPARK_STATUS_INTERNAL_ERROR);
-	}
-	if ( LmHcMixC(g->streams, g->streams, g->hidden, state->streams, state->head_hc_fn, state->head_hc_scale, state->head_hc_base, state->hc_partial, 0, frame->step->hidden_bf16, frame->step->rows, g->epsilon, g->hc_epsilon, 0.0f, frame->stream) != SPARK_GPU_SUCCESS )
-		SPARK_FAIL(SPARK_STATUS_INTERNAL_ERROR);
+	if ( g->engram_layers && sp->commit )
+		STG_GPU(Hy4Skl2_ngram_history_64(S1D((sp->sequences + 63u) / 64u, fr->stream), sp->token_ids, st->engram_lookup_table,
+			sp->sequence_row_begin, sp->sequence_row_indices, sp->recurrent_index, st->engram_history, 4u, sp->sequences, 2u,
+				1u, 0));
+	STG_GPU(LmHcMixC(g->streams, g->streams, g->hidden, st->streams, st->head_hc_fn, st->head_hc_scale,
+		st->head_hc_base, st->hc_partial, 0, sp->hidden_bf16, sp->rows, g->epsilon, g->hc_epsilon, 0.0f, fr->stream));
 	return CudaStageLaunched();
 }
-
 CUDA_STAGE_DEFINE_STEP(HyStep, HyStepBegin, HyStepLayer, HyStepEnd, HyFrame, HyCfg((const HyState *)model)->layers)
 
-static inline SparkStatus HyKeepRows(void *model, const SparkStageRunnerStep *step, const uint32_t *kept, SparkDeviceQueue *stream_void)
+static inline SparkStatus HyKeepRows(
+	void *model, const SparkStageRunnerStep *step, const uint32_t *kept, SparkDeviceQueue *stream_void)
 {
-	HyState *state = (HyState *)model;
-	const HyConfig *g = HyCfg(state);
-	SparkStatus st = CudaStageKeepMoveTwoViewsC(g->page_slots, HyKvSlotBytes(g), state->kv_views, g->layers, HySlot(g),
-		HyIndexSlotBytes(g), state->index_views, HyIndexKvLayers(g), g->index_dim, HyBaseC(state), step, kept, stream_void, true);
-	if ( st == SPARK_STATUS_OK && g->engram_layers != 0u )
-	{
-		if ( Hy4Skl2_ngram_history_64((step->sequences + 63u) / 64u, 1u, 1u, 0u, 1u, (SparkGpuStream)stream_void, step->token_ids, state->engram_lookup_table, step->sequence_row_begin, step->sequence_row_indices, step->recurrent_index, state->engram_history, 4u, step->sequences, 2u, 1u, kept) != SPARK_GPU_SUCCESS )
-			SPARK_FAIL(SPARK_STATUS_INTERNAL_ERROR);
-	}
-	return st;
-}
-
-static inline uint64_t HyPlan(void *model, uint8_t *base_ptr, uint32_t lane)
-{
-	HyState *state = (HyState *)model;
-	CudaStageState *st = HyBase(state);
-	const HyConfig *g = HyCfg(state);
-	const uint64_t rows = st->max_rows, routes = rows * g->top_k, groups = g->local_experts + 2u, b2 = sizeof(uint16_t);
-	const uint64_t unit_bytes = (uint64_t)g->hidden * b2, width = rows * unit_bytes, chunk = rows < HY_SELECT_CHUNK ? rows : HY_SELECT_CHUNK;
-	const uint64_t select_rows = ((rows + st->tp_degree - 1u) / st->tp_degree) * st->tp_degree;
-	const uint64_t comm_min = (uint64_t)st->tp_degree * state->partial_stride * sizeof(float), cand_min = select_rows * g->index_topk * LM_INDEX_SHARD_CANDIDATE_BYTES;
-	const uint64_t comm_bytes = comm_min > cand_min ? comm_min : cand_min;
-	const uint32_t rh = HyMaxRankHeads(g), moe_h = HyMoeHidden(g);
-	const uint64_t engram_units = g->engram_layers != 0u ? (rows * HyEngramLocalHeads(g) * g->engram_head_dim + g->hidden - 1u) / g->hidden : 0u;
-	const CudaStageSlice plan[] = {
-		CUDA_STAGE_SLICE(state->streams, rows * HyResidual(g) * b2), CUDA_STAGE_SLICE(state->hc_post, rows * g->streams * sizeof(float)),
-		CUDA_STAGE_SLICE(state->hc_partial, LmHcMixPartialBytes(rows, 2u * g->streams)), CUDA_STAGE_SLICE(state->normed, width), CUDA_STAGE_SLICE(state->partial, width),
-		CUDA_STAGE_SLICE(state->q_resid, rows * g->q_lora * b2), CUDA_STAGE_SLICE(state->q, rows * rh * HyQkDim(g) * b2),
-		CUDA_STAGE_SLICE(state->query, (uint64_t)state->indexing_units_max * unit_bytes), CUDA_STAGE_SLICE(state->kv, rows * HySlot(g) * b2),
-		CUDA_STAGE_SLICE(state->gathered, (uint64_t)st->tp_degree * state->indexing_units_max * unit_bytes), CUDA_STAGE_SLICE(state->send, comm_bytes), CUDA_STAGE_SLICE(state->received, comm_bytes),
-		CUDA_STAGE_SLICE(state->latent, rows * rh * g->latent * b2), CUDA_STAGE_SLICE(state->value, rows * rh * g->value_dim * b2), CUDA_STAGE_SLICE(state->gate, rows * rh * g->value_dim * b2),
-		CUDA_STAGE_SLICE(state->index_q, rows * HyIndexWidth(g) * b2), CUDA_STAGE_SLICE(state->index_k, rows * g->index_dim * b2),
-		CUDA_STAGE_SLICE(state->index_weights, rows * g->index_heads * sizeof(float)), CUDA_STAGE_SLICE(state->index_scores, rows * state->local_capacity * sizeof(float)),
-		CUDA_STAGE_SLICE(state->index_bitmaps, chunk * 2u * state->bitmap_words * sizeof(uint32_t)), CUDA_STAGE_SLICE(state->selected, select_rows * g->index_topk * sizeof(uint32_t)),
-		CUDA_STAGE_SLICE(state->split_positions, select_rows * g->index_topk * sizeof(uint32_t)), CUDA_STAGE_SLICE(state->split_offsets, rows * (st->tp_degree + 1u) * sizeof(uint32_t)),
-		CUDA_STAGE_SLICE(state->gather_seq, sizeof(uint32_t)), CUDA_STAGE_SLICE(state->gather_offset, (uint64_t)st->slots * sizeof(uint32_t)), CUDA_STAGE_SLICE(state->gather_context, (uint64_t)st->slots * sizeof(uint32_t)),
-		CUDA_STAGE_SLICE(state->group_pos, g->index_kpool > 1u ? rows * sizeof(uint32_t) : 0u),
-		CUDA_STAGE_SLICE(state->group_ctx, g->index_kpool > 1u ? (uint64_t)st->slots * sizeof(uint32_t) : 0u),
-		CUDA_STAGE_SLICE(state->recalled_groups, g->index_kpool > 1u ? select_rows * (g->index_topk / g->index_kpool) * sizeof(uint32_t) : 0u),
-		CUDA_STAGE_SLICE(state->gate_up, rows * 2u * state->ffn_rows * b2), CUDA_STAGE_SLICE(state->intermediate, rows * state->ffn_rows * b2),
-		CUDA_STAGE_SLICE(state->router_logits, rows * g->experts * sizeof(float)), CUDA_STAGE_SLICE(state->route_expert, routes * sizeof(uint32_t)),
-		CUDA_STAGE_SLICE(state->route_global, routes * sizeof(uint32_t)), CUDA_STAGE_SLICE(state->route_weight, routes * sizeof(float)),
-		CUDA_STAGE_SLICE(state->group_row_offset, groups * sizeof(uint32_t)), CUDA_STAGE_SLICE(state->route_packed_row, routes * sizeof(uint32_t)),
-		CUDA_STAGE_SLICE(state->route_source_token, routes * sizeof(uint32_t)), CUDA_STAGE_SLICE(state->tile_prefix_up, groups * sizeof(uint32_t)),
-		CUDA_STAGE_SLICE(state->tile_prefix_down, groups * sizeof(uint32_t)), CUDA_STAGE_SLICE(state->packed_weight, routes * sizeof(float)),
-		CUDA_STAGE_SLICE(state->expert_gate, routes * g->moe_inter * b2), CUDA_STAGE_SLICE(state->expert_up, routes * g->moe_inter * b2),
-		CUDA_STAGE_SLICE(state->expert_act, routes * g->moe_inter * b2), CUDA_STAGE_SLICE(state->expert_out, routes * moe_h * b2),
-		CUDA_STAGE_SLICE(state->routed_in, g->moe_hidden != 0u ? rows * moe_h * b2 : 0u), CUDA_STAGE_SLICE(state->routed_latent, g->moe_hidden != 0u ? rows * moe_h * b2 : 0u),
-		CUDA_STAGE_SLICE(state->shared_gate_up, rows * 2u * state->shared_rows * b2), CUDA_STAGE_SLICE(state->shared_act, rows * state->shared_rows * b2), CUDA_STAGE_SLICE(state->shared_out, width),
-		CUDA_STAGE_SLICE(state->engram_local, engram_units * unit_bytes),
-		CUDA_STAGE_SLICE(state->engram_embed, g->engram_layers != 0u ? rows * HyEngramWidth(g) * b2 : 0u),
-		CUDA_STAGE_SLICE(state->engram_kv, g->engram_layers != 0u ? rows * (g->streams + 1u) * g->hidden * b2 : 0u),
-		CUDA_STAGE_SLICE(state->engram_ids, g->engram_layers != 0u ? rows * HyEngramTotalHeads(g) * sizeof(uint64_t) : 0u),
-		CUDA_STAGE_SLICE(state->row_lane, g->engram_layers != 0u ? rows * sizeof(uint32_t) : 0u),
-		CUDA_STAGE_SLICE(state->row_ordinal, g->engram_layers != 0u ? rows * sizeof(uint32_t) : 0u),
-		CUDA_STAGE_SLICE(state->engram_history, (g->engram_layers != 0u && lane == 0u) ? (uint64_t)st->slots * 4u * sizeof(uint32_t) : 0u),
-	};
-	return CUDA_STAGE_PLACE(plan, base_ptr);
-}
-
-static inline SparkStatus HyShapeFn(void *model)
-{
-	HyState *state = (HyState *)model;
-	const CudaStageState *st = HyBaseC(state);
-	const HyConfig *g = HyCfg(state);
-	const uint64_t unit_bytes = (uint64_t)g->hidden * sizeof(uint16_t);
-	CudaStageIdxCap(&state->context_capacity, &state->local_capacity, &state->bitmap_words, st->tp_degree, g->index_topk);
-	state->indexing_units_max = (uint32_t)(((uint64_t)st->max_rows * HyMaxRankHeads(g) * HySlot(g) * sizeof(uint16_t) + (uint64_t)st->max_rows * g->index_topk * LM_INDEX_SHARD_CANDIDATE_BYTES + unit_bytes - 1u) / unit_bytes);
-	if ( g->engram_layers != 0u )
-	{
-		const uint32_t eu = (uint32_t)(((uint64_t)st->max_rows * HyEngramLocalHeads(g) * g->engram_head_dim + g->hidden - 1u) / g->hidden);
-		if ( eu > state->indexing_units_max ) state->indexing_units_max = eu;
-	}
-	state->partial_stride = CudaStageRecordStride(st->max_rows, (uint64_t)HyMaxRankHeads(g) * HyRecord(g), g->hidden);
+	HyState *st = (HyState *)model;
+	const HyConfig *g = HyCfg(st);
+	STG_OK(CudaStageKeepMoveTwoViewsC(g->page_slots, HyKvSlotBytes(g), st->kv_views, g->layers,
+		HySlot(g), HyIndexSlotBytes(g), st->index_views, HyIndexKvLayers(g), g->index_dim,
+		HyBaseC(st), step, kept, stream_void, true));
+	if ( g->engram_layers )
+		STG_GPU(Hy4Skl2_ngram_history_64(S1D((step->sequences + 63u) / 64u, (SparkGpuStream)stream_void),
+			step->token_ids, st->engram_lookup_table, step->sequence_row_begin,
+			step->sequence_row_indices, step->recurrent_index, st->engram_history,
+			4u, step->sequences, 2u, 1u, kept));
 	return SPARK_STATUS_OK;
 }
 
-static inline uint32_t HyAccepts(const SparkStageRunnerConfiguration *conf) { return conf->kv_pages_per_sequence != 0u ? 1u : 0u; }
+static inline void HyPlanAttn(const HyState *s, uint64_t sz[29])
+{
+	const CudaStageState *st = HyBaseC(s);
+	const HyConfig *g = HyCfg(s);
+	uint64_t r = st->max_rows, ub = (uint64_t)g->hidden * 2u, w = r * ub, rh = HyMaxRankHeads(g),
+		ch = r < HY_SELECT_CHUNK ? r : HY_SELECT_CHUNK, sl4 = (uint64_t)st->slots * 4u,
+		sr = ((r + st->tp_degree - 1u) / st->tp_degree) * st->tp_degree,
+		c0 = (uint64_t)st->tp_degree * s->partial_stride * 4u, c1 = sr * g->index_topk * LM_INDEX_SHARD_CANDIDATE_BYTES,
+		cm = c0 > c1 ? c0 : c1, kp = g->index_kpool > 1u;
+	const uint64_t a[29] = { r * HyResidual(g) * 2u, r * g->streams * 4u, LmHcMixPartialBytes(r, 2u * g->streams),
+		w, w, r * g->q_lora * 2u, r * rh * HyQkDim(g) * 2u, (uint64_t)s->indexing_units_max * ub,
+		r * HySlot(g) * 2u, (uint64_t)st->tp_degree * s->indexing_units_max * ub, cm, cm,
+		r * rh * g->latent * 2u, r * rh * g->value_dim * 2u, r * rh * g->value_dim * 2u,
+		r * HyIndexWidth(g) * 2u, r * g->index_dim * 2u, r * g->index_heads * 4u,
+		r * s->local_capacity * 4u, ch * 2u * s->bitmap_words * 4u, sr * g->index_topk * 4u,
+		sr * g->index_topk * 4u, r * (st->tp_degree + 1u) * 4u, 4u, sl4, sl4,
+		kp * r * 4u, kp * sl4, kp ? sr * (g->index_topk / g->index_kpool) * 4u : 0u };
+	memcpy(sz, a, sizeof(a));
+}
+static inline uint64_t HyPlan(void *model, uint8_t *base_ptr, uint32_t lane)
+{
+	HyState *s = (HyState *)model;
+	const CudaStageState *st = HyBaseC(s);
+	const HyConfig *g = HyCfg(s);
+	uint64_t r = st->max_rows, rt4 = r * g->top_k * 4u, g4 = (g->local_experts + 2u) * 4u, ub = (uint64_t)g->hidden * 2u,
+		mh = HyMoeHidden(g), mi2 = r * g->top_k * g->moe_inter * 2u, lm = g->moe_hidden ? r * mh * 2u : 0u,
+		eg = g->engram_layers != 0u, eu = eg ? (r * HyEngramLocalHeads(g) * g->engram_head_dim + g->hidden
+			- 1u) / g->hidden : 0u, sz[57];
+	HyPlanAttn(s, sz);
+	const uint64_t b[28] = { r * 4u * s->ffn_rows, r * 2u * s->ffn_rows, r * g->experts * 4u,
+		rt4, rt4, rt4, g4, rt4, rt4, g4, g4, rt4, mi2, mi2, mi2, r * g->top_k * mh * 2u, lm, lm,
+		r * 4u * s->shared_rows, r * 2u * s->shared_rows, r * ub, eu * ub,
+		eg * r * HyEngramWidth(g) * 2u, eg * r * (g->streams + 1u) * g->hidden * 2u,
+		eg * r * HyEngramTotalHeads(g) * 8u, eg * r * 4u, eg * r * 4u, (eg && !lane) ? (uint64_t)st->slots * 16u : 0u };
+	memcpy(sz + 29, b, sizeof(b));
+	return StagePlaceSpan(s, offsetof(HyState, streams), sz, 57u, base_ptr);
+}
+static inline SparkStatus HyShapeFn(void *model)
+{
+	HyState *s = (HyState *)model;
+	const CudaStageState *st = HyBaseC(s);
+	const HyConfig *g = HyCfg(s);
+	uint64_t ub = (uint64_t)g->hidden * 2u, rows = st->max_rows;
+	CudaStageIdxCap(&s->context_capacity, &s->local_capacity, &s->bitmap_words, st->tp_degree, g->index_topk);
+	uint64_t qk_b = rows * HyMaxRankHeads(g) * HySlot(g) * 2u,
+		cd_b = rows * g->index_topk * LM_INDEX_SHARD_CANDIDATE_BYTES;
+	s->indexing_units_max = (uint32_t)((qk_b + cd_b + ub - 1u) / ub);
+	if ( g->engram_layers )
+	{
+		uint32_t eu = (uint32_t)((rows * HyEngramLocalHeads(g) * g->engram_head_dim + g->hidden - 1u) / g->hidden);
+		if ( eu > s->indexing_units_max ) s->indexing_units_max = eu;
+	}
+	s->partial_stride = CudaStageRecordStride(st->max_rows, (uint64_t)HyMaxRankHeads(g) * HyRecord(g), g->hidden);
+	return SPARK_STATUS_OK;
+}
+
+static inline uint32_t HyAccepts(const SparkStageRunnerConfiguration *conf)
+{
+	return conf->kv_pages_per_sequence ? 1u : 0u;
+}
+
 static inline SparkStatus HyPrepare(void *model, const SparkStageRunnerConfiguration *conf)
 {
 	HyState *s = (HyState *)model;
 	s->context_capacity = conf->kv_pages_per_sequence * HyCfg(s)->page_slots;
-	s->collective_capacity = conf->device_collective != 0 ? conf->device_collective->max_active_sequence_count : 0u;
+	s->collective_capacity = conf->device_collective ? conf->device_collective->max_active_sequence_count : 0u;
 	return SPARK_STATUS_OK;
 }
 
 static inline SparkStatus HyConfigCheck(void *model, const SparkStageRunnerConfiguration *conf)
 {
-	HyState *state = (HyState *)model;
-	const HyConfig *g = HyCfg(state);
-	if ( conf == 0 || conf->tp_degree == 0u || conf->tp_rank >= conf->tp_degree || (g->vocab % conf->tp_degree) != 0u )
-		SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
-	const uint32_t expected_first = conf->tp_rank * g->local_experts;
-	const CudaStagePackCheck checks[] = {
-		{ "tp_degree", conf->tp_degree }, { "tp_rank", conf->tp_rank }, { "hidden", g->hidden }, { "layers", g->layers },
-		{ "vocab_rows", g->vocab / conf->tp_degree }, { "experts", g->experts }, { "local_experts", g->local_experts },
-		{ "expert_first", expected_first }, { "top_k", g->top_k }
-	};
-	const CudaStagePackValue widths[] = { { "ffn_rows", &state->ffn_rows }, { "shared_rows", &state->shared_rows } };
-	SparkStatus status = CUDA_STAGE_PACK_EXPECT(g->tag, &state->pack.pack, checks);
-	if ( status != SPARK_STATUS_OK ) return status;
-	if ( CUDA_STAGE_PACK_VALUES(&state->pack.pack, widths) != SPARK_STATUS_OK ) SPARK_FAIL(SPARK_STATUS_PARSE_ERROR);
-	if ( state->ffn_rows % 32u != 0u || state->shared_rows % 32u != 0u ) SPARK_FAIL(SPARK_STATUS_TARGET_MISMATCH);
-	if ( g->engram_layers != 0u )
+	HyState *s = (HyState *)model;
+	const HyConfig *g = HyCfg(s);
+	const SparkNamedPack *pk = &s->pack.pack;
+	const uint32_t bd[3] = { g->hidden, g->layers, g->vocab }, md[3] = { g->experts, g->local_experts, g->top_k };
+	STG_OK(StageCheckBasePack(g->tag, pk, conf, bd));
+	STG_OK(StageCheckMoePack(g->tag, pk, conf->tp_rank, md, &s->expert_first));
+	const CudaStagePackValue widths[] = { { "ffn_rows", &s->ffn_rows }, { "shared_rows", &s->shared_rows } };
+	STG_REQ(CUDA_STAGE_PACK_VALUES(pk, widths) == SPARK_STATUS_OK, SPARK_STATUS_PARSE_ERROR);
+	STG_REQ(s->ffn_rows % 32u == 0u && s->shared_rows % 32u == 0u, SPARK_STATUS_TARGET_MISMATCH);
+	if ( g->engram_layers )
 	{
-		const CudaStagePackValue evals[] = {
-			{ "engram_pad_compressed", &state->engram_pad_compressed },
-			{ "engram_table_rows_0", &state->engram_table_rows[0] }, { "engram_table_rows_1", &state->engram_table_rows[1] },
-			{ "engram_table_rows_2", &state->engram_table_rows[2] }, { "engram_table_rows_3", &state->engram_table_rows[3] }
+		const CudaStagePackValue ev[] = {
+			{ "engram_pad_compressed", &s->engram_pad_compressed },
+			{ "engram_table_rows_0", &s->engram_table_rows[0] },
+			{ "engram_table_rows_1", &s->engram_table_rows[1] },
+			{ "engram_table_rows_2", &s->engram_table_rows[2] },
+			{ "engram_table_rows_3", &s->engram_table_rows[3] }
 		};
-		if ( CUDA_STAGE_PACK_VALUES(&state->pack.pack, evals) != SPARK_STATUS_OK ) SPARK_FAIL(SPARK_STATUS_PARSE_ERROR);
+		STG_REQ(CUDA_STAGE_PACK_VALUES(pk, ev) == SPARK_STATUS_OK, SPARK_STATUS_PARSE_ERROR);
 	}
-	state->expert_first = expected_first;
 	return SPARK_STATUS_OK;
 }
 
-static inline SparkStatus HyHead(void *model, SparkStageRunnerModelGeometry *geometry)
+static inline SparkStatus HyHead(void *model, SparkStageRunnerModelGeometry *geom)
 {
-	HyState *state = (HyState *)model;
-	const HyConfig *g = HyCfg(state);
-	geometry->tree_verify = 1u; geometry->sparse_context_threshold = g->index_topk;
-	if ( g->index_kpool > 1u ) geometry->tree_slot_grain = g->tp_degree * g->index_kpool;
-	return CudaStageHeadCheckC(g->tag, &state->pack.pack, HyBaseC(state)->tp_degree, g->vocab, g->hidden, geometry, false, false, true);
+	HyState *s = (HyState *)model;
+	const HyConfig *g = HyCfg(s);
+	geom->tree_verify = 1u;
+	geom->sparse_context_threshold = g->index_topk;
+	if ( g->index_kpool > 1u ) geom->tree_slot_grain = g->tp_degree * g->index_kpool;
+	return CudaStageHeadCheckC(g->tag, &s->pack.pack, HyBaseC(s)->tp_degree, g->vocab, g->hidden,
+		geom, false, false, true);
 }
-
-static inline SparkStatus HyGlobalTensors(void *model, CudaStageTensors *t)
-{
-	HyState *state = (HyState *)model;
-	const HyConfig *g = HyCfg(state);
-	CudaStageTensorsAdd(t, "head_hc_fn", "f32", (uint64_t)g->streams * HyResidual(g) * sizeof(float), (const void **)&state->head_hc_fn, 0u);
-	CudaStageTensorsAdd(t, "head_hc_base", "f32", (uint64_t)g->streams * sizeof(float), (const void **)&state->head_hc_base, 0u);
-	CudaStageTensorsAdd(t, "head_hc_scale", "f32", (uint64_t)sizeof(float), (const void **)&state->head_hc_scale, 0u);
-	if ( g->engram_layers != 0u )
-		CudaStageTensorsAdd(t, "engram_lookup_table", "u32", (uint64_t)g->vocab * sizeof(uint32_t), (const void **)&state->engram_lookup_table, 0u);
-	return SPARK_STATUS_OK;
-}
-
-static inline SparkStatus HyAddScaled(HyState *state, CudaStageTensors *t, uint32_t index, const char *name, HyScaled *field, uint64_t rows, uint32_t cols)
-{
-	const HyConfig *g = HyCfg(state);
-	char full_name[SPARK_NAMED_PACK_MAX_NAME_BYTES];
-	SparkNamedPackEntry entry;
-	snprintf(full_name, sizeof(full_name), "layers.%u.%s", index, name);
-	if ( SparkNamedPackEntryLoad(&state->pack.pack, full_name, &entry) == SPARK_STATUS_OK )
-	{
-		if ( strcmp(entry.kind, "bf16") == 0 )
-		{
-			field->codec = HY_CODEC_BF16; field->scale = 0;
-			CudaStageTensorsAdd(t, name, "bf16", rows * cols * sizeof(uint16_t), &field->weight, 0u);
-			return SPARK_STATUS_OK;
-		}
-		if ( strcmp(entry.kind, "fp8_e4m3") == 0 )
-		{
-			field->codec = HY_CODEC_FP8_BLOCK128;
-			return CudaStageTensorsAddFp8BlockChecked(t, g->tag, index, name, rows, cols, HY_FP8_BLOCK, &field->weight, &field->scale);
-		}
-	}
-	if ( cols % HY_SCALE_GROUP != 0u )
-	{
-		fprintf(stderr, "%s: layer %u %s has %u columns, not whole %u-column scale groups\n", g->tag, index, name, cols, HY_SCALE_GROUP);
-		SPARK_FAIL(SPARK_STATUS_TARGET_MISMATCH);
-	}
-	field->codec = HY_CODEC_MXFP8;
-	CudaStageTensorsAdd(t, name, "fp8", rows * cols, &field->weight, 0u);
-	CudaStageTensorsAddScaled(t, name, "_scale", "u8", rows * (cols / HY_SCALE_GROUP), &field->scale, 0u);
-	return SPARK_STATUS_OK;
-}
-
-#define HY_TA(f, k, sz) \
-	CudaStageTensorsAdd(t, #f, (k), (sz), (const void **)&layer->f, 0u)
-#define HY_SA(f, r, c) \
-	do { if ( status == SPARK_STATUS_OK ) status = HyAddScaled(state, t, index, #f, &layer->f, (r), (c)); } while ( 0 )
-static inline SparkStatus HyLayerTensors(void *model, uint32_t index, CudaStageTensors *t)
-{
-	HyState *state = (HyState *)model;
-	const HyConfig *g = HyCfg(state);
-	HyLayer *layer = &state->layers[index];
-	const uint32_t heads = HyLayerHeads(g, index), rh = HyLayerRankHeads(g, index), qk = HyQkDim(g), sl = HySlot(g), res = HyResidual(g), moe_h = HyMoeHidden(g);
-	const int32_t eslot = HyEngramSlot(g, index);
-	SparkStatus status = SPARK_STATUS_OK;
-	HY_TA(attn_hc_fn, "f32", (uint64_t)2u * g->streams * res * sizeof(float));
-	HY_TA(attn_hc_base, "f32", (uint64_t)2u * g->streams * sizeof(float));
-	HY_TA(attn_hc_scale, "f32", 2u * sizeof(float));
-	HY_TA(mlp_hc_fn, "f32", (uint64_t)2u * g->streams * res * sizeof(float));
-	HY_TA(mlp_hc_base, "f32", (uint64_t)2u * g->streams * sizeof(float));
-	HY_TA(mlp_hc_scale, "f32", 2u * sizeof(float));
-	HY_TA(input_norm, "bf16", (uint64_t)g->hidden * sizeof(uint16_t));
-	HY_TA(post_norm, "bf16", (uint64_t)g->hidden * sizeof(uint16_t));
-	if ( g->sandwich_norm != 0u )
-	{
-		HY_TA(attn_post_norm, "bf16", (uint64_t)g->hidden * sizeof(uint16_t));
-		HY_TA(mlp_post_norm, "bf16", (uint64_t)g->hidden * sizeof(uint16_t));
-	}
-	HY_SA(q_a, g->q_lora, g->hidden);
-	HY_TA(q_norm, "bf16", (uint64_t)g->q_lora * sizeof(uint16_t));
-	HY_SA(q_b, (uint64_t)rh * qk, g->q_lora);
-	HY_SA(kv_a, sl, g->hidden);
-	HY_TA(kv_norm, "bf16", (uint64_t)g->latent * sizeof(uint16_t));
-	HY_TA(uk, "bf16", (uint64_t)rh * g->latent * g->nope * sizeof(uint16_t));
-	HY_TA(uv, "bf16", (uint64_t)rh * g->value_dim * g->latent * sizeof(uint16_t));
-	HY_SA(gate, (uint64_t)rh * g->value_dim, g->hidden);
-	HY_SA(out, g->hidden, rh * g->value_dim);
-	HY_TA(sinks, "f32", (uint64_t)heads * sizeof(float));
-	if ( HyIndexerLayer(index) )
-	{
-		HY_SA(index_q, HyIndexWidth(g), g->q_lora);
-		HY_SA(index_k, g->index_dim, g->hidden);
-		HY_TA(index_k_norm, "f32", (uint64_t)g->index_dim * sizeof(float));
-		if ( g->index_kpool > 1u )
-		{
-			HY_TA(index_tok_norm, "bf16", (uint64_t)g->index_dim * sizeof(uint16_t));
-			HY_TA(index_k_val, "f32", (uint64_t)g->index_dim * g->index_dim * sizeof(float));
-			HY_TA(index_k_gate, "f32", (uint64_t)g->index_dim * g->index_dim * sizeof(float));
-			HY_TA(index_ape, "f32", (uint64_t)g->index_kpool * g->index_dim * sizeof(float));
-		}
-		else HY_TA(index_k_bias, "f32", (uint64_t)g->index_dim * sizeof(float));
-		HY_TA(index_weights, "bf16", (uint64_t)g->index_heads * g->hidden * sizeof(uint16_t));
-	}
-	if ( index < g->dense_layers )
-	{
-		HY_SA(ffn_gate_up, 2u * (uint64_t)state->ffn_rows, g->hidden);
-		HY_SA(ffn_down, g->hidden, state->ffn_rows);
-	}
-	else
-	{
-		HY_TA(router, "bf16", (uint64_t)g->experts * g->hidden * sizeof(uint16_t));
-		HY_TA(router_bias, "f32", (uint64_t)g->experts * sizeof(float));
-		if ( g->moe_hidden != 0u )
-		{
-			HY_TA(moe_down_proj, "bf16", (uint64_t)moe_h * g->hidden * sizeof(uint16_t));
-			HY_TA(moe_up_proj, "bf16", (uint64_t)g->hidden * moe_h * sizeof(uint16_t));
-		}
-		HY_SA(moe_w1, (uint64_t)g->local_experts * g->moe_inter, moe_h);
-		HY_SA(moe_w3, (uint64_t)g->local_experts * g->moe_inter, moe_h);
-		HY_SA(moe_w2, (uint64_t)g->local_experts * moe_h, g->moe_inter);
-		HY_SA(shared_gate_up, 2u * (uint64_t)state->shared_rows, g->hidden);
-		HY_SA(shared_down, g->hidden, state->shared_rows);
-	}
-	if ( eslot >= 0 )
-	{
-		const uint64_t erows = state->engram_table_rows[eslot];
-		const uint32_t total_h = HyEngramTotalHeads(g), loc_h = HyEngramLocalHeads(g), ew = HyEngramWidth(g);
-		char ename[SPARK_NAMED_PACK_MAX_NAME_BYTES];
-		SparkNamedPackEntry eentry;
-		snprintf(ename, sizeof(ename), "layers.%u.engram_table", index);
-		if ( SparkNamedPackEntryLoad(&state->pack.pack, ename, &eentry) == SPARK_STATUS_OK && strcmp(eentry.kind, "bf16") == 0 )
-		{
-			layer->engram_table_codec = HY_CODEC_BF16; layer->engram_table_scale = 0;
-			CudaStageTensorsAdd(t, "engram_table", "bf16", erows * g->engram_head_dim * sizeof(uint16_t), &layer->engram_table, 0u);
-		}
-		else
-		{
-			layer->engram_table_codec = HY_CODEC_FP8_BLOCK128;
-			CudaStageTensorsAdd(t, "engram_table", "fp8", erows * g->engram_head_dim, &layer->engram_table, 0u);
-			CudaStageTensorsAdd(t, "engram_table_scale", "f32", erows * sizeof(float), &layer->engram_table_scale, 0u);
-		}
-		HY_TA(engram_mult, "i64", 3u * sizeof(uint64_t));
-		HY_TA(engram_primes, "i64", (uint64_t)total_h * sizeof(uint64_t));
-		HY_TA(engram_offsets, "i64", (uint64_t)total_h * sizeof(uint64_t));
-		HY_TA(engram_head_norms, "bf16", (uint64_t)loc_h * g->engram_head_dim * sizeof(uint16_t));
-		HY_TA(engram_kv_w, "bf16", (uint64_t)(g->streams + 1u) * g->hidden * ew * sizeof(uint16_t));
-		HY_TA(engram_kv_b, "bf16", (uint64_t)(g->streams + 1u) * g->hidden * sizeof(uint16_t));
-		HY_TA(engram_norm_k, "bf16", (uint64_t)g->streams * g->hidden * sizeof(uint16_t));
-		HY_TA(engram_norm_q, "bf16", (uint64_t)g->streams * g->hidden * sizeof(uint16_t));
-		HY_TA(engram_pre_gamma, "bf16", (uint64_t)g->hidden * sizeof(uint16_t));
-		HY_TA(engram_hc_scales, "bf16", (uint64_t)g->streams * g->hidden * sizeof(uint16_t));
-	}
-	return status;
-}
-#undef HY_TA
-#undef HY_SA
 
 static inline SparkStatus HyArrange(void *model)
 {
-	HyState *state = (HyState *)model;
-	const HyConfig *g = HyCfg(state);
-	uint32_t indexers = 0u;
+	HyState *s = (HyState *)model;
+	const HyConfig *g = HyCfg(s);
+	uint32_t idx = 0u;
 	for ( uint32_t i = 0u; i < g->layers; ++i )
-		state->layers[i].index_slot = HyIndexerLayer(i) ? indexers++ : (indexers == 0u ? 0u : indexers - 1u);
-	if ( indexers != g->index_layers || !HyIndexerLayer(0u) )
 	{
-		fprintf(stderr, "%s: %u indexer layers, the model has %u and the first layer must run one\n", g->tag, indexers, g->index_layers);
+		if ( HyIndexerLayer(i) ) s->layers[i].index_slot = idx++;
+		else s->layers[i].index_slot = !idx ? 0u : idx - 1u;
+	}
+	if ( idx != g->index_layers || !HyIndexerLayer(0u) )
+	{
+		fprintf(stderr, "%s: %u indexer layers, the model has %u and the first layer must run one\n",
+			g->tag, idx, g->index_layers);
 		SPARK_FAIL(SPARK_STATUS_TARGET_MISMATCH);
 	}
 	return SPARK_STATUS_OK;
@@ -918,9 +598,9 @@ static inline SparkStatus HyIndexShardOf(const void *model, const SparkStageRunn
 
 static inline uint32_t HyRecurrentParts(const void *model, CudaStageRecurrent *parts)
 {
-	const HyState *state = (const HyState *)model;
-	if ( HyCfg(state)->engram_layers == 0u ) return 0u;
-	parts[0] = (CudaStageRecurrent){ (uint8_t *)state->engram_history, 4u * sizeof(uint32_t), 1u };
+	const HyState *s = (const HyState *)model;
+	if ( !HyCfg(s)->engram_layers ) return 0u;
+	parts[0] = (CudaStageRecurrent){ (uint8_t *)s->engram_history, 16u, 1u };
 	return 1u;
 }
 
@@ -944,13 +624,16 @@ static inline void HyLaneSharedCopy(void *to_void, const void *from_void)
 
 static inline void HyInitSpec(CudaStageKvViewDesc kv[2], SparkGpuStageSpec *spec, const HyConfig *cfg)
 {
-	const uint32_t kv_s = HyKvSlotBytes(cfg), idx_s = HyIndexSlotBytes(cfg);
-	kv[0] = (CudaStageKvViewDesc){ 0u, cfg->layers, 0u, cfg->page_slots, kv_s * cfg->page_slots, kv_s, 0u, offsetof(HyState, kv_views), 0 };
-	kv[1] = (CudaStageKvViewDesc){ 1u, HyIndexKvLayers(cfg), 0u, cfg->page_slots, idx_s * cfg->page_slots, idx_s, 0u, offsetof(HyState, index_views), cfg->index_kpool > 1u ? HyIndexShardOf : 0 };
+	uint32_t kv_s = HyKvSlotBytes(cfg), idx_s = HyIndexSlotBytes(cfg);
+	kv[0] = (CudaStageKvViewDesc){ 0u, cfg->layers, 0u, cfg->page_slots,
+		kv_s * cfg->page_slots, kv_s, 0u, offsetof(HyState, kv_views), 0 };
+	kv[1] = (CudaStageKvViewDesc){ 1u, HyIndexKvLayers(cfg), 0u, cfg->page_slots,
+		idx_s * cfg->page_slots, idx_s, 0u, offsetof(HyState, index_views),
+		cfg->index_kpool > 1u ? HyIndexShardOf : 0 };
 	*spec = (SparkGpuStageSpec){
 		cfg->tag, cfg->report_tag, cfg, cfg->tp_degree, cfg->hidden, cfg->vocab, cfg->layers, cfg->epsilon,
 		HY_PACK_ALIGNMENT, 1u, 1u, (uint32_t)sizeof(HyState), SPARK_STATUS_UNSUPPORTED, kv, 2u,
 		HyAccepts, HyPrepare, HyConfigCheck, HyShapeFn, HyPlan, HyHead, HyGlobalTensors, HyLayerTensors, 0, 0,
-		HyArrange, 0, 0, cfg->engram_layers != 0u ? HyRecurrentParts : 0, HyReportFields, 0, 0, HyLaneSharedCopy, 0, 0
+		HyArrange, 0, 0, cfg->engram_layers ? HyRecurrentParts : 0, HyReportFields, 0, 0, HyLaneSharedCopy, 0, 0
 	};
 }

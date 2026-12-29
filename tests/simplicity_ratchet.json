@@ -63,15 +63,6 @@
       "assign_in_cond": 7,
       "goto_count": 0
     },
-    "model-families/hy4/source/hy4_stage.h": {
-      "max_nesting": 3,
-      "max_cognitive": 64,
-      "max_params": 13,
-      "max_bool_ops": 5,
-      "max_ternary_depth": 2,
-      "assign_in_cond": 0,
-      "goto_count": 0
-    },
     "model-families/k3/source/k3_resident_decode_stage_cuda.c": {
       "max_nesting": 3,
       "max_cognitive": 63,
@@ -115,15 +106,6 @@
       "max_bool_ops": 18,
       "max_ternary_depth": 1,
       "assign_in_cond": 16,
-      "goto_count": 0
-    },
-    "model-families/k3/source/streamed.h": {
-      "max_nesting": 2,
-      "max_cognitive": 75,
-      "max_params": 17,
-      "max_bool_ops": 33,
-      "max_ternary_depth": 2,
-      "assign_in_cond": 7,
       "goto_count": 0
     },
     "node/draftd.c": {
