@@ -40,20 +40,6 @@
       "max_func_name_words": 6,
       "sibling_collisions": 1
     },
-    "inference/runner/device_stage_model.c": {
-      "long_func_names": 0,
-      "max_func_name_chars": 30,
-      "wordy_func_names": 3,
-      "max_func_name_words": 7,
-      "sibling_collisions": 0
-    },
-    "model-families/common/include/sparkpipe/spark_tp_mesh_hw_routes.h": {
-      "long_func_names": 0,
-      "max_func_name_chars": 28,
-      "wordy_func_names": 3,
-      "max_func_name_words": 7,
-      "sibling_collisions": 0
-    },
     "model-families/dsv41_flash/include/sparkpipe/spark_dsv41_flash_stagepack.h": {
       "long_func_names": 5,
       "max_func_name_chars": 49,
@@ -110,25 +96,11 @@
       "max_func_name_words": 7,
       "sibling_collisions": 0
     },
-    "runtime/device/nvrm/nvrm_bundle.c": {
-      "long_func_names": 0,
-      "max_func_name_chars": 31,
-      "wordy_func_names": 4,
-      "max_func_name_words": 6,
-      "sibling_collisions": 0
-    },
     "runtime/device/nvrm/spark_gpu_nvrm.c": {
       "long_func_names": 1,
       "max_func_name_chars": 49,
       "wordy_func_names": 10,
       "max_func_name_words": 8,
-      "sibling_collisions": 0
-    },
-    "runtime/filesystem.c": {
-      "long_func_names": 0,
-      "max_func_name_chars": 30,
-      "wordy_func_names": 1,
-      "max_func_name_words": 6,
       "sibling_collisions": 0
     },
     "runtime/spark_weightd.c": {

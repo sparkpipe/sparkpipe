@@ -6,18 +6,10 @@
 #include <stdint.h>
 #include "sparkpipe/spark_gpu.h"
 
-typedef struct LmQkvLayout
-{
-	uint32_t query_dimension;
-	uint32_t key_dimension;
-	uint32_t value_dimension;
-	uint32_t rope_dimension;
-	uint32_t head_dimension;
-} LmQkvLayout;
-
 #define LM_PER_HEAD_SPLIT_OUTPUTS 16u
 
-static inline SparkGpuError LmSplit2RowsLaunch(const uint16_t *fused_bf16, uint16_t *first_bf16, uint16_t *second_bf16, uint32_t rows, uint32_t first_width, uint32_t second_width, SparkGpuStream stream)
+static inline SparkGpuError LmSplit2RowsLaunch(const uint16_t *fused_bf16, uint16_t *first_bf16,
+	uint16_t *second_bf16, uint32_t rows, uint32_t first_width, uint32_t second_width, SparkGpuStream stream)
 {
 	if ( rows == 0u )
 		return SPARK_GPU_SUCCESS;
@@ -26,7 +18,9 @@ static inline SparkGpuError LmSplit2RowsLaunch(const uint16_t *fused_bf16, uint1
 		fused_bf16, first_bf16, second_bf16, rows, first_width, w2);
 }
 
-static inline SparkGpuError LmSplitQkvbLaunch(const uint16_t *qkvb_bf16, uint16_t *query_bf16, uint16_t *key_bf16, uint16_t *value_bf16, uint16_t *beta_bf16, uint32_t rows, uint32_t qk_dim, uint32_t v_dim, uint32_t heads, uint32_t fused_rows, SparkGpuStream stream)
+static inline SparkGpuError LmSplitQkvbLaunch(const uint16_t *qkvb_bf16, uint16_t *query_bf16, uint16_t *key_bf16,
+	uint16_t *value_bf16, uint16_t *beta_bf16, uint32_t rows, uint32_t qk_dim, uint32_t v_dim, uint32_t heads,
+		uint32_t fused_rows, SparkGpuStream stream)
 {
 	if ( rows == 0u )
 		return SPARK_GPU_SUCCESS;
@@ -42,24 +36,34 @@ static inline SparkGpuError LmRopePerHeadDispatchC(
 	float theta, float scale, uint32_t rows, SparkGpuStream stream)
 {
 	if ( rows == 0u || heads == 0u ) return SPARK_GPU_SUCCESS;
-	if ( rope_dim == 0u || (rope_dim & 1u) != 0u || in_off > in_hd || rope_dim > in_hd - in_off || out_off > out_hd || rope_dim > out_hd - out_off ||
-		!isfinite(scale) || (inv_freq_table == 0 && !(isfinite(theta) && theta > 0.0f)) ) return SPARK_GPU_ERROR_INVALID_VALUE;
+	if ( rope_dim == 0u || (rope_dim & 1u) != 0u || in_off > in_hd || rope_dim > in_hd - in_off ||
+		 out_off > out_hd || rope_dim > out_hd - out_off ||
+		!isfinite(scale) || (inv_freq_table == 0 && !(isfinite(theta) &&
+			 theta > 0.0f)) ) return SPARK_GPU_ERROR_INVALID_VALUE;
 	const float l2t = inv_freq_table != 0 ? 0.0f : log2f(theta), inv = 2.0f / (float)rope_dim;
 	if ( pairing == LM_ROPE_INTERLEAVED )
 		return rounding == LM_ROPE_ROUNDED_TERMS
-			? LinearSkl2_std_proj_rope_inter_rt_256(rows, heads, 1u, 0u, 1u, stream, in_bf16, out_bf16, positions, inv_freq_table, heads, in_hd, in_off, out_hd, out_off, rope_dim, l2t, inv, scale)
-			: LinearSkl2_std_proj_rope_inter_fp32_256(rows, heads, 1u, 0u, 1u, stream, in_bf16, out_bf16, positions, inv_freq_table, heads, in_hd, in_off, out_hd, out_off, rope_dim, l2t, inv, scale);
+			? LinearSkl2_std_proj_rope_inter_rt_256(rows, heads, 1u, 0u, 1u, stream, in_bf16, out_bf16, positions,
+				inv_freq_table, heads, in_hd, in_off, out_hd, out_off, rope_dim, l2t, inv, scale)
+			: LinearSkl2_std_proj_rope_inter_fp32_256(rows, heads, 1u, 0u, 1u, stream, in_bf16, out_bf16, positions,
+				inv_freq_table, heads, in_hd, in_off, out_hd, out_off, rope_dim, l2t, inv, scale);
 	return rounding == LM_ROPE_ROUNDED_TERMS
-		? LinearSkl2_std_proj_rope_half_rt_256(rows, heads, 1u, 0u, 1u, stream, in_bf16, out_bf16, positions, inv_freq_table, heads, in_hd, in_off, out_hd, out_off, rope_dim, l2t, inv, scale)
-		: LinearSkl2_std_proj_rope_half_fp32_256(rows, heads, 1u, 0u, 1u, stream, in_bf16, out_bf16, positions, inv_freq_table, heads, in_hd, in_off, out_hd, out_off, rope_dim, l2t, inv, scale);
+		? LinearSkl2_std_proj_rope_half_rt_256(rows, heads, 1u, 0u, 1u, stream, in_bf16, out_bf16, positions,
+			inv_freq_table, heads, in_hd, in_off, out_hd, out_off, rope_dim, l2t, inv, scale)
+		: LinearSkl2_std_proj_rope_half_fp32_256(rows, heads, 1u, 0u, 1u, stream, in_bf16, out_bf16, positions,
+			inv_freq_table, heads, in_hd, in_off, out_hd, out_off, rope_dim, l2t, inv, scale);
 }
 
-static inline SparkGpuError LmRopePerHeadLaunchC(LmRopePairing pairing, LmRopeRounding rounding, uint16_t *rows_bf16, const uint32_t *positions, uint32_t heads, uint32_t head_dimension, uint32_t rope_dimension, float theta, const float *inv_freq_table, float attention_scale, uint32_t rope_offset, uint32_t rows, SparkGpuStream stream)
+static inline SparkGpuError LmRopePerHeadLaunchC(LmRopePairing pairing, LmRopeRounding rounding,
+	uint16_t *rows_bf16, const uint32_t *positions, uint32_t heads, uint32_t head_dimension,
+		uint32_t rope_dimension, float theta, const float *inv_freq_table, float attention_scale,
+			uint32_t rope_offset, uint32_t rows, SparkGpuStream stream)
 {
 	if ( rows == 0u || heads == 0u ) return SPARK_GPU_SUCCESS;
 	if ( rope_offset == 0xffffffffu && rope_dimension > head_dimension ) return SPARK_GPU_ERROR_INVALID_VALUE;
 	const uint32_t off = rope_offset == 0xffffffffu ? (head_dimension - rope_dimension) : rope_offset;
-	return LmRopePerHeadDispatchC(pairing, rounding, rows_bf16, rows_bf16, positions, inv_freq_table, heads, head_dimension, off, head_dimension, off, rope_dimension, theta, attention_scale, rows, stream);
+	return LmRopePerHeadDispatchC(pairing, rounding, rows_bf16, rows_bf16, positions, inv_freq_table, heads,
+		head_dimension, off, head_dimension, off, rope_dimension, theta, attention_scale, rows, stream);
 }
 
 static inline SparkGpuError LmExtractRopePerHeadLaunchC(
@@ -71,14 +75,19 @@ static inline SparkGpuError LmExtractRopePerHeadLaunchC(
 {
 	if ( use_table != 0u && inv_freq_table == 0 && rows != 0u && heads != 0u ) return SPARK_GPU_ERROR_INVALID_VALUE;
 	const uint32_t out_stride = output_head_stride != 0u ? output_head_stride : rope_dimension;
-	return LmRopePerHeadDispatchC(pairing, rounding, input_bf16, output_bf16, positions, use_table != 0u ? inv_freq_table : (const float *)0,
-		heads, input_head_dimension, input_offset, out_stride, output_offset, rope_dimension, theta, 1.0f, rows, stream);
+	return LmRopePerHeadDispatchC(pairing, rounding, input_bf16, output_bf16, positions, use_table != 0u
+		? inv_freq_table : (const float *)0,
+		heads, input_head_dimension, input_offset, out_stride, output_offset, rope_dimension, theta, 1.0f, rows,
+			stream);
 }
 
-static inline SparkGpuError LmPerHeadProjectRowsLaunchC(uint32_t in_dim, uint32_t out_dim, uint32_t input_head_dim, uint32_t input_offset, uint32_t out_head_stride, const uint16_t *input_bf16, const uint16_t *weight_bf16, uint16_t *output_bf16, uint32_t heads, uint32_t rows, SparkGpuStream stream)
+static inline SparkGpuError LmPerHeadProjectRowsLaunchC(uint32_t in_dim, uint32_t out_dim, uint32_t input_head_dim,
+	uint32_t input_offset, uint32_t out_head_stride, const uint16_t *input_bf16, const uint16_t *weight_bf16,
+		uint16_t *output_bf16, uint32_t heads, uint32_t rows, SparkGpuStream stream)
 {
 	if ( rows == 0u || heads == 0u )
 		return SPARK_GPU_SUCCESS;
 	return LinearSkl2_std_proj_head_gemv_128((out_dim + 15u) / 16u, heads, (rows + 7u) / 8u, 0u, 1u, stream,
-		input_bf16, weight_bf16, output_bf16, heads, rows, in_dim, out_dim, input_head_dim, input_offset, out_head_stride);
+		input_bf16, weight_bf16, output_bf16, heads, rows, in_dim, out_dim, input_head_dim, input_offset,
+			out_head_stride);
 }
