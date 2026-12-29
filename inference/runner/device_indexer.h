@@ -67,7 +67,8 @@ uint32_t SparkIndexerBlockStride(uint32_t score_stride, uint32_t block_size);
 
 #define SparkIndexerAttentionScratchBytes(r, h, vd, tk) SparkOpsAttentionGatherScratchBytes(r, h, vd, tk)
 #define SparkIndexerAttentionExtraScratchBytes(r, h, p, w, tk) SparkOpsExtraGatherBytes(r, h, p, w, tk)
-#define SPARK_IX(o, q, id, ...) SparkIndexerDispatch(o, q, id, &(const SparkOpsCall){__VA_ARGS__})
+#define SPARK_IX(o, q, id, ...) \
+	SparkIndexerDispatch(o, q, id, &(const SparkOpsCall){__VA_ARGS__})
 
 #define SparkIndexerStoreKeys(o, q, ca, k, nw, nb, rp, sr, rpos, spos, sh, r) \
 	SPARK_IX(o, q, 4u, .ish = sh, .ica = ca, .irope = rp, .opt = {0, nw, nb}, .t = {k, sr, rpos, spos}, .u = {r, 0u})
@@ -75,7 +76,8 @@ uint32_t SparkIndexerBlockStride(uint32_t score_stride, uint32_t block_size);
 	SPARK_IX(o, q, 4u, .ish = sh, .ica = ca, .irope = rp, .opt = {0, nw, nb}, .t = {k, sr, rpos, spos, g}, .u = {r, 1u})
 #define SparkIndexerScore(o, q, ca, qr, hw, sr, rpos, sc, sh, r, ss) \
 	SPARK_IX(o, q, 5u, .ish = sh, .ica = ca, .t = {qr, hw, sr, rpos, sc}, .u = {r, ss})
-#define SparkIndexerTopk(o, q, sc, sel, r, ss, tk) SPARK_IX(o, q, 6u, .t = {sc, sel}, .u = {r, ss, tk})
+#define SparkIndexerTopk(o, q, sc, sel, r, ss, tk) \
+	SPARK_IX(o, q, 6u, .t = {sc, sel}, .u = {r, ss, tk})
 #define SparkIndexerSelect(o, q, ca, qr, hw, sr, rpos, sc, sel, sh, r, ss) \
 	SPARK_IX(o, q, 7u, .ish = sh, .ica = ca, .t = {qr, hw, sr, rpos, sc, sel}, .u = {r, ss})
 #define SparkIndexerAttention(o, q, pgd, qr, g, sk, sel, tk, kr, pt, out, pv) \
