@@ -151,7 +151,7 @@ def main():
         failures += 1
     stripped = re.sub(r"//[^\n]*", "", layer)
     moe = "".join(function_body(stripped, name) for name in
-                  ("K3ExpertGemmDispatch", "K3LayerLatentMoeC", "K3LayerMoeRouteC", "K3LayerMoeWeightedC"))
+                  ("K3ExpertGemmDispatch", "K3LayerLatentMoeC", "K3LatentMoe", "K3LayerMoeRouteC", "K3MoeRoute", "K3LayerMoeWeightedC", "K3MoeWeighted"))
     has_direct_map = "gemm.source_row_map = b->route_source_token;" in moe
     has_dispatch_map = ("gemm.source_row_map = src_map;" in moe and
                         re.search(r"K3ExpertGemmDispatch\([^;]*b->expert_w1_weight[^;]*b->route_source_token", moe) is not None)
@@ -191,7 +191,7 @@ def main():
                   f"interleaved pack would launch the wrong GEMM layout")
             failures += 1
 
-    kda = function_body(re.sub(r"//[^\n]*", "", layer), "K3LayerKdaProjectC")
+    kda = (function_body(re.sub(r"//[^\n]*", "", layer), "K3LayerKdaProjectC") or function_body(re.sub(r"//[^\n]*", "", layer), "K3KdaProject"))
     wide = len(re.findall(r"K3ProjectC\(b,\s*b->normed_bf16", kda))
     if wide != 3:
         print(f"  FAIL {wide} projection GEMMs read normed_bf16 in K3LayerKda; "
@@ -208,7 +208,7 @@ def main():
         failures += 1
 
     dispatch = function_body(stripped, "K3ExpertGemmDispatch")
-    weighted = function_body(stripped, "K3LayerMoeWeightedC")
+    weighted = (function_body(stripped, "K3LayerMoeWeightedC") or function_body(stripped, "K3MoeWeighted"))
     has_unified_interleave = (
         re.search(
             r"if \( b->expert_interleave != 0u \)\s*\n?\s*return LmGemmLaunchAsymmetricC\(LM_FMT_BF16,\s*LM_FMT_MXFP4,\s*K3_LAYER_TILE_N,\s*b->expert_tile_k == 32u \? 32u : 128u,\s*K3_LAYER_STAGES,\s*is_w2 == 0u \? 1u : 0u,\s*SPARK_ACTIVATION_CODEC_NONE,\s*1u",

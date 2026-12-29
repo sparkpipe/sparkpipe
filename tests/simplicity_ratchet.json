@@ -54,15 +54,6 @@
       "assign_in_cond": 3,
       "goto_count": 0
     },
-    "model-families/k3/source/layer.h": {
-      "max_nesting": 6,
-      "max_cognitive": 70,
-      "max_params": 13,
-      "max_bool_ops": 10,
-      "max_ternary_depth": 1,
-      "assign_in_cond": 9,
-      "goto_count": 0
-    },
     "model-families/k3/source/slice.h": {
       "max_nesting": 4,
       "max_cognitive": 83,
