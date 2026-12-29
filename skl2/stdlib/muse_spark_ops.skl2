@@ -1,0 +1,355 @@
+import "stdlib/math.skl2";
+
+const MS_NEG_INF = 0xFF800000;
+
+@export macro ms_unpack_bf16(v2, fv) {
+    unroll (h_ = 0..2) {
+        fv[h_ << 1] = bf16_lo(v2[h_]);
+        fv[(h_ << 1) + 1] = bf16_hi(v2[h_]);
+    }
+}
+
+@export macro ms_sq4(fv, sq) {
+    sq = fma(fv[0], fv[0], fma(fv[1], fv[1], fma(fv[2], fv[2], fma(fv[3], fv[3], sq))));
+}
+
+@export macro ms_st4(IS_F32, dst, idx, fv) {
+    if constexpr (IS_F32 == 1) {
+        stg128(ptr_add(dst, idx, 16), pack_u32x4(f32_as_u32(fv[0]), f32_as_u32(fv[1]),
+            f32_as_u32(fv[2]), f32_as_u32(fv[3])));
+    } else {
+        stg64(ptr_add(dst, idx, 8), pack_u32x2(pack_bf16x2(fv[0], fv[1]), pack_bf16x2(fv[2], fv[3])));
+    }
+}
+
+@export macro ms_gain_f32(fv, w_ptr, c, sc_u2, out_yv) {
+    reg u32x4 _wv = ldg128_persist(ptr_add(w_ptr, c, 16));
+    reg f32 _sc = u32_as_f32(sc_u2.x);
+    reg f32 _ct = u32_as_f32(sc_u2.y);
+    unroll (z_ = 0..4) {
+        out_yv[z_] = fv[z_] * _sc * (_ct + u32_as_f32(_wv[z_]));
+    }
+}
+
+@export macro ms_res_upd(res_ab, stream_f32, cfg, yv, out_sv) {
+    reg u32x4 _sv = ldg128_stream(ptr_add(stream_f32, cfg.z, 16));
+    reg u32x4 _al = ldg128_persist(ptr_add(res_ab, cfg.y, 16));
+    reg u32x4 _bt = ldg128_persist(ptr_add(res_ab, cfg.x + cfg.y, 16));
+    unroll (z_ = 0..4) {
+        out_sv[z_] = fma(u32_as_f32(_al[z_]), u32_as_f32(_sv[z_]), u32_as_f32(_bt[z_]) * yv[z_]);
+    }
+    ms_st4(1, stream_f32, cfg.z, out_sv);
+}
+
+@export macro ms_gather_ld4(gathered, gcfg, col_v, fv) {
+    reg u32 _rk = 0;
+    reg u32 _lc = 0;
+    u32_divmod(col_v, gcfg.z, _rk, _lc);
+    reg u32x2 _raw = ldg64_stream(ptr_add(gathered, (_rk * gcfg.y + gcfg.x) * gcfg.z + _lc, 8));
+    ms_unpack_bf16(_raw, fv);
+}
+
+@export macro ms_bf16_rsqrt(src_row, cfg, sh_red, out_tot, out_inv) {
+    reg f32 _sq = 0.0f;
+    for (reg u32 _c = tid_x(); _c < cfg.x; _c += 256) {
+        reg u32x2 _ev = ldg64_stream(ptr_add(src_row, _c, 8));
+        reg f32 _fv[4];
+        ms_unpack_bf16(_ev, _fv);
+        ms_sq4(_fv, _sq);
+    }
+    out_tot = 0.0f;
+    block_reduce_sum_exact(_sq, sh_red, warp_id(), lane_id(), out_tot);
+    out_inv = 0.0f;
+    rsqrt_exact_div(out_tot, u32_to_f32(cfg.y), u32_as_f32(cfg.z), out_inv);
+}
+
+@export macro ms_rsqrt64(val, eps, sh_red, out_inv) {
+    reg f32 _sq = val * val;
+    warp_sum_down(_sq);
+    if (lane_id() == 0) {
+        sts32(sh_red, warp_id(), _sq);
+    }
+    barrier();
+    reg f32 _tot = lds32(sh_red, 0) + lds32(sh_red, 1);
+    out_inv = 0.0f;
+    rsqrt_exact_div(_tot, 64.0f, eps, out_inv);
+}
+
+@export macro ms_norm_rope64(ptrs, rcfg, sh_red, sh_buf, out_val) {
+    reg u32 tid = tid_x();
+    reg f32 _xv = bf16_lo(ldg16_stream(ptr_add(ptrs[0], tid, 2)));
+    reg f32 _inv = 0.0f;
+    ms_rsqrt64(_xv, u32_as_f32(rcfg.z), sh_red, _inv);
+    sts32(sh_buf, tid, _xv * _inv);
+    barrier();
+    out_val = lds32(sh_buf, tid);
+    if (rcfg.y != 0) {
+        reg f32 _ang = u32_to_f32(rcfg.x) * u32_as_f32(ldg32_persist(ptr_add(ptrs[1], tid & 31, 4)));
+        reg f32 _sn = 0.0f;
+        reg f32 _cs = 0.0f;
+        sincos_pos_f32(_ang, _sn, _cs);
+        reg f32 _oth = lds32(sh_buf, tid ^ 32);
+        out_val = (tid < 32) ? fma(out_val, _cs, 0.0f - _oth * _sn) : fma(out_val, _cs, _oth * _sn);
+    }
+}
+
+@export macro ms_store_part(out_p, a0, a1, rmax, rsum) {
+    reg u32 _ln = lane_id();
+    stg32(ptr_add(out_p, _ln << 1, 4), f32_as_u32(a0));
+    stg32(ptr_add(out_p, (_ln << 1) + 1, 4), f32_as_u32(a1));
+    if (_ln == 0) {
+        stg32(ptr_add(out_p, 64, 4), f32_as_u32(rmax));
+        stg32(ptr_add(out_p, 65, 4), f32_as_u32(rsum));
+    }
+}
+
+@export macro ms_gqa64_bounds(ctx_len, row_pos, sq_rw, win, out_p01) {
+    reg u32 _lm = ldg32_persist(ptr_add(ctx_len, u64_lo(sq_rw), 4));
+    reg u32 _qp = ldg32_persist(ptr_add(row_pos, u64_hi(sq_rw), 4));
+    if (_qp != 0xFFFFFFFF && _qp + 1 < _lm) {
+        _lm = _qp + 1;
+    }
+    reg u32 _st = (win != 0 && _lm > win) ? (_lm - win) : 0;
+    out_p01 = u64_pack(_st, _lm);
+}
+
+@export macro ms_gqa64_onorm(st_a, g_ptr, out_ptr, o_eps) {
+    reg f32 _is = 0.0f;
+    rcp_nr1_f32(st_a[4], _is);
+    reg f32 _o0 = 0.0f;
+    reg f32 _o1 = 0.0f;
+    div_nr1_f32(st_a[5], st_a[4], _is, _o0);
+    div_nr1_f32(st_a[6], st_a[4], _is, _o1);
+    reg f32 _sq = warp_sum(fma(_o0, _o0, _o1 * _o1));
+    reg f32 _io = 0.0f;
+    rsqrt_exact_div(_sq, 64.0f, o_eps, _io);
+    reg u32 _ln = lane_id();
+    reg u32 _gp = ldg32_stream(ptr_add(g_ptr, _ln << 1, 2));
+    reg f32 _g0 = bf16_lo(_gp);
+    reg f32 _g1 = bf16_hi(_gp);
+    reg f32 _sg0 = 0.0f;
+    reg f32 _sg1 = 0.0f;
+    sigmoid_exact_f32(_g0, _sg0);
+    sigmoid_exact_f32(_g1, _sg1);
+    stg32(ptr_add(out_ptr, _ln << 1, 2), pack_bf16x2(_o0 * _io * _sg0, _o1 * _io * _sg1));
+}
+
+@export macro ms_gqa64_tile(s_kv, tkeys, st_a) {
+    reg u32 _ln = lane_id();
+    reg f32 _scl = u32_as_f32(MS_NEG_INF);
+    for (reg u32 _t = 0; _t < tkeys; _t += 1) {
+        reg u32 _kp = lds32(s_kv, (_t << 5) + _ln);
+        reg f32 _dot = warp_sum(fma(st_a[0], bf16_lo(_kp), st_a[1] * bf16_hi(_kp)));
+        if (_ln == _t) {
+            _scl = _dot * st_a[2];
+        }
+    }
+    reg f32 _nxt = maxf(st_a[3], warp_max(_scl));
+    reg f32 _car = 0.0f;
+    if (st_a[3] != u32_as_f32(MS_NEG_INF)) {
+        reg f32 _d0 = st_a[3] - _nxt;
+        exp_exact_f32(_d0, _car);
+    }
+    reg f32 _wt = 0.0f;
+    if (_ln < tkeys) {
+        reg f32 _d1 = _scl - _nxt;
+        exp_exact_f32(_d1, _wt);
+    }
+    st_a[4] = fma(st_a[4], _car, warp_sum(_wt));
+    st_a[5] = st_a[5] * _car;
+    st_a[6] = st_a[6] * _car;
+    st_a[3] = _nxt;
+    for (reg u32 _t = 0; _t < tkeys; _t += 1) {
+        reg f32 _w = shfl_idx(_wt, _t);
+        reg u32 _vp = lds32(s_kv, 1024 + (_t << 5) + _ln);
+        st_a[5] = fma(_w, bf16_lo(_vp), st_a[5]);
+        st_a[6] = fma(_w, bf16_hi(_vp), st_a[6]);
+    }
+}
+
+@export macro ms_gqa64_stage(kv_view, s_kv, sl_fk, tk_p, c1) {
+    reg u32 _t = tid_x();
+    reg u32 _lk = _t >> 3;
+    reg u32 _lc = _t & 7;
+    reg u32 _hm = u64_hi(c1);
+    reg u32 _kvh = _hm & 255;
+    reg u32 _kh = (_hm >> 8) & 255;
+    if (_lk < u64_lo(tk_p)) {
+        reg u64 _sl = 0;
+        reg u32 _ok = 1;
+        if ((_hm >> 24) == 0) {
+            _sl = ptr_add(sl_fk, _lk, _kvh << 8);
+        } else {
+            reg u32 _lp = u64_hi(tk_p) + _lk;
+            reg u32 _fk = u64_lo(sl_fk);
+            reg u32 _pp = (_lp >= _fk) ? (_lp + u64_hi(sl_fk)) : _lp;
+            kv_shard_slot_addr(kv_view, u64_lo(c1), _pp, _kvh << 8, _sl, _ok);
+        }
+        reg u32 _dst = (_lk << 5) + (_lc << 2);
+        if (_ok != 0) {
+            sts128(s_kv, _dst, ldg128_stream(ptr_add(_sl, (_kh << 3) + _lc, 16)));
+            sts128(s_kv, 1024 + _dst, ldg128_stream(ptr_add(_sl, ((_kvh + _kh) << 3) + _lc, 16)));
+        } else {
+            sts128(s_kv, _dst, pack_u32x4(0, 0, 0, 0));
+            sts128(s_kv, 1024 + _dst, pack_u32x4(0, 0, 0, 0));
+        }
+    }
+}
+
+@export macro ms_page_slot(kv_view, sq_cur, tr_kvh, io_sl, out_ok) {
+    out_ok = 1;
+    if ((tr_kvh >> 8) == 0) {
+        kv_shard_slot_addr(kv_view, u64_lo(sq_cur), u64_hi(sq_cur), (tr_kvh & 255) << 8, io_sl, out_ok);
+    }
+}
+
+@export macro ms_gqa64_loop(kv_view, p01, c1, st_a, s_kv) {
+    reg u32 _cur = u64_lo(p01);
+    reg u32 _p1 = u64_hi(p01);
+    reg u32 _hm = u64_hi(c1);
+    reg u32 _kvh = _hm & 255;
+    reg u32 _qpk = (_hm >> 16) & 255;
+    reg u32 _tr = _hm >> 24;
+    while (_cur < _p1) {
+        reg u32 _nx = ((_cur >> 6) + 1) << 6;
+        reg u32 _pe = (_nx < _p1) ? _nx : _p1;
+        reg u64 _sl0 = u64_pack(f32_as_u32(st_a[7]), f32_as_u32(st_a[8]));
+        reg u32 _ok = 1;
+        ms_page_slot(kv_view, u64_pack(u64_lo(c1), _cur), (_tr << 8) | _kvh, _sl0, _ok);
+        if (_ok == 0) {
+            preexit();
+            return;
+        }
+        reg u32 _p = _cur;
+        while (_p < _pe) {
+            reg u32 _tk = (_pe - _p < 32) ? (_pe - _p) : 32;
+            reg u64 _sf = ptr_add(_sl0, (1 - _tr) * (_p - _cur), _kvh << 8);
+            ms_gqa64_stage(kv_view, s_kv, _sf, u64_pack(_tk, _p), c1);
+            barrier();
+            if (warp_id() < _qpk) {
+                ms_gqa64_tile(s_kv, _tk, st_a);
+            }
+            barrier();
+            _p = _p + _tk;
+        }
+        _cur = _pe;
+    }
+}
+
+@export macro ms_gather_rsqrt(SCALED, ptrs, gcfg, sh_red, out_inv) {
+    reg f32 _sq = 0.0f;
+    for (reg u32 _c = tid_x(); _c < gcfg.w; _c += 256) {
+        reg f32 _fv[4];
+        ms_gather_ld4(ptrs[0], gcfg, _c, _fv);
+        if constexpr (SCALED == 1) {
+            ms_gain_f32(_fv, ptrs[1], _c, pack_u32x2(0x3F800000, 0x3F800000), _fv);
+        }
+        ms_sq4(_fv, _sq);
+    }
+    reg f32 _tot = 0.0f;
+    block_reduce_sum_exact(_sq, sh_red, warp_id(), lane_id(), _tot);
+    out_inv = 0.0f;
+    rsqrt_exact_div(_tot, u32_to_f32(u64_lo(ptrs[2])), u32_as_f32(u64_hi(ptrs[2])), out_inv);
+}
+
+@export macro ms_pack_rt(rt_ptrs, s_pr, s_sc, s_cnt, rcfg) {
+    if (tid_x() == 0) {
+        reg u32 _cnt = 0;
+        for (reg u32 _k = 0; _k < rcfg.y; _k += 1) {
+            reg u32 _rt = rcfg.x * rcfg.y + _k;
+            if (_cnt < 8 && ldg32_persist(ptr_add(rt_ptrs[0], _rt, 4)) < rcfg.z) {
+                sts32(s_pr, _cnt, ldg32_persist(ptr_add(rt_ptrs[1], _rt, 4)));
+                sts32(s_sc, _cnt, u32_as_f32(ldg32_persist(ptr_add(rt_ptrs[2], _rt, 4))));
+                _cnt = _cnt + 1;
+            }
+        }
+        sts32(s_cnt, 0, _cnt);
+    }
+    barrier();
+}
+
+@export macro draft_ms_stage(MODE, s_kv, s_vis, ptrs, scfg) {
+    reg u32 _t = tid_x();
+    reg u32 _lk = _t >> 3;
+    reg u32 _lc = _t & 7;
+    reg u32 _col = scfg.x + _lk;
+    reg u32 _dst = (_lk << 5) + (_lc << 2);
+    if (_col < scfg.y) {
+        sts128(s_kv, _dst, ldg128_stream(ptr_add(ptrs[0], (_col << 6) + (_lc << 3), 2)));
+        sts128(s_kv, 1024 + _dst, ldg128_stream(ptr_add(ptrs[1], (_col << 6) + (_lc << 3), 2)));
+    } else {
+        sts128(s_kv, _dst, pack_u32x4(0, 0, 0, 0));
+        sts128(s_kv, 1024 + _dst, pack_u32x4(0, 0, 0, 0));
+    }
+    if (_t < 32) {
+        reg u32 _vc = scfg.x + _t;
+        reg u32 _dv = (MODE == 2) ? 255 : 1;
+        reg u32 _vis = (_vc < scfg.y) ? _dv : 0;
+        if (_vc < scfg.y && scfg.z != 0) {
+            _vis = ldg8_persist(ptr_add(ptrs[2], _vc, 1));
+        }
+        sts32(s_vis, _t, _vis);
+    }
+}
+
+@export macro draft_ms_step(MODE, s_kv, s_vis, kcfg, st_a) {
+    ureg u32 _wb = 1 << warp_id();
+    reg u32 _ln = lane_id();
+    reg f32 _scl = u32_as_f32(MS_NEG_INF);
+    for (ureg u32 _t = 0; _t < kcfg.x; _t += 1) {
+        reg u32 _kp = lds32(s_kv, (_t << 5) + _ln);
+        reg f32 _dot = warp_sum(fma(bf16_lo(kcfg.y), bf16_lo(_kp), bf16_hi(kcfg.y) * bf16_hi(_kp)));
+        if (_ln == _t) {
+            reg u32 _vis = lds32(s_vis, _t);
+            if ((MODE == 2 ? _vis & _wb : _vis) != 0) {
+                _scl = _dot * st_a[0];
+            }
+        }
+    }
+    reg f32 _nxt = maxf(st_a[1], warp_max(_scl));
+    reg f32 _car = 0.0f;
+    if (st_a[1] != u32_as_f32(MS_NEG_INF)) {
+        reg f32 _d0 = st_a[1] - _nxt;
+        exp_exact_f32(_d0, _car);
+    }
+    reg f32 _wt = 0.0f;
+    if (_ln < kcfg.x && _scl != u32_as_f32(MS_NEG_INF)) {
+        reg f32 _d1 = _scl - _nxt;
+        exp_exact_f32(_d1, _wt);
+    }
+    st_a[2] = fma(st_a[2], _car, warp_sum(_wt));
+    st_a[3] = st_a[3] * _car;
+    st_a[4] = st_a[4] * _car;
+    st_a[1] = _nxt;
+    for (ureg u32 _t = 0; _t < kcfg.x; _t += 1) {
+        reg f32 _w = shfl_idx(_wt, _t);
+        reg u32 _vp = lds32(s_kv, 1024 + (_t << 5) + _ln);
+        st_a[3] = fma(_w, bf16_lo(_vp), st_a[3]);
+        st_a[4] = fma(_w, bf16_hi(_vp), st_a[4]);
+    }
+}
+
+@export macro draft_ms_ld4_in(x_in, idx, in_f32, fv) {
+    if (in_f32 != 0) {
+        reg u32x4 _rv = ldg128_stream(ptr_add(x_in, idx, 16));
+        unroll (z_ = 0..4) {
+            fv[z_] = bf16_lo(f32_to_bf16(u32_as_f32(_rv[z_])));
+        }
+    } else {
+        reg u32x2 _bv = ldg64_stream(ptr_add(x_in, idx, 8));
+        ms_unpack_bf16(_bv, fv);
+    }
+}
+
+@export macro draft_ms_ld4_br(ptrs, cfg, yv) {
+    reg u32x2 _bv = ldg64_stream(ptr_add(ptrs[0], cfg.y + cfg.z, 8));
+    ms_unpack_bf16(_bv, yv);
+    if (cfg.x != 0) {
+        reg u32x2 _wv = ldg64_persist(ptr_add(ptrs[1], cfg.z, 8));
+        reg f32 _wf[4];
+        ms_unpack_bf16(_wv, _wf);
+        unroll (z_ = 0..4) {
+            yv[z_] = yv[z_] * (1.0f + _wf[z_]);
+        }
+    }
+}
