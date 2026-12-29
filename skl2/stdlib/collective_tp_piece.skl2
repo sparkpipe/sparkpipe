@@ -5,9 +5,9 @@ import "stdlib/collective_tp_hw.skl2";
 macro tp_peer_half_commit(bnd, entry, ctrl, rinfo, rd_flag) {
     reg u64 ps_;
     mesh_ctrl_read_one(ctrl, 152, ps_);
-    reg u64 pe_ = globaltimer_u64();
-    if (pe_ > ps_) {
-        mesh_ctrl_add_ns(ctrl, 96, pe_ - ps_);
+     
+    if (globaltimer_u64() > ps_) {
+        mesh_ctrl_add_ns(ctrl, 96, globaltimer_u64() - ps_);
     }
     if (rd_flag) {
         mesh_ring_half_commit(bnd, entry, ctrl, rinfo, 0);
@@ -40,8 +40,8 @@ macro tp_peer_stage_commit(MODE, bnd, entry, ctrl_, rinfo) {
 }
 
 @concept(allreduce) @pdl template kernel[BLK, REGS] tp_peer_stage_t<MODE, BLK, REGS>(
-    global u8* band, u64 slot_bytes, u64 slots_per_rank, global u64* entry, global u8* ctrl, global u16* staging,
-    if (MODE != 3) u64 stg_elems, global u16* local, if (MODE != 3) u32 rank0, u64 p0, u64 p1,
+    u8* band, u64 slot_bytes, u64 slots_per_rank, u64* entry, u8* ctrl, u16* staging,
+    if (MODE != 3) u64 stg_elems, u16* local, if (MODE != 3) u32 rank0, u64 p0, u64 p1,
     if (MODE != 3) u64 p2, if (MODE == 3) u64 route3, u64 db_bytes, if (MODE != 3) u64 route0,
     if (MODE == 3) u32 rank3, if (MODE == 3) u32 publish, if (MODE == 3) u32 ring_direct
 ) {
@@ -138,14 +138,16 @@ macro tp_peer_stage_commit(MODE, bnd, entry, ctrl_, rinfo) {
     preexit();
 }
 @concept(allreduce) @pdl template kernel[512, 72] tp_rsag_stage_publish_tpl<M>(
-    global u8* band, u64 slot_bytes, u64 slots_per_rank, global u64* entry, global u8* gate, global u8* ctrl,
-    global u16* staging, u64 stg_elems, global u16* local, u32 rank, u32 degree, u64 count, u64 slice,
+    u8* band, u64 slot_bytes, u64 slots_per_rank, u64* entry, u8* gate, u8* ctrl,
+    u16* staging, u64 stg_elems, u16* local, u32 rank, u32 degree, u64 count, u64 slice,
     u64 db_bytes, u64 route, u64 timeout_ns
 ) {
     acqbulk();
     reg u32 tid = tid_x();
     reg u64 started = tid == 0 ? globaltimer_u64() : 0;
-    if (tid == 0) { tp_ship_gate(gate, ctrl, 5, timeout_ns); }
+    if (tid == 0) {
+        tp_ship_gate(gate, ctrl, 5, timeout_ns);
+    }
     barrier();
     reg u64 seq0 = ldg64_sys(ptr_add(ctrl, 48, 1));
     reg u32 failed = (ldg64_sys(ptr_add(ctrl, 64, 1)) || seq0 > 0xFFFFFFFE);
@@ -154,17 +156,23 @@ macro tp_peer_stage_commit(MODE, bnd, entry, ctrl_, rinfo) {
     mesh_ring_slot_calc(rank, slots_per_rank, seq, slot);
     reg u32 peer = tid >> 5;
     if (failed == 0 && peer < degree) {
-        reg u64 first = 0;
+        reg u64 first;
         reg u64 len;
         mesh_slice_bounds(peer, slice, count, first, len);
         reg u64 dst = ptr_add(staging, (u32_to_u64(peer) * stg_elems) << 1, 1);
-        if (peer == rank) { mesh_own_slot(band, slot, slot_bytes, 0, dst); }
-        if (len) { mesh_copy_halves_run(dst, ptr_add(local, first, 2), len, u64_pack(tid & 31, 32), 0); }
+        if (peer == rank) {
+            mesh_own_slot(band, slot, slot_bytes, 0, dst);
+        }
+        if (len) {
+            mesh_copy_halves_run(dst, ptr_add(local, first, 2), len, u64_pack(tid & 31, 32), 0);
+        }
     }
     membar_sys();
     barrier();
     if (tid == 0) {
-        if (seq0 > 0xFFFFFFFE) { mesh_ctrl_set_ovf(ctrl); }
+        if (seq0 > 0xFFFFFFFE) {
+            mesh_ctrl_set_ovf(ctrl);
+        }
         if (failed == 0) {
             reg u64 bnd[3];
             mesh_triple_zero(bnd, band, slot_bytes, started);
@@ -180,7 +188,7 @@ macro tp_peer_stage_commit(MODE, bnd, entry, ctrl_, rinfo) {
 }
 
 @concept(allreduce) @pdl template kernel[32, 64] tp_piece_arrive_ring_tpl<M>(
-    global u8* band, u64 slot_bytes, u64 slots_per_rank, global u64* entry, global u8* ctrl, u32 rank,
+    u8* band, u64 slot_bytes, u64 slots_per_rank, u64* entry, u8* ctrl, u32 rank,
     u32 degree, u64 timeout_ns, u32 arrive_lag, u32 ring_publish, u64 db_bytes, u64 route
 ) {
     acqbulk();
@@ -196,9 +204,9 @@ macro tp_peer_stage_commit(MODE, bnd, entry, ctrl_, rinfo) {
     mesh_triple_zero(bnd, band, slot_bytes, slots_per_rank);
     reg u64 tp;
     mesh_peer_slot(bnd, ln, ring, (1 + (((u64_lo(tag) - 1) >> 2) & 1)) == 1 ? (slot_bytes - 16) : (slot_bytes - 8), tp);
-    reg u32 miss = ln < degree && ln != rank;
+     
     reg u64 pout[3];
-    mesh_pair_zero(pout, u32_to_u64(miss), st);
+    mesh_pair_zero(pout, u32_to_u64((ln < degree && ln != rank)), st);
     tp_arrival_poll_warp(ctrl, tp, timeout_ns, tag, pout);
     if (pout[1] == 0) {
         mesh_arrival_record(ctrl, ln, st, globaltimer_u64(), pout[0]);
@@ -224,17 +232,18 @@ macro tp_peer_stage_commit(MODE, bnd, entry, ctrl_, rinfo) {
     preexit();
 }
 @concept(allreduce) @pdl template kernel[128, 56] tp_piece_combine_tpl<M>(
-    global u8* band, u64 slot_bytes, u64 slots_per_rank, global u8* ctrl, global u16* output,
+    u8* band, u64 slot_bytes, u64 slots_per_rank, u8* ctrl, u16* output,
     u64 output_stride, u64 begin, u64 count, u32 degree, u32 combine, u32 lag, u32 last
 ) {
     acqbulk();
     mesh_abort_preexit(ctrl);
-    reg u64 started = globaltimer_u64();
+     
     reg u64 tag = ldg64_sys(ptr_add(ctrl, 24, 1)) - u32_to_u64(lag);
     reg u64 ring = (tag - 1) & (slots_per_rank - 1);
-    reg u64 halves = ptr_add(band, (1 + (((u64_lo(tag) - 1) >> 2) & 1)) == 2 ? MESH_HALF_BYTES : 0, 1);
+     
     reg u64 bnd[3];
-    mesh_triple_zero(bnd, halves, slot_bytes, slots_per_rank);
+    mesh_triple_zero(bnd, (ptr_add(band, (1 + (((u64_lo(tag) - 1) >> 2) & 1)) == 2 ? MESH_HALF_BYTES : 0, 1)),
+        slot_bytes, slots_per_rank);
     reg u64 ln;
     reg u64 lns;
     mesh_grid_span_u64(128, ln, lns);
@@ -251,7 +260,7 @@ macro tp_peer_stage_commit(MODE, bnd, entry, ctrl_, rinfo) {
         mesh_set_pair(dctx, 9, 0, 0);
         tp_direct_reduce_body(bnd, dctx, degree, ln, lns);
     }
-    mesh_combine_settle(ctrl, last, started);
+    mesh_combine_settle(ctrl, last, globaltimer_u64());
     preexit();
 }
 
@@ -267,10 +276,10 @@ macro tp_piece_self_poll(bnd, pcfg, ucfg) {
         mesh_pair_zero(pout_, u32_to_u64(miss_), st_);
         tp_arrival_poll_warp(ctrl_, tp_, pcfg[4], pcfg[2], pout_);
         if (pout_[1] == 0) {
-            reg u64 aend_ = globaltimer_u64();
-            mesh_arrival_record(ctrl_, tid_, st_, aend_, pout_[0]);
+             
+            mesh_arrival_record(ctrl_, tid_, st_, globaltimer_u64(), pout_[0]);
             if (tid_ == 0) {
-                mesh_st_sys(ctrl_, 120, aend_);
+                mesh_st_sys(ctrl_, 120, globaltimer_u64());
                 membar_gpu();
             }
         }
@@ -278,7 +287,7 @@ macro tp_piece_self_poll(bnd, pcfg, ucfg) {
 }
 
 @concept(allreduce) template kernel[256, 80] tp_piece_stream_gather_tpl<M>(
-    global u8* band, u64 slot_bytes, u64 slots_per_rank, global u8* ctrl, global u16* output,
+    u8* band, u64 slot_bytes, u64 slots_per_rank, u8* ctrl, u16* output,
     u64 output_stride, u64 begin, u64 count, u64 timeout_ns, u32 rank, u32 degree, u32 lag, u32 last
 ) {
     shared u32 s_go[2];
@@ -313,7 +322,7 @@ macro tp_piece_self_poll(bnd, pcfg, ucfg) {
             if (tid == 0) {
                 reg u64 tp;
                 mesh_peer_slot(bnd, peer, ring, toff, tp);
-                reg u32 gv = 0;
+                reg u32 gv;
                 mesh_peer_tail_spin(tp, tag, ctrl, timeout_ns, gv);
                 sts32(s_go, 0, gv);
             }
@@ -327,11 +336,11 @@ macro tp_piece_self_poll(bnd, pcfg, ucfg) {
 }
 
 @concept(allreduce) template kernel[256, 48] tp_hw_alltoall_tpl<M>(
-    global u8* band, u64 slot_bytes, u64 slots_per_rank, global u8* ctrl, u32 rank,
-    global u16* output, u64 per_peer, u64 begin, u64 count, u64 slice_elems, u32 last
+    u8* band, u64 slot_bytes, u64 slots_per_rank, u8* ctrl, u32 rank,
+    u16* output, u64 per_peer, u64 begin, u64 count, u64 slice_elems, u32 last
 ) {
     mesh_abort_ret(ctrl);
-    reg u64 started = globaltimer_u64();
+     
     reg u64 ring = (ldg64_sys(ptr_add(ctrl, 24, 1)) - 1) & (slots_per_rank - 1);
     reg u64 dst = ptr_add(output, (u32_to_u64(ctaid_y()) * per_peer + begin) << 1, 1);
     reg u64 bnd[3];
@@ -339,12 +348,12 @@ macro tp_piece_self_poll(bnd, pcfg, ucfg) {
     reg u64 src;
     mesh_peer_slot(bnd, ctaid_y(), ring, (u32_to_u64(rank) * slice_elems) << 1, src);
     mesh_copy_halves_run(dst, src, count, u64_pack(ctaid_x() * 256 + tid_x(), grid_x() * 256), 1);
-    mesh_combine_settle(ctrl, last, started);
+    mesh_combine_settle(ctrl, last, globaltimer_u64());
 }
 
 @concept(allreduce) template kernel[256, 56] tp_hw_tree_phase_tpl<M>(
-    u32 phase_op, global u8* band, u64 slot_bytes, u64 slots_per_rank, global u8* ctrl,
-    global u8* scratch, global u8* io_buf, u64 per_rank, u64 begin, u64 count, u32 operation, u32 p0, u32 p1, u32 p2
+    u32 phase_op, u8* band, u64 slot_bytes, u64 slots_per_rank, u8* ctrl,
+    u8* scratch, u8* io_buf, u64 per_rank, u64 begin, u64 count, u32 operation, u32 p0, u32 p1, u32 p2
 ) {
     shared u64 s_st[1];
     if (tid_x() == 0) {

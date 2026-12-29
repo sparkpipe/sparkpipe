@@ -9,7 +9,7 @@ import "stdlib/math.skl2";
     out_y = minf(sg, limit) * minf(maxf(u_val, -limit), limit);
 }
 
-@export macro stp_round_em(val_f, out_f) {
+macro stp_round_em(val_f, out_f) {
     out_f = e4m3_to_f32((cvt_f32x2_e4m3x2(minf(maxf(val_f, -448.0f), 448.0f), 0.0f)) & 0xFF);
 }
 
@@ -37,7 +37,7 @@ import "stdlib/math.skl2";
 
 @export macro stp_kv_copy(dst_slot, k_bf, v_bf, row, kv_heads) {
     reg u32 kv_u = kv_heads * 96;
-    for (reg u32 c = tid_x(); c < kv_u; c += 256) {
+    for (u32 c = tid_x(); c < kv_u; c += 256) {
         reg u32 h;
         reg u32 d;
         u32_divmod(c, 96, h, d);
@@ -107,8 +107,8 @@ import "stdlib/math.skl2";
         sts32(s_o, dst + 1, acc[u * 2 + 1]);
     }
     barrier();
-    reg u32 tid = tid_x();
-    if (tid < 192) {
+     
+    if (tid_x() < 192) {
         reg f32 gm = u32_as_f32(S5_NEG_INF);
         unroll (w = 0..8) {
             gm = maxf(gm, u32_as_f32(lds32(s_ml, w << 1)));
@@ -120,12 +120,12 @@ import "stdlib/math.skl2";
             if (ml[0] != S5_NEG_INF) {
                 reg f32 sc = exp2_ftz((u32_as_f32(ml[0]) - gm) * S5_LOG2E);
                 gl = fma(u32_as_f32(ml[1]), sc, gl);
-                sm = fma(lds32(s_o, w * 192 + tid), sc, sm);
+                sm = fma(lds32(s_o, w * 192 + tid_x()), sc, sm);
             }
         }
         reg f32 val = 0.0f;
         if (gl > 0.0f) {
-            reg f32 inv_l = 0.0f;
+            reg f32 inv_l;
             rcp_nr2_f32(gl, inv_l);
             val = sm * inv_l;
         }
@@ -134,7 +134,7 @@ import "stdlib/math.skl2";
             sigmoid_exact_f32(bf16_to_f32(ldg16_persist(gate_p)), sg);
             val *= sg;
         }
-        stg16(ptr_add(out_p, tid, 2), f32_to_bf16(val));
+        stg16(ptr_add(out_p, tid_x(), 2), f32_to_bf16(val));
     }
 }
 
@@ -142,7 +142,7 @@ import "stdlib/math.skl2";
     if ((ssmax_s[0] | ssmax_s[1]) != 0) {
         reg f32 sv = u32_as_f32(ldg32_persist(ptr_add(ssmax_s, head, 4)));
         if (sv != 0.0f && active_len > 1) {
-            reg f32 lg = 0.0f;
+            reg f32 lg;
             log_exact_f32(u32_to_f32(active_len), lg);
             qk_scale *= fma(sv, lg, 1.0f);
         }
@@ -181,7 +181,7 @@ import "stdlib/math.skl2";
     reg f32 den = 0.0f;
     unroll (t = 0..8) {
         if (t < n) {
-            reg f32 wt = 0.0f;
+            reg f32 wt;
             exp_exact_f32(zs[t] - shift, wt);
             den += wt;
             num = fma(wt, ks[t], num);
@@ -189,7 +189,7 @@ import "stdlib/math.skl2";
     }
     out_sum = 0.0f;
     if (den > 0.0f) {
-        reg f32 inv_d = 0.0f;
+        reg f32 inv_d;
         rcp_nr2_f32(maxf(den, 1.0e-20f), inv_d);
         out_sum = num * inv_d;
     }
@@ -202,23 +202,23 @@ import "stdlib/math.skl2";
 }
 
 @export macro stp_idx_stage_q(iq_bf, qbase, hpg, sh_q) {
-    reg u32 tid = tid_x();
-    for (reg u32 h = 0; h < hpg; h += 1) {
+     
+    for (u32 h = 0; h < hpg; h += 1) {
         reg f32 qv = bf16_to_f32(ldg16_persist(
-            ptr_add(iq_bf, mul_wide_u32(qbase + h, 256) + u32_to_u64(tid), 2)));
+            ptr_add(iq_bf, mul_wide_u32(qbase + h, 256) + u32_to_u64(tid_x()), 2)));
         reg f32 qr;
         stp_round_em(qv, qr);
-        sts32(sh_q, h * 256 + tid, qr);
+        sts32(sh_q, h * 256 + tid_x(), qr);
     }
 }
 
 @export macro stp_idx_score_warp(kptr, hpg, sh_q, sh_w, out_tot) {
-    reg u32 ln = lane_id();
-    reg f32x4 kd0 = cvt_e4m3x4_f32x4(ldg32_stream(ptr_add(kptr, ln, 4)));
-    reg f32x4 kd1 = cvt_e4m3x4_f32x4(ldg32_stream(ptr_add(kptr, 32 + ln, 4)));
+     
+    reg f32x4 kd0 = cvt_e4m3x4_f32x4(ldg32_stream(ptr_add(kptr, lane_id(), 4)));
+    reg f32x4 kd1 = cvt_e4m3x4_f32x4(ldg32_stream(ptr_add(kptr, 32 + lane_id(), 4)));
     out_tot = 0.0f;
-    for (reg u32 h = 0; h < hpg; h += 1) {
-        reg u32 qb0 = h * 256 + (ln << 2);
+    for (u32 h = 0; h < hpg; h += 1) {
+        reg u32 qb0 = h * 256 + (lane_id() << 2);
         reg u32 qb1 = qb0 + 128;
         reg f32 d1 = fma(lds32(sh_q, qb1), kd1.x, fma(lds32(sh_q, qb1 + 1), kd1.y,
             fma(lds32(sh_q, qb1 + 2), kd1.z, lds32(sh_q, qb1 + 3) * kd1.w)));
@@ -229,11 +229,11 @@ import "stdlib/math.skl2";
     }
 }
 
-@export macro stp_radix_pick(IS_TIE, sh, shift) {
+macro stp_radix_pick(IS_TIE, sh, shift) {
     reg u32 need = lds32(sh, (IS_TIE == 1) ? 2308 : 2306);
     reg u32 acc = 0;
     reg u32 b = (IS_TIE == 1) ? 0 : 255;
-    for (reg u32 step = 0; step < 255; step += 1) {
+    for (u32 step = 0; step < 255; step += 1) {
         reg u32 hc = lds32(sh, 2048 + b);
         if (acc + hc < need) {
             acc += hc;
@@ -250,13 +250,13 @@ import "stdlib/math.skl2";
     }
 }
 
-@export macro stp_radix_count(IS_TIE, scores_row, hist_regs, shift, sh) {
+macro stp_radix_count(IS_TIE, scores_row, hist_regs, shift, sh) {
     reg u32 pfx = lds32(sh, (IS_TIE == 1) ? 2305 : 2304);
     reg u32 msk = lds32(sh, (IS_TIE == 1) ? 2307 : 2305);
     reg u32 th = lds32(sh, 2304);
-    reg u32 wid = warp_id();
-    for (reg u32 idx = wid; idx < hist_regs; idx += 8) {
-        reg u32 key = 0;
+     
+    for (u32 idx = warp_id(); idx < hist_regs; idx += 8) {
+        reg u32 key;
         f32_topk_key(u32_as_f32(ldg32_persist(ptr_add(scores_row, idx, 4))), key);
         reg u32 val = (IS_TIE == 1) ? idx : key;
         reg u32 ok = ((val & msk) == pfx) ? 1 : 0;
@@ -266,13 +266,13 @@ import "stdlib/math.skl2";
             }
         }
         if (ok != 0) {
-            reg u32 hi = (wid << 8) + ((val >> shift) & 255);
+            reg u32 hi = (warp_id() << 8) + ((val >> shift) & 255);
             sts32(sh, hi, lds32(sh, hi) + 1);
         }
     }
 }
 
-@export macro stp_radix_pass(IS_TIE, scores_row, hist_regs, pass, sh) {
+macro stp_radix_pass(IS_TIE, scores_row, hist_regs, pass, sh) {
     reg u32 shift = 24 - (pass << 3);
     reg u32 tid = tid_x();
     unroll (w = 0..8) {
@@ -304,7 +304,7 @@ import "stdlib/math.skl2";
         sts32(sh, 2309, 0xFFFFFFFF);
     }
     barrier();
-    for (reg u32 pass = 0; pass < 4; pass += 1) {
+    for (u32 pass = 0; pass < 4; pass += 1) {
         stp_radix_pass(0, srow, hist_regs, pass, sh);
     }
     reg u32 need = lds32(sh, 2306);
@@ -317,7 +317,7 @@ import "stdlib/math.skl2";
             sts32(sh, 2308, need);
         }
         barrier();
-        for (reg u32 pass = 0; pass < 4; pass += 1) {
+        for (u32 pass = 0; pass < 4; pass += 1) {
             stp_radix_pass(1, srow, hist_regs, pass, sh);
         }
         if (tid == 0) {
@@ -327,16 +327,16 @@ import "stdlib/math.skl2";
     }
 }
 
-@export macro stp_radix_emit(srow, dst, hist_regs, topk, sh) {
-    reg u32 wid = warp_id();
+macro stp_radix_emit(srow, dst, hist_regs, topk, sh) {
+     
     reg u32 th = lds32(sh, 2304);
     reg u32 pth = lds32(sh, 2309);
     reg u32 cur = 0;
-    for (reg u32 w = 0; w < wid; w += 1) {
+    for (u32 w = 0; w < warp_id(); w += 1) {
         cur += lds32(sh, 2312 + w);
     }
-    for (reg u32 idx = wid; idx < hist_regs; idx += 8) {
-        reg u32 key = 0;
+    for (u32 idx = warp_id(); idx < hist_regs; idx += 8) {
+        reg u32 key;
         f32_topk_key(u32_as_f32(ldg32_persist(ptr_add(srow, idx, 4))), key);
         if ((key > th || (key == th && idx <= pth)) && cur < topk) {
             stg32(ptr_add(dst, cur, 4), idx);
@@ -346,19 +346,19 @@ import "stdlib/math.skl2";
 }
 
 @export macro stp_radix_scatter(srow, dst, hist_regs, topk, sh) {
-    reg u32 wid = warp_id();
+     
     if (lane_id() == 0) {
         reg u32 th = lds32(sh, 2304);
         reg u32 pth = lds32(sh, 2309);
         reg u32 wc = 0;
-        for (reg u32 idx = wid; idx < hist_regs; idx += 8) {
-            reg u32 key = 0;
+        for (u32 idx = warp_id(); idx < hist_regs; idx += 8) {
+            reg u32 key;
             f32_topk_key(u32_as_f32(ldg32_persist(ptr_add(srow, idx, 4))), key);
             if (key > th || (key == th && idx <= pth)) {
                 wc += 1;
             }
         }
-        sts32(sh, 2312 + wid, wc);
+        sts32(sh, 2312 + warp_id(), wc);
     }
     barrier();
     if (lane_id() == 0) {
@@ -368,7 +368,7 @@ import "stdlib/math.skl2";
 
 @export macro stp_wdown_fp(w_row, s_ptr, a_row, chunks, out_dot) {
     out_dot = 0.0f;
-    for (reg u32 c = tid_x() & 15; c < chunks; c += 16) {
+    for (u32 c = tid_x() & 15; c < chunks; c += 16) {
         reg u32x4 a0 = ldg128_persist(ptr_add(a_row, c << 1, 16));
         reg u32x4 a1 = ldg128_persist(ptr_add(a_row, (c << 1) + 1, 16));
         reg u32x4 vw = ldg128_stream(ptr_add(w_row, c, 16));
@@ -386,7 +386,7 @@ import "stdlib/math.skl2";
 
 @export macro stp_wdown_bf(w_row, a_row, chunks, out_dot) {
     out_dot = 0.0f;
-    for (reg u32 c = tid_x() & 15; c < chunks; c += 16) {
+    for (u32 c = tid_x() & 15; c < chunks; c += 16) {
         bf16_dot8_acc(out_dot, ldg128_stream(ptr_add(w_row, c, 16)), ldg128_persist(ptr_add(a_row, c, 16)));
     }
 }

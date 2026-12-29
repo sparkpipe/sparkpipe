@@ -97,11 +97,11 @@ macro vf_reduce_tree_hi(p, bv, tid, acc0, acc1) {
 }
 
 @pdl @concept(linear) template kernel[128, REGS] verify_mma_ksplit_tpl<M_TILE, K_SPLITS, REGS>(
-    global u16* weight_bf16,
-    global u16* act_bf16,
-    global u16* out_bf16,
-    global f32* partial_f32,
-    global u32* split_locks,
+    u16* weight_bf16,
+    u16* act_bf16,
+    u16* out_bf16,
+    f32* partial_f32,
+    u32* split_locks,
     u32 m_rows,
     u32 n_dim,
     u32 k_dim
@@ -111,20 +111,20 @@ macro vf_reduce_tree_hi(p, bv, tid, acc0, acc1) {
     acqbulk();
     reg u32 rb = ctaid_y() << ((M_TILE == 8) ? 3 : 4);
     reg u32 nb = ctaid_x() << 6;
-    reg u32 oob = 0;
+    reg u32 oob;
     vf_out_of_bounds(rb, m_rows, nb, n_dim, oob);
     if (oob != 0) {
         preexit();
         return;
     }
-    reg u32 mlim = 0;
+    reg u32 mlim;
     vf_clamp_row(rb, M_TILE, m_rows, mlim);
     reg u32 tid = tid_x();
     reg u32 wid = warp_id();
-    reg u32 ln = lane_id();
+     
     reg u32 sb0 = smem_base(sm_ab);
-    reg u32 kb = 0;
-    reg u32 ke = 0;
+    reg u32 kb;
+    reg u32 ke;
     vf_split_span(k_dim, K_SPLITS, ((K_SPLITS == 8) ? 3 : ((K_SPLITS == 4) ? 2 : 0)), kb, ke);
     reg f32x4 acc0;
     reg f32x4 acc1;
@@ -137,7 +137,7 @@ macro vf_reduce_tree_hi(p, bv, tid, acc0, acc1) {
             reg u32 r_ = tid >> 2;
             reg u32 c_ = tid & 3;
             reg u32 k_ = k0 + (c_ << 3);
-            reg u32 ok_ = 0;
+            reg u32 ok_;
             vf_in_bounds(rb + r_, mlim, k_, k_dim, ok_);
             vf_ldg_ok(
                 cur_sb + (r_ << 6) + ((c_ ^ ((r_ >> 1) & 3)) << 4),
@@ -151,7 +151,7 @@ macro vf_reduce_tree_hi(p, bv, tid, acc0, acc1) {
             reg u32 r_ = wi_ >> 2;
             reg u32 c_ = wi_ & 3;
             reg u32 k_ = k0 + (c_ << 3);
-            reg u32 ok_ = 0;
+            reg u32 ok_;
             vf_in_bounds(nb + r_, n_dim, k_, k_dim, ok_);
             vf_ldg_ok(
                 cur_sb + 1024 + (r_ << 6) + ((c_ ^ ((r_ >> 1) & 3)) << 4),
@@ -163,9 +163,9 @@ macro vf_reduce_tree_hi(p, bv, tid, acc0, acc1) {
         ldgdepbar();
         depbar_le(0);
         barrier();
-        vf_mma_accum(cur_sb, wid, ln, acc0, acc1);
+        vf_mma_accum(cur_sb, wid, lane_id(), acc0, acc1);
         barrier();
-        kt = kt + 1;
+        kt += 1;
     }
     reg u32 emit = 1;
     if constexpr (K_SPLITS != 1) {
@@ -184,8 +184,8 @@ macro vf_reduce_tree_hi(p, bv, tid, acc0, acc1) {
         }
     }
     if (emit != 0) {
-        reg u32 r0_ = rb + (ln >> 2);
-        reg u32 c0_ = nb + (wid << 4) + ((ln & 3) << 1);
+        reg u32 r0_ = rb + (lane_id() >> 2);
+        reg u32 c0_ = nb + (wid << 4) + ((lane_id() & 3) << 1);
         if (c0_ < n_dim) {
             if (r0_ < mlim) {
                 store_bf16_pair_col(out_bf16, r0_, c0_, n_dim, acc0[0], acc0[1]);
@@ -207,14 +207,14 @@ macro vf_reduce_tree_hi(p, bv, tid, acc0, acc1) {
 }
 
 @pdl @concept(linear) template kernel[128, REGS] verify_moe_ksplit_tpl<M_TILE, K_SPLITS, REGS>(
-    global u16* expert_weights_bf16,
-    global u16* act_bf16,
-    global u32* expert_ids,
-    global u32* tile_offsets,
-    global u32* token_rows,
-    global u16* out_bf16,
-    global f32* partial_f32,
-    global u32* split_locks,
+    u16* expert_weights_bf16,
+    u16* act_bf16,
+    u32* expert_ids,
+    u32* tile_offsets,
+    u32* token_rows,
+    u16* out_bf16,
+    f32* partial_f32,
+    u32* split_locks,
     u32 num_tiles,
     u32 n_dim,
     u32 k_dim
@@ -224,7 +224,7 @@ macro vf_reduce_tree_hi(p, bv, tid, acc0, acc1) {
     acqbulk();
     reg u32 tg = ctaid_y();
     reg u32 nb = ctaid_x() << 6;
-    reg u32 oob = 0;
+    reg u32 oob;
     vf_out_of_bounds(tg, num_tiles, nb, n_dim, oob);
     if (oob != 0) {
         preexit();
@@ -236,14 +236,14 @@ macro vf_reduce_tree_hi(p, bv, tid, acc0, acc1) {
         preexit();
         return;
     }
-    reg u32 mlim = 0;
+    reg u32 mlim;
     vf_clamp_row(rbeg, M_TILE, rend, mlim);
     reg u32 sb0 = smem_base(sm_ab);
     reg u32 tid = tid_x();
     reg u32 wid = warp_id();
-    reg u32 ln = lane_id();
-    reg u32 kb = 0;
-    reg u32 ke = 0;
+     
+    reg u32 kb;
+    reg u32 ke;
     vf_split_span(k_dim, K_SPLITS, ((K_SPLITS == 8) ? 3 : ((K_SPLITS == 4) ? 2 : 0)), kb, ke);
     reg u32 exp_id = ldg32_persist(ptr_add(expert_ids, tg, 4));
     reg f32x4 acc0;
@@ -274,7 +274,7 @@ macro vf_reduce_tree_hi(p, bv, tid, acc0, acc1) {
             reg u32 r_ = wi_ >> 2;
             reg u32 c_ = wi_ & 3;
             reg u32 k_ = (kt << 5) + (c_ << 3);
-            reg u32 ok_ = 0;
+            reg u32 ok_;
             vf_in_bounds(nb + r_, n_dim, k_, k_dim, ok_);
             vf_ldg_ok(
                 cur_sb + 1024 + (r_ << 6) + ((c_ ^ ((r_ >> 1) & 3)) << 4),
@@ -292,9 +292,9 @@ macro vf_reduce_tree_hi(p, bv, tid, acc0, acc1) {
         ldgdepbar();
         depbar_le(0);
         barrier();
-        vf_mma_accum(cur_sb, wid, ln, acc0, acc1);
+        vf_mma_accum(cur_sb, wid, lane_id(), acc0, acc1);
         barrier();
-        kt = kt + 1;
+        kt += 1;
     }
     reg u32 emit = 1;
     if constexpr (K_SPLITS != 1) {
@@ -311,8 +311,8 @@ macro vf_reduce_tree_hi(p, bv, tid, acc0, acc1) {
         }
     }
     if (emit != 0) {
-        reg u32 c0_ = nb + (wid << 4) + ((ln & 3) << 1);
-        reg u32 r0_ = rbeg + (ln >> 2);
+        reg u32 c0_ = nb + (wid << 4) + ((lane_id() & 3) << 1);
+        reg u32 r0_ = rbeg + (lane_id() >> 2);
         if (r0_ < mlim) {
             if (c0_ < n_dim) {
                 store_bf16_pair_col(out_bf16, r0_, c0_, n_dim, acc0[0], acc0[1]);

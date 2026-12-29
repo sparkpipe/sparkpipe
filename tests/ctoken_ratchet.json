@@ -180,15 +180,6 @@
       "max_line_chars": 566,
       "packed_lines": 449
     },
-    "skl2/kernels/hyperconn.skl2": {
-      "tokens": 24935,
-      "lines": 635,
-      "max_func_tokens": 955,
-      "max_func_lines": 22,
-      "long_lines": 308,
-      "max_line_chars": 610,
-      "packed_lines": 333
-    },
     "skl2/kernels/indexer.skl2": {
       "tokens": 30198,
       "lines": 691,
@@ -197,15 +188,6 @@
       "long_lines": 331,
       "max_line_chars": 668,
       "packed_lines": 339
-    },
-    "skl2/kernels/linear.skl2": {
-      "tokens": 29886,
-      "lines": 754,
-      "max_func_tokens": 573,
-      "max_func_lines": 15,
-      "long_lines": 379,
-      "max_line_chars": 778,
-      "packed_lines": 365
     },
     "skl2/kernels/mma_gemm.skl2": {
       "tokens": 46268,
@@ -224,15 +206,6 @@
       "long_lines": 882,
       "max_line_chars": 662,
       "packed_lines": 827
-    },
-    "skl2/kernels/moe_route.skl2": {
-      "tokens": 30556,
-      "lines": 906,
-      "max_func_tokens": 806,
-      "max_func_lines": 30,
-      "long_lines": 401,
-      "max_line_chars": 909,
-      "packed_lines": 407
     },
     "skl2/kernels/norm_rope.skl2": {
       "tokens": 40073,
@@ -260,15 +233,6 @@
       "long_lines": 563,
       "max_line_chars": 818,
       "packed_lines": 567
-    },
-    "skl2/stdlib/codecs.skl2": {
-      "tokens": 144,
-      "lines": 4,
-      "max_func_tokens": 0,
-      "max_func_lines": 0,
-      "long_lines": 4,
-      "max_line_chars": 150,
-      "packed_lines": 4
     },
     "skl2/stdlib/math.skl2": {
       "tokens": 20927,

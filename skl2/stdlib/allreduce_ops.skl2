@@ -654,18 +654,18 @@ macro mesh_copy_bytes_vol(dst_p, src_p, nbytes, ln, lns) {
     if (((u64_lo(dp_) | u64_lo(src_p)) & 15) == 0) {
         reg u64 q16_ = nbytes >> 4;
         if ((u64_hi(q16_) | u64_hi(ln) | u64_hi(lns)) == 0) {
-            for (reg u32 i_38 = u64_lo(ln); i_38 < (u64_lo(q16_)); i_38 += (u64_lo(lns))) {
+            for (u32 i_38 = u64_lo(ln); i_38 < (u64_lo(q16_)); i_38 += (u64_lo(lns))) {
                 reg u64 o_38 = mul_wide_u32(i_38, 16);
                 stg128_sys(ptr_add(dp_, o_38, 1), ldg128_stream(ptr_add(src_p, o_38, 1)));
             }
         } else {
-            for (reg u64 i_38 = ln; i_38 < q16_; i_38 += lns) {
+            for (u64 i_38 = ln; i_38 < q16_; i_38 += lns) {
                 stg128_sys(ptr_add(dp_, i_38, 16), ldg128_stream(ptr_add(src_p, i_38, 16)));
             }
         }
         done_ = q16_ << 4;
     }
-    for (reg u64 b_ = done_ + ln; b_ < nbytes; b_ += lns) {
+    for (u64 b_ = done_ + ln; b_ < nbytes; b_ += lns) {
         stg8_sys(ptr_add(dp_, b_, 1), ldg8_stream(ptr_add(src_p, b_, 1)));
     }
 }
@@ -678,7 +678,7 @@ macro mesh_copy_halves_run(dst_p, src_p, nelems, lpk, from_band) {
     reg u32 lns_ = u64_hi(lpk);
     reg u64 done_ = 0;
     if (((u64_lo(dp_) | u64_lo(sp_)) & 31) == 0) {
-        for (reg u64 i_ = u32_to_u64(ln_); i_ < (nb_ >> 5); i_ += u32_to_u64(lns_)) {
+        for (u64 i_ = u32_to_u64(ln_); i_ < (nb_ >> 5); i_ += u32_to_u64(lns_)) {
             if constexpr (from_band != 0) {
                 stg256(ptr_add(dp_, i_, 32), ldg256_sys(ptr_add(sp_, i_, 32)));
             } else {
@@ -688,7 +688,7 @@ macro mesh_copy_halves_run(dst_p, src_p, nelems, lpk, from_band) {
         done_ = nb_ & 0xFFFFFFFFFFFFFFE0;
     }
     if (((u64_lo(dp_) | u64_lo(sp_)) & 15) == 0) {
-        for (reg u64 off_ = done_ + u32_to_u64(ln_ << 4); off_ + 16 <= nb_; off_ += u32_to_u64(lns_ << 4)) {
+        for (u64 off_ = done_ + u32_to_u64(ln_ << 4); off_ + 16 <= nb_; off_ += u32_to_u64(lns_ << 4)) {
             if constexpr (from_band != 0) {
                 stg128(ptr_add(dp_, off_, 1), ldg128_sys(ptr_add(sp_, off_, 1)));
             } else {
@@ -697,7 +697,7 @@ macro mesh_copy_halves_run(dst_p, src_p, nelems, lpk, from_band) {
         }
         done_ = nb_ & 0xFFFFFFFFFFFFFFF0;
     }
-    for (reg u64 b_ = done_ + u32_to_u64(ln_ << 1); b_ < nb_; b_ += u32_to_u64(lns_ << 1)) {
+    for (u64 b_ = done_ + u32_to_u64(ln_ << 1); b_ < nb_; b_ += u32_to_u64(lns_ << 1)) {
         if constexpr (from_band != 0) {
             stg16(ptr_add(dp_, b_, 1), ldg16_sys(ptr_add(sp_, b_, 1)));
         } else {
@@ -718,7 +718,7 @@ macro mesh_prefetch_progress(pf_p, res_f, tid_v, s_stop, stop_idx) {
     if (pf_p && tid_v == 32) {
         reg u32 spans_ = ldg32_persist(ptr_add(pf_p, 96, 1));
         reg u64 ext_ = 0;
-        for (reg u32 sp_ = 0; sp_ < spans_; sp_ += 1) {
+        for (u32 sp_ = 0; sp_ < spans_; sp_ += 1) {
             ext_ += u32_to_u64(((ldg32_persist(ptr_add(pf_p, 64 + (sp_ << 2), 1))) + 16383) & 0xFFFFC000);
         }
         reg u64 pos_ = 0;

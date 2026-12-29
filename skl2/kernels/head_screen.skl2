@@ -19,7 +19,7 @@ macro head_emit_warp(keep, idx, out_ids, cnt_ptr, lane) {
 macro head_sflt_thresh(partial_max, gx, wid, lane, s_buf) {
     if (wid == 0) {
         reg f32 mx_ = -3.0e38f;
-        for (reg u32 i_ = lane; i_ < gx; i_ += 32) {
+        for (u32 i_ = lane; i_ < gx; i_ += 32) {
             mx_ = maxf(mx_, u32_as_f32(ldg32_persist(ptr_add(partial_max, i_, 4))));
         }
         mx_ = warp_max(mx_);
@@ -35,7 +35,7 @@ macro head_sflt_vec(desc, vocab4, stride, thresh, lane) {
     ureg u64 bn_ = param_u64(desc, 8);
     ureg u64 out_ids_ = param_u64(desc, 24);
     ureg u64 cnt_ptr_ = param_u64(desc, 32);
-    pipeline(2) for (reg u32 v_ = ctaid_x() * BLOCK + tid_x(); v_ < vocab4; v_ += stride) {
+    pipeline(2) for (u32 v_ = ctaid_x() * BLOCK + tid_x(); v_ < vocab4; v_ += stride) {
         reg u32x4 csv_ = ldg128_stream(ptr_add(cs_, v_, 16));
         reg u32x4 bnv_ = ldg128_stream(ptr_add(bn_, v_, 16));
         reg u32 kf_[4];
@@ -64,7 +64,7 @@ macro head_sflt_tail(desc, tail0, stride, thresh, lane) {
         reg u32 idx_ = base_ + tid_x();
         reg u32 keep_ = 0;
         if (idx_ < vocab_) {
-            reg u32 ub_ = 0;
+            reg u32 ub_;
             reg f32 cs_f_ = u32_as_f32(ldg32_stream(ptr_add(cs_, idx_, 4)));
             reg f32 bn_f_ = u32_as_f32(ldg32_stream(ptr_add(bn_, idx_, 4)));
             head_nextafter_up_u32(cs_f_ + bn_f_, ub_);
@@ -77,7 +77,7 @@ macro head_sflt_tail(desc, tail0, stride, thresh, lane) {
 }
 
 macro head_smax_vec(cs, bn, vocab4, stride, low) {
-    pipeline(3) for (reg u32 v_ = ctaid_x() * BLOCK + tid_x(); v_ < vocab4; v_ += stride) {
+    pipeline(3) for (u32 v_ = ctaid_x() * BLOCK + tid_x(); v_ < vocab4; v_ += stride) {
         reg u32x4 csv_ = ldg128_stream(ptr_add(cs, v_, 16));
         reg u32x4 bnv_ = ldg128_stream(ptr_add(bn, v_, 16));
         unroll (k_ = 0..4) {
@@ -89,14 +89,14 @@ macro head_smax_vec(cs, bn, vocab4, stride, low) {
 }
 
 macro head_smax_fin(low, s_buf, partial_max, cnt_ptr) {
-    reg u32 wid_ = warp_id();
+     
     reg u32 lane_ = lane_id();
     low = warp_max(low);
     if (lane_ == 0) {
-        sts32(s_buf, wid_, low);
+        sts32(s_buf, warp_id(), low);
     }
     barrier();
-    if (wid_ == 0) {
+    if (warp_id() == 0) {
         reg f32 v_ = -3.0e38f;
         if (lane_ < 8) {
             v_ = lds32(s_buf, lane_);
@@ -112,8 +112,8 @@ macro head_smax_fin(low, s_buf, partial_max, cnt_ptr) {
 }
 
 @pdl @concept(head) kernel[BLOCK, 40] head_certified_smax_256(
-    global f32* coarse_scores, global f32* bounds, global f32* partial_max,
-    global u32* candidate_count, u32 vocabulary_count
+    f32* coarse_scores, f32* bounds, f32* partial_max,
+    u32* candidate_count, u32 vocabulary_count
 ) {
     shared f32 s_buf[8];
     acqbulk();
@@ -128,7 +128,7 @@ macro head_smax_fin(low, s_buf, partial_max, cnt_ptr) {
     if (aligned4 != 0) {
         head_smax_vec(coarse_scores, bounds, vocab4, stride, low);
     }
-    pipeline(2) for (reg u32 idx = tail0 + bx * BLOCK + tid_x(); idx < vocab; idx += stride) {
+    pipeline(2) for (u32 idx = tail0 + bx * BLOCK + tid_x(); idx < vocab; idx += stride) {
         reg u32 cs_b = ldg32_stream(ptr_add(coarse_scores, idx, 4));
         reg u32 bn_b = ldg32_stream(ptr_add(bounds, idx, 4));
         reg f32 dl = 0.0f;
@@ -155,18 +155,13 @@ macro head_sflt_run(desc, gx, thresh, lane) {
 @pdl @concept(head) kernel[BLOCK, 40] head_certified_sflt_256(blob[48, 8] desc) {
     shared f32 s_buf[8];
     acqbulk();
-    ureg u32 gx = grid_x();
+     
     reg u32 wid = warp_id();
     reg u32 lane = lane_id();
-    head_sflt_thresh(param_u64(desc, 16), gx, wid, lane, s_buf);
+    head_sflt_thresh(param_u64(desc, 16), grid_x(), wid, lane, s_buf);
     reg f32 thresh = lds32(s_buf, 0);
-    head_sflt_run(desc, gx, thresh, lane);
+    head_sflt_run(desc, grid_x(), thresh, lane);
     preexit();
-}
-
-macro head_ord_encode(val_f, out_u) {
-    reg u32 b_ = f32_as_u32(val_f);
-    out_u = b_ ^ (((b_ >> 31) != 0) ? 0xFFFFFFFF : 0x80000000);
 }
 
 macro head_ord_decode(ord_u, out_f) {
@@ -178,10 +173,10 @@ macro head_rms_emit(RND, sv, sc, desc, do_norm) {
     ureg u64 w_ptr = param_u64(desc, 8);
     ureg u64 o_ptr = param_u64(desc, 16);
     ureg u64 h_ptr = param_u64(desc, 24);
-    reg u32 tid = tid_x();
-    reg u32 lane = lane_id();
+     
+     
     unroll (p = 0..4) {
-        reg u32 v = tid + (p << 8);
+        reg u32 v = tid_x() + (p << 8);
         if (v < vecs) {
             if (do_norm != 0) {
                 bf16x8_scale_weight(1, RND, 0, sv[p], w_ptr, v, sc);
@@ -189,12 +184,12 @@ macro head_rms_emit(RND, sv, sc, desc, do_norm) {
             }
             reg f32 gsq = 0.0f;
             bf16x8_sumsq(sv[p], gsq);
-            gsq = gsq + shfl_down(gsq, 2);
+            gsq += shfl_down(gsq, 2);
             gsq = gsq + shfl_down(gsq, 1);
-            if ((lane & 3) == 0) {
+            if ((lane_id() & 3) == 0) {
                 reg f32 rt = 0.0f;
                 sqrt_nr1_f32(gsq * 1.000004f, rt);
-                reg u32 ob = 0;
+                reg u32 ob;
                 head_nextafter_up_u32(rt * 1.000004f, ob);
                 stg32(ptr_add(h_ptr, v >> 2, 4), ob);
             }
@@ -205,8 +200,8 @@ macro head_rms_emit(RND, sv, sc, desc, do_norm) {
 @pdl @concept(head) template kernel[BLOCK, 40] head_certified_rms_norm_t<RND>(blob[56, 8] desc) {
     shared f32 red[8];
     acqbulk();
-    reg u32 tid = tid_x();
-    if (tid == 0) {
+     
+    if (tid_x() == 0) {
         stg32(param_u64(desc, 32), 0);
         stg32(ptr_add(param_u64(desc, 32), 32, 4), 0);
         stg32(param_u64(desc, 40), 0);
@@ -220,7 +215,7 @@ macro head_rms_emit(RND, sv, sc, desc, do_norm) {
     reg f32 sq = 0.0f;
     unroll (p = 0..4) {
         sv[p] = pack_u32x4(0, 0, 0, 0);
-        reg u32 v = tid + (p << 8);
+        reg u32 v = tid_x() + (p << 8);
         if (v < vecs) {
             sv[p] = ldg128_stream(ptr_add(h_in, v, 16));
             if (do_norm != 0) {
@@ -237,7 +232,7 @@ macro head_rms_emit(RND, sv, sc, desc, do_norm) {
         barrier();
         reg f32 tot = 0.0f;
         unroll (w = 0..8) {
-            tot = tot + lds32(red, w);
+            tot += lds32(red, w);
         }
         rsqrt_exact_div(tot, u32_to_f32(dim), u32_as_f32(param_u32(desc, 52)), sc);
     }
@@ -253,7 +248,7 @@ macro head_score_tile(desc, pr, sr, cr, acc) {
     ureg u32 nt_ = param_u32(desc, 68) >> 9;
     ureg u64 hid_ = param_u64(desc, 0);
     ureg u64 hnm_ = param_u64(desc, 32);
-    pipeline(3) for (reg u32 tile_ = 0; tile_ < nt_; tile_ += 1) {
+    pipeline(3) for (u32 tile_ = 0; tile_ < nt_; tile_ += 1) {
         reg u32x4 sv_ = ldg128_stream(ptr_add(pr, (tile_ << 5) + lane_, 16));
         reg u32 sc_u_ = ldg32_stream(ptr_add(sr, (tile_ << 4) + (lane_ >> 1), 4));
         reg u32 cn_u_ = ldg32_stream(ptr_add(cr, (tile_ << 4) + (lane_ >> 1), 4));
@@ -278,10 +273,10 @@ macro head_score_tile(desc, pr, sr, cr, acc) {
 macro head_score_tail(desc, pr, sr, cr, acc) {
     ureg u32 dim_ = param_u32(desc, 68);
     if ((dim_ & 256) != 0) {
-        reg u32 lane_ = lane_id();
+         
         ureg u32 nt_ = dim_ >> 9;
-        reg u32 grp_ = (nt_ << 4) + (lane_ >> 2);
-        reg u32 hidx_ = (nt_ << 6) + lane_;
+        reg u32 grp_ = (nt_ << 4) + (lane_id() >> 2);
+        reg u32 hidx_ = (nt_ << 6) + lane_id();
         reg f32 sc_ = u32_as_f32(ldg32_stream(ptr_add(sr, grp_, 4)));
         reg f32 cn_ = u32_as_f32(ldg32_stream(ptr_add(cr, grp_, 4)));
         reg u32x2 sh_ = ldg64_stream(ptr_add(pr, hidx_, 8));
@@ -291,7 +286,7 @@ macro head_score_tail(desc, pr, sr, cr, acc) {
         head_fp8_dot4(sh_[0], hv_[0], hv_[1], p0_, p1_);
         head_fp8_dot4(sh_[1], hv_[2], hv_[3], p0_, p1_);
         acc[0] = fma(sc_, p0_ + p1_, acc[0]);
-        if ((lane_ & 3) == 0) {
+        if ((lane_id() & 3) == 0) {
             acc[1] = fma(u32_as_f32(ldg32_persist(ptr_add(param_u64(desc, 32), grp_, 4))), cn_, acc[1]);
         }
     }
@@ -316,21 +311,21 @@ macro head_score_commit(desc, neuron, acc, out_ord) {
     out_ord = 0;
     if (lane_id() == 0) {
         stg32(ptr_add(param_u64(desc, 40), neuron, 4), f32_as_u32(acc[0]));
-        reg u32 nb = 0;
+        reg u32 nb;
         head_nextafter_up_u32(acc[1] * (1.0f + g), nb);
         stg32(ptr_add(param_u64(desc, 48), neuron, 4), nb);
-        reg f32 dl = 0.0f;
+        reg f32 dl;
         head_nextafter_down_f32(acc[0] - u32_as_f32(nb), dl);
-        head_ord_encode(dl, out_ord);
+        f32_topk_key(dl, out_ord);
     }
 }
 
 @pdl @concept(head) kernel[512, 40] head_certified_score_max(blob[72, 8] desc) {
     shared u32 s_ord[16];
     acqbulk();
-    ureg u32 wid = warp_id();
+     
     reg u32 lane = lane_id();
-    ureg u32 neuron = (ctaid_x() << 4) + wid;
+    ureg u32 neuron = (ctaid_x() << 4) + warp_id();
     reg u32 ord = 0;
     if (neuron < param_u32(desc, 64)) {
         reg f32 acc[2];
@@ -340,10 +335,10 @@ macro head_score_commit(desc, neuron, acc, out_ord) {
         head_score_commit(desc, neuron, acc, ord);
     }
     if (lane == 0) {
-        sts32(s_ord, wid, ord);
+        sts32(s_ord, warp_id(), ord);
     }
     barrier();
-    if (wid == 0) {
+    if (warp_id() == 0) {
         reg u32 v = 0;
         if (lane < 16) {
             v = lds32(s_ord, lane);
@@ -355,9 +350,9 @@ macro head_score_commit(desc, neuron, acc, out_ord) {
             }
         }
         if (lane == 0) {
-            ureg u64 tp = param_u64(desc, 56);
-            if (v > ldg32_stream(tp)) {
-                atomg_max_u32(tp, v);
+             
+            if (v > ldg32_stream(param_u64(desc, 56))) {
+                atomg_max_u32(param_u64(desc, 56), v);
             }
         }
     }
@@ -367,7 +362,7 @@ macro head_score_commit(desc, neuron, acc, out_ord) {
 @pdl @concept(head) kernel[BLOCK, 40] head_certified_sflt_ord(blob[48, 8] desc) {
     acqbulk();
     reg u32 ord = ldg32_persist(param_u64(desc, 16));
-    reg f32 thresh = 0.0f;
+    reg f32 thresh;
     head_ord_decode(ord, thresh);
     head_sflt_run(desc, grid_x(), thresh, lane_id());
     preexit();
@@ -375,7 +370,7 @@ macro head_score_commit(desc, neuron, acc, out_ord) {
 
 macro head_load_hid_smem(hid_ptr, dim, tid) {
     ureg u32 vecs = dim >> 3;
-    for (reg u32 v = tid; v < vecs; v += BLOCK) {
+    for (u32 v = tid; v < vecs; v += BLOCK) {
         reg u32x4 raw = ldg128_persist(ptr_add(hid_ptr, v, 16));
         dyn_sts128(v << 3, pack_f32x4(bf16_lo(raw[0]), bf16_hi(raw[0]), bf16_lo(raw[1]), bf16_hi(raw[1])));
         dyn_sts128((v << 3) + 4, pack_f32x4(bf16_lo(raw[2]), bf16_hi(raw[2]), bf16_lo(raw[3]), bf16_hi(raw[3])));
@@ -384,7 +379,7 @@ macro head_load_hid_smem(hid_ptr, dim, tid) {
 }
 
 macro head_rescore_cta(desc, s_bs, s_bc, fb, fc) {
-    ureg u32 bx_ = ctaid_x();
+     
     ureg u32 cnt_ = shfl_idx(ldg32_persist(param_u64(desc, 24)), 0);
     ureg u32 dim_ = param_u32(desc, 48);
     head_load_hid_smem(param_u64(desc, 0), dim_, tid_x());
@@ -392,9 +387,9 @@ macro head_rescore_cta(desc, s_bs, s_bc, fb, fc) {
     ureg u64 ip_ = param_u64(desc, 16);
     ureg u32 prs_ = dim_ >> 1;
     ureg u32 prs4_ = prs_ & 0xFFFFFF80;
-    for (ureg u32 sl_ = bx_ * 8 + warp_id(); sl_ < cnt_; sl_ += 256) {
+    for (ureg u32 sl_ = ctaid_x() * 8 + warp_id(); sl_ < cnt_; sl_ += 256) {
         reg u32 cand_ = ldg32_stream(ptr_add(ip_, sl_, 4));
-        reg f32 sc_ = 0.0f;
+        reg f32 sc_;
         head_rescore_dot_warp(wp_, cand_, dim_ << 1, lane_id(), prs_, prs4_, dim_, sc_);
         if (lane_id() == 0) {
             argmax_tiebreak_step(sc_, cand_, fb, fc);
@@ -416,7 +411,7 @@ macro head_rescore_merge(desc, bx, fb, fc) {
         membar_gpu();
         fb = -3.0e38f;
         fc = 0xFFFFFFFF;
-        for (reg u32 i_ = 0; i_ < 32; i_ += 1) {
+        for (u32 i_ = 0; i_ < 32; i_ += 1) {
             reg f32 sv_ = u32_as_f32(ldg32_stream(ptr_add(ps_, i_, 4)));
             reg u32 cv_ = ldg32_stream(ptr_add(pc_, i_, 4));
             argmax_tiebreak_step(sv_, cv_, fb, fc);
@@ -431,15 +426,15 @@ macro head_rescore_merge(desc, bx, fb, fc) {
     shared f32 best_score[8];
     shared u32 best_cand[8];
     acqbulk();
-    ureg u32 bx = ctaid_x();
+     
     ureg u32 count = shfl_idx(ldg32_persist(param_u64(desc, 24)), 0);
-    if (count <= 8 && bx != 0) {
+    if (count <= 8 && ctaid_x() != 0) {
         preexit();
         return;
     }
     reg f32 fb = -3.0e38f;
     reg u32 fc = 0xFFFFFFFF;
-    if (bx * 8 < count) {
+    if (ctaid_x() * 8 < count) {
         head_rescore_cta(desc, best_score, best_cand, fb, fc);
     }
     if (tid_x() == 0 && count <= 8) {
@@ -447,7 +442,7 @@ macro head_rescore_merge(desc, bx, fb, fc) {
         stg32(param_u64(desc, 40), f32_as_u32(fb));
     }
     if (tid_x() == 0 && count > 8) {
-        head_rescore_merge(desc, bx, fb, fc);
+        head_rescore_merge(desc, ctaid_x(), fb, fc);
     }
     preexit();
 }

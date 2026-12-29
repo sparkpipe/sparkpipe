@@ -1,4 +1,70 @@
-codec BF16 { code = 0; bits = 16; group = 16; scale = none; scale_bytes = 0; has_gscale = 0; load = ldg256_stream; unpack = bf16_f32; }
-codec FP8_E4M3 { code = 1; bits = 8; group = 32; scale = f32; scale_bytes = 4; has_gscale = 0; load = ldg256_stream; unpack = f2fp_e4m3; }
-codec MXFP4_UE8M0 { code = 2; bits = 4; group = 32; scale = ue8m0; scale_bytes = 2; has_gscale = 0; load = ldg256_stream; unpack = f2fp_e2m1; }
-codec NVFP4_UE4M3 { code = 3; bits = 4; group = 16; scale = ue4m3_global; scale_bytes = 4; has_gscale = 1; load = ldg256_stream; unpack = f2fp_e2m1; }
+codec BF16 {
+    code = 0;
+    bits = 16;
+    group = 16;
+    scale = none;
+    scale_bytes = 0;
+    has_gscale = 0;
+    load = ldg256_stream;
+    unpack = bf16_f32;
+}
+codec FP8_E4M3 {
+    code = 1;
+    bits = 8;
+    group = 32;
+    scale = f32;
+    scale_bytes = 4;
+    has_gscale = 0;
+    load = ldg256_stream;
+    unpack = f2fp_e4m3;
+}
+codec MXFP4_UE8M0 {
+    code = 2;
+    bits = 4;
+    group = 32;
+    scale = ue8m0;
+    scale_bytes = 2;
+    has_gscale = 0;
+    load = ldg256_stream;
+    unpack = f2fp_e2m1;
+}
+codec NVFP4_UE4M3 {
+    code = 3;
+    bits = 4;
+    group = 16;
+    scale = ue4m3_global;
+    scale_bytes = 4;
+    has_gscale = 1;
+    load = ldg256_stream;
+    unpack = f2fp_e2m1;
+}
+
+@export macro lin_set_quad(arr, v0, v1, v2, v3) {
+    if constexpr (1 == 1) {
+        arr[0] = v0;
+        arr[1] = v1;
+        arr[2] = v2;
+        arr[3] = v3;
+    }
+}
+@export macro lin_set_tail(arr, v4, v5, v6) {
+    if constexpr (1 == 1) {
+        arr[4] = v4;
+        arr[5] = v5;
+        arr[6] = v6;
+    }
+}
+@export macro skinny_set_cr3(cr3, v0, v1, v2) {
+    cr3[0] = v0;
+    cr3[1] = v1;
+    cr3[2] = v2;
+}
+
+@export macro kv_cap_replay_lim(rp_p, lim) {
+    if ((rp_p[0] | rp_p[1]) != 0) {
+        reg u32 rp_ = ldg32_persist(rp_p);
+        if (rp_ != 0xFFFFFFFF && rp_ + 1 < lim) {
+            lim = rp_ + 1;
+        }
+    }
+}

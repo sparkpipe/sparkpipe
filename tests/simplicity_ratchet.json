@@ -297,28 +297,10 @@
       "assign_in_cond": 0,
       "goto_count": 0
     },
-    "skl2/kernels/hyperconn.skl2": {
-      "max_nesting": 4,
-      "max_cognitive": 26,
-      "max_params": 20,
-      "max_bool_ops": 1,
-      "max_ternary_depth": 2,
-      "assign_in_cond": 0,
-      "goto_count": 0
-    },
     "skl2/kernels/indexer.skl2": {
       "max_nesting": 4,
       "max_cognitive": 49,
       "max_params": 30,
-      "max_bool_ops": 3,
-      "max_ternary_depth": 2,
-      "assign_in_cond": 0,
-      "goto_count": 0
-    },
-    "skl2/kernels/linear.skl2": {
-      "max_nesting": 4,
-      "max_cognitive": 23,
-      "max_params": 26,
       "max_bool_ops": 3,
       "max_ternary_depth": 2,
       "assign_in_cond": 0,
@@ -337,15 +319,6 @@
       "max_nesting": 5,
       "max_cognitive": 40,
       "max_params": 38,
-      "max_bool_ops": 2,
-      "max_ternary_depth": 2,
-      "assign_in_cond": 0,
-      "goto_count": 0
-    },
-    "skl2/kernels/moe_route.skl2": {
-      "max_nesting": 4,
-      "max_cognitive": 36,
-      "max_params": 22,
       "max_bool_ops": 2,
       "max_ternary_depth": 2,
       "assign_in_cond": 0,

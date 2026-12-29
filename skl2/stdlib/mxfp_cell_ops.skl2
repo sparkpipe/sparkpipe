@@ -1,8 +1,9 @@
+import "stdlib/codecs.skl2";
 import "stdlib/math.skl2";
 import "stdlib/rq_quant_ops.skl2";
 import "stdlib/mxfp_dense_ops.skl2";
 
-@export macro cell_mx_pick_recv(src_r, all_ptrs, out_rb) {
+macro cell_mx_pick_recv(src_r, all_ptrs, out_rb) {
     out_rb = all_ptrs[3];
     if (src_r == 0) {
         out_rb = all_ptrs[0];
@@ -13,14 +14,14 @@ import "stdlib/mxfp_dense_ops.skl2";
     }
 }
 
-@export macro cell_mx_prod_recv(WC, ucfg, all_ptrs) {
-    reg u32 tid = tid_x();
-    reg u32 row_base = tid >> 3;
-    reg u32 chunk = tid & 7;
+macro cell_mx_prod_recv(WC, ucfg, all_ptrs) {
+     
+    reg u32 row_base = tid_x() >> 3;
+    reg u32 chunk = tid_x() & 7;
     reg u32 src_r = 0;
     reg u32 within = 0;
     u32_divmod((ucfg[12] << 7) + (chunk << 4), ucfg[10], src_r, within);
-    reg u64 rb = 0;
+    reg u64 rb;
     cell_mx_pick_recv(src_r, all_ptrs, rb);
     unroll (q = 0..WC) {
         reg u32 lr = row_base + (q << 5);
@@ -30,10 +31,10 @@ import "stdlib/mxfp_dense_ops.skl2";
     }
 }
 
-@export macro cell_mx_prod_tok(MCFG, ucfg, tcfg, act_ptr) {
-    reg u32 tid = tid_x();
-    reg u32 row_base = tid >> 3;
-    reg u32 chunk = tid & 7;
+macro cell_mx_prod_tok(MCFG, ucfg, tcfg, act_ptr) {
+     
+    reg u32 row_base = tid_x() >> 3;
+    reg u32 chunk = tid_x() & 7;
     reg u32 elem = (ucfg[12] << 7) + (chunk << 4);
     reg u32 stage_s = ucfg[0] + ucfg[13];
     unroll (q = 0..((((MCFG >> 2) & 1) == 1) ? 1 : ((MCFG >> 4) & 15))) {
@@ -46,7 +47,7 @@ import "stdlib/mxfp_dense_ops.skl2";
     }
 }
 
-@export macro cell_mx_prod_act(MCFG, ucfg, tcfg, all_ptrs) {
+macro cell_mx_prod_act(MCFG, ucfg, tcfg, all_ptrs) {
     if constexpr ((MCFG & 3) == 1) {
         cell_mx_prod_recv((MCFG >> 4) & 15, ucfg, all_ptrs);
     } else if constexpr (((MCFG >> 2) & 1) == 1 && ((MCFG >> 4) & 15) == 1) {
@@ -63,8 +64,8 @@ import "stdlib/mxfp_dense_ops.skl2";
     }
 }
 
-@export macro cell_mx_prod_w(MCFG, ucfg, tcfg, all_ptrs) {
-    reg u32 tid = tid_x();
+macro cell_mx_prod_w(MCFG, ucfg, tcfg, all_ptrs) {
+     
     reg u32 is_n64 = (MCFG >> 3) & 1;
     reg u32 is_wide = (MCFG >> 2) & 1;
     reg u32 wc = (MCFG >> 4) & 15;
@@ -73,15 +74,15 @@ import "stdlib/mxfp_dense_ops.skl2";
     reg u32 a_bytes = (is_n64 == 1) ? 2048 : ((4096 >> is_wide) * wc);
     reg u32 stage_s = ucfg[0] + ucfg[13];
     unroll (p = 0..(3 + ((MCFG >> 2) & 1) * 2)) {
-        if (tid + p * threads < w_vecs) {
+        if (tid_x() + p * threads < w_vecs) {
             reg u32 ok = (tcfg[0] >> p) & 1;
-            ldgsts128_z(stage_s + a_bytes + ((tid + p * threads) << 4),
+            ldgsts128_z(stage_s + a_bytes + ((tid_x() + p * threads) << 4),
                 (ok != 0) ? ptr_add(all_ptrs[7], tcfg[6 + p], 1) : all_ptrs[6], ok);
         }
     }
 }
 
-@export macro cell_mx_recv_scale(scfg, all_ptrs, out_sw) {
+macro cell_mx_recv_scale(scfg, all_ptrs, out_sw) {
     reg u32 b0 = scfg[3] << 2;
     reg u32 sr0 = 0;
     reg u32 sb0 = 0;
@@ -89,20 +90,20 @@ import "stdlib/mxfp_dense_ops.skl2";
     reg u32 sb2 = 0;
     u32_divmod(b0, scfg[5], sr0, sb0);
     u32_divmod(b0 + 2, scfg[5], sr2, sb2);
-    reg u64 rb0 = 0;
-    reg u64 rb2 = 0;
+    reg u64 rb0;
+    reg u64 rb2;
     cell_mx_pick_recv(sr0, all_ptrs, rb0);
     cell_mx_pick_recv(sr2, all_ptrs, rb2);
     reg u32 base = scfg[6] + scfg[2] * scfg[5];
     out_sw = ldg16_persist(ptr_add(rb0, base + sb0, 1)) | (ldg16_persist(ptr_add(rb2, base + sb2, 1)) << 16);
 }
 
-@export macro cell_mx_load_scale(MCFG, scfg, all_ptrs) {
-    reg u32 tid = tid_x();
+macro cell_mx_load_scale(MCFG, scfg, all_ptrs) {
+     
     reg u32 is_n64 = (MCFG >> 3) & 1;
     reg u32 is_wide = (MCFG >> 2) & 1;
     reg u32 tile_m = (is_n64 == 1) ? 16 : ((32 >> is_wide) * ((MCFG >> 4) & 15));
-    if (tid < tile_m) {
+    if (tid_x() < tile_m) {
         reg u32 sw = 0;
         if (scfg[0] != 0) {
             if constexpr ((MCFG & 3) == 3) {
@@ -113,11 +114,11 @@ import "stdlib/mxfp_dense_ops.skl2";
                 cell_mx_recv_scale(scfg, all_ptrs, sw);
             }
         }
-        sts32_addr(scfg[7] + ((scfg[8] + tid) << 2), sw);
+        sts32_addr(scfg[7] + ((scfg[8] + tid_x()) << 2), sw);
     }
 }
 
-@export macro cell_mx_unpack_frag(N_FRAGS, w_tile, ws_tile, c_odd, b_sb) {
+macro cell_mx_unpack_frag(N_FRAGS, w_tile, ws_tile, c_odd, b_sb) {
     unroll (f = 0..N_FRAGS) {
         reg u32 f_off = (f >> 1) * 272 + ((f & 1) << 7);
         reg u32 slo = lds32_addr(w_tile + f_off);
@@ -131,10 +132,10 @@ import "stdlib/mxfp_dense_ops.skl2";
     }
 }
 
-@export macro cell_mx_qmma_frags(SCFG, ucfg, b_sb, scale_w, acc) {
-    reg u32 lane = lane_id();
-    reg u32 a_col = ((SCFG >> 16) << 1) + (lane >> 4);
-    reg u32 a_row0 = ucfg[6] + (((lane >> 3) & 1) << 3) + (lane & 7);
+macro cell_mx_qmma_frags(SCFG, ucfg, b_sb, scale_w, acc) {
+     
+    reg u32 a_col = ((SCFG >> 16) << 1) + (lane_id() >> 4);
+    reg u32 a_row0 = ucfg[6] + (((lane_id() >> 3) & 1) << 3) + (lane_id() & 7);
     unroll (m = 0..((SCFG >> 4) & 15)) {
         reg u32 ar = a_row0 + (m << 4);
         reg u32x4 af = ldsm_x4((ucfg[0] + ucfg[14]) + (ar << 7) + ((a_col ^ (ar & 7)) << 4));
@@ -146,7 +147,7 @@ import "stdlib/mxfp_dense_ops.skl2";
     }
 }
 
-@export macro cell_mx_mma_stage(MCFG, s_buf, ucfg, acc) {
+macro cell_mx_mma_stage(MCFG, s_buf, ucfg, acc) {
     reg u32 lane = lane_id();
     reg u32 scale_word[(MCFG >> 4) & 15];
     unroll (m = 0..((MCFG >> 4) & 15)) {
@@ -167,7 +168,7 @@ import "stdlib/mxfp_dense_ops.skl2";
     }
 }
 
-@export macro cell_mx_store_row(MH_NF, row_out, col_base, c, acc) {
+macro cell_mx_store_row(MH_NF, row_out, col_base, c, acc) {
     unroll (f = 0..(MH_NF & 15)) {
         reg u32 pk = pack_bf16x2(
             acc[(MH_NF >> 5) * (MH_NF & 15) + f][((MH_NF >> 4) & 1) * 2],
@@ -176,7 +177,7 @@ import "stdlib/mxfp_dense_ops.skl2";
     }
 }
 
-@export macro cell_mx_map_target(HAS_MAP, target_in, optrs, out_target, out_base) {
+macro cell_mx_map_target(HAS_MAP, target_in, optrs, out_target, out_base) {
     out_target = target_in;
     out_base = optrs[0];
     if constexpr (HAS_MAP == 1) {
@@ -184,7 +185,7 @@ import "stdlib/mxfp_dense_ops.skl2";
             out_target = ldg32_persist(ptr_add(optrs[1], target_in, 4));
             if ((out_target & 0x80000000) != 0) {
                 out_base = optrs[2];
-                out_target = out_target & 0x7FFFFFFF;
+                out_target &= 0x7FFFFFFF;
             }
         }
     }
@@ -192,14 +193,14 @@ import "stdlib/mxfp_dense_ops.skl2";
 
 @export macro cell_mx_store_kcfg(MCFG, ucfg, optrs, acc) {
     if (ucfg[7] != 0) {
-        reg u32 lane = lane_id();
-        reg u32 g = lane >> 2;
-        reg u32 c = lane & 3;
+         
+        reg u32 g = lane_id() >> 2;
+        reg u32 c = lane_id() & 3;
         unroll (mh = 0..(((MCFG >> 4) & 15) * 2)) {
             reg u32 lr = ucfg[6] + ((mh >> 1) << 4) + g + ((mh & 1) << 3);
             if (lr < ucfg[4]) {
-                reg u32 target = 0;
-                reg u64 base_out = 0;
+                reg u32 target;
+                reg u64 base_out;
                 cell_mx_map_target(((MCFG & 3) == 3) ? 1 : 0, ucfg[3] + lr, optrs, target, base_out);
                 cell_mx_store_row((mh << 4) | (4 - (((MCFG >> 3) & 1) << 1)),
                     ptr_add(base_out, target * ucfg[16], 2), ucfg[17], c, acc);
@@ -208,23 +209,23 @@ import "stdlib/mxfp_dense_ops.skl2";
     }
 }
 
-@export macro cell_mx_woff_kt(v, t_vecs, out_kt) {
+macro cell_mx_woff_kt(v, t_vecs, out_kt) {
     reg u32 k_hi = (v >= 3 * t_vecs) ? 3 : 2;
     reg u32 k_lo = (v >= t_vecs) ? 1 : 0;
     out_kt = (v >= 2 * t_vecs) ? k_hi : k_lo;
 }
 
 @export macro cell_mx_init_woff(MCFG, tile_stride, weight_vecs, tcfg) {
-    reg u32 tid = tid_x();
+     
     reg u32 threads = (((MCFG >> 3) & 1) == 1) ? 128 : 256;
     reg u32 w_vecs = (((MCFG >> 3) & 1) == 1) ? 272 : (544 << ((MCFG >> 2) & 1));
     reg u32 t_vecs = (((MCFG >> 3) & 1) == 1) ? 68 : (136 << ((MCFG >> 2) & 1));
     tcfg[0] = 0;
     unroll (p = 0..(3 + ((MCFG >> 2) & 1) * 2)) {
-        reg u32 v = tid + p * threads;
+        reg u32 v = tid_x() + p * threads;
         tcfg[6 + p] = 0;
         if (v < w_vecs) {
-            reg u32 kt = 0;
+            reg u32 kt;
             cell_mx_woff_kt(v, t_vecs, kt);
             reg u32 in_kt = v - kt * t_vecs;
             if (in_kt < weight_vecs) {
@@ -235,7 +236,7 @@ import "stdlib/mxfp_dense_ops.skl2";
     }
 }
 
-@export macro cell_mx_resolve_tok(MODE, idx, act_packed, rst_ptr, out_tok) {
+macro cell_mx_resolve_tok(MODE, idx, act_packed, rst_ptr, out_tok) {
     if constexpr (MODE == 0) {
         out_tok = ldg32_persist(ptr_add(rst_ptr, idx, 4));
     } else if constexpr (MODE == 3) {
@@ -250,18 +251,18 @@ import "stdlib/mxfp_dense_ops.skl2";
 }
 
 @export macro cell_mx_tile_init(MCFG, ucfg, tcfg, rst_ptr, acc) {
-    reg u32 tid = tid_x();
+     
     unroll (q = 0..((((MCFG >> 3) & 1) == 1 || ((MCFG >> 2) & 1) == 1) ? 1 : ((MCFG >> 4) & 15))) {
-        reg u32 lr = (tid >> 3) + (q << 5);
+        reg u32 lr = (tid_x() >> 3) + (q << 5);
         tcfg[2 + q] = 0;
         if (lr < ucfg[4]) {
             cell_mx_resolve_tok(MCFG & 3, ucfg[3] + lr, ucfg[10], rst_ptr, tcfg[2 + q]);
         }
     }
     tcfg[1] = 0;
-    if (tid < ucfg[4]) {
+    if (tid_x() < ucfg[4]) {
         if constexpr ((MCFG & 3) != 1) {
-            cell_mx_resolve_tok(MCFG & 3, ucfg[3] + tid, ucfg[10], rst_ptr, tcfg[1]);
+            cell_mx_resolve_tok(MCFG & 3, ucfg[3] + tid_x(), ucfg[10], rst_ptr, tcfg[1]);
         }
     }
     unroll (ai = 0..(((MCFG >> 4) & 15) * (4 - (((MCFG >> 3) & 1) << 1)))) {
@@ -269,18 +270,18 @@ import "stdlib/mxfp_dense_ops.skl2";
     }
 }
 
-@export macro cell_mx_step_bytes(MCFG, out_step) {
+macro cell_mx_step_bytes(MCFG, out_step) {
     reg u32 is_n64 = (MCFG >> 3) & 1;
     reg u32 is_wide = (MCFG >> 2) & 1;
     reg u32 wc = (MCFG >> 4) & 15;
     reg u32 a_b = (is_n64 == 1) ? 2048 : ((4096 >> is_wide) * wc);
-    reg u32 w_b = (is_n64 == 1) ? 4352 : (8704 << is_wide);
-    out_step = a_b + w_b;
+     
+    out_step = a_b + ((is_n64 == 1) ? 4352 : (8704 << is_wide));
 }
 
-@export macro cell_mx_k_prolog(MCFG, ucfg, tcfg, all_ptrs) {
+macro cell_mx_k_prolog(MCFG, ucfg, tcfg, all_ptrs) {
     reg u32 stages = (MCFG >> 8) & 15;
-    reg u32 step_b = 0;
+    reg u32 step_b;
     cell_mx_step_bytes(MCFG, step_b);
     reg u32 lim_b = stages * step_b;
     all_ptrs[7] = all_ptrs[6];
@@ -294,47 +295,43 @@ import "stdlib/mxfp_dense_ops.skl2";
             all_ptrs[7] = ptr_add(all_ptrs[7], 4, ucfg[11]);
         }
         ldgdepbar();
-        ucfg[12] = ucfg[12] + 1;
+        ucfg[12] += 1;
         mx_ring_step(ucfg[13], step_b, lim_b);
     }
     if (ucfg[2] > 0) {
         reg u32 scfg[9];
         rq_set_quad(scfg, (tid_x() < ucfg[4]) ? 1 : 0, tcfg[1], ucfg[3] + tid_x(), 0);
-        scfg[4] = ucfg[9];
-        scfg[5] = ucfg[10] >> 5;
-        scfg[6] = ucfg[15] * ucfg[10];
+        lin_set_tail(scfg, ucfg[9], ucfg[10] >> 5, ucfg[15] * ucfg[10]);
         scfg[7] = ucfg[1];
         scfg[8] = 0;
         cell_mx_load_scale(MCFG, scfg, all_ptrs);
     }
 }
 
-@export macro cell_mx_k_prod_adv(MCFG, ucfg, tcfg, all_ptrs) {
+macro cell_mx_k_prod_adv(MCFG, ucfg, tcfg, all_ptrs) {
     reg u32 stages = (MCFG >> 8) & 15;
-    reg u32 step_b = 0;
+    reg u32 step_b;
     cell_mx_step_bytes(MCFG, step_b);
     cell_mx_prod_act(MCFG, ucfg, tcfg, all_ptrs);
     cell_mx_prod_w(MCFG, ucfg, tcfg, all_ptrs);
     all_ptrs[7] = ptr_add(all_ptrs[7], 4, ucfg[11]);
-    ucfg[12] = ucfg[12] + 1;
+    ucfg[12] += 1;
     mx_ring_step(ucfg[13], step_b, stages * step_b);
     ldgdepbar();
 }
 
-@export macro cell_mx_k_consume(MCFG, ucfg, tcfg, all_ptrs, acc) {
+macro cell_mx_k_consume(MCFG, ucfg, tcfg, all_ptrs, acc) {
     reg u32 stages = (MCFG >> 8) & 15;
     reg u32 is_n64 = (MCFG >> 3) & 1;
     reg u32 is_wide = (MCFG >> 2) & 1;
     reg u32 tile_m = (is_n64 == 1) ? 16 : ((32 >> is_wide) * ((MCFG >> 4) & 15));
-    reg u32 step_b = 0;
+    reg u32 step_b;
     cell_mx_step_bytes(MCFG, step_b);
     reg u32 s_buf = (ucfg[18] & 1) * tile_m;
     if (ucfg[19] != 0) {
         reg u32 scfg[9];
         rq_set_quad(scfg, (tid_x() < ucfg[4]) ? 1 : 0, tcfg[1], ucfg[3] + tid_x(), ucfg[18] + 1);
-        scfg[4] = ucfg[9];
-        scfg[5] = ucfg[10] >> 5;
-        scfg[6] = ucfg[15] * ucfg[10];
+        lin_set_tail(scfg, ucfg[9], ucfg[10] >> 5, ucfg[15] * ucfg[10]);
         scfg[7] = ucfg[1];
         scfg[8] = tile_m - s_buf;
         cell_mx_load_scale(MCFG, scfg, all_ptrs);
@@ -357,7 +354,7 @@ import "stdlib/mxfp_dense_ops.skl2";
             ucfg[19] = 1;
             cell_mx_k_consume(MCFG, ucfg, tcfg, all_ptrs, acc);
             barrier();
-            k_step = k_step + 1;
+            k_step += 1;
         }
         if (k_step < ucfg[2]) {
             depbar_le(0);
@@ -374,7 +371,7 @@ import "stdlib/mxfp_dense_ops.skl2";
             ucfg[18] = k_step;
             ucfg[19] = 1;
             cell_mx_k_consume(MCFG, ucfg, tcfg, all_ptrs, acc);
-            k_step = k_step + 1;
+            k_step += 1;
         }
         unroll (dr = 0..(((MCFG >> 8) & 15) - 1)) {
             if (k_step < ucfg[2]) {
@@ -383,7 +380,7 @@ import "stdlib/mxfp_dense_ops.skl2";
                 ucfg[18] = k_step;
                 ucfg[19] = (k_step + 1 < ucfg[2]) ? 1 : 0;
                 cell_mx_k_consume(MCFG, ucfg, tcfg, all_ptrs, acc);
-                k_step = k_step + 1;
+                k_step += 1;
             }
         }
     }
@@ -399,11 +396,11 @@ import "stdlib/mxfp_dense_ops.skl2";
 
 @export macro cell_mx_exp_geom(IS_WIDE, gcfg, wptrs, gm_out, out_gc) {
     reg u32 total_cells = gcfg[0];
-    reg u32 wid = warp_id();
+     
     reg u32 pairs = total_cells >> 1;
     reg u32 block_first = gcfg[1] << (3 + IS_WIDE);
-    gm_out[0] = (IS_WIDE == 1) ? 0 : (wid >> 2);
-    gm_out[1] = (IS_WIDE == 1) ? wid : (wid & 3);
+    gm_out[0] = (IS_WIDE == 1) ? 0 : (warp_id() >> 2);
+    gm_out[1] = (IS_WIDE == 1) ? warp_id() : (warp_id() & 3);
     reg u32 pair = (gcfg[1] << (2 + IS_WIDE)) + gm_out[1];
     gm_out[2] = (pair < pairs) ? 1 : 0;
     gm_out[3] = ((gm_out[2] != 0) ? pair : 0) << 1;
@@ -416,10 +413,7 @@ import "stdlib/mxfp_dense_ops.skl2";
 }
 
 @export macro cell_mx_exp_grid(IS_WIDE, groups, n_blocks, out_gsns) {
-    out_gsns[0] = 0;
-    out_gsns[1] = 1;
-    out_gsns[2] = 0;
-    out_gsns[3] = 0;
+    lin_set_quad(out_gsns, 0, 1, 0, 0);
     if constexpr (IS_WIDE == 0) {
         reg u32 rem_s = 0;
         reg u32 rem_g = 0;
@@ -434,11 +428,12 @@ import "stdlib/mxfp_dense_ops.skl2";
     }
 }
 
-@export macro cell_mx_exp_setup_ucfg(MCFG, rcfg, gm, tile_stride, ucfg) {
+macro cell_mx_exp_setup_ucfg(MCFG, rcfg, gm, tile_stride, ucfg) {
     reg u32 is_wide = (MCFG >> 2) & 1;
     reg u32 wc = (MCFG >> 4) & 15;
-    reg u32 sbase = dyn_smem_base();
-    rq_set_quad(ucfg, sbase, sbase + 3 * ((4096 >> is_wide) * wc + (8704 << is_wide)), rcfg[5] >> 7, 0);
+     
+    rq_set_quad(ucfg, dyn_smem_base(), dyn_smem_base() + 3 * ((4096 >> is_wide) * wc + (8704 << is_wide)),
+        rcfg[5] >> 7, 0);
     ucfg[5] = gm[1];
     ucfg[6] = gm[0] * (wc << 4);
     mx_set_oct(ucfg, 0, gm[1], gm[0] * (wc << 4), 0);
@@ -479,7 +474,7 @@ import "stdlib/mxfp_dense_ops.skl2";
     cell_mx_init_woff(MCFG, tile_stride, gm[4] * 17, tcfg);
     cell_mx_exp_setup_ucfg(MCFG, rcfg, gm, tile_stride, ucfg);
     reg u32 tile_m = (32 >> is_wide) * ((MCFG >> 4) & 15);
-    for (reg u32 first = start + gsns[3] * tile_m; first < end; first += gsns[1] * tile_m) {
+    for (u32 first = start + gsns[3] * tile_m; first < end; first += gsns[1] * tile_m) {
         ucfg[3] = first;
         ucfg[4] = (end - first < tile_m) ? (end - first) : tile_m;
         ucfg[7] = (gm[2] != 0 && ucfg[6] < ucfg[4]) ? 1 : 0;

@@ -26,7 +26,7 @@ import "moe_nvfp_b1.skl2";
     if constexpr (IS_MXFP8 == 0) {
         ureg u64 s1e = ptr_add(ptr_add(param_u64(desc, 8), experts, 4), eb, sp);
         ureg u64 s3e = ptr_add(ptr_add(param_u64(desc, 24), experts, 4), eb, sp);
-        pipeline(3) for (reg u32 b = lane_id(); b < chunks16; b += 32) {
+        pipeline(3) for (u32 b = lane_id(); b < chunks16; b += 32) {
             reg u32x2 w1v = ldg64_stream(ptr_add(w1e, b, 8));
             reg u32x2 w3v = ldg64_stream(ptr_add(w3e, b, 8));
             reg u32 bi = b;
@@ -45,7 +45,7 @@ import "moe_nvfp_b1.skl2";
     } else {
         ureg u64 s1e = ptr_add(param_u64(desc, 8), eb, sp);
         ureg u64 s3e = ptr_add(param_u64(desc, 24), eb, sp);
-        pipeline(3) for (reg u32 b = lane_id(); b < chunks16; b += 32) {
+        pipeline(3) for (u32 b = lane_id(); b < chunks16; b += 32) {
             reg u32x4 w1v = ldg128_stream(ptr_add(w1e, b, 16));
             reg u32x4 w3v = ldg128_stream(ptr_add(w3e, b, 16));
             reg u32 bi = b;
@@ -103,7 +103,7 @@ instantiate ink2_up_tpl<1> as ink2_up_mxfp;
             ureg u32 chunks16 = inter >> 4;
             reg f32 acc = 0.0f;
             if constexpr (IS_MXFP8 == 0) {
-                pipeline(4) for (reg u32 b = lane; b < chunks16; b += 32) {
+                pipeline(4) for (u32 b = lane; b < chunks16; b += 32) {
                     reg u32x2 wv = ldg64_stream(ptr_add(wr, b, 8));
                     reg u32 bi = b;
                     reg f32x4 sf;
@@ -115,7 +115,7 @@ instantiate ink2_up_tpl<1> as ink2_up_mxfp;
                     acc = fma(d0, sf.x, acc);
                 }
             } else {
-                pipeline(4) for (reg u32 b = lane; b < chunks16; b += 32) {
+                pipeline(4) for (u32 b = lane; b < chunks16; b += 32) {
                     reg u32x4 wv = ldg128_stream(ptr_add(wr, b, 16));
                     reg u32 bi = b;
                     reg f32 sc = u32_as_f32(ldg8_persist(ptr_add(sr, bi >> 1, 1)) << 23);

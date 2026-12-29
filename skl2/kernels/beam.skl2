@@ -36,11 +36,11 @@ macro beam_qk_finish(MODE, ptrs, fpos, p0, p1) {
     } else if constexpr (MODE == 1) {
         reg f32 _lp = 0.0f;
         log1p_exact_f32((fpos + 1.0f) * 0.00048828125f, _lp);
-        reg f32 _sc = 0.0f;
+        reg f32 _sc;
         exp_exact_f32(0.1f * _lp, _sc);
-        p0[0] = p0[0] * _sc;
+        p0[0] *= _sc;
         p0[1] = p0[1] * _sc;
-        p1[0] = p1[0] * _sc;
+        p1[0] *= _sc;
         p1[1] = p1[1] * _sc;
     }
 }
@@ -54,10 +54,10 @@ macro beam_prep_qk(MODE, ptrs, cfg, fcfg, out_v) {
     reg f32 _x3 = bf16_hi(_r[1]);
     reg f32 _sq = warp_sum(fma(_x0, _x0, fma(_x1, _x1, fma(_x2, _x2, _x3 * _x3))));
     reg f32 _inv = rsqrt(fma(_sq, 0.0078125f, fcfg[1]));
-    reg u32 _ln = lane_id();
+     
     reg u64 _nw = ((MODE & 1) != 0) ? ptrs[1] : ptrs[2];
-    reg u32x2 _w0 = ldg64_persist(ptr_add(_nw, _ln, 8));
-    reg u32x2 _w1 = ldg64_persist(ptr_add(_nw, 32 + _ln, 8));
+    reg u32x2 _w0 = ldg64_persist(ptr_add(_nw, lane_id(), 8));
+    reg u32x2 _w1 = ldg64_persist(ptr_add(_nw, 32 + lane_id(), 8));
     reg f32 _p0[2];
     reg f32 _p1[2];
     _p0[0] = bf16_lo(f32_to_bf16((_x0 * _inv) * u32_as_f32(_w0[0])));
@@ -95,9 +95,9 @@ macro beam_run_kv(USE_ROPE, ptrs, cfg, fcfg, kv_idx) {
 }
 
 @pdl @concept(attention) template kernel[(IS_LOCAL == 1) ? 128 : 256, 80] beam_attn_prep_store_tpl<IS_LOCAL, USE_ROPE>(
-    global u32* gathered, global f32* q_norm, global f32* k_norm, global u32* positions, global u32* store_positions,
-    global u32* seq_of_row, global f32* turns_hi, global f32* turns_lo, blob[56, 8] kv_view, global u32* query_out,
-    if (IS_LOCAL == 1) global u32* kv_cur, u32 rows, u32 heads, u32 kvh, u32 tp_deg, u32 local_hpr,
+    u32* gathered, f32* q_norm, f32* k_norm, u32* positions, u32* store_positions,
+    u32* seq_of_row, f32* turns_hi, f32* turns_lo, blob[56, 8] kv_view, u32* query_out,
+    if (IS_LOCAL == 1) u32* kv_cur, u32 rows, u32 heads, u32 kvh, u32 tp_deg, u32 local_hpr,
     if (IS_LOCAL == 1) u32 q_first, if (IS_LOCAL == 1) u32 rank_heads,
     if (IS_LOCAL == 1) u32 kv_first, if (IS_LOCAL == 1) u32 local_kvh, f32 eps) {
     acqbulk();
@@ -129,7 +129,7 @@ macro beam_run_kv(USE_ROPE, ptrs, cfg, fcfg, kv_idx) {
         attn_prep_slot(kv_view, ptrs, cfg, kv_cur, local_kvh);
         cfg[7] = kv_first;
         reg u32 tot = rank_heads + (((cfg[6] != 0) ? kvh : local_kvh) << 1);
-        for (reg u32 task = warp_id(); task < tot; task += 4) {
+        for (u32 task = warp_id(); task < tot; task += 4) {
             if (task < rank_heads) {
                 reg u32x2 qv = pack_u32x2(0, 0);
                 cfg[9] = q_first + task;
@@ -148,15 +148,15 @@ instantiate beam_attn_prep_store_tpl<1, 1> as beam_attn_prep_store_local_rope;
 instantiate beam_attn_prep_store_tpl<1, 0> as beam_attn_prep_store_local_nope;
 
 @pdl @concept(attention) kernel[128, 48] beam_attn_gate_bias_128(
-    global u32* merged_bf16, global u32* gate_bf16, global f32* gate_bias, u32 rows, u32 local_heads) {
+    u32* merged_bf16, u32* gate_bf16, f32* gate_bias, u32 rows, u32 local_heads) {
     acqbulk();
-    reg u32 row = ctaid_x();
-    reg u32 wid = warp_id();
-    reg u32 lane = lane_id();
-    if (row < rows) {
-        for (reg u32 lh = wid; lh < local_heads; lh += 4) {
+     
+     
+     
+    if (ctaid_x() < rows) {
+        for (u32 lh = warp_id(); lh < local_heads; lh += 4) {
             reg f32 b = u32_as_f32(ldg32_persist(ptr_add(gate_bias, lh, 4)));
-            reg u32 off = ((row * local_heads + lh) << 5) + lane;
+            reg u32 off = ((ctaid_x() * local_heads + lh) << 5) + lane_id();
             reg u32x2 mv = ldg64_stream(ptr_add(merged_bf16, off, 8));
             reg u32x2 gv = ldg64_stream(ptr_add(gate_bf16, off, 8));
             unroll (k = 0..2) {
@@ -175,18 +175,18 @@ instantiate beam_attn_prep_store_tpl<1, 0> as beam_attn_prep_store_local_nope;
 }
 
 @pdl @concept(norm) template kernel[256, 48] beam_depth_add_tpl<M>(
-    global u32* branch_bf16, global f32* norm_w, global u32* residual_bf16,
+    u32* branch_bf16, f32* norm_w, u32* residual_bf16,
     u32 rows, u32 hidden, f32 eps, f32 h_scale, f32 r_scale) {
     shared f32 sh_red[8];
     acqbulk();
-    reg u32 row = ctaid_x();
-    if (row < rows) {
-        reg u32 tid = tid_x();
+     
+    if (ctaid_x() < rows) {
+         
         reg u32 vec4 = hidden >> 2;
-        reg u64 brow = ptr_add(branch_bf16, mul_wide_u32(row, hidden), 2);
-        reg u64 rrow = ptr_add(residual_bf16, mul_wide_u32(row, hidden), 2);
+        reg u64 brow = ptr_add(branch_bf16, mul_wide_u32(ctaid_x(), hidden), 2);
+        reg u64 rrow = ptr_add(residual_bf16, mul_wide_u32(ctaid_x(), hidden), 2);
         reg f32 sq = 0.0f;
-        for (reg u32 c = tid; c < vec4; c += 256) {
+        for (u32 c = tid_x(); c < vec4; c += 256) {
             reg u32x2 bv = ldg64_stream(ptr_add(brow, c, 8));
             unroll (k = 0..2) {
                 reg f32 bl = bf16_lo(bv[k]);
@@ -194,11 +194,11 @@ instantiate beam_attn_prep_store_tpl<1, 0> as beam_attn_prep_store_local_nope;
                 sq = fma(bl, bl, fma(bh, bh, sq));
             }
         }
-        reg f32 tot = 0.0f;
+        reg f32 tot;
         block_reduce_sum_exact(sq, sh_red, warp_id(), lane_id(), tot);
-        reg f32 inv = 0.0f;
+        reg f32 inv;
         rsqrt_exact_div(tot, u32_to_f32(hidden), eps, inv);
-        for (reg u32 c = tid; c < vec4; c += 256) {
+        for (u32 c = tid_x(); c < vec4; c += 256) {
             reg u32x2 bv = ldg64_stream(ptr_add(brow, c, 8));
             reg u32x4 wt = ldg128_persist(ptr_add(norm_w, c, 16));
             reg u32x2 rv = ldg64_stream(ptr_add(rrow, c, 8));

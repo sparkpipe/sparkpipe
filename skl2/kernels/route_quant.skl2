@@ -1,26 +1,27 @@
+import "stdlib/codecs.skl2";
 import "stdlib/math.skl2";
 import "stdlib/rq_quant_ops.skl2";
 import "stdlib/rq_topk_ops.skl2";
 
 @pdl @concept(route_topk) template kernel[RQ_BLOCK, REGS] router_softmax_256_t<IS_BF16, REGS>(
-    if (IS_BF16 == 0) global f32* logits, if (IS_BF16 == 1) global u32* logits_bf16,
-    global f32* probs, u32 rows) {
+    if (IS_BF16 == 0) f32* logits, if (IS_BF16 == 1) u32* logits_bf16,
+    f32* probs, u32 rows) {
     acqbulk();
     reg u32 row = (ctaid_x() << 3) + warp_id();
     if (row >= rows) {
         preexit();
         return;
     }
-    reg u32 lane = lane_id();
+     
     ureg u64 out_row = ptr_add(probs, row * 256, 4);
     reg f32 f[8];
     if constexpr (IS_BF16 == 0) {
-        reg u32x8 v = ldg256_persist(ptr_add(ptr_add(logits, row * 256, 4), lane, 32));
+        reg u32x8 v = ldg256_persist(ptr_add(ptr_add(logits, row * 256, 4), lane_id(), 32));
         unroll (i = 0..8) {
             f[i] = u32_as_f32(v[i]);
         }
     } else {
-        reg u32x4 v = ldg128_persist(ptr_add(ptr_add(logits_bf16, row * 32, 16), lane, 16));
+        reg u32x4 v = ldg128_persist(ptr_add(ptr_add(logits_bf16, row * 32, 16), lane_id(), 16));
         unroll (i = 0..4) {
             f[i * 2] = bf16_lo(v[i]);
             f[i * 2 + 1] = bf16_hi(v[i]);
@@ -37,14 +38,14 @@ import "stdlib/rq_topk_ops.skl2";
     unroll (i = 0..8) {
         ov[i] = f32_as_u32(e[i] * inv_sum);
     }
-    stg256(ptr_add(out_row, lane, 32), ov);
+    stg256(ptr_add(out_row, lane_id(), 32), ov);
     preexit();
 }
 instantiate router_softmax_256_t<0, 32> as router_softmax_256;
 instantiate router_softmax_256_t<1, 80> as router_softmax_bf16_256;
 
 @pdl @concept(linear) template kernel[RQ_BLOCK, REGS] mx_quant_e4m3_tpl<REGS>(
-    global u32* src_bf16, global u32* dst_fp8, global u8* dst_scales, u32 total_blocks) {
+    u32* src_bf16, u32* dst_fp8, u8* dst_scales, u32 total_blocks) {
     acqbulk();
     reg u32 tid = ctaid_x() * RQ_BLOCK + tid_x();
     reg u32 blk = tid >> 2;
@@ -58,7 +59,7 @@ instantiate router_softmax_256_t<1, 80> as router_softmax_bf16_256;
         f[i * 2] = bf16_lo(v[i]);
         f[i * 2 + 1] = bf16_hi(v[i]);
     }
-    reg f32 lmax = 0.0f;
+    reg f32 lmax;
     rq_amax_oct(v, lmax);
     reg u32 e8m0 = pow2_ceil_e8m0_bits(quad_max(lmax));
     reg f32 inv_s = (e8m0 == 0) ? 0.0f : u32_as_f32((254 - e8m0) << 23);
@@ -75,7 +76,7 @@ instantiate router_softmax_256_t<1, 80> as router_softmax_bf16_256;
 instantiate mx_quant_e4m3_tpl<96> as mx_quantize_e4m3_ue8m0;
 
 @pdl @concept(quant) template kernel[RQ_BLOCK, 48] fp4_qdq_vec_tpl<POW2>(
-    global u32* data_bf16, if (POW2 == 0) u64 row_stride, if (POW2 == 0) u32 row_count,
+    u32* data_bf16, if (POW2 == 0) u64 row_stride, if (POW2 == 0) u32 row_count,
     if (POW2 == 0) u32 width, if (POW2 == 1) u64 octets) {
     acqbulk();
     reg u64 p = 0;
@@ -108,7 +109,7 @@ instantiate fp4_qdq_vec_tpl<0> as d41_kv_fp4_qdq_vec_256;
 instantiate fp4_qdq_vec_tpl<1> as d41_fp4_pow2_qdq_vec_256;
 
 @pdl @concept(quant) template kernel[RQ_BLOCK, 40] quant_group_qdq_tpl<MODE>(
-    global u32* data_bf16, if (MODE == 0) u64 row_stride, if (MODE == 2) global f32* out_f32,
+    u32* data_bf16, if (MODE == 0) u64 row_stride, if (MODE == 2) f32* out_f32,
     u32 count_a, u32 count_b) {
     acqbulk();
     reg u32 grp = ctaid_x() * ntid_x() + tid_x();
@@ -146,7 +147,7 @@ instantiate fp4_qdq_vec_tpl<1> as d41_fp4_pow2_qdq_vec_256;
         dst = ptr_add(ptr_add(out_f32, r, count_b << 2), g << 5, 4);
     }
     reg f32 am = 0.0f;
-    for (reg u32 e = 0; e < gsz; e += 1) {
+    for (u32 e = 0; e < gsz; e += 1) {
         am = maxf(am, fabsf(bf16_lo(ldg16_stream(ptr_add(base, e, 2)))));
     }
     reg f32 sc_inv[2];
@@ -158,7 +159,7 @@ instantiate fp4_qdq_vec_tpl<1> as d41_fp4_pow2_qdq_vec_256;
         sc_inv[0] = u32_as_f32(sb);
         sc_inv[1] = u32_as_f32(0x7F000000 - sb);
     }
-    for (reg u32 e = 0; e < gsz; e += 1) {
+    for (u32 e = 0; e < gsz; e += 1) {
         rq_group_qdq_elem(MODE, base, dst, e, sc_inv);
     }
     preexit();
@@ -168,7 +169,7 @@ instantiate quant_group_qdq_tpl<1> as d41_fp4_pow2_qdq_256;
 instantiate quant_group_qdq_tpl<2> as d41_act_quant_256;
 
 @pdl @concept(quant) template kernel[RQ_BLOCK, REGS] fp8_qdq_tpl<REGS>(
-    global u32* source_bf16, global u32* data_bf16, u32 group_count) {
+    u32* source_bf16, u32* data_bf16, u32 group_count) {
     acqbulk();
     reg u32 grp = ctaid_x() * 8 + warp_id();
     if (grp >= group_count) {
@@ -176,7 +177,7 @@ instantiate quant_group_qdq_tpl<2> as d41_act_quant_256;
         return;
     }
     reg u32 off = (grp << 5) + lane_id();
-    reg u32 qb = 0;
+    reg u32 qb;
     fp8_e4m3_qdq_lane_bf16(bf16_lo(ldg16_stream(ptr_add(source_bf16, off, 2))), qb);
     stg16(ptr_add(data_bf16, off, 2), qb);
     preexit();
@@ -185,14 +186,14 @@ instantiate fp8_qdq_tpl<32> as d41_fp8_qdq_256;
 
 @pdl @concept(quant) template kernel[RQ_BLOCK, REGS] d41_pack_index_mxfp4_tpl<IS_KEYS, TILED, REGS>(
     if (IS_KEYS == 1) blob[56, 8] view,
-    if (IS_KEYS == 0) global u32* src,
-    if (IS_KEYS == 1) global u32* seq_of_row,
-    if (IS_KEYS == 1) global u32* length,
+    if (IS_KEYS == 0) u32* src,
+    if (IS_KEYS == 1) u32* seq_of_row,
+    if (IS_KEYS == 1) u32* length,
     if (IS_KEYS == 1) u32 stride,
     if (IS_KEYS == 1 && TILED == 1) u32 key_offset,
-    global u32* codes,
-    if (IS_KEYS == 0) global u8* scales_q,
-    if (IS_KEYS == 1) global u32* scales_k,
+    u32* codes,
+    if (IS_KEYS == 0) u8* scales_q,
+    if (IS_KEYS == 1) u32* scales_k,
     if (IS_KEYS == 0) u64 octets,
     if (IS_KEYS == 1) u32 page_slots,
     if (IS_KEYS == 1) u32 slot_bytes) {
@@ -203,8 +204,8 @@ instantiate fp8_qdq_tpl<32> as d41_fp8_qdq_256;
             preexit();
             return;
         }
-        reg u32 packed = 0;
-        reg u32 sc = 0;
+        reg u32 packed;
+        reg u32 sc;
         rq_pack_oct(ldg128_stream(ptr_add(src, gtid, 16)), packed, sc);
         stg32(ptr_add(codes, gtid, 4), packed);
         if ((gtid[0] & 3) == 0) {
@@ -212,10 +213,7 @@ instantiate fp8_qdq_tpl<32> as d41_fp8_qdq_256;
         }
     } else {
         reg u64 ptrs[4];
-        ptrs[0] = seq_of_row;
-        ptrs[1] = length;
-        ptrs[2] = codes;
-        ptrs[3] = scales_k;
+        lin_set_quad(ptrs, seq_of_row, length, codes, scales_k);
         reg u32 kcfg[4];
         kcfg[0] = stride;
         kcfg[1] = 0;
@@ -233,14 +231,14 @@ instantiate d41_pack_index_mxfp4_tpl<1, 0, 56> as d41_pack_index_keys_mxfp4_256;
 instantiate d41_pack_index_mxfp4_tpl<1, 1, 56> as d41_pack_index_keys_tiled_mxfp4_256;
 
 @pdl @concept(quant) template kernel[RQ_BLOCK, REGS] compress_finish_tpl<REGS>(
-    blob[56, 8] view, global u32* latent, global u16* index_key, global u16* idx_kn,
-    global u32* positions, i32 shift, global f32* freq, global u32* emit_row,
-    global u32* seq_of_row, u32 index_width, f32 eps, u32 page_slots, u32 slot_bytes) {
+    blob[56, 8] view, u32* latent, u16* index_key, u16* idx_kn,
+    u32* positions, i32 shift, f32* freq, u32* emit_row,
+    u32* seq_of_row, u32 index_width, f32 eps, u32 page_slots, u32 slot_bytes) {
     shared f32 s_idx[128];
     shared f32 s_red[8];
     shared u32 s_lat[256];
     shared u32 s_k[64];
-    reg u32 row = 0;
+    reg u32 row;
     reg u64 target = 0;
     kv_emit_slot_addr(view, emit_row, seq_of_row, page_slots, slot_bytes, row, target);
     reg u32 tid = tid_x();
@@ -253,15 +251,16 @@ instantiate d41_pack_index_mxfp4_tpl<1, 1, 56> as d41_pack_index_keys_tiled_mxfp
     if (tid < 64) {
         sts128(s_lat, tid << 2, ldg128_stream(ptr_add(ptr_add(latent, row, 1024), tid, 16)));
     }
-    reg f32 tot = 0.0f;
-    reg f32 rsc = 0.0f;
+    reg f32 tot;
+    reg f32 rsc;
     block_reduce_sum_exact(ss, s_red, warp_id(), lane_id(), tot);
     rsqrt_exact_div(tot, u32_to_f32(index_width), eps, rsc);
     if (tid < (index_width >> 1)) {
         reg u32 i0 = tid << 1;
         reg f32 k0 = lds32(s_idx, i0) * rsc * bf16_lo(ldg16_persist(ptr_add(idx_kn, i0, 2)));
-        reg f32 k1 = lds32(s_idx, i0 + 1) * rsc * bf16_lo(ldg16_persist(ptr_add(idx_kn, i0 + 1, 2)));
-        sts32(s_k, tid, pack_bf16x2(k0, k1));
+         
+        sts32(s_k, tid, pack_bf16x2(k0, (lds32(s_idx, i0 + 1) * rsc * bf16_lo(ldg16_persist(ptr_add(idx_kn, i0 + 1,
+            2))))));
     }
     barrier();
     if (tid < 32) {
@@ -290,9 +289,9 @@ instantiate d41_pack_index_mxfp4_tpl<1, 1, 56> as d41_pack_index_keys_tiled_mxfp
 instantiate compress_finish_tpl<80> as d41_compress_finish_store_256;
 
 @pdl @concept(quant) template kernel[64, REGS] index_qprep_tpl<REGS>(
-    global u16* query, global u16* weight, global u32* positions, global f32* freq,
-    u32 heads, u32 dim, f32 weight_scale, global u32* skip_seq, global u32* skip_len,
-    global u32* skip_bound, u32 skip_max_context, global u32* rope_sc) {
+    u16* query, u16* weight, u32* positions, f32* freq,
+    u32 heads, u32 dim, f32 weight_scale, u32* skip_seq, u32* skip_len,
+    u32* skip_bound, u32 skip_max_context, u32* rope_sc) {
     shared u32 s_q[64];
     acqbulk();
     reg u32 row = ctaid_x();
@@ -340,28 +339,28 @@ instantiate compress_finish_tpl<80> as d41_compress_finish_store_256;
 instantiate index_qprep_tpl<72> as d41_index_query_prep_64;
 
 @pdl @concept(route_topk) template kernel[RQ_BLOCK, REGS] cand_mask_tpl<REGS>(
-    global f32* scores_f32, global u32* widths, u64 row_stride,
-    global f32* block_scores_f32, u64 block_stride, u32 block_size, u32 topk_blocks) {
+    f32* scores_f32, u32* widths, u64 row_stride,
+    f32* block_scores_f32, u64 block_stride, u32 block_size, u32 topk_blocks) {
     shared u32 s_cnt[8];
     shared u32 s_thr[1];
     acqbulk();
-    reg u32 row = ctaid_x();
-    reg u32 tid = tid_x();
-    reg u32 width = ldg32_persist(ptr_add(widths, row, 4));
+     
+     
+    reg u32 width = ldg32_persist(ptr_add(widths, ctaid_x(), 4));
     if (width == 0) {
         preexit();
         return;
     }
-    reg u64 scores = ptr_add(scores_f32, row, row_stride << 2);
-    reg u64 blocks = ptr_add(block_scores_f32, row, block_stride << 2);
+    reg u64 scores = ptr_add(scores_f32, ctaid_x(), row_stride << 2);
+    reg u64 blocks = ptr_add(block_scores_f32, ctaid_x(), block_stride << 2);
     reg u32 blk_cnt = 0;
     reg u32 rem = 0;
     u32_divmod(width + block_size - 1, block_size, blk_cnt, rem);
     reg f32 ninf = u32_as_f32(RQ_NEG_INF);
-    for (reg u32 blk = tid; blk < blk_cnt; blk += RQ_BLOCK) {
+    for (u32 blk = tid_x(); blk < blk_cnt; blk += RQ_BLOCK) {
         reg f32 best = ninf;
         reg u32 end_e = ((blk + 1) * block_size < width) ? ((blk + 1) * block_size) : width;
-        for (reg u32 e = blk * block_size; e < end_e; e += 1) {
+        for (u32 e = blk * block_size; e < end_e; e += 1) {
             best = maxf(best, u32_as_f32(ldg32_stream(ptr_add(scores, e, 4))));
         }
         stg32(ptr_add(blocks, blk, 4), (blk == blk_cnt - 1) ? RQ_POS_INF : f32_as_u32(best));
@@ -369,12 +368,10 @@ instantiate index_qprep_tpl<72> as d41_index_query_prep_64;
     barrier();
     if (blk_cnt > topk_blocks) {
         reg u32 ccfg[3];
-        ccfg[0] = blk_cnt;
-        ccfg[1] = topk_blocks;
-        ccfg[2] = 0;
+        skinny_set_cr3(ccfg, blk_cnt, topk_blocks, 0);
         rq_cand_filter(blocks, ccfg, s_cnt, s_thr, ninf);
     }
-    for (reg u32 e = tid; e < width; e += RQ_BLOCK) {
+    for (u32 e = tid_x(); e < width; e += RQ_BLOCK) {
         reg u32 qb = 0;
         reg u32 rb = 0;
         u32_divmod(e, block_size, qb, rb);
@@ -387,19 +384,16 @@ instantiate index_qprep_tpl<72> as d41_index_query_prep_64;
 instantiate cand_mask_tpl<48> as d41_candidate_mask_256;
 
 @pdl @concept(route_topk) template kernel[RQ_BLOCK, REGS] d41_shard_block_tpl<MODE, REGS>(
-    if (MODE != 1) global f32* scores_f32, if (MODE != 1) u64 score_stride,
-    if (MODE == 1) u32 global_stride, if (MODE == 1) global u32* selected,
+    if (MODE != 1) f32* scores_f32, if (MODE != 1) u64 score_stride,
+    if (MODE == 1) u32 global_stride, if (MODE == 1) u32* selected,
     if (MODE == 1) u32 keep, if (MODE == 2) u32 grain, if (MODE != 2) blob[12, 4] shard,
-    if (MODE == 0) global u32* seq_of_row, if (MODE == 0) global u32* ctx_len,
-    if (MODE == 0) global u32* row_pos, if (MODE == 0) global f32* block_scores_f32,
-    if (MODE != 0) global u8* mask, u32 block_stride) {
+    if (MODE == 0) u32* seq_of_row, if (MODE == 0) u32* ctx_len,
+    if (MODE == 0) u32* row_pos, if (MODE == 0) f32* block_scores_f32,
+    if (MODE != 0) u8* mask, u32 block_stride) {
     acqbulk();
     if constexpr (MODE == 0) {
         reg u64 ptrs[5];
-        ptrs[0] = scores_f32;
-        ptrs[1] = seq_of_row;
-        ptrs[2] = ctx_len;
-        ptrs[3] = row_pos;
+        lin_set_quad(ptrs, scores_f32, seq_of_row, ctx_len, row_pos);
         ptrs[4] = block_scores_f32;
         reg u64 strides[2];
         strides[0] = score_stride;
@@ -424,22 +418,22 @@ instantiate d41_shard_block_tpl<1, 32> as d41_shard_block_mask_256;
 instantiate d41_shard_block_tpl<2, 32> as d41_shard_block_apply_256;
 
 @pdl @concept(route_topk) template kernel[RQ_BLOCK, REGS] gate_route_tpl<REGS>(
-    global u32* input_bf16, global u32* weight_bf16, global f32* bias_f32,
-    global u32* indices_out, global f32* weights_out, u32 expert_count,
+    u32* input_bf16, u32* weight_bf16, f32* bias_f32,
+    u32* indices_out, f32* weights_out, u32 expert_count,
     u32 dimension, u32 topk, f32 route_scale) {
     shared f32 scores[512];
     shared u32 chosen[16];
     acqbulk();
-    reg u32 lane = lane_id();
-    for (reg u32 exp = warp_id(); exp < expert_count; exp += 8) {
+     
+    for (u32 exp = warp_id(); exp < expert_count; exp += 8) {
         reg f32 total = 0.0f;
         reg u64 wp = ptr_add(weight_bf16, exp, dimension << 1);
-        for (reg u32 e = lane; e < dimension; e += 32) {
+        for (u32 e = lane_id(); e < dimension; e += 32) {
             total = fma(bf16_lo(ldg16_persist(ptr_add(input_bf16, e, 2))),
                 bf16_lo(ldg16_stream(ptr_add(wp, e, 2))), total);
         }
         warp_sum_down(total);
-        if (lane == 0) {
+        if (lane_id() == 0) {
             reg f32 sp = 0.0f;
             reg f32 sq = 0.0f;
             softplus_exact_f32(total, sp);
@@ -453,9 +447,7 @@ instantiate d41_shard_block_tpl<2, 32> as d41_shard_block_apply_256;
         optrs[0] = indices_out;
         optrs[1] = weights_out;
         reg u32 gcfg[3];
-        gcfg[0] = expert_count;
-        gcfg[1] = topk;
-        gcfg[2] = f32_as_u32(route_scale);
+        skinny_set_cr3(gcfg, expert_count, topk, f32_as_u32(route_scale));
         rq_gate_select_out(scores, bias_f32, chosen, optrs, gcfg);
     }
     preexit();
@@ -463,8 +455,8 @@ instantiate d41_shard_block_tpl<2, 32> as d41_shard_block_apply_256;
 instantiate gate_route_tpl<48> as d41_gate_256;
 
 @pdl @concept(route_topk) template kernel[1024, 64] d41_exchange_counts_tpl<RANKS>(
-    global u32* route_expert, u32 rows, u32 first, u32 top_k,
-    global u8* owner, u32 backups, global u8* counts) {
+    u32* route_expert, u32 rows, u32 first, u32 top_k,
+    u8* owner, u32 backups, u8* counts) {
     shared u32 s_mk_tw_tg[768];
     shared u32 s_re[2048];
     shared u32 s_pair[RANKS * RANKS];
@@ -484,14 +476,11 @@ instantiate gate_route_tpl<48> as d41_gate_256;
     unroll (r = 0..RANKS) {
         sole_acc[r] = 0;
     }
-    for (reg u32 base = 0; base < rows; base += 256) {
+    for (u32 base = 0; base < rows; base += 256) {
         reg u32 cnt = (rows - base < 256) ? (rows - base) : 256;
         if (tid < cnt) {
             reg u32 scfg[5];
-            scfg[0] = tid;
-            scfg[1] = base;
-            scfg[2] = first;
-            scfg[3] = top_k;
+            lin_set_quad(scfg, tid, base, first, top_k);
             scfg[4] = RANKS;
             rq_ex_stage_row(route_expert, owner, scfg, s_re, s_mk_tw_tg);
         }
@@ -500,9 +489,9 @@ instantiate gate_route_tpl<48> as d41_gate_256;
             reg u32 my_t = 0;
             reg u32 my_r = 0;
             u32_divmod(tid, RANKS, my_t, my_r);
-            for (reg u32 t = 0; t < cnt; t += 1) {
+            for (u32 t = 0; t < cnt; t += 1) {
                 if (lds32(s_mk_tw_tg, 512 + t) == my_t && ((lds32(s_mk_tw_tg, t) >> my_r) & 1) != 0) {
-                    pair_acc = pair_acc + 1;
+                    pair_acc += 1;
                 }
             }
         }
@@ -525,7 +514,7 @@ instantiate gate_route_tpl<48> as d41_gate_256;
     if (tid < RANKS) {
         reg u32 dp = 0;
         unroll (t = 0..RANKS) {
-            dp = dp + lds32(s_pair, t * RANKS + tid);
+            dp += lds32(s_pair, t * RANKS + tid);
         }
         stg32(ptr_add(counts, RANKS * RANKS + tid, 4), dp);
     }
@@ -545,8 +534,8 @@ instantiate d41_exchange_counts_tpl<4> as d41_exchange_counts_r4_e384;
 instantiate d41_exchange_counts_tpl<16> as d41_exchange_counts_r16_e384;
 
 @pdl @concept(route_topk) template kernel[1024, 64] d41_exchange_slots_tpl<RANKS, WORDS>(
-    global u32* route_expert, u32 rows, global u8* owner, global u8* backup,
-    global u32* quota, u32 capacity, global u32* slot, global u32* count, u32 copies) {
+    u32* route_expert, u32 rows, u8* owner, u8* backup,
+    u32* quota, u32 capacity, u32* slot, u32* count, u32 copies) {
     shared u32 s_sole[17 * RQ_EXPERTS];
     shared u32 s_tr_tb[33 * RANKS];
     acqbulk();
@@ -561,19 +550,13 @@ instantiate d41_exchange_counts_tpl<16> as d41_exchange_counts_r16_e384;
     }
     barrier();
     reg u64 ptrs[4];
-    ptrs[0] = owner;
-    ptrs[1] = backup;
-    ptrs[2] = quota;
-    ptrs[3] = route_expert;
-    for (reg u32 chunk = 0; chunk < rows; chunk += 1024) {
+    lin_set_quad(ptrs, owner, backup, quota, route_expert);
+    for (u32 chunk = 0; chunk < rows; chunk += 1024) {
         reg u32 row = chunk + tid;
         reg u32 cbp[3 * RQ_TOPK];
-        reg u32 mask = 0;
+        reg u32 mask;
         reg u32 bcfg[4];
-        bcfg[0] = row;
-        bcfg[1] = rows;
-        bcfg[2] = has_q;
-        bcfg[3] = copies;
+        lin_set_quad(bcfg, row, rows, has_q, copies);
         rq_slot_cands(bcfg, ptrs, mask, cbp);
         reg u64 target;
         target[0] = 0x76543210;
@@ -582,10 +565,7 @@ instantiate d41_exchange_counts_tpl<16> as d41_exchange_counts_r16_e384;
             rq_slot_peers(lane, cbp);
         }
         reg u32 hcfg[4];
-        hcfg[0] = 0;
-        hcfg[1] = tid;
-        hcfg[2] = has_q;
-        hcfg[3] = copies;
+        lin_set_quad(hcfg, 0, tid, has_q, copies);
         rq_slot_sole_half(hcfg, cbp, s_sole, ptrs, target);
         hcfg[0] = 1;
         rq_slot_sole_half(hcfg, cbp, s_sole, ptrs, target);
@@ -605,23 +585,23 @@ instantiate d41_exchange_slots_tpl<4, 1> as d41_exchange_slots_r4_e384;
 instantiate d41_exchange_slots_tpl<16, 4> as d41_exchange_slots_r16_e384;
 
 @pdl @concept(route_topk) template kernel[1024, 48] d41_engram_slots_tpl<RANKS>(
-    global u64* ids, u32 rows, u32 own, u32 columns, u64 part, u64 table_rows,
-    global u32* slot, global u32* counts) {
+    u64* ids, u32 rows, u32 own, u32 columns, u64 part, u64 table_rows,
+    u32* slot, u32* counts) {
     shared u32 s_tot[32 * RANKS];
     shared u32 s_base[RANKS];
     acqbulk();
     reg u32 tid = tid_x();
     reg u32 lane = lane_id();
-    reg u32 wid = warp_id();
-    reg u32 owner = ctaid_x();
-    reg u32 first = (owner * own < rows) ? (owner * own) : rows;
+     
+     
+    reg u32 first = (ctaid_x() * own < rows) ? (ctaid_x() * own) : rows;
     reg u32 begin = first * columns;
     reg u32 end = ((first + own < rows) ? (first + own) : rows) * columns;
     if (tid < RANKS) {
         sts32(s_base, tid, 0);
     }
     barrier();
-    for (reg u32 chunk = begin; chunk < end; chunk += 1024) {
+    for (u32 chunk = begin; chunk < end; chunk += 1024) {
         reg u32 entry = chunk + tid;
         reg u32 src = RQ_NO_ROW;
         if (entry < end) {
@@ -629,7 +609,7 @@ instantiate d41_exchange_slots_tpl<16, 4> as d41_exchange_slots_r16_e384;
             engram_source_rank(idv, part, table_rows, src);
         }
         reg u32 before = 0;
-        for (reg u32 rk = 0; rk < RANKS; rk += 1) {
+        for (u32 rk = 0; rk < RANKS; rk += 1) {
             reg u32 m = (src == rk) ? 1 : 0;
             reg u32 inc = m;
             warp_prefix_u32(inc, lane);
@@ -637,21 +617,21 @@ instantiate d41_exchange_slots_tpl<16, 4> as d41_exchange_slots_r16_e384;
                 before = inc - 1;
             }
             if (lane == 31) {
-                sts32(s_tot, wid * RANKS + rk, inc);
+                sts32(s_tot, warp_id() * RANKS + rk, inc);
             }
         }
         rq_col_prefix(RANKS, s_tot, s_base, tid);
         if (entry < end) {
             reg u32 sv = RQ_NO_ROW;
             if (src < RANKS) {
-                sv = lds32(s_tot, wid * RANKS + src) + before;
+                sv = lds32(s_tot, warp_id() * RANKS + src) + before;
             }
             stg32(ptr_add(slot, entry, 4), sv);
         }
         barrier();
     }
     if (tid < RANKS) {
-        stg32(ptr_add(counts, tid * RANKS + owner, 4), lds32(s_base, tid));
+        stg32(ptr_add(counts, tid * RANKS + ctaid_x(), 4), lds32(s_base, tid));
     }
     preexit();
 }
@@ -659,20 +639,18 @@ instantiate d41_engram_slots_tpl<4> as d41_engram_slots_r4;
 instantiate d41_engram_slots_tpl<16> as d41_engram_slots_r16;
 
 @pdl @concept(route_topk) template kernel[RQ_BLOCK, 104] d41_topk_exact_tpl<MODE>(
-    global f32* scores, if (MODE < 3) global f32* values, if (MODE < 3) global u32* positions,
+    f32* scores, if (MODE < 3) f32* values, if (MODE < 3) u32* positions,
     if (MODE < 3) u32 n, if (MODE < 3) u32 k, if (MODE < 3) u32 chunk,
-    if (MODE < 3) u32 max_chunks, if (MODE < 3) global u32* out_indices,
-    global u32* seq, global u32* len, global u32* bound,
-    if (MODE == 3) global u32* candidates, if (MODE == 3) global u32* error,
+    if (MODE < 3) u32 max_chunks, if (MODE < 3) u32* out_indices,
+    u32* seq, u32* len, u32* bound,
+    if (MODE == 3) u32* candidates, if (MODE == 3) u32* error,
     if (MODE == 3) u32 deg, if (MODE == 3) u32 rk, if (MODE == 3) u32 gr,
     if (MODE == 3) u32 score_stride, if (MODE == 3) u32 keep,
     u32 dense_limit, if (MODE < 3) u32 pool_stride) {
     shared u32 s_mem[(MODE == 3) ? 4136 : 4132];
     acqbulk();
     reg u64 rptrs[3];
-    rptrs[0] = seq;
-    rptrs[1] = len;
-    rptrs[2] = bound;
+    skinny_set_cr3(rptrs, seq, len, bound);
     reg u64 mptrs[3];
     mptrs[0] = scores;
     reg u32 mcfg[6];
@@ -693,12 +671,9 @@ instantiate d41_engram_slots_tpl<16> as d41_engram_slots_r16;
     } else {
         ureg u32 row_idx = ctaid_x();
         reg u32 acfg[4];
-        acfg[0] = row_idx;
-        acfg[1] = n;
-        acfg[2] = dense_limit;
-        acfg[3] = pool_stride;
-        reg u32 eff_r = 0;
-        reg u32 skip_r = 0;
+        lin_set_quad(acfg, row_idx, n, dense_limit, pool_stride);
+        reg u32 eff_r;
+        reg u32 skip_r;
         rq_topk_active(rptrs, acfg, eff_r, skip_r);
         ureg u32 eff_n = eff_r;
         ureg u64 out = ptr_add(out_indices, row_idx, k << 2);
@@ -707,7 +682,7 @@ instantiate d41_engram_slots_tpl<16> as d41_engram_slots_r16;
             return;
         }
         if (eff_n <= k) {
-            for (reg u32 i = tid_x(); i < k; i += RQ_BLOCK) {
+            for (u32 i = tid_x(); i < k; i += RQ_BLOCK) {
                 stg32(ptr_add(out, i, 4), (i < eff_n) ? i : RQ_NO_ROW);
             }
             preexit();
@@ -715,9 +690,7 @@ instantiate d41_engram_slots_tpl<16> as d41_engram_slots_r16;
         }
         reg u64 optrs[4];
         optrs[3] = 0;
-        optrs[0] = out;
-        optrs[1] = out;
-        optrs[2] = out;
+        skinny_set_cr3(optrs, out, out, out);
         reg u32 rcfg[3];
         rcfg[1] = k;
         rcfg[2] = 0;
@@ -732,7 +705,7 @@ instantiate d41_engram_slots_tpl<16> as d41_engram_slots_r16;
             ureg u64 rvals = ptr_add(values, row_idx * max_chunks, k << 2);
             ureg u64 rpos = ptr_add(positions, row_idx * max_chunks, k << 2);
             if (ac == 1) {
-                for (reg u32 i = tid_x(); i < k; i += RQ_BLOCK) {
+                for (u32 i = tid_x(); i < k; i += RQ_BLOCK) {
                     stg32(ptr_add(out, i, 4), ldg32_persist(ptr_add(rpos, i, 4)));
                 }
             } else {

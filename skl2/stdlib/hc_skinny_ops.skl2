@@ -1,0 +1,419 @@
+import "stdlib/math.skl2";
+const HC_BLK256 = 256;
+const HC_BLK128 = 128;
+const HC_D41_HIDDEN = 5120;
+const HC_D41_FLAT = 20480;
+const HC_D41_KMIX = 24;
+const HC_D41_KTASKS = 25;
+const HC_D41_OCTETS = 640;
+
+@export macro hc_sq_wave_reduce(sq_wave, wave_base, width, total) {
+    barrier();
+    unroll (s = 0..8) {
+        if (wave_base + (s << 8) + tid_x() < width) {
+            total += lds32(sq_wave, (s << 8) + tid_x());
+        }
+    }
+}
+macro hc_wave_sq_step(MODE, ptrs, cfg, sq_wave, out_staged) {
+    reg u32 off = cfg[0] + (tid_x() << 3);
+    if (off < cfg[1]) {
+        reg u64 ra = u64_pack(ptrs[0], ptrs[1]);
+        reg u32x4 va = ldg128_stream(ptr_add(ra, off, 2));
+        reg u32x4 res = va;
+        reg f32 sc = u32_as_f32(cfg[2]);
+        if constexpr (MODE == 1) {
+            reg u32x4 vb = ldg128_stream(ptr_add(u64_pack(ptrs[2], ptrs[3]), off, 2));
+            unroll (k = 0..4) {
+                res[k] = pack_bf16x2(bf16_lo(va[k]) + bf16_lo(f32_to_bf16(bf16_lo(vb[k]) * sc)), bf16_hi(va[k])
+                    + bf16_lo(f32_to_bf16(bf16_hi(vb[k]) * sc)));
+            }
+            stg128(ptr_add(ra, off, 2), res);
+        }
+        else if constexpr (MODE == 2) {
+            unroll (k = 0..4) {
+                res[k] = pack_bf16x2(sc * bf16_lo(va[k]), sc * bf16_hi(va[k]));
+            }
+            stg128(ptr_add(u64_pack(ptrs[2], ptrs[3]), off, 2), res);
+        }
+        unroll (k = 0..4) {
+            reg f32 q0 = bf16_lo(res[k]);
+            reg f32 q1 = bf16_hi(res[k]);
+            sts32(sq_wave, (tid_x() << 3) + k * 2, q0 * q0);
+            sts32(sq_wave, (tid_x() << 3) + k * 2 + 1, q1 * q1);
+        }
+        out_staged = res;
+    } else {
+        out_staged = pack_u32x4(0, 0, 0, 0);
+    }
+}
+macro hc_norm_pack8(vec, group_weight, offset, scale, out_v) {
+    reg u32x4 wlo = ldg128_persist(ptr_add(group_weight, offset, 4));
+    reg u32x4 whi = ldg128_persist(ptr_add(group_weight, offset + 4, 4));
+    unroll (k_ = 0..2) {
+        out_v[k_] = pack_bf16x2((bf16_lo(vec[k_]) * scale) * u32_as_f32(wlo[k_ * 2]), (bf16_hi(vec[k_]) * scale)
+            * u32_as_f32(wlo[k_ * 2 + 1]));
+        out_v[k_ + 2] = pack_bf16x2((bf16_lo(vec[k_ + 2]) * scale) * u32_as_f32(whi[k_ * 2]), (bf16_hi(vec[k_
+            + 2]) * scale) * u32_as_f32(whi[k_ * 2 + 1]));
+    }
+}
+macro hc_norm_store_waves(SLOTS, staged, ptrs, reduction, cfg) {
+    reg f32 tv = u32_as_f32(cfg[1]);
+    reg f32 sm;
+    reg f32 scale;
+    block_reduce_sum_exact(tv, reduction, warp_id(), lane_id(), sm);
+    rsqrt_exact_div(sm, u32_to_f32(cfg[0]), u32_as_f32(cfg[2]), scale);
+    unroll (sl = 0..SLOTS) {
+        reg u32 off = (sl << 11) + (tid_x() << 3);
+        if (off < cfg[0]) {
+            reg u32x4 ov;
+            hc_norm_pack8(staged[sl], u64_pack(ptrs[0], ptrs[1]), off, scale, ov);
+            stg128(ptr_add(u64_pack(ptrs[2], ptrs[3]), off, 2), ov);
+        }
+    }
+}
+@pdl @concept(norm_rope) template kernel[HC_BLK256, REGS] hc_inject_norm_tpl<DO_INJECT, SLOTS,
+    REGS>(u32* residual_bf16, if (DO_INJECT == 1) u32* partial_bf16,
+        if (DO_INJECT == 1) f32* inject, f32* norm_weight, u32* hc_normed_bf16, u32 groups,
+            u32 width, f32 eps) {
+    shared f32 reduction[8];
+    shared f32 sq_wave[2048];
+    acqbulk();
+    reg u64 rg = mul_wide_u32(ctaid_y(), groups) + u32_to_u64(ctaid_x());
+    reg u64 res_row = ptr_add(residual_bf16, rg, width << 1);
+    reg u64 out_row = ptr_add(hc_normed_bf16, rg, width << 1);
+    reg u64 g_weight = ptr_add(norm_weight, ctaid_x(), width << 2);
+    reg u64 part_row = res_row;
+    reg f32 weight = 0.0f;
+    if constexpr (DO_INJECT == 1) {
+        part_row = ptr_add(partial_bf16, ctaid_y(), width << 1);
+        weight = u32_as_f32(ldg32_persist(ptr_add(inject, rg, 4)));
+    }
+    reg u32x4 staged[SLOTS];
+    reg f32 total = 0.0f;
+    unroll (sl = 0..SLOTS) {
+        hc_wave_sq_step(DO_INJECT, pack_u32x4(res_row[0], res_row[1], part_row[0], part_row[1]),
+            pack_u32x4(sl << 11, width, f32_as_u32(weight), 0), sq_wave, staged[sl]);
+        hc_sq_wave_reduce(sq_wave, sl << 11, width, total);
+        if constexpr (sl + 1 < SLOTS) {
+            barrier();
+        }
+    }
+    hc_norm_store_waves(SLOTS, staged, pack_u32x4(g_weight[0], g_weight[1], out_row[0], out_row[1]), reduction,
+        pack_u32x4(width, f32_as_u32(total), f32_as_u32(eps), 0));
+    preexit();
+}
+@pdl @concept(linear) template kernel[THREADS, REGS] hc_tk5_tpl<THREADS, RG, REGS>(u32* down,
+    u32* inject_w, u32* hc_normed, u32* hc_low, f32* hc_inject, u32 rows, u32 streams,
+        u32 width, u32 low_rank) {
+    shared f32 partial[(THREADS / 32) * RG];
+    acqbulk();
+    ureg u32 chunks = (streams * width) >> 3;
+    reg u32 n0_r = 0;
+    reg u32 rg_r = 0;
+    u32_divmod(ctaid_x(), (rows + RG - 1) >> ((RG == 1) ? 0 : ((RG == 4) ? 2 : 3)), n0_r, rg_r);
+    ureg u32 n0 = shfl_idx(n0_r, 0);
+    ureg u32 first_row = shfl_idx(rg_r, 0) * RG;
+    if (n0 >= low_rank + (((inject_w[0] | inject_w[1]) != 0) ? streams : 0)) {
+        preexit();
+        return;
+    }
+    ureg u32 count = (rows - first_row < RG) ? (rows - first_row) : RG;
+    ureg u32 row_b = chunks << 4;
+    ureg u64 w0 = (n0 < low_rank) ? ptr_add(down, n0 * chunks, 16) : ptr_add(inject_w, (n0 - low_rank) * chunks, 16);
+    ureg u64 a_base = ptr_add(hc_normed, first_row, row_b);
+    reg f32 acc[RG];
+    unroll (r = 0..RG) {
+        acc[r] = 0.0f;
+    }
+    pipeline(RG == 1 ? 3 : 2) for (u32 c = tid_x(); c < chunks; c += THREADS) {
+        reg u32x4 vw = ldg128_stream(ptr_add(w0, c, 16));
+        reg u32 ci = c;
+        if constexpr (RG == 1) {
+            bf16_dot8_acc(acc[0], vw, ldg128_persist(ptr_add(a_base, ci, 16)));
+        } else {
+            reg f32 wf_[8];
+            bf16_unpack8_f32(vw, wf_);
+            reg u64 ac = ptr_add(a_base, ci, 16);
+            unroll (r = 0..RG) {
+                bf16_dot8_wf_acc(acc[r], wf_, ldg128_persist((r > 0 && r < count) ? ptr_add(ac, r, row_b) : ac));
+            }
+        }
+    }
+    unroll (r = 0..RG) {
+        acc[r] = warp_sum(acc[r]);
+    }
+    reg f32 s_f = u32_to_f32(streams);
+    reg f32 inv_s = 0.0f;
+    rcp_nr1_f32(s_f, inv_s);
+    if constexpr (THREADS > 32) {
+        if (lane_id() == 0) {
+            unroll (r = 0..RG) {
+                sts32(partial, warp_id() * RG + r, acc[r]);
+            }
+        }
+        barrier();
+    }
+    if (tid_x() == 0) {
+        unroll (r = 0..RG) {
+            reg f32 sum = acc[r];
+            if constexpr (THREADS > 32) {
+                sum = lds32(partial, r);
+                unroll (w = 1..(THREADS / 32)) {
+                    sum += lds32(partial, w * RG + r);
+                }
+            }
+            if (r < count) {
+                reg f32 v0 = bf16_lo(f32_to_bf16(sum));
+                if (n0 < low_rank) {
+                    reg f32 gv = 0.0f;
+                    hyper_gate_f32(v0, s_f, inv_s, gv);
+                    stg16(ptr_add(ptr_add(hc_low, first_row + r, low_rank << 1), n0, 2), f32_to_bf16(gv));
+                } else {
+                    reg f32 iv = 0.0f;
+                    hyper_inject_weight_f32(v0, s_f, inv_s, iv);
+                    stg32(ptr_add(ptr_add(hc_inject, first_row + r, streams << 2), n0 - low_rank, 4), f32_as_u32(iv));
+                }
+            }
+        }
+    }
+    preexit();
+}
+
+@pdl @concept(linear) template kernel[HC_BLK256, REGS] hc_up_mix_skinny_tpl<RG, LANES, REGS>(u32* up,
+    u32* hc_low, u32* hc_normed, u32* mixed, u32 rows, u32 streams, u32 width, u32 low_rank) {
+    shared u32 s_low[RG * 256];
+    acqbulk();
+    ureg u32 chunks = low_rank >> 3;
+    reg u32 cb_r = 0;
+    reg u32 rg_r = 0;
+    u32_divmod(ctaid_x(), (rows + RG - 1) >> ((RG == 1) ? 0 : 2), cb_r, rg_r);
+    ureg u32 cb_c = shfl_idx(cb_r, 0) * (HC_BLK256 / LANES);
+    ureg u32 first_row = shfl_idx(rg_r, 0) * RG;
+    ureg u32 count = (rows - first_row < RG) ? (rows - first_row) : RG;
+    reg u32 tid = tid_x();
+    reg u32 col = cb_c + (tid >> (3 + (LANES >> 4)));
+    ureg u32 wcol = cb_c + ((warp_id() << 5) >> (3 + (LANES >> 4)));
+    reg u32 sub = tid & (LANES - 1);
+    
+    for (u32 z1_idx = tid_x(); z1_idx < count * chunks; z1_idx += HC_BLK256) {
+        reg u32 z1_rr = 0;
+        reg u32 z1_cc = 0;
+        u32_divmod(z1_idx, chunks, z1_rr, z1_cc);
+        sts128(s_low, (z1_rr * chunks + z1_cc) * 4, ldg128_persist(ptr_add(ptr_add(hc_low, first_row + z1_rr,
+            chunks << 4), z1_cc, 16)));
+    }
+    barrier();
+ if (wcol >= width) {
+     preexit();
+     return;
+ }
+ reg u32 c0 = (col < width) ? col : wcol;
+    ureg u32 st_u = streams;
+    ureg u32 w_u = width;
+    ureg u64 up_u = up;
+    ureg u64 hn_u = hc_normed;
+    reg f32 total[RG];
+    unroll (r = 0..RG) {
+        total[r] = 0.0f;
+    }
+    for (ureg u32 si = 0; si < st_u; si += 1) {
+        reg u64 w_s = ptr_add(up_u, (si * w_u + c0) * chunks, 16);
+        reg f32 acc[RG];
+        unroll (r = 0..RG) {
+            acc[r] = 0.0f;
+        }
+        pipeline(RG == 1 ? 4 : 2) for (u32 c = sub; c < chunks; c += LANES) {
+            reg u32x4 vw = ldg128_stream(ptr_add(w_s, c, 16));
+            reg u32 ci = c;
+            if constexpr (RG == 1) {
+                bf16_dot8_acc(acc[0], vw, lds128(s_low, ci * 4));
+            } else {
+                reg f32 wf_[8];
+                bf16_unpack8_f32(vw, wf_);
+                unroll (r = 0..RG) {
+                    bf16_dot8_wf_acc(acc[r], wf_, lds128(s_low, (((r < count) ? r : 0) * chunks + ci) * 4));
+                }
+            }
+        }
+        unroll (r = 0..RG) {
+            lanes_reduce_sum(LANES, acc[r]);
+        }
+        if (sub == 0 && col < w_u) {
+            unroll (r = 0..RG) {
+                if (r < count) {
+                    reg f32 nv = bf16_lo(ldg16_stream(ptr_add(ptr_add(hn_u, (first_row + r) * st_u + si, w_u << 1),
+                        col, 2)));
+                    reg f32 term = 0.0f;
+                    hyper_mix_term_f32(bf16_lo(f32_to_bf16(acc[r])), nv, term);
+                    total[r] += term;
+                }
+            }
+        }
+    }
+    if (sub == 0 && col < w_u) {
+        reg f32 s_f = u32_to_f32(st_u);
+        reg f32 inv_s = 0.0f;
+        rcp_nr1_f32(s_f, inv_s);
+        unroll (r = 0..RG) {
+            if (r < count) {
+                reg f32 q = 0.0f;
+                div_nr1_f32(total[r], s_f, inv_s, q);
+                stg16(ptr_add(ptr_add(mixed, first_row + r, w_u << 1), col, 2), f32_to_bf16(q));
+            }
+        }
+    }
+    preexit();
+}
+@pdl @concept(linear) template kernel[HC_BLK256, 64] hc_vec_op_tpl<IS_INJ>(u32* p0, u32* p1,
+    if (IS_INJ == 0) u32* mixed_bf16, if (IS_INJ == 1) f32* inject, u32 streams, u32 width) {
+    if constexpr (IS_INJ == 1) {
+        shared f32 reduction[8];
+    }
+    acqbulk();
+    reg u32 row = ctaid_x();
+    reg u32 tid = tid_x();
+    reg f32 s_f = u32_to_f32(streams);
+    reg f32 inv_s;
+    rcp_nr1_f32(s_f, inv_s);
+    if constexpr (IS_INJ == 0) {
+        reg u32 vecs = width >> 3;
+        reg u64 bp0 = ptr_add(p0, mul_wide_u32(row, streams), vecs << 4);
+        reg u64 bp1 = ptr_add(p1, mul_wide_u32(row, streams), vecs << 4);
+        reg u64 out_r = ptr_add(mixed_bf16, row, vecs << 4);
+        for (u32 v = tid; v < vecs; v += HC_BLK256) {
+            reg f32 tot[8];
+            unroll (k = 0..8) {
+                tot[k] = 0.0f;
+            }
+            for (u32 si = 0; si < streams; si += 1) {
+                reg u32 at = si * vecs + v;
+                reg u32x4 uv = ldg128_stream(ptr_add(bp0, at, 16));
+                reg u32x4 nv = ldg128_stream(ptr_add(bp1, at, 16));
+                unroll (k = 0..4) {
+                    reg f32 t0;
+                    reg f32 t1;
+                    hyper_mix_term_f32(bf16_lo(uv[k]), bf16_lo(nv[k]), t0);
+                    hyper_mix_term_f32(bf16_hi(uv[k]), bf16_hi(nv[k]), t1);
+                    tot[k * 2] += t0;
+                    tot[k * 2 + 1] += t1;
+                }
+            }
+            reg u32x4 ov;
+            bf16x8_div_pack(tot, s_f, inv_s, ov);
+            stg128(ptr_add(out_r, v, 16), ov);
+        }
+        preexit();
+    } else {
+         
+        reg u32 lane = lane_id();
+        reg u32 total_v = (streams * width) >> 3;
+        reg u64 src_row = ptr_add(p0, row, total_v << 4);
+        for (u32 si = 0; si < streams; si += 1) {
+            reg u64 w_s = ptr_add(p1, si, total_v << 4);
+            reg f32 acc = 0.0f;
+            for (u32 c = tid; c < total_v; c += HC_BLK256) {
+                bf16_dot8_acc(acc, ldg128_stream(ptr_add(w_s, c, 16)), ldg128_persist(ptr_add(src_row, c, 16)));
+            }
+            reg f32 total;
+            block_reduce_sum_exact(acc, reduction, warp_id(), lane, total);
+            if (tid == 0) {
+                reg f32 iv;
+                hyper_inject_weight_f32(bf16_lo(f32_to_bf16(total)), s_f, inv_s, iv);
+                stg32(ptr_add(ptr_add(inject, row, streams << 2), si, 4), f32_as_u32(iv));
+            }
+            if (si + 1 < streams) {
+                barrier();
+            }
+        }
+        preexit();
+    }
+}
+macro ple_stage_waves(SLOTS, cfg, sq_wave, staged, tot) {
+    tot = 0.0f;
+    unroll (sl = 0..SLOTS) {
+        hc_wave_sq_step(0, pack_u32x4(cfg[0], cfg[1], cfg[0], cfg[1]), pack_u32x4(sl << 11, cfg[2], 0, 0), sq_wave,
+            staged[sl]);
+        hc_sq_wave_reduce(sq_wave, sl << 11, cfg[2], tot);
+        if constexpr (sl + 1 < SLOTS) {
+            barrier();
+        }
+    }
+}
+macro ple_reduce_rms(tot, reduction, width_f, eps, out_scale) {
+    reg f32 sm;
+    block_reduce_sum_exact(tot, reduction, warp_id(), lane_id(), sm);
+    barrier();
+    rsqrt_exact_div(sm, width_f, eps, out_scale);
+}
+@pdl @concept(norm_rope) template kernel[HC_BLK256, REGS] hc_tk6_tpl<SLOTS, REGS>(u32* ple_key,
+    u32* residual, u32* ple_value, f32* norm_key, f32* norm_query,
+        f32* norm_conv, u32* ple_gated, u32* ple_conv_in, u32 streams, u32 width, f32 eps) {
+    shared f32 reduction[8];
+    shared f32 sq_wave[2048];
+    shared u32 k_buf[SLOTS * 1024];
+    acqbulk();
+    ureg u32 st = ctaid_x();
+    ureg u32 rgs = ctaid_y() * streams + st;
+    reg u32 tid = tid_x();
+    ureg u32 wb_u = width << 1;
+    ureg u32 w4_u = width << 2;
+    ureg u64 key_row = ptr_add(ple_key, rgs, wb_u);
+    ureg u64 res_row = ptr_add(residual, rgs, wb_u);
+    ureg u64 gated_row = ptr_add(ple_gated, rgs, wb_u);
+    ureg u64 conv_row = ptr_add(ple_conv_in, rgs, wb_u);
+    reg f32 width_f = u32_to_f32(width);
+    reg u32x4 staged[SLOTS];
+    reg f32 tot;
+    reg f32 k_scale;
+    ple_stage_waves(SLOTS, pack_u32x4(key_row[0], key_row[1], width, 0), sq_wave, staged, tot);
+    ple_reduce_rms(tot, reduction, width_f, eps, k_scale);
+    unroll (sl = 0..SLOTS) {
+        reg u32 off = (sl << 11) + (tid << 3);
+        if (off < width) {
+            reg u32x4 kv;
+            hc_norm_pack8(staged[sl], ptr_add(norm_key, st, w4_u), off, k_scale, kv);
+            sts128(k_buf, (sl << 10) + (tid << 2), kv);
+        }
+    }
+    reg f32 q_scale;
+    ple_stage_waves(SLOTS, pack_u32x4(res_row[0], res_row[1], width, 0), sq_wave, staged, tot);
+    ple_reduce_rms(tot, reduction, width_f, eps, q_scale);
+    reg f32 dot = 0.0f;
+    unroll (sl = 0..SLOTS) {
+        reg u32 wb = sl << 11;
+        reg u32 off = wb + (tid << 3);
+        if (off < width) {
+            reg u32x4 kv = lds128(k_buf, (sl << 10) + (tid << 2));
+            reg u32x4 qv;
+            hc_norm_pack8(staged[sl], ptr_add(norm_query, st, w4_u), off, q_scale, qv);
+            unroll (k = 0..4) {
+                sts32(sq_wave, (tid << 3) + k * 2, bf16_lo(f32_to_bf16(bf16_lo(kv[k]) * bf16_lo(qv[k]))));
+                sts32(sq_wave, (tid << 3) + k * 2 + 1, bf16_lo(f32_to_bf16(bf16_hi(kv[k]) * bf16_hi(qv[k]))));
+            }
+        }
+        hc_sq_wave_reduce(sq_wave, wb, width, dot);
+        if constexpr (sl + 1 < SLOTS) {
+            barrier();
+        }
+    }
+    reg f32 dot_sum;
+    reg f32 gate;
+    block_reduce_sum_exact(dot, reduction, warp_id(), lane_id(), dot_sum);
+    barrier();
+    hyper_key_gate_f32(dot_sum, width_f, gate);
+    reg f32 g_tot = 0.0f;
+    ureg u64 val_row = ptr_add(ple_value, ctaid_y(), wb_u);
+    ureg u64 nconv_p = ptr_add(norm_conv, st, w4_u);
+    unroll (sl = 0..SLOTS) {
+        hc_wave_sq_step(2, pack_u32x4(val_row[0], val_row[1], gated_row[0], gated_row[1]), pack_u32x4(sl << 11,
+            width, f32_as_u32(gate), 0), sq_wave, staged[sl]);
+        hc_sq_wave_reduce(sq_wave, sl << 11, width, g_tot);
+        if constexpr (sl + 1 < SLOTS) {
+            barrier();
+        }
+    }
+    hc_norm_store_waves(SLOTS, staged, pack_u32x4(nconv_p[0], nconv_p[1], conv_row[0], conv_row[1]), reduction,
+        pack_u32x4(width, f32_as_u32(g_tot), f32_as_u32(eps), 0));
+    preexit();
+}

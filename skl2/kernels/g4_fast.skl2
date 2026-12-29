@@ -1,3 +1,5 @@
+import "stdlib/codecs.skl2";
+import "stdlib/mroute_group_ops.skl2";
 import "stdlib/math.skl2";
 import "attention.skl2";
 import "moe_nvfp_b1.skl2";
@@ -20,7 +22,7 @@ macro g4f_store_hd(HD, dst, lane, out_v) {
 }
 
 macro g4f_load_q(HD, src, qk_sc, s_q) {
-    for (reg u32 c_ = tid_x(); c_ < (HD >> 3); c_ += 256) {
+    for (u32 c_ = tid_x(); c_ < (HD >> 3); c_ += 256) {
         reg u32x4 v_ = ldg128_persist(ptr_add(src, c_, 16));
         unroll (k_ = 0..2) {
             sts128(s_q, (c_ << 3) + (k_ << 2), pack_f32x4(
@@ -54,7 +56,7 @@ macro g4f_narrow_page(pgs, cfg, s_q, ms, acc) {
     reg u32 ln_ = lane_id();
     reg u64 kl_ = ptr_add(pgs[0], ln_, 8);
     reg u64 vl_ = ptr_add(pgs[1], ln_, 8);
-    pipeline(2) for (reg u32 t_ = cfg[0] + warp_id(); t_ < cfg[1]; t_ += 8) {
+    pipeline(2) for (u32 t_ = cfg[0] + warp_id(); t_ < cfg[1]; t_ += 8) {
         reg u32x2 kr_ = ldg64_stream(ptr_add(kl_, t_, cfg[2]));
         reg u32x2 vr_ = ldg64_stream(ptr_add(vl_, t_, cfg[2]));
         reg f32x4 qa_ = lds128(s_q, ln_ << 2);
@@ -73,7 +75,7 @@ macro g4f_narrow_page(pgs, cfg, s_q, ms, acc) {
 macro g4f_medium_page(pgs, cfg, s_q, ms, acc) {
     reg u32 ln_ = lane_id();
     reg u32 lo_ = ln_ << 4;
-    pipeline(2) for (reg u32 t_ = cfg[0] + warp_id(); t_ < cfg[1]; t_ += 8) {
+    pipeline(2) for (u32 t_ = cfg[0] + warp_id(); t_ < cfg[1]; t_ += 8) {
         reg u32x4 kr_ = ldg128_stream(ptr_add(pgs[0], t_ * cfg[2] + lo_, 1));
         reg u32x4 vr_ = ldg128_stream(ptr_add(pgs[1], t_ * cfg[2] + lo_, 1));
         reg f32 s0_ = 0.0f;
@@ -89,7 +91,7 @@ macro g4f_medium_page(pgs, cfg, s_q, ms, acc) {
 macro g4f_wide_page(pgs, cfg, s_q, ms, acc) {
     reg u32 lo_ = lane_id() << 4;
     ureg u32 vo_ = cfg[0] + warp_id();
-    pipeline(2) for (reg u32 t_ = cfg[0] + warp_id(); t_ < cfg[1]; t_ += 8) {
+    pipeline(2) for (u32 t_ = cfg[0] + warp_id(); t_ < cfg[1]; t_ += 8) {
         reg u32x4 k0_ = ldg128_stream(ptr_add(pgs[0], t_ * cfg[2] + lo_, 1));
         reg u32x4 k1_ = ldg128_stream(ptr_add(pgs[0], t_ * cfg[2] + lo_ + 512, 1));
         reg f32 s0_ = 0.0f;
@@ -108,9 +110,9 @@ macro g4f_wide_page(pgs, cfg, s_q, ms, acc) {
 }
 
 macro g4f_gqa_wadd(HD, s_o, w, sc, out_v) {
-    reg u32 lane_ = lane_id();
+     
     unroll (u_ = 0..(HD / 128)) {
-        reg f32x4 vv_ = lds128(s_o, w * HD + lane_ * (HD / 32) + (u_ << 2));
+        reg f32x4 vv_ = lds128(s_o, w * HD + lane_id() * (HD / 32) + (u_ << 2));
         unroll (j_ = 0..4) {
             out_v[(u_ << 2) + j_] = fma(vv_[j_], sc, out_v[(u_ << 2) + j_]);
         }
@@ -186,13 +188,7 @@ macro g4f_gqa_bounds(kv_view, desc, seq, start, lim) {
     start = 0;
     if (seq < param_u32(kv_view, 20)) {
         lim = ldg32_persist(ptr_add(param_u64(desc, 16), seq, 4));
-        ureg u64 rp_p_ = param_u64(desc, 24);
-        if ((rp_p_[0] | rp_p_[1]) != 0) {
-            reg u32 rp_ = ldg32_persist(rp_p_);
-            if (rp_ != 0xFFFFFFFF && rp_ + 1 < lim) {
-                lim = rp_ + 1;
-            }
-        }
+        kv_cap_replay_lim(param_u64(desc, 24), lim);
         ureg u32 win_ = param_u32(desc, 52);
         start = (win_ != 0 && lim > win_) ? (lim - win_) : 0;
     }
@@ -215,9 +211,9 @@ macro g4f_gqa_bounds(kv_view, desc, seq, start, lim) {
     ureg u32 lim = 0;
     ureg u32 kvh_i = 0;
     if (head < param_u32(desc, 40)) {
-        reg u32 seq_r = 0;
-        reg u32 start_r = 0;
-        reg u32 lim_r = 0;
+        reg u32 seq_r;
+        reg u32 start_r;
+        reg u32 lim_r;
         g4f_gqa_bounds(kv_view, desc, seq_r, start_r, lim_r);
         if constexpr (SPLIT == 1) {
             g4f_split_range(param_u32(desc, 60), ctaid_y(), start_r, lim_r);
@@ -253,9 +249,7 @@ macro g4f_gqa_bounds(kv_view, desc, seq, start, lim) {
                 if (phys < pool_pg) {
                     ureg u32 t0 = pg << 6;
                     ureg u32 cfg[3];
-                    cfg[0] = (start > t0) ? (start - t0) : 0;
-                    cfg[1] = (lim < t0 + 64) ? (lim - t0) : 64;
-                    cfg[2] = slot_b;
+                    skinny_set_cr3(cfg, (start > t0) ? (start - t0) : 0, (lim < t0 + 64) ? (lim - t0) : 64, slot_b);
                     ureg u64 pgs[2];
                     pgs[0] = ptr_add(ptr_add(kv_base, phys << 6, slot_b), kvh_i * HD, 2);
                     pgs[1] = ptr_add(pgs[0], kvh * HD, 2);
@@ -273,15 +267,16 @@ macro g4f_gqa_bounds(kv_view, desc, seq, start, lim) {
     g4f_gqa_merge(HD, s_ml, s_o, ms, acc);
     if (warp_id() == 0) {
         if constexpr (SPLIT == 1) {
-            reg u32 idx = head * param_u32(desc, 60) + ctaid_y();
-            g4f_store_part(HD, ptr_add(param_u64(desc, 32), idx * (HD + 4), 4), ms, acc, lane_id());
+             
+            g4f_store_part(HD, ptr_add(param_u64(desc, 32), (head * param_u32(desc, 60) + ctaid_y()) * (HD + 4),
+                4), ms, acc, lane_id());
         } else {
             reg f32 inv = 0.0f;
             if (ms[1] > 0.0f) {
                 rcp_nr2_f32(ms[1], inv);
             }
             unroll (i = 0..(HD / 32)) {
-                acc[i] = acc[i] * inv;
+                acc[i] *= inv;
             }
             g4f_store_hd(HD, ptr_add(param_u64(desc, 32), head * HD, 2), lane_id(), acc);
         }
@@ -297,16 +292,16 @@ instantiate g4_attn_dec_tpl<256, 40, 1> as g4_ask_256;
 instantiate g4_attn_dec_tpl<512, 48, 1> as g4_ask_512;
 
 @pdl @concept(attention) template kernel[32, REGS] g4_ared_tpl<HD, REGS>(
-    global f32* part_in, global u16* merged_out, u32 heads, u32 splits
+    f32* part_in, u16* merged_out, u32 heads, u32 splits
 ) {
     acqbulk();
-    ureg u32 head = ctaid_x();
-    if (head >= heads) {
+     
+    if (ctaid_x() >= heads) {
         preexit();
         return;
     }
     reg u32 lane = lane_id();
-    ureg u64 h_base = ptr_add(part_in, head * splits * (HD + 4), 4);
+    ureg u64 h_base = ptr_add(part_in, ctaid_x() * splits * (HD + 4), 4);
     reg f32 sw = 0.0f;
     if (splits != 0) {
         reg f32 lm = u32_as_f32(0xFF800000);
@@ -333,8 +328,8 @@ instantiate g4_attn_dec_tpl<512, 48, 1> as g4_ask_512;
     for (ureg u32 s = 0; s < splits; s += 1) {
         reg f32 ws = shfl_idx(sw, s);
         if (ws > 0.0f) {
-            ureg u64 sp_ = ptr_add(h_base, s * (HD + 4), 4);
-            reg u64 op = ptr_add(sp_, lane * (HD / 32), 4);
+             
+            reg u64 op = ptr_add((ptr_add(h_base, s * (HD + 4), 4)), lane * (HD / 32), 4);
             unroll (i = 0..(HD / 128)) {
                 reg u32x4 v = ldg128_stream(ptr_add(op, i << 2, 4));
                 acc[i << 2] = fma(u32_as_f32(v[0]), ws, acc[i << 2]);
@@ -344,7 +339,7 @@ instantiate g4_attn_dec_tpl<512, 48, 1> as g4_ask_512;
             }
         }
     }
-    g4f_store_hd(HD, ptr_add(merged_out, head * HD, 2), lane, acc);
+    g4f_store_hd(HD, ptr_add(merged_out, ctaid_x() * HD, 2), lane, acc);
     preexit();
 }
 
@@ -372,7 +367,7 @@ instantiate g4_ared_tpl<512, 40> as g4_ared_512;
         if constexpr (SK4 == 1) {
             reg u32 w0 = col * chunks;
             ureg u32 wu_off = ffn * chunks;
-            pipeline(2) for (reg u32 c = ((wid & 3) << 5) + lane_id(); c < chunks; c += 128) {
+            pipeline(2) for (u32 c = ((wid & 3) << 5) + lane_id(); c < chunks; c += 128) {
                 if constexpr (IS_NVFP == 1) {
                     moe_nvfp_pair_step(desc, w0, wu_off, c, gu);
                 } else {
@@ -446,7 +441,7 @@ macro g4f_route_prep(logits, experts, lane, sc, ck) {
         wsum_[j_] = shfl_idx(ws_, 0);
     }
     reg f32 sum_ = (wsum_[0] + wsum_[2]) + (wsum_[1] + wsum_[3]);
-    reg f32 inv_ = 0.0f;
+    reg f32 inv_;
     rcp_nr1_f32(sum_, inv_);
     unroll (j_ = 0..4) {
         reg u32 e_ = lane + (j_ << 5);
@@ -468,10 +463,11 @@ macro g4f_route_prep(logits, experts, lane, sc, ck) {
     g4f_route_prep(param_u64(desc, 0), experts, lane, sc, ck);
     reg u32 chosen = 0;
     reg f32 my_p = 0.0f;
-    for (reg u32 rnd = 0; rnd < top_k; rnd += 1) {
-        reg u32 we = 0;
-        reg f32 ps = 0.0f;
-        moe_warp_pick_best(4, sc, ck, lane, param_u64(desc, 16), we, ps);
+    for (u32 rnd = 0; rnd < top_k; rnd += 1) {
+        reg u32 es_[2];
+        moe_warp_pick_best(4, sc, ck, param_u64(desc, 16), es_);
+        reg u32 we = es_[0];
+        reg f32 ps = u32_as_f32(es_[1]);
         if (lane == rnd) {
             chosen = we;
             my_p = ps;
@@ -506,10 +502,10 @@ macro g4f_route_prep(logits, experts, lane, sc, ck) {
     ureg u32 hd_v = HD >> 3;
     ureg u32 flags = param_u32(desc, 96);
     if (task < heads) {
-        reg f32 fpos = u32_to_f32(pos_u);
+         
         reg u32x4 out_v[(HD == 512) ? 2 : 1];
         g4_prep_qk_head(HD, param_u64(desc, 0), param_u64(desc, 8), param_u64(desc, 48),
-            1, 0, 1, param_u32(desc, 72), task * hd_v, fpos, u32_as_f32(param_u32(desc, 84)),
+            1, 0, 1, param_u32(desc, 72), task * hd_v, u32_to_f32(pos_u), u32_as_f32(param_u32(desc, 84)),
             u32_as_f32(param_u32(desc, 88)), u32_as_f32(param_u32(desc, 92)),
             param_u32(desc, 76), param_u32(desc, 80), flags, lane, out_v);
         g4_prep_store_head(HD, ptr_add(param_u64(desc, 56), task * hd_v, 16), lane, out_v);

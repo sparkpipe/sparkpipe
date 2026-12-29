@@ -1,13 +1,14 @@
+import "stdlib/codecs.skl2";
 import "stdlib/math.skl2";
 import "stdlib/raon1_ops.skl2";
 import "kernels/moe_nvfp_b1.skl2";
 import "kernels/raon1.skl2";
 
 @pdl @concept(linear) template kernel[256, 40] raon1_glu_tpl<USE_SITU>(
-    global u16* w_gate,
-    global u16* w_up,
-    global u16* act,
-    global u16* out_bf16,
+    u16* w_gate,
+    u16* w_up,
+    u16* act,
+    u16* out_bf16,
     u32 hidden,
     u32 inter,
     f32 beta,
@@ -22,7 +23,7 @@ import "kernels/raon1.skl2";
         ureg u32 roff = row * chunks;
         reg f32 ag = 0.0f;
         reg f32 au = 0.0f;
-        pipeline(2) for (reg u32 c = ((warp_id() & 1) << 5) + lane_id(); c < chunks; c += 64) {
+        pipeline(2) for (u32 c = ((warp_id() & 1) << 5) + lane_id(); c < chunks; c += 64) {
             reg u32x4 vg = ldg128_stream(ptr_add(w_gate, roff + c, 16));
             reg u32x4 vu = ldg128_stream(ptr_add(w_up, roff + c, 16));
             reg u32 ci = c;
@@ -67,7 +68,7 @@ macro raon1_up_loop(desc, exp_i, col, gu) {
     ureg u32 hidden_ = param_u32(desc, 60);
     ureg u32 sp_ = hidden_ >> 5;
     ureg u64 eb_ = mul_wide_u32(exp_i, param_u32(desc, 64)) + u32_to_u64(col);
-    pipeline(3) for (reg u32 c_ = lane_id(); c_ < (hidden_ >> 4); c_ += 32) {
+    pipeline(3) for (u32 c_ = lane_id(); c_ < (hidden_ >> 4); c_ += 32) {
         reg u32x4 wg_ = ldg128_stream(ptr_add(ptr_add(param_u64(desc, 0), eb_, hidden_), c_, 16));
         reg u32x4 wu_ = ldg128_stream(ptr_add(ptr_add(param_u64(desc, 16), eb_, hidden_), c_, 16));
         reg u32 ci_ = c_;
@@ -85,17 +86,17 @@ macro raon1_up_loop(desc, exp_i, col, gu) {
     acqbulk();
     ureg u32 col = (ctaid_x() << 3) + warp_id();
     ureg u32 inter = param_u32(desc, 64);
-    ureg u32 route = ctaid_y();
-    ureg u32 exp_i = shfl_idx(ldg32_persist(ptr_add(param_u64(desc, 40), route, 4)), 0);
+     
+    ureg u32 exp_i = shfl_idx(ldg32_persist(ptr_add(param_u64(desc, 40), ctaid_y(), 4)), 0);
     if (col < inter && exp_i < param_u32(desc, 56)) {
         reg f32 gu[2];
         gu[0] = 0.0f;
         gu[1] = 0.0f;
         raon1_up_loop(desc, exp_i, col, gu);
         if (lane_id() == 0) {
-            reg f32 y = 0.0f;
+            reg f32 y;
             situ_exact_f32(gu[0], gu[1], u32_as_f32(param_u32(desc, 68)), u32_as_f32(param_u32(desc, 72)), y);
-            stg16(ptr_add(param_u64(desc, 48), mul_wide_u32(route, inter) + u32_to_u64(col), 2), f32_to_bf16(y));
+            stg16(ptr_add(param_u64(desc, 48), mul_wide_u32(ctaid_y(), inter) + u32_to_u64(col), 2), f32_to_bf16(y));
         }
     }
     preexit();
@@ -107,7 +108,7 @@ macro raon1_dn_route(desc, col, r, tot) {
         ureg u32 inter_ = param_u32(desc, 68);
         ureg u64 er_ = mul_wide_u32(exp_i_, param_u32(desc, 64)) + u32_to_u64(col);
         reg f32 dot_ = 0.0f;
-        pipeline(4) for (reg u32 c_ = lane_id(); c_ < (inter_ >> 4); c_ += 32) {
+        pipeline(4) for (u32 c_ = lane_id(); c_ < (inter_ >> 4); c_ += 32) {
             reg u32x4 wv_ = ldg128_stream(ptr_add(ptr_add(param_u64(desc, 0), er_, inter_), c_, 16));
             reg u32 ci_ = c_;
             reg f32 sc_ = u32_as_f32(ldg8_persist(ptr_add(ptr_add(param_u64(desc, 8), er_, inter_ >> 5), ci_ >> 1,
@@ -126,13 +127,13 @@ macro raon1_dn_route(desc, col, r, tot) {
     acqbulk();
     ureg u32 col = ctaid_x();
     if (col < param_u32(desc, 64)) {
-        ureg u32 wid = warp_id();
+         
         reg f32 tot = 0.0f;
-        for (ureg u32 r = wid; r < param_u32(desc, 60); r += 8) {
+        for (ureg u32 r = warp_id(); r < param_u32(desc, 60); r += 8) {
             raon1_dn_route(desc, col, r, tot);
         }
         if (lane_id() == 0) {
-            sts32(s_tot, wid, tot);
+            sts32(s_tot, warp_id(), tot);
         }
         barrier();
         if (tid_x() == 0) {
@@ -193,7 +194,7 @@ macro raon1_rda_loop(desc, sh_buf, st, meta, a_exp) {
     ureg u32 heads_ = param_u32(desc, 100);
     ureg u32 proj_ = heads_ << 7;
     reg u64 out_p_ = param_u64(desc, 48);
-    reg u32 lane_ = lane_id();
+     
     reg u32 v0_ = (ctaid_z() << 4) + (warp_id() << 2);
     for (ureg u32 i_ = 0; i_ < meta[1]; i_ += 1) {
         reg u32 r_idx_ = meta[0] + i_;
@@ -208,7 +209,7 @@ macro raon1_rda_loop(desc, sh_buf, st, meta, a_exp) {
         rao_rda_stage_dec(param_u64(desc, 16), param_u64(desc, 40), a_exp, u64_pack(row_, proj_), sh_buf);
         reg f32 out_v_[4];
         raon1_rda_step(sh_buf, st, v0_, out_v_);
-        if (shfl_idx(out_p_[0] | out_p_[1], 0) != 0 && lane_ == 0) {
+        if (shfl_idx(out_p_[0] | out_p_[1], 0) != 0 && lane_id() == 0) {
             stg64(ptr_add(out_p_, mul_wide_u32(row_, proj_) + u32_to_u64((ctaid_x() << 7) + v0_), 2),
                 pack_u32x2(pack_bf16x2(out_v_[0], out_v_[1]), pack_bf16x2(out_v_[2], out_v_[3])));
         }
@@ -218,29 +219,29 @@ macro raon1_rda_loop(desc, sh_buf, st, meta, a_exp) {
 @pdl @concept(recurrent) kernel[128, 40] raon1_rda_fast(blob[112, 8] desc) {
     shared f32 sh_buf[516];
     acqbulk();
-    ureg u32 head = ctaid_x();
-    ureg u32 sq = ctaid_y();
+     
+     
     ureg u32 heads = param_u32(desc, 100);
-    if (head >= heads || sq >= param_u32(desc, 96)) {
+    if (ctaid_x() >= heads || ctaid_y() >= param_u32(desc, 96)) {
         preexit();
         return;
     }
-    reg f32 a_exp = 0.0f;
-    exp_exact_f32(u32_as_f32(ldg32_persist(ptr_add(param_u64(desc, 32), head, 4))), a_exp);
-    reg u32 beg = 0;
+    reg f32 a_exp;
+    exp_exact_f32(u32_as_f32(ldg32_persist(ptr_add(param_u64(desc, 32), ctaid_x(), 4))), a_exp);
+    reg u32 beg;
     reg u32 cnt = 0;
     reg u32 has_sri = 0;
     reg u32 slot = 0;
     reg u64 sri_p = param_u64(desc, 80);
-    seq_lane_bounds_or_exit(param_u64(desc, 72), param_u64(desc, 88), sq, beg, cnt);
+    seq_lane_bounds_or_exit(param_u64(desc, 72), param_u64(desc, 88), ctaid_y(), beg, cnt);
     has_sri = sri_p[0] | sri_p[1];
-    rao_rda_slot(param_u64(desc, 56), param_u64(desc, 64), sri_p, u64_pack(sq, beg), slot);
+    rao_rda_slot(param_u64(desc, 56), param_u64(desc, 64), sri_p, u64_pack(ctaid_y(), beg), slot);
     ureg u32 meta[3];
     meta[0] = shfl_idx(beg, 0);
     meta[1] = shfl_idx(cnt, 0);
     meta[2] = shfl_idx(has_sri, 0);
     reg u64 base_p = ptr_add(param_u64(desc, 0),
-        (mul_wide_u32(shfl_idx(slot, 0) * heads + head, 128) + u32_to_u64((ctaid_z() << 4)
+        (mul_wide_u32(shfl_idx(slot, 0) * heads + ctaid_x(), 128) + u32_to_u64((ctaid_z() << 4)
             + (warp_id() << 2))) << 7, 4);
     reg f32x4 st[4];
     raon1_rda_io(0, base_p, st);
@@ -252,12 +253,12 @@ macro raon1_rda_loop(desc, sh_buf, st, meta, a_exp) {
 }
 
 macro r1m_issue_ab(st_off, desc, bases, kt) {
-    reg u32 tid_ = tid_x();
-    reg u32 c0_ = tid_ & 7;
+     
+    reg u32 c0_ = tid_x() & 7;
     ureg u32 hid_ = param_u32(desc, 36);
     ureg u32 k_off_ = (kt << 6) + (c0_ << 3);
     unroll (q_ = 0..2) {
-        reg u32 r_ = (tid_ >> 3) + (q_ << 5);
+        reg u32 r_ = (tid_x() >> 3) + (q_ << 5);
         reg u32 sw_ = (r_ << 7) | ((c0_ ^ (r_ & 7)) << 4);
         reg u32 gr_ = bases[0] + r_;
         reg u32 ok_a_ = (gr_ < param_u32(desc, 32)) ? 1 : 0;
@@ -272,13 +273,13 @@ macro r1m_issue_ab(st_off, desc, bases, kt) {
 }
 
 macro r1m_mma_step(st_off, acc_g, acc_u) {
-    reg u32 wid_ = warp_id();
+     
     reg u32 lane_ = lane_id();
-    reg u32 ar_ = ((wid_ >> 1) << 4) + (lane_ & 15);
+    reg u32 ar_ = ((warp_id() >> 1) << 4) + (lane_ & 15);
     unroll (kh_ = 0..4) {
         reg u32x4 af_ = ldsm_x4(st_off + ((ar_ << 7) | ((((kh_ << 1) + (lane_ >> 4)) ^ (ar_ & 7)) << 4)));
         unroll (jp_ = 0..2) {
-            reg u32 br_ = (((wid_ & 1) << 5) + ((lane_ >> 4) << 3) + (lane_ & 7)) + (jp_ << 4);
+            reg u32 br_ = (((warp_id() & 1) << 5) + ((lane_ >> 4) << 3) + (lane_ & 7)) + (jp_ << 4);
             reg u32 bo_ = (br_ << 7) | ((((kh_ << 1) + ((lane_ >> 3) & 1)) ^ (br_ & 7)) << 4);
             reg u32x4 bg_ = ldsm_x4(st_off + 8192 + bo_);
             acc_g[jp_ << 1] = hmma16816_bf16(af_, lo_u32x2(bg_), acc_g[jp_ << 1]);
@@ -314,11 +315,11 @@ macro r1m_epilogue(IS_SITU, desc, bases, acc_g, acc_u) {
     ureg u32 rows_ = param_u32(desc, 32);
     ureg u32 inter_ = param_u32(desc, 40);
     ureg u64 out_p_ = param_u64(desc, 24);
-    reg u32 wid_ = warp_id();
-    reg u32 lane_ = lane_id();
-    reg u32 r0_ = bases[0] + ((wid_ >> 1) << 4) + (lane_ >> 2);
+     
+     
+    reg u32 r0_ = bases[0] + ((warp_id() >> 1) << 4) + (lane_id() >> 2);
     unroll (j_ = 0..4) {
-        reg u32 col_ = (bases[1] + ((wid_ & 1) << 5) + ((lane_ & 3) << 1)) + (j_ << 3);
+        reg u32 col_ = (bases[1] + ((warp_id() & 1) << 5) + ((lane_id() & 3) << 1)) + (j_ << 3);
         if (col_ < inter_) {
             if (r0_ < rows_) {
                 reg f32 yy_[2];
@@ -474,10 +475,7 @@ macro r1f_mla_store(IS_SPLIT, desc, out_v) {
     acc[17] = 0.0f;
     r1f_mla_scan(kv_view, bnd, sh_q, acc);
     reg f32 out_v[4];
-    out_v[0] = 0.0f;
-    out_v[1] = 0.0f;
-    out_v[2] = 0.0f;
-    out_v[3] = 0.0f;
+    lin_set_quad(out_v, 0.0f, 0.0f, 0.0f, 0.0f);
     rao_mla_merge(sh_ml, sh_o, acc, out_v);
     r1f_mla_store(IS_SPLIT, desc, out_v);
     preexit();

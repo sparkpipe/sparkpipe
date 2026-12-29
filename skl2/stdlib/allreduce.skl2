@@ -180,21 +180,21 @@ primitive std.allreduce @v4 {
 @concept(allreduce)
 @pdl
 kernel[128, 32] allreduce_wqe_stg128(
-    global u32* wqe_ring,
-    global u32* doorbell_reg,
-    global u32* payload_src,
+    u32* wqe_ring,
+    u32* doorbell_reg,
+    u32* payload_src,
     u32 wqe_words4,
     u32 doorbell_val
 ) {
     acqbulk();
     if (ctaid_x() == 0) {
-        reg u32 tid = tid_x();
-        for (reg u32 idx = tid; idx < wqe_words4; idx += 128) {
+         
+        for (u32 idx = tid_x(); idx < wqe_words4; idx += 128) {
             stg128_sys(ptr_add(wqe_ring, idx, 16), ldg128_stream(ptr_add(payload_src, idx, 16)));
         }
         membar_sys();
         barrier();
-        if (tid == 0) {
+        if (tid_x() == 0) {
             stg32_sys(doorbell_reg, doorbell_val);
         }
     }
@@ -204,10 +204,10 @@ kernel[128, 32] allreduce_wqe_stg128(
 @concept(allreduce)
 @pdl
 template kernel[256, 64] ar_combine_norm_tpl<M>(
-    global u32* rank0_bf16,
-    global u32* rank1_bf16,
-    global u32* weight_bf16,
-    global u32* out_bf16,
+    u32* rank0_bf16,
+    u32* rank1_bf16,
+    u32* weight_bf16,
+    u32* out_bf16,
     u32 rows,
     u32 chunks16,
     f32 eps,
@@ -225,7 +225,7 @@ template kernel[256, 64] ar_combine_norm_tpl<M>(
     ureg u64 po = ptr_add(out_bf16, off, 32);
     reg f32 s0 = 0.0f;
     reg f32 s1 = 0.0f;
-    pipeline(2) for (reg u32 c = tid; c < chunks16; c += 256) {
+    pipeline(2) for (u32 c = tid; c < chunks16; c += 256) {
         reg u32x8 a = ldg256_stream(ptr_add(p0, c, 32));
         reg u32x8 b = ldg256_stream(ptr_add(p1, c, 32));
         unroll (k = 0..8) {
@@ -247,7 +247,7 @@ template kernel[256, 64] ar_combine_norm_tpl<M>(
         bsum = bsum + lds32(smem, w);
     }
     reg f32 ir = rsqrt(fma(bsum, inv_dim, eps));
-    pipeline(2) for (reg u32 c = tid; c < chunks16; c += 256) {
+    pipeline(2) for (u32 c = tid; c < chunks16; c += 256) {
         reg u32x8 hv = ldg256_persist(ptr_add(p0, c, 32));
         reg u32x8 wv = ldg256_persist(ptr_add(weight_bf16, c, 32));
         unroll (k = 0..8) {

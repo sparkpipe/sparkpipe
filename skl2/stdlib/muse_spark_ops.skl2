@@ -51,7 +51,7 @@ const MS_NEG_INF = 0xFF800000;
 
 @export macro ms_bf16_rsqrt(src_row, cfg, sh_red, out_tot, out_inv) {
     reg f32 _sq = 0.0f;
-    for (reg u32 _c = tid_x(); _c < cfg.x; _c += 256) {
+    for (u32 _c = tid_x(); _c < cfg.x; _c += 256) {
         reg u32x2 _ev = ldg64_stream(ptr_add(src_row, _c, 8));
         reg f32 _fv[4];
         ms_unpack_bf16(_ev, _fv);
@@ -78,15 +78,15 @@ const MS_NEG_INF = 0xFF800000;
 @export macro ms_norm_rope64(ptrs, rcfg, sh_red, sh_buf, out_val) {
     reg u32 tid = tid_x();
     reg f32 _xv = bf16_lo(ldg16_stream(ptr_add(ptrs[0], tid, 2)));
-    reg f32 _inv = 0.0f;
+    reg f32 _inv;
     ms_rsqrt64(_xv, u32_as_f32(rcfg.z), sh_red, _inv);
     sts32(sh_buf, tid, _xv * _inv);
     barrier();
     out_val = lds32(sh_buf, tid);
     if (rcfg.y != 0) {
         reg f32 _ang = u32_to_f32(rcfg.x) * u32_as_f32(ldg32_persist(ptr_add(ptrs[1], tid & 31, 4)));
-        reg f32 _sn = 0.0f;
-        reg f32 _cs = 0.0f;
+        reg f32 _sn;
+        reg f32 _cs;
         sincos_pos_f32(_ang, _sn, _cs);
         reg f32 _oth = lds32(sh_buf, tid ^ 32);
         out_val = (tid < 32) ? fma(out_val, _cs, 0.0f - _oth * _sn) : fma(out_val, _cs, _oth * _sn);
@@ -94,10 +94,10 @@ const MS_NEG_INF = 0xFF800000;
 }
 
 @export macro ms_store_part(out_p, a0, a1, rmax, rsum) {
-    reg u32 _ln = lane_id();
-    stg32(ptr_add(out_p, _ln << 1, 4), f32_as_u32(a0));
-    stg32(ptr_add(out_p, (_ln << 1) + 1, 4), f32_as_u32(a1));
-    if (_ln == 0) {
+     
+    stg32(ptr_add(out_p, lane_id() << 1, 4), f32_as_u32(a0));
+    stg32(ptr_add(out_p, (lane_id() << 1) + 1, 4), f32_as_u32(a1));
+    if (lane_id() == 0) {
         stg32(ptr_add(out_p, 64, 4), f32_as_u32(rmax));
         stg32(ptr_add(out_p, 65, 4), f32_as_u32(rsum));
     }
@@ -114,30 +114,30 @@ const MS_NEG_INF = 0xFF800000;
 }
 
 @export macro ms_gqa64_onorm(st_a, g_ptr, out_ptr, o_eps) {
-    reg f32 _is = 0.0f;
+    reg f32 _is;
     rcp_nr1_f32(st_a[4], _is);
-    reg f32 _o0 = 0.0f;
-    reg f32 _o1 = 0.0f;
+    reg f32 _o0;
+    reg f32 _o1;
     div_nr1_f32(st_a[5], st_a[4], _is, _o0);
     div_nr1_f32(st_a[6], st_a[4], _is, _o1);
     reg f32 _sq = warp_sum(fma(_o0, _o0, _o1 * _o1));
-    reg f32 _io = 0.0f;
+    reg f32 _io;
     rsqrt_exact_div(_sq, 64.0f, o_eps, _io);
-    reg u32 _ln = lane_id();
-    reg u32 _gp = ldg32_stream(ptr_add(g_ptr, _ln << 1, 2));
+     
+    reg u32 _gp = ldg32_stream(ptr_add(g_ptr, lane_id() << 1, 2));
     reg f32 _g0 = bf16_lo(_gp);
-    reg f32 _g1 = bf16_hi(_gp);
+     
     reg f32 _sg0 = 0.0f;
     reg f32 _sg1 = 0.0f;
     sigmoid_exact_f32(_g0, _sg0);
-    sigmoid_exact_f32(_g1, _sg1);
-    stg32(ptr_add(out_ptr, _ln << 1, 2), pack_bf16x2(_o0 * _io * _sg0, _o1 * _io * _sg1));
+    sigmoid_exact_f32(bf16_hi(_gp), _sg1);
+    stg32(ptr_add(out_ptr, lane_id() << 1, 2), pack_bf16x2(_o0 * _io * _sg0, _o1 * _io * _sg1));
 }
 
-@export macro ms_gqa64_tile(s_kv, tkeys, st_a) {
+macro ms_gqa64_tile(s_kv, tkeys, st_a) {
     reg u32 _ln = lane_id();
     reg f32 _scl = u32_as_f32(MS_NEG_INF);
-    for (reg u32 _t = 0; _t < tkeys; _t += 1) {
+    for (u32 _t = 0; _t < tkeys; _t += 1) {
         reg u32 _kp = lds32(s_kv, (_t << 5) + _ln);
         reg f32 _dot = warp_sum(fma(st_a[0], bf16_lo(_kp), st_a[1] * bf16_hi(_kp)));
         if (_ln == _t) {
@@ -152,14 +152,14 @@ const MS_NEG_INF = 0xFF800000;
     }
     reg f32 _wt = 0.0f;
     if (_ln < tkeys) {
-        reg f32 _d1 = _scl - _nxt;
-        exp_exact_f32(_d1, _wt);
+         
+        exp_exact_f32((_scl - _nxt), _wt);
     }
     st_a[4] = fma(st_a[4], _car, warp_sum(_wt));
-    st_a[5] = st_a[5] * _car;
+    st_a[5] *= _car;
     st_a[6] = st_a[6] * _car;
     st_a[3] = _nxt;
-    for (reg u32 _t = 0; _t < tkeys; _t += 1) {
+    for (u32 _t = 0; _t < tkeys; _t += 1) {
         reg f32 _w = shfl_idx(_wt, _t);
         reg u32 _vp = lds32(s_kv, 1024 + (_t << 5) + _ln);
         st_a[5] = fma(_w, bf16_lo(_vp), st_a[5]);
@@ -167,10 +167,10 @@ const MS_NEG_INF = 0xFF800000;
     }
 }
 
-@export macro ms_gqa64_stage(kv_view, s_kv, sl_fk, tk_p, c1) {
-    reg u32 _t = tid_x();
-    reg u32 _lk = _t >> 3;
-    reg u32 _lc = _t & 7;
+macro ms_gqa64_stage(kv_view, s_kv, sl_fk, tk_p, c1) {
+     
+    reg u32 _lk = tid_x() >> 3;
+    reg u32 _lc = tid_x() & 7;
     reg u32 _hm = u64_hi(c1);
     reg u32 _kvh = _hm & 255;
     reg u32 _kh = (_hm >> 8) & 255;
@@ -196,7 +196,7 @@ const MS_NEG_INF = 0xFF800000;
     }
 }
 
-@export macro ms_page_slot(kv_view, sq_cur, tr_kvh, io_sl, out_ok) {
+macro ms_page_slot(kv_view, sq_cur, tr_kvh, io_sl, out_ok) {
     out_ok = 1;
     if ((tr_kvh >> 8) == 0) {
         kv_shard_slot_addr(kv_view, u64_lo(sq_cur), u64_hi(sq_cur), (tr_kvh & 255) << 8, io_sl, out_ok);
@@ -230,7 +230,7 @@ const MS_NEG_INF = 0xFF800000;
                 ms_gqa64_tile(s_kv, _tk, st_a);
             }
             barrier();
-            _p = _p + _tk;
+            _p += _tk;
         }
         _cur = _pe;
     }
@@ -238,7 +238,7 @@ const MS_NEG_INF = 0xFF800000;
 
 @export macro ms_gather_rsqrt(SCALED, ptrs, gcfg, sh_red, out_inv) {
     reg f32 _sq = 0.0f;
-    for (reg u32 _c = tid_x(); _c < gcfg.w; _c += 256) {
+    for (u32 _c = tid_x(); _c < gcfg.w; _c += 256) {
         reg f32 _fv[4];
         ms_gather_ld4(ptrs[0], gcfg, _c, _fv);
         if constexpr (SCALED == 1) {
@@ -246,7 +246,7 @@ const MS_NEG_INF = 0xFF800000;
         }
         ms_sq4(_fv, _sq);
     }
-    reg f32 _tot = 0.0f;
+    reg f32 _tot;
     block_reduce_sum_exact(_sq, sh_red, warp_id(), lane_id(), _tot);
     out_inv = 0.0f;
     rsqrt_exact_div(_tot, u32_to_f32(u64_lo(ptrs[2])), u32_as_f32(u64_hi(ptrs[2])), out_inv);
@@ -255,12 +255,12 @@ const MS_NEG_INF = 0xFF800000;
 @export macro ms_pack_rt(rt_ptrs, s_pr, s_sc, s_cnt, rcfg) {
     if (tid_x() == 0) {
         reg u32 _cnt = 0;
-        for (reg u32 _k = 0; _k < rcfg.y; _k += 1) {
+        for (u32 _k = 0; _k < rcfg.y; _k += 1) {
             reg u32 _rt = rcfg.x * rcfg.y + _k;
             if (_cnt < 8 && ldg32_persist(ptr_add(rt_ptrs[0], _rt, 4)) < rcfg.z) {
                 sts32(s_pr, _cnt, ldg32_persist(ptr_add(rt_ptrs[1], _rt, 4)));
                 sts32(s_sc, _cnt, u32_as_f32(ldg32_persist(ptr_add(rt_ptrs[2], _rt, 4))));
-                _cnt = _cnt + 1;
+                _cnt += 1;
             }
         }
         sts32(s_cnt, 0, _cnt);
@@ -314,11 +314,11 @@ const MS_NEG_INF = 0xFF800000;
     }
     reg f32 _wt = 0.0f;
     if (_ln < kcfg.x && _scl != u32_as_f32(MS_NEG_INF)) {
-        reg f32 _d1 = _scl - _nxt;
-        exp_exact_f32(_d1, _wt);
+         
+        exp_exact_f32((_scl - _nxt), _wt);
     }
     st_a[2] = fma(st_a[2], _car, warp_sum(_wt));
-    st_a[3] = st_a[3] * _car;
+    st_a[3] *= _car;
     st_a[4] = st_a[4] * _car;
     st_a[1] = _nxt;
     for (ureg u32 _t = 0; _t < kcfg.x; _t += 1) {
