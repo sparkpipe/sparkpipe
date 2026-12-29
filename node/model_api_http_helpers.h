@@ -88,6 +88,8 @@ static const char *api_http_status_text(int32_t code)
 {
 	if (code == 200)
 		return "OK";
+	if (code == 408)
+		return "Request Timeout";
 	if (code == 503)
 		return "Service Unavailable";
 	return "Error";
@@ -157,10 +159,24 @@ static int32_t api_http_buf_grow_alloc(ApiHttpReq *req, size_t need)
 	return 1;
 }
 
-static int32_t api_http_recv_headers(int32_t fd, ApiHttpReq *req)
+static int32_t api_step_deadline(int32_t fd, uint64_t deadline_ms)
+{
+	uint64_t now = api_now_ms();
+	if (now >= deadline_ms) {
+		errno = ETIMEDOUT;
+		return 0;
+	}
+	api_set_sock_timeout(fd, deadline_ms - now);
+	return 1;
+}
+
+static int32_t api_http_recv_headers(int32_t fd, ApiHttpReq *req, uint64_t deadline_ms)
 {
 	while (req->total < req->buf_cap - 1u) {
-		ssize_t n = recv(fd, req->buf + req->total, req->buf_cap - 1u - req->total, 0);
+		ssize_t n;
+		if (!api_step_deadline(fd, deadline_ms))
+			return 0;
+		n = recv(fd, req->buf + req->total, req->buf_cap - 1u - req->total, 0);
 		char *end;
 		if (n < 0 && errno == EINTR)
 			continue;
@@ -247,7 +263,7 @@ static int32_t api_http_parse_length(ApiHttpReq *req)
 	return 1;
 }
 
-static int32_t api_http_recv_body(int32_t fd, ApiHttpReq *req)
+static int32_t api_http_recv_body(int32_t fd, ApiHttpReq *req, uint64_t deadline_ms)
 {
 	size_t target = req->header_end + (size_t)req->body_len;
 	if (!req->body_len) {
@@ -259,6 +275,8 @@ static int32_t api_http_recv_body(int32_t fd, ApiHttpReq *req)
 		return 0;
 	while (req->total < target) {
 		ssize_t n;
+		if (!api_step_deadline(fd, deadline_ms))
+			return 0;
 		api_quickack(fd);
 		n = recv(fd, req->buf + req->total, target - req->total, 0);
 		if (n < 0 && errno == EINTR)
@@ -274,18 +292,20 @@ static int32_t api_http_recv_body(int32_t fd, ApiHttpReq *req)
 
 static int32_t api_read_http_req(int32_t fd, ApiHttpReq *req)
 {
+	uint64_t deadline_ms = api_now_ms() + api_io_timeout_ms();
 	memset(req, 0, offsetof(ApiHttpReq, inline_buf));
 	req->buf = req->inline_buf;
 	req->buf_cap = sizeof(req->inline_buf);
 	req->jumbo_slot = -1;
 	req->inline_buf[0] = '\0';
-	if (!api_http_recv_headers(fd, req) ||
+	if (!api_http_recv_headers(fd, req, deadline_ms) ||
 		!api_http_parse_start_line(req) ||
 		!api_http_parse_length(req) ||
-		!api_http_recv_body(fd, req)) {
+		!api_http_recv_body(fd, req, deadline_ms)) {
 		api_http_buf_free(req);
 		return 0;
 	}
+	api_set_sock_timeout(fd, api_io_timeout_ms());
 	return 1;
 }
 

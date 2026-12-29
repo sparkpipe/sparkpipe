@@ -613,12 +613,45 @@ static void LruTestLargeStateDemote(void)
 	(void)SparkKvPageStoreDestroy(&h.stores[0]);
 }
 
+static void LruTestExtendedRollback(void)
+{
+	LruHarness h;
+	SparkModelDriverCacheLane lane;
+	uint32_t first_page = 0u;
+	uint32_t tx_page = 0u;
+	uint32_t flags = 0u;
+	uint32_t page0;
+	uint32_t page1;
+	LruInit(&h);
+	memset(&lane, 0, sizeof(lane));
+	lane.request_generation = 1u;
+	lane.step_generation = 1u;
+	lane.sequence_id = 5001u;
+	lane.resident_sequence_slot = 0u;
+	lane.context_token_count = 2u * LRU_BLOCK_TOKENS;
+	CHECK(SparkKvPageCacheBeginLane(&h.cache, &lane, &first_page) == SPARK_STATUS_OK);
+	page0 = h.sequences[0].mutable_logical_page_index;
+	page1 = h.sequences[0].mutable_following_pages[0];
+	CHECK(h.sequences[0].mutable_page_count == 2u && h.arena.allocated_block_count == 2u);
+	lane.context_token_count = 4u * LRU_BLOCK_TOKENS;
+	CHECK(SparkKvPageCacheBeginLaneTransaction(&h.cache, &lane, &tx_page, &flags) == SPARK_STATUS_OK);
+	CHECK(flags == SPARK_KV_PAGE_CACHE_MUTATION_EXTENDED_MUTABLE && h.sequences[0].mutable_page_count == 4u);
+	CHECK(SparkKvPageCacheRollbackLaneTransaction(&h.cache, &lane, flags) == SPARK_STATUS_OK);
+	CHECK(h.sequences[0].mutable_page_count == 2u && h.sequences[0].mutable_block_identity_count == 0u);
+	CHECK(h.sequences[0].mutable_logical_page_index == page0 && h.sequences[0].mutable_following_pages[0] == page1);
+	CHECK(h.blocks[page0].reference_count == 1u && h.blocks[page1].reference_count == 1u);
+	lane.context_token_count = 2u * LRU_BLOCK_TOKENS;
+	CHECK(SparkKvPageCacheCompleteLane(&h.cache, &lane) == SPARK_STATUS_OK);
+	CHECK(SparkKvPageCacheReleaseLane(&h.cache, 0u, lane.sequence_id) == SPARK_STATUS_OK);
+}
+
 int main(void)
 {
 	uint32_t round;
 	LruTestZeroedGuards();
 	LruTestZeroHeapExportAdopt();
 	LruTestLargeStateDemote();
+	LruTestExtendedRollback();
 	for (round = 0u; round < LRU_ROUNDS; round++) {
 		lru_seed = 17u + round;
 		lru_state = lru_seed;

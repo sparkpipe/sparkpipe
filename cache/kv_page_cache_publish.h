@@ -344,7 +344,7 @@ static SparkStatus kvpc_seal_one(
 		}
 	}
 	token_count = sequence->mutable_first_token_index + cache->kv_cache_arena->block_token_count;
-	identity = sealed < sequence->mutable_block_identity_count
+	identity = sealed < (sequence->mutable_block_identity_count & 0xFFFFu)
 		? &sequence->mutable_block_identities[sealed] : 0;
 	entry_index = identity != 0
 		? kvpc_find_entry(cache, identity, token_count, 0u) : SPARK_KV_PAGE_CACHE_NO_INDEX;
@@ -516,7 +516,7 @@ SparkStatus SparkPcacheCompleteVerify(
 	}
 	full = ((uint32_t)kept_context_token_count - first) / block;
 	keep = full + (((uint32_t)kept_context_token_count - first) % block != 0u ? 1u : 0u);
-	identities = sequence->mutable_block_identity_count;
+	identities = sequence->mutable_block_identity_count & 0xFFFFu;
 	if (keep > sequence->mutable_page_count || full > identities) {
 		SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
 	}

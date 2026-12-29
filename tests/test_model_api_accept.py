@@ -28,6 +28,102 @@ static double TestCpuSeconds(void)
 	return((double)usage.ru_utime.tv_sec + (double)usage.ru_utime.tv_usec / 1e6 + (double)usage.ru_stime.tv_sec + (double)usage.ru_stime.tv_usec / 1e6);
 }
 
+
+static void TestSd09AndSd10(void)
+{
+	struct sockaddr_in addr;
+	socklen_t alen = sizeof(addr);
+	int srv, cli[API_MAX_CONNECTIONS], i;
+	char rbuf[256];
+	uint32_t base_t[1000], tail_t[700];
+	char utf_buf[3003];
+	ApiPromptInput p1, p2;
+	ApiOptions opt;
+	ApiTokPrefixBase pbase = {0, 0u, 0u, -1};
+
+	setenv("SPARKPIPE_API_IO_TIMEOUT_MS", "120", 1);
+	srv = socket(AF_INET, SOCK_STREAM, 0);
+	assert(srv >= 0);
+	memset(&addr, 0, sizeof(addr));
+	addr.sin_family = AF_INET;
+	addr.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+	assert(bind(srv, (struct sockaddr *)&addr, sizeof(addr)) == 0 && listen(srv, SOMAXCONN) == 0);
+	assert(getsockname(srv, (struct sockaddr *)&addr, &alen) == 0);
+	for (i = 0; i < (int)API_MAX_CONNECTIONS; i++) {
+		pthread_t th;
+		int cfd;
+		cli[i] = socket(AF_INET, SOCK_STREAM, 0);
+		assert(cli[i] >= 0 && connect(cli[i], (struct sockaddr *)&addr, sizeof(addr)) == 0);
+		if ((i & 1) != 0)
+			assert(write(cli[i], "GET /health HTTP/1.1\r\n", 22) == 22);
+		cfd = api_accept(srv);
+		assert(cfd >= 0);
+		(void)__atomic_add_fetch(&ApiActiveConnections, 1u, __ATOMIC_ACQ_REL);
+		assert(pthread_create(&th, 0, api_connection, (void *)(intptr_t)cfd) == 0);
+		pthread_detach(th);
+	}
+	for (i = 0; i < (int)API_MAX_CONNECTIONS; i++) {
+		ssize_t n = read(cli[i], rbuf, sizeof(rbuf) - 1u);
+		assert(n > 0);
+		rbuf[n] = '\0';
+		assert(strstr(rbuf, "HTTP/1.1 408") != 0);
+		close(cli[i]);
+	}
+	for (i = 0; i < 100 && __atomic_load_n(&ApiActiveConnections, __ATOMIC_ACQUIRE) != 0u; i++) {
+		struct timespec nap = {0, 10000000L};
+		nanosleep(&nap, 0);
+	}
+	assert(__atomic_load_n(&ApiActiveConnections, __ATOMIC_ACQUIRE) == 0u);
+	{
+		pthread_t th;
+		int ok_cli = socket(AF_INET, SOCK_STREAM, 0), cfd;
+		ssize_t n;
+		assert(ok_cli >= 0 && connect(ok_cli, (struct sockaddr *)&addr, sizeof(addr)) == 0);
+		cfd = api_accept(srv);
+		(void)__atomic_add_fetch(&ApiActiveConnections, 1u, __ATOMIC_ACQ_REL);
+		assert(pthread_create(&th, 0, api_connection, (void *)(intptr_t)cfd) == 0);
+		assert(write(ok_cli, "GET /health/live HTTP/1.1\r\nHost: localhost\r\n\r\n", 46) == 46);
+		n = read(ok_cli, rbuf, sizeof(rbuf) - 1u);
+		assert(n > 0);
+		rbuf[n] = '\0';
+		assert(strstr(rbuf, "HTTP/1.1 200 OK") != 0);
+		close(ok_cli);
+		assert(pthread_join(th, 0) == 0);
+	}
+	close(srv);
+
+	for (i = 0; i < 1000; i++)
+		base_t[i] = 10000u + (uint32_t)i;
+	for (i = 0; i < 420; i++)
+		tail_t[i] = base_t[580 + i];
+	for (i = 420; i < 700; i++)
+		tail_t[i] = 90000u + (uint32_t)i;
+	assert(api_tok_unique_overlap(base_t, 1000u, tail_t, 700u) == 420u);
+	memcpy(base_t + 980, base_t + 580, 20u * sizeof(uint32_t));
+	memcpy(tail_t, base_t + 580, 420u * sizeof(uint32_t));
+	assert(api_tok_unique_overlap(base_t, 1000u, tail_t, 700u) == 0u);
+
+	for (i = 0; i < 1000; i++)
+		memcpy(utf_buf + 3 * i, "\xe2\x96\x81", 3u);
+	utf_buf[3000] = '\0';
+	assert(((uint8_t)utf_buf[api_tok_find_splice_back(utf_buf, 2501u)] & 0xc0u) != 0x80u);
+
+	memset(&p1, 0, sizeof(p1));
+	memset(&opt, 0, sizeof(opt));
+	p1.text = utf_buf;
+	p1.bytes = 2400u;
+	p1.chat = 1u;
+	p1.suffix_off = 2380u;
+	api_tok_slot_store_alloc(&p1, base_t, 400u, &opt);
+	p2 = p1;
+	p2.prompt = 0;
+	p2.chat = 2u;
+	assert(api_tok_exact_hit_alloc(0u, api_fnv1a64(p2.text, p2.bytes), 0u, &p2, &opt) == 0);
+	p2.bytes = 2700u;
+	api_tok_prefix_cand_pool(0u, &p2, &pbase);
+	assert(pbase.toks == 0);
+}
+
 int main(void)
 {
 	struct rlimit limit,low;
@@ -89,12 +185,24 @@ int main(void)
 		nanosleep(&tick,0);
 	assert(Accepted >= 0);
 	assert(pthread_join(thread,0) == 0);
+	{
+		struct timeval tv_r = {0, 0}, tv_s = {0, 0};
+		socklen_t tl = sizeof(tv_r);
+		assert(getsockopt(Accepted, SOL_SOCKET, SO_RCVTIMEO, &tv_r, &tl) == 0 && tv_r.tv_sec == API_IO_TIMEOUT_SECONDS);
+		assert(getsockopt(Accepted, SOL_SOCKET, SO_SNDTIMEO, &tv_s, &tl) == 0 && tv_s.tv_sec == API_IO_TIMEOUT_SECONDS);
+	}
 	assert(write(client,"x",1) == 1);
 	{
 		char byte = 0;
 		assert(read(Accepted,&byte,1) == 1 && byte == 'x');
 	}
 	fprintf(stdout,"accepted after fds freed\n");
+	while (filled > 0) close(fillers[--filled]);
+	close(Accepted);
+	close(client);
+	close(server);
+	(void)api_raise_open_files();
+	TestSd09AndSd10();
 	return(0);
 }
 '''
@@ -106,7 +214,7 @@ def main():
         binary = Path(directory) / "probe"
         source.write_text(HARNESS)
         subprocess.run([
-            "cc", "-std=c11", "-O1", "-D_GNU_SOURCE", "-pthread",
+            "cc", "-std=c11", "-O1", "-g", "-Wall", "-Wextra", "-Werror", "-fsanitize=address,undefined", "-fno-sanitize-recover=all", "-D_GNU_SOURCE", "-pthread",
             "-DSPARK_BUILD_COMMIT=\"test\"", "-DSPARK_BUILD_BACKEND=\"test\"", "-DSPARK_BUILD_KERNEL_PROVIDER=\"skl2\"",
             "-I.", "-Iinclude", "-Isrc", "-Imodel-families/common/include",
             str(source), "build/libsparkpipe_runtime.a",

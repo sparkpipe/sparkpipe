@@ -485,6 +485,7 @@ static SparkStatus kvpc_bind_lane(
 	sequence->terminal_entry_index = prefix_entry_index;
 	sequence->mutable_logical_page_index = SPARK_KV_CACHE_NO_BLOCK;
 	sequence->mutable_page_count = 0u;
+	sequence->mutable_block_identity_count = 0u;
 	if (prefix_entry_index != SPARK_KV_PAGE_CACHE_NO_INDEX) {
 		kvpc_ref(cache, prefix_entry_index);
 	}
