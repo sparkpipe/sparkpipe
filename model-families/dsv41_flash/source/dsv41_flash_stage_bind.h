@@ -399,7 +399,7 @@ static uint32_t DfCellEntryOk(const D41PackEntry *e, uint32_t groups, uint32_t r
 }
 
 static SparkStatus DfScanCells(D41ModelState *s, SparkWeightdLazyPack *lp, uint8_t *place[][2],
-	uint64_t bytes[2], uint64_t sep_inp[2])
+	const uint64_t bytes[2], uint64_t sep_inp[2])
 {
 	uint32_t kinds[2] = {SPARK_DSV41_FLASH_STAGEPACK_TENSOR_EXPERT_W13_SLICE,
 		SPARK_DSV41_FLASH_STAGEPACK_TENSOR_EXPERT_W2_SLICE};
@@ -445,7 +445,7 @@ static SparkStatus D41PackCells(D41ModelState *s, SparkWeightdLazyPack *lp)
 	SparkStatus st = SPARK_STATUS_OK;
 	for (uint32_t i = 0u; i < D41_LAYERS && !st; ++i)
 		st = DfPackLayerCells(s, i, place[i], scratch, &sep);
-	if (!st && D41_BACKUP_LAYERS && whole)
+	if (!st && D41_BACKUP_LAYERS != 0u && whole)
 		st = DfInitBackupCells(s, bytes[0] / groups, bytes[1] / groups);
 	if (SparkGpuDeviceSynchronize() && !st)
 		st = SPARK_STATUS_INTERNAL_ERROR;

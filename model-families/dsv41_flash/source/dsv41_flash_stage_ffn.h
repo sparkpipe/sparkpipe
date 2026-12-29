@@ -146,7 +146,7 @@ static SparkStatus DfExchCounts(D41ModelState *s, uint32_t routed, const uint8_t
 	return SPARK_STATUS_OK;
 }
 
-static void DfExchCommit(D41ModelState *s, uint32_t *pair, uint32_t rows, uint32_t cap, uint32_t routed)
+static void DfExchCommit(D41ModelState *s, const uint32_t *pair, uint32_t rows, uint32_t cap, uint32_t routed)
 {
 	uint32_t own = s->own_rows;
 	s->shuffle_rows = (own + D41_TP - 1u) / D41_TP;

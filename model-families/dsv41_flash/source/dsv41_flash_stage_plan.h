@@ -42,7 +42,7 @@ static SparkStatus DfCheckPackDir(const D41ModelState *s, const char *path)
 		e->payload_bytes, e->scale_bytes, why);
 }
 
-static uint64_t DfPlaceSpan(D41ModelState *s, size_t off, uint64_t *sz, size_t n, uint8_t *base)
+static uint64_t DfPlaceSpan(D41ModelState *s, size_t off, const uint64_t *sz, size_t n, uint8_t *base)
 {
 	uint64_t cur = 0u;
 	for (size_t i = 0u; i < n; ++i) {
@@ -396,7 +396,7 @@ static SparkStatus df_open_placement(D41ModelState *s, const char *pack_path)
 	return SPARK_STATUS_OK;
 }
 
-static SparkStatus DfUploadEngramNums(D41ModelState *s, uint64_t rows[2], const int64_t *num)
+static SparkStatus DfUploadEngramNums(D41ModelState *s, const uint64_t rows[2], const int64_t *num)
 {
 	size_t mul_b = D41_ENGRAM_MULTIPLIERS * 8u, col_b = D41_ENGRAM_COLUMNS * 8u;
 	for (uint32_t w = 0u; w < 2u; ++w) {

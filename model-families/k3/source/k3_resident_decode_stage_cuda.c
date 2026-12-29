@@ -134,7 +134,7 @@ static uint32_t K3ScratchFits(const SparkK3ScratchWidths *needs, const SparkK3Sc
 {
 	static const char *const names[] = { "qkvb", "query", "key", "value", "gate", "decay", "latent",
 		"attention_out", "gate_up", "intermediate", "retention", "shared_mid", "fused" };
-	uint32_t *need = (uint32_t *)needs, *have = (uint32_t *)capacity;
+	const uint32_t *need = (const uint32_t *)needs, *have = (const uint32_t *)capacity;
 	uint32_t fits = 1u;
 	K3_STATIC_ASSERT(sizeof(SparkK3ScratchWidths) == sizeof(names) / sizeof(names[0]) * sizeof(uint32_t),
 		"every scratch width has a name");
