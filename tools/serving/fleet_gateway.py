@@ -5,12 +5,13 @@ import hmac
 import json
 import math
 import os
+import posixpath
 import re
 import shlex
 import signal
 import sys
 import time
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 
 import aiohttp
 from aiohttp import web
@@ -33,7 +34,34 @@ SECRET_PATTERNS = (
 NAME = re.compile(r"^[a-z0-9][a-z0-9_.-]{0,63}$")
 CHAT_ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]{7,127}$")
 SAFE_PROPERTY = re.compile(r"^[A-Za-z0-9=_%./{}~@ -]+$")
-ROOT = re.compile(r"(\$HOME/[^\s;&|]+/root)(?:/|\s|$)")
+ROOT_CAND = re.compile(r"\$HOME/([^\s;&|]+/root)(?:/|\s|$)")
+ENGINE_REL_OK = re.compile(r"^[A-Za-z0-9_.-]+(?:/[A-Za-z0-9_.-]+)*/root/logs$")
+ENGINE_LOG_PY = (
+    "import sys\nfrom pathlib import Path\n"
+    "h = Path.home().resolve()\nd = (h / sys.argv[1]).resolve()\n"
+    "if h not in d.parents or not d.is_dir(): sys.exit(0)\n"
+    "fs = [p for p in d.glob('residentd-*.log') if not p.is_symlink() and p.is_file() and p.resolve().parent == d]\n"
+    "if not fs: sys.exit(0)\n"
+    "p = max(fs, key=lambda x: x.stat().st_mtime_ns)\n"
+    "with p.open('rb') as f:\n"
+    "    f.seek(0, 2); sz = f.tell(); f.seek(max(0, sz - 4194304))\n"
+    "    ls = f.read().decode('utf-8', 'replace').splitlines()[-int(sys.argv[2]):]\n"
+    "for x in ls: print(x)\n"
+)
+
+
+def canonical_engine_log_rel(node_start):
+    m = ROOT_CAND.search(node_start) if isinstance(node_start, str) else None
+    if not m or not re.fullmatch(r"[A-Za-z0-9_./-]+", m.group(1)):
+        return None
+    if ".." in PurePosixPath(m.group(1)).parts:
+        return None
+    norm = posixpath.normpath(m.group(1)) + "/logs"
+    return norm if ENGINE_REL_OK.fullmatch(norm) else None
+
+
+def valid_approver(val):
+    return isinstance(val, str) and bool(val) and val == val.strip() and not any(c in val for c in "\r\n\x00")
 DEFAULT_ALLOWED_COMMANDS = frozenset({
     "awk", "bash", "cat", "cp", "crontab", "cut", "date", "df", "dmesg", "du",
     "echo", "egrep", "env", "ethtool", "false", "fgrep", "find", "free", "git",
@@ -197,9 +225,9 @@ class Gateway:
         self.grants = {}
         self.engine_logs = {}
         for model in json.loads(Path(config["swap_config"]).read_text())["models"]:
-            match = ROOT.search(model["node_start"])
-            if match:
-                self.engine_logs[model["id"]] = match.group(1) + "/logs"
+            rel = canonical_engine_log_rel(model.get("node_start"))
+            if rel is not None:
+                self.engine_logs[model["id"]] = rel
         self.session = None
 
     async def start(self, app):
@@ -249,6 +277,14 @@ class Gateway:
         if host == self.hub:
             return ["bash", "-lc", command]
         return self.ssh + [host, f"exec timeout -k 5 {math.ceil(timeout)} bash -lc {shlex.quote(command)}"]
+
+    def engine_log_argv(self, host, rel_dir, lines):
+        if not isinstance(rel_dir, str) or not ENGINE_REL_OK.fullmatch(rel_dir) or ".." in PurePosixPath(rel_dir).parts:
+            raise ValueError("invalid engine log path")
+        n = str(max(1, min(int(lines), self.max_lines)))
+        if host == self.hub:
+            return ["python3", "-c", ENGINE_LOG_PY, rel_dir, n]
+        return self.ssh + [host, f"exec timeout -k 5 20 python3 -c {shlex.quote(ENGINE_LOG_PY)} {shlex.quote(rel_dir)} {shlex.quote(n)}"]
 
     async def _read_capped_stream(self, stream):
         cap = max(1024, self.max_output_bytes)
@@ -342,7 +378,7 @@ class Gateway:
             path = self.engine_logs.get(active)
             if path is None:
                 return web.json_response({"error": f"no engine log known for the loaded model {active!r}"}, status=404)
-            code, text, _ = await self.execute(self.plain_argv(node, f'tail -n {lines} "$(ls -t {path}/residentd-*.log 2>/dev/null | head -1)"', 20), 25)
+            code, text, _ = await self.execute(self.engine_log_argv(node, path, lines), 25)
             return web.json_response({"name": f"engine log of {active} on {node}", "exit": code, "text": text})
         if name in self.logs:
             path = Path(self.logs[name])
@@ -370,7 +406,7 @@ class Gateway:
         approved_by = body.get("approved_by")
         if not isinstance(chat_id, str) or not CHAT_ID.match(chat_id):
             return web.json_response({"error": "chat_id must name a saved chat"}, status=400)
-        if not isinstance(approved_by, str) or not approved_by:
+        if not valid_approver(approved_by):
             return web.json_response({"error": "approved_by must name the admin who granted access"}, status=400)
         if not self.sandbox_ready():
             return web.json_response({"error": "the command sandbox is not configured"}, status=503)
@@ -421,7 +457,7 @@ class Gateway:
             if request.get("token_role") == "sandbox":
                 return web.json_response({"error": "privileged token required for spec execution"}, status=403)
             approved_by = body.get("approved_by")
-            if not isinstance(approved_by, str) or not approved_by:
+            if not valid_approver(approved_by):
                 return web.json_response({"error": "approved_by must name the admin who approved the command"}, status=400)
         else:
             return web.json_response({"error": "as must be sandbox or spec"}, status=400)

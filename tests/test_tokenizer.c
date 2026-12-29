@@ -1651,6 +1651,48 @@ static void SparkTestTokenizerFm14SplitAndLongIgnoreMerges(void)
     printf("PASS FM-14 SplitUtf8 ABI/Metaspace and >256B ignore_merges whole-piece lookup\n");
 }
 
+static void SparkTestTokenizerSd15AtomicLittleEndian(void)
+{
+    SparkTokenizer tok, reloaded;
+    SparkTokenizerHuggingFaceJsonConfiguration hf = {
+        SPARK_TOKENIZER_ABI_VERSION, sizeof(hf), "build/test_tok_sd15.json", 0u, 0u
+    };
+    SparkTokenizerCompiledFileConfiguration cc = {
+        SPARK_TOKENIZER_ABI_VERSION, sizeof(cc), "build/test_tok_sd15.sptok", 0u, 0u
+    };
+    SparkTokenizerCompiledFileConfiguration bad = {
+        SPARK_TOKENIZER_ABI_VERSION, sizeof(bad), "build/no_such_dir_sd15/out.sptok", 0u, 0u
+    };
+    uint8_t raw[16];
+    uint64_t magic = 0u;
+    uint32_t ver = 0u, i;
+    FILE *f = fopen(hf.tokenizer_json_path, "wb");
+    assert(f != 0);
+    assert(fputs("{\"normalizer\":null,\"pre_tokenizer\":{\"type\":\"ByteLevel\","
+        "\"add_prefix_space\":false,\"use_regex\":false},\"added_tokens\":[],"
+        "\"model\":{\"type\":\"BPE\",\"vocab\":{\"a\":0,\"b\":1,\"ab\":2},"
+        "\"merges\":[\"a b\"]}}", f) >= 0);
+    assert(fclose(f) == 0);
+    SparkTokenizerReset(&tok);
+    assert(SparkTokenizerLoadHuggingFaceJson(&tok, &hf) == SPARK_STATUS_OK);
+    assert(SparkTokenizerSaveCompiledFile(&tok, &cc) == SPARK_STATUS_OK);
+    f = fopen(cc.compiled_tokenizer_path, "rb");
+    assert(f != 0 && fread(raw, sizeof(raw), 1u, f) == 1u && fclose(f) == 0);
+    for (i = 0u; i < 8u; ++i)
+        magic |= ((uint64_t)raw[i]) << (8u * i);
+    for (i = 0u; i < 4u; ++i)
+        ver |= ((uint32_t)raw[8u + i]) << (8u * i);
+    assert(magic == SPARK_TOKENIZER_COMPILED_FILE_MAGIC);
+    assert(ver == SPARK_TOKENIZER_COMPILED_FILE_VERSION);
+    assert(SparkTokenizerSaveCompiledFile(&tok, &bad) == SPARK_STATUS_IO_ERROR);
+    SparkTokenizerReset(&reloaded);
+    assert(SparkTokenizerLoadCompiledFile(&reloaded, &cc) == SPARK_STATUS_OK);
+    assert(reloaded.vocabulary_count == 3u);
+    SparkTokenizerDestroy(&reloaded);
+    SparkTokenizerDestroy(&tok);
+    printf("PASS SD-15 compiled tokenizer atomic save and explicit little-endian wire format\n");
+}
+
 int main(void)
 {
     SparkTestTokenizerRefusesUnimplementedShapes();
@@ -1681,5 +1723,6 @@ int main(void)
     SparkTestRightDigitIdeographSequencePretokenizes();
     SparkTestMistral4TekkenCasedRightDigitsPretokenizes();
     SparkTestTokenizerFm14SplitAndLongIgnoreMerges();
+    SparkTestTokenizerSd15AtomicLittleEndian();
     return 0;
 }

@@ -302,18 +302,22 @@ static void api_dispatch_http(int32_t fd, const ApiHttpReq *req)
 	send_response(fd, 404, "{\"error\":\"not found\"}");
 }
 
+static int32_t api_is_timeout_err(int32_t err)
+{
+	if (err == EAGAIN || err == EWOULDBLOCK)
+		return 1;
+	return err == ETIMEDOUT ? 1 : 0;
+}
+
 static void *api_connection(void *arg)
 {
 	int32_t fd = (int32_t)(intptr_t)arg;
-	int32_t on = 1;
-	struct timeval io_timeout = {API_IO_TIMEOUT_SECONDS, 0};
 	ApiHttpReq req;
-	(void)setsockopt(fd, IPPROTO_TCP, TCP_NODELAY, &on, sizeof(on));
-	(void)setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &io_timeout, sizeof(io_timeout));
-	(void)setsockopt(fd, SOL_SOCKET, SO_SNDTIMEO, &io_timeout, sizeof(io_timeout));
 	api_quickack(fd);
 	if (!api_read_http_req(fd, &req)) {
-		send_response(fd, 400, "{\"error\":\"bad request\"}");
+		int32_t to = api_is_timeout_err(errno);
+		send_response(fd, to ? 408 : 400,
+			to ? "{\"error\":\"request timeout\"}" : "{\"error\":\"bad request\"}");
 	} else {
 		api_dispatch_http(fd, &req);
 		api_http_buf_free(&req);

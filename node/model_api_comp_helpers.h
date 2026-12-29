@@ -314,7 +314,7 @@ static int32_t api_render_chat_if_needed(
 	if (out == SPARK_CHAT_TEMPLATE_RENDERED) {
 		in->text = chat_text;
 		in->bytes = chat_bytes;
-		in->chat = 1u;
+		in->chat = thinking ? 2u : 1u;
 		return 1;
 	}
 	if (out == SPARK_CHAT_TEMPLATE_NOT_CHAT)

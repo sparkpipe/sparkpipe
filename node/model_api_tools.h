@@ -185,21 +185,17 @@ static uint32_t api_prop_type_mask(const SparkJsonDocument *doc, int32_t prop_ob
 	return mask;
 }
 
-static int32_t api_copy_ident_trunc_alloc(
+static int32_t api_copy_ident_exact(
 	const SparkJsonDocument *doc, int32_t tok, char *dst, size_t cap)
 {
-	char tmp[512];
 	uint32_t len = 0u;
-	if (tok < 0 || !SparkJsonTokenIsType(doc, tok, SPARK_JSON_TOKEN_STRING))
+	if (tok < 0 || !SparkJsonTokenIsType(doc, tok, SPARK_JSON_TOKEN_STRING) || cap < 2u)
 		return 0;
-	if (SparkJsonDecodeToBuffer(doc, tok, tmp, sizeof(tmp), &len) == SPARK_STATUS_OK) {
-		if (len >= cap)
-			len = (uint32_t)(cap - 1u);
-		memcpy(dst, tmp, len);
-		dst[len] = '\0';
-		return 1;
+	if (SparkJsonDecodeToBuffer(doc, tok, dst, (uint32_t)cap, &len) != SPARK_STATUS_OK || !len) {
+		dst[0] = '\0';
+		return 0;
 	}
-	return 0;
+	return 1;
 }
 
 static void api_extract_func_props_alloc(
@@ -212,7 +208,7 @@ static void api_extract_func_props_alloc(
 			break;
 		if (api_jobj(doc, val_tok)) {
 			ApiToolParamSpec *ps = &fn->params[fn->param_count];
-			if (api_copy_ident_trunc_alloc(doc, key_tok, ps->name, sizeof(ps->name))) {
+			if (api_copy_ident_exact(doc, key_tok, ps->name, sizeof(ps->name))) {
 				ps->type_mask = api_prop_type_mask(doc, val_tok);
 				fn->param_count++;
 			}
@@ -233,7 +229,7 @@ static void api_extract_one_tool_alloc(
 		fn_obj = item;
 	nm = SparkJsonFindObjectMember(doc, fn_obj, "name");
 	dst = &schema->funcs[schema->func_count];
-	if (!api_copy_ident_trunc_alloc(doc, nm, dst->name, sizeof(dst->name)))
+	if (!api_copy_ident_exact(doc, nm, dst->name, sizeof(dst->name)))
 		return;
 	params = SparkJsonFindObjectMember(doc, fn_obj, "parameters");
 	props = api_jobj(doc, params)
