@@ -1,6 +1,6 @@
 #pragma once
 
-#include "sparkpipe/spark_device_stage_common.h"
+#include "spark_device_stage_common.h"
 
 typedef enum SdsExpertFmt
 {
@@ -14,7 +14,8 @@ typedef enum SdsExpertFmt
 	SDS_EXP_MXFP8_UNDER_FP8 = 7,
 	SDS_EXP_MXFP8_NAMED = 8,
 	SDS_EXP_MXFP4_DOT = 9,
-	SDS_EXP_MXFP4_UNDER = 10
+	SDS_EXP_MXFP4_UNDER = 10,
+	SDS_EXP_FP8_UNDER = 11
 } SdsExpertFmt;
 
 typedef struct SdsTripletReq
@@ -163,6 +164,12 @@ static inline SparkStatus SdsBindOneRouted(
 		r->local_experts, r->top_k, r->group,
 		(r->fmt == SDS_EXP_FP8_DOT || r->fmt == SDS_EXP_FP8_DOT_OR_BF16) ? 1u : 0u
 	};
+	if ( r->fmt == SDS_EXP_FP8_UNDER )
+	{
+		return SparkDeviceStageBindExpertFp8(
+			r->stage, r->weights, r->layer, e->name, r->local_experts,
+			r->top_k, e->rows, e->cols, r->group, e->mat);
+	}
 	if ( r->fmt == SDS_EXP_FP8_UNDER_OR_BF16 &&
 	     SparkDeviceStageBindExpertFp8(
 			r->stage, r->weights, r->layer, e->name, r->local_experts,
@@ -431,4 +438,54 @@ static inline SparkStatus SdsReduceAddDump(
 		const SparkDeviceStageConfigValue cfg[] = { __VA_ARGS__ }; \
 		(void)request; \
 		return SparkDeviceStageExpectConfig(&state->base.stage, cfg, sizeof(cfg) / sizeof(cfg[0])); \
+	}
+
+typedef struct SdsSharedMoeReq
+{
+	SparkDeviceStage *stage;
+	SparkDeviceQueue *queue;
+	const SparkDeviceStepTensors *step;
+	SparkTensor normed, partial, shared_out, router_w, router_b, router_logits;
+	SparkDeviceExpertsScratch *experts;
+	SparkDeviceFfnScratch *ffn_scratch;
+	const SparkDeviceExpertMatrix *w1, *w3, *w2;
+	const SparkDeviceFfnWeights *shared;
+	uint32_t hidden, total_experts, top_k, moe_inter, tp_degree;
+	uint32_t activation, exp_groups, top_groups;
+	float routed_scale, limit;
+} SdsSharedMoeReq;
+
+static inline SparkStatus SdsRunSharedMoe(const SdsSharedMoeReq *r)
+{
+	const uint32_t rows = r->step->rows;
+	const SparkDeviceRoutedFfnShape ffn = {
+		r->total_experts, r->top_k, r->moe_inter, r->activation, 0u, r->limit, 0.0f, 0u
+	};
+	SparkRouteParams route;
+	SparkStatus st = SparkDeviceStageRouteSigmoid(
+		r->stage, r->queue, r->normed, r->router_w, r->router_b, r->router_logits,
+		r->experts, rows, r->hidden, r->total_experts, r->total_experts, r->top_k,
+		r->tp_degree, r->routed_scale, 1u, r->exp_groups, r->top_groups, 0u, r->hidden, &route);
+	SPARK_TRY(st, SparkDeviceRoutedFfn(
+		r->stage, r->queue, &ffn, rows, r->w1, r->w3, r->w2, r->experts, r->normed));
+	SPARK_TRY(st, SparkOpsRouteCombineWeighted(
+		r->stage->ops, r->queue, r->experts->out, r->experts->weights, r->partial, &route));
+	SPARK_TRY(st, SparkDeviceGatedFfn(
+		r->stage, r->queue, r->moe_inter, r->activation, r->limit, r->step,
+		r->shared, r->ffn_scratch, r->normed, r->shared_out));
+	SPARK_TRY(st, SparkOpsAddRows(
+		r->stage->ops, r->queue, r->partial, r->shared_out, rows, r->hidden, r->hidden, r->hidden));
+	return st;
+}
+
+#define SDS_DEFINE_TP4_VAR(AT_FN, PFX, ID, TAG_S, NAME_S, SPEC_VAR, VAR_T, V_MAC, STEP_FN, KEEP_FN, BIND_FN) \
+	static const VAR_T PFX##_##ID##_vars[4] = { V_MAC(1u), V_MAC(2u), V_MAC(4u), V_MAC(8u) }; \
+	SPARK_DEVICE_STAGE_DEFINE_TP4( \
+		AT_FN, PFX, ID, TAG_S, NAME_S, &(SPEC_VAR), PFX##_##ID##_vars, \
+		SparkDeviceStageClose, STEP_FN, KEEP_FN, BIND_FN)
+
+#define SDS_DEFINE_TP1_ALIAS(FN, AT_FN) \
+	const SparkStageRunnerModelInterface *FN(void) \
+	{ \
+		return AT_FN(1u); \
 	}
