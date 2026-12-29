@@ -194,6 +194,17 @@ class SparkpipeOps03Tests(unittest.TestCase):
                     th = {"Authorization": f"Bearer {tkey}"}
                     self.assertEqual(tm.call(port, "GET", "/v1/models", headers=th)[0], 200)
                     self.assertEqual(tm.chat(port, tkey, {})[0], 409)
+                    cur[0] = t1 - timedelta(minutes=5)
+                    for fl in app.market.fleets(app.market.settings()):
+                        if fl["serving"] and fl["id"] not in ("F1", "F3"):
+                            app.market.book_hours(acct, {"fleet": fl["id"], "start": mk.slot_text(t1), "hours": 1})
+                    cur[0] = t1
+                    app.cfg.internal_upstreams, app.cfg.internal_order = {}, ()
+                    c1_b, c2_b = len(up1.calls), len(up2.calls)
+                    st_m, _, raw_m = tm.call(port, "GET", "/v1/models", headers={"Authorization": f"Bearer {ikey}"})
+                    self.assertEqual(st_m, 200); self.assertEqual(json.loads(raw_m)["object"], "list")
+                    self.assertEqual((len(up1.calls), len(up2.calls)), (c1_b, c2_b))
+                    self.assertEqual(tm.chat(port, ikey, {})[0], 503)
                 finally:
                     for x in (srv, up1, up2, mb): x.shutdown(); x.server_close()
         finally:

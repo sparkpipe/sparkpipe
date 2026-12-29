@@ -3112,7 +3112,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
         try:
             served = app.market.admit_idle(requested, fallback_any=ro_cat)
         except Refusal as err:
-            if ro_mod and err.code in ("fleet_rented", "no_idle_fleet"): return (requested or "catalog"), None, "__catalog__", body, 15
+            if ro_mod and err.reason in ("fleet_rented", "no_idle_fleet"): return (requested or "catalog"), None, "__catalog__", body, 15
             raise
         if (left := app.market.idle_left(served)) is None:
             if ro_mod: return served, None, "__catalog__", body, 15

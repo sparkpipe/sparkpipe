@@ -235,11 +235,21 @@ def main():
             if served_fo != "F4" or th2.is_alive() or elapsed_fo >= 0.5 or b"tick1" in b"".join(stream_chunks):
                 failures.append(f"failover onto {served_fo} did not immediately cut internal stream on F4: alive={th2.is_alive()} elapsed={elapsed_fo:.3f}s")
 
-            # 5. At 06:10 every serving Fleet is rented -> 503 no_idle_fleet
+            # 5. At 06:10 every serving Fleet is rented -> GET /v1/models returns 200 catalog fallback (0 rented hits), POST /v1/chat/completions returns 503 no_idle_fleet
             tm.NOW[0] = at(2026, 12, 7, 6, 10, 0)
-            st_none, _, raw_none = tm.raw_call(port, "GET", "/v1/models", headers={"Authorization": f"Bearer {INTERNAL_KEY}"})
+            hits_before_none = len(seen_headers)
+            st_mod, _, raw_mod = tm.raw_call(port, "GET", "/v1/models", headers={"Authorization": f"Bearer {INTERNAL_KEY}"})
+            if st_mod != 200 or json.loads(raw_mod).get("object") != "list" or len(seen_headers) != hits_before_none:
+                failures.append(f"expected 200 catalog fallback with 0 rented hits on GET /v1/models: {st_mod} hits={len(seen_headers) - hits_before_none} {raw_mod}")
+            st_none, _, raw_none = tm.raw_call(
+                port,
+                "POST",
+                "/v1/chat/completions",
+                json.dumps({"model": "glm-5.3", "messages": [{"role": "user", "content": "hi"}]}).encode(),
+                {"Authorization": f"Bearer {INTERNAL_KEY}", "Content-Type": "application/json"},
+            )
             if st_none != 503 or json.loads(raw_none)["error"]["code"] != "no_idle_fleet":
-                failures.append(f"expected 503 no_idle_fleet when all serving fleets are rented: {st_none} {raw_none}")
+                failures.append(f"expected 503 no_idle_fleet on POST /v1/chat/completions when all serving fleets are rented: {st_none} {raw_none}")
 
             # 6. SPARKPIPE_INTERNAL_UPSTREAMS routes named fleet1@F1 / fleet2@unserving cleanly and skips rented F1
             tm.NOW[0] = at(2026, 12, 7, 4, 15, 0)
