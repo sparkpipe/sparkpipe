@@ -1167,7 +1167,7 @@ static void TestSnapshotRestartRestore(void)
 	TestStderrCaptureBegin(&capture);
 	assert(RestorePrefix(2u,1u,8u,0x71u,pages,2u) == SPARK_STATUS_OK);
 	output = TestStderrCaptureEnd(&capture);
-	assert(BINDING.restore_jobs == 1u && BINDING.restore_pending_answers >= 1u && BINDING.restore_imported_pages == 2u && BINDING.transactions.restore_async == 1u);
+	assert(BINDING.restore_jobs == 1u && BINDING.restore_pending_answers >= 1u && __atomic_load_n(&BINDING.restore_imported_pages, __ATOMIC_ACQUIRE) == 2u && BINDING.transactions.restore_async == 1u);
 	assert(strstr(output,"ERRSITE runtime/stage_kv_binding.c") == 0);
 	free(output);
 	SparkStageKvBindingKvStoreCounters(&BINDING,&counters);
@@ -1510,9 +1510,9 @@ static void TestRestoreHintStartsEarly(void)
 	assert(SparkStageKvBindingAdmit(&BINDING,&hint.request,&hint.decision) == SPARK_STATUS_OK && hint.decision.accepted == 1u &&
 		SparkModelDriverAdmissionDecisionStatus(&hint.decision) == SPARK_STATUS_OK);
 	assert(BINDING.restore_hints == 1u && BINDING.restore_hinted_jobs == 1u);
-	for (attempt=0u; BINDING.restore_imported_pages < 2u && attempt<500u; attempt++)
+	for (attempt=0u; __atomic_load_n(&BINDING.restore_imported_pages, __ATOMIC_ACQUIRE) < 2u && attempt<500u; attempt++)
 		SleepMs(2u);
-	assert(BINDING.restore_imported_pages == 2u);
+	assert(__atomic_load_n(&BINDING.restore_imported_pages, __ATOMIC_ACQUIRE) == 2u);
 	assert(RestorePrefix(2u,1u,8u,0x71u,pages,2u) == SPARK_STATUS_OK && BINDING.restore_pending_answers == 0u && BINDING.restore_jobs == 1u);
 	assert(SparkStageKvBindingAdmit(&BINDING,&hint.request,&hint.decision) == SPARK_STATUS_OK && BINDING.restore_hinted_jobs == 1u);
 	probe = ProbePrefix(8u,0x71u);

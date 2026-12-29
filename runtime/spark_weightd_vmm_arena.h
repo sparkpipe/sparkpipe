@@ -12,21 +12,18 @@ static uint64_t wd_vmm_round_up(uint64_t value, uint64_t multiple) {
 }
 
 static void wd_vmm_unmap_chunks(SparkWeightdArena *arena, uintptr_t base) {
-    if (!base) {
+    if (!base)
         return;
-    }
     if (arena->pool_export_handle) {
-        (void)wd_dev_unmap(base, arena->chunk_bytes * arena->chunk_count);
+        wd_dev_unmap(base, arena->chunk_bytes * arena->chunk_count);
     } else if (arena->chunk_handles) {
         for (uint32_t i = 0u; i < arena->chunk_count; i++) {
-            if (arena->chunk_handles[i]) {
-                (void)wd_dev_unmap(base + (uintptr_t)i * arena->chunk_bytes, arena->chunk_bytes);
-            }
+            if (arena->chunk_handles[i])
+                wd_dev_unmap(base + (uintptr_t)i * arena->chunk_bytes, arena->chunk_bytes);
         }
     }
-    if (arena->epoch_device) {
-        (void)wd_dev_unmap((uintptr_t)arena->epoch_device, arena->chunk_bytes);
-    }
+    if (arena->epoch_device)
+        wd_dev_unmap((uintptr_t)arena->epoch_device, arena->chunk_bytes);
 }
 
 static void wd_free_direct_chunks(SparkWeightdArena *arena, void *pool) {
@@ -34,23 +31,22 @@ static void wd_free_direct_chunks(SparkWeightdArena *arena, void *pool) {
     for (uint32_t i = 0u; i < arena->chunk_count; i++) {
         void *h = arena->chunk_handles[i];
         uint32_t is_direct = !arena->chunk_slots || arena->chunk_slots[i] == SPARK_WEIGHTD_SLOT_NONE;
-        if (h && h != pool && is_direct) (void)wd_dev_release(h);
+        if (h && h != pool && is_direct) wd_dev_release(h);
     }
 }
 
 static void wd_vmm_free_handles(SparkWeightdArena *arena) {
     void *pool = arena->pool_export_handle;
     if (arena->epoch_handle) {
-        (void)wd_dev_release(arena->epoch_handle);
+        wd_dev_release(arena->epoch_handle);
         arena->epoch_handle = 0;
     }
     if (pool) {
-        (void)wd_dev_release(pool);
+        wd_dev_release(pool);
         arena->pool_export_handle = 0;
     }
-    for (uint32_t i = 0u; arena->slot_handles && i < arena->slot_count; i++) {
-        if (arena->slot_handles[i]) (void)wd_dev_release(arena->slot_handles[i]);
-    }
+    for (uint32_t i = 0u; arena->slot_handles && i < arena->slot_count; i++)
+        if (arena->slot_handles[i]) wd_dev_release(arena->slot_handles[i]);
     wd_free_direct_chunks(arena, pool);
     free(arena->slot_handles);
     free(arena->chunk_slots);
@@ -60,7 +56,7 @@ static void wd_vmm_free_handles(SparkWeightdArena *arena) {
 
 static void wd_vmm_release(SparkWeightdArena *arena) {
     uintptr_t base = (uintptr_t)arena->device_base;
-    uint64_t va_bytes = arena->virtual_bytes + (arena->epoch_device != 0 ? arena->chunk_bytes : 0ull);
+    uint64_t va_bytes = arena->virtual_bytes + (arena->epoch_device ? arena->chunk_bytes : 0ull);
     wd_vmm_unmap_chunks(arena, base);
     wd_vmm_free_handles(arena);
     free(arena->chunk_refs);
@@ -76,9 +72,8 @@ static void wd_vmm_release(SparkWeightdArena *arena) {
 #endif
     free(arena->recorded_keys);
     free(arena->recorded_groups);
-    if (base) {
+    if (base)
         wd_dev_va_free(base, va_bytes);
-    }
     arena->slot_handles = 0;
     arena->chunk_slots = 0;
     arena->free_slots = 0;
@@ -105,10 +100,9 @@ static SparkStatus wd_vmm_map_epoch(SparkWeightdArena *arena, uintptr_t base,
     uintptr_t addr = base + (uintptr_t)chunk_count * chunk_bytes;
     SparkStatus st = wd_dev_alloc(chunk_bytes, "weightd epoch", &epoch);
     arena->epoch_handle = epoch;
-    if (st == SPARK_STATUS_OK) {
+    if (!st)
         st = wd_dev_map(addr, chunk_bytes, epoch, wd_epoch_writable());
-    }
-    if (st == SPARK_STATUS_OK) {
+    if (!st) {
         arena->epoch_device = (void *)addr;
         arena->epoch = 0ull;
     }
@@ -118,20 +112,17 @@ static SparkStatus wd_vmm_map_epoch(SparkWeightdArena *arena, uintptr_t base,
 static SparkStatus wd_vmm_reserve_alloc(uint64_t arena_bytes, SparkWeightdArena *arena,
     uint32_t with_epoch) {
     uintptr_t base = 0u;
-    uint64_t gran = 0u;
-    uint64_t floor_chunk = with_epoch != 0u ? SPARK_WEIGHTD_EXPERT_CHUNK_BYTES : SPARK_WEIGHTD_VMM_CHUNK_BYTES;
-    uint64_t chunk_bytes;
-    uint64_t reserve_bytes;
+    uint64_t gran = 0u, floor_chunk = with_epoch ? SPARK_WEIGHTD_EXPERT_CHUNK_BYTES : SPARK_WEIGHTD_VMM_CHUNK_BYTES,
+    	chunk_bytes, reserve_bytes;
     uint32_t chunk_count;
     SparkStatus st;
-    if (wd_dev_open() != SPARK_STATUS_OK ||
-        wd_dev_granularity(with_epoch, &gran) != SPARK_STATUS_OK || !gran) {
+    if (wd_dev_open() ||
+        wd_dev_granularity(with_epoch, &gran) || !gran) {
         SPARK_FAIL(SPARK_STATUS_UNSUPPORTED);
     }
     chunk_bytes = gran < floor_chunk ? floor_chunk : gran;
-    if (!with_epoch) {
+    if (!with_epoch)
         chunk_bytes = wd_vmm_round_up(chunk_bytes, gran);
-    }
     chunk_count = (uint32_t)((arena_bytes + chunk_bytes - 1ull) / chunk_bytes);
     arena->chunk_handles = (void **)calloc(chunk_count, sizeof(void *));
     arena->chunk_refs = (uint32_t *)calloc(chunk_count, sizeof(uint32_t));
@@ -139,15 +130,13 @@ static SparkStatus wd_vmm_reserve_alloc(uint64_t arena_bytes, SparkWeightdArena 
         wd_vmm_release(arena);
         SPARK_FAIL(SPARK_STATUS_CAPACITY_EXCEEDED);
     }
-    reserve_bytes = ((uint64_t)chunk_count + (with_epoch != 0u ? 1ull : 0ull)) * chunk_bytes;
+    reserve_bytes = ((uint64_t)chunk_count + (with_epoch ? 1ull : 0ull)) * chunk_bytes;
     st = wd_dev_va_reserve(reserve_bytes, "weightd arena", &base);
-    if (st == SPARK_STATUS_OK && with_epoch) {
+    if (!st && with_epoch)
         st = wd_vmm_map_epoch(arena, base, chunk_count, chunk_bytes);
-    }
-    if (st != SPARK_STATUS_OK) {
-        if (base) {
+    if (st) {
+        if (base)
             wd_dev_va_free(base, reserve_bytes);
-        }
         wd_vmm_release(arena);
         SPARK_FAIL(SPARK_STATUS_CAPACITY_EXCEEDED);
     }
@@ -165,24 +154,20 @@ static SparkStatus wd_vmm_reserve_alloc(uint64_t arena_bytes, SparkWeightdArena 
 
 static SparkStatus wd_vmm_ensure_range(SparkWeightdArena *arena, uint64_t offset, uint64_t bytes) {
     uintptr_t base = (uintptr_t)arena->device_base;
-    uint32_t first;
-    uint32_t last;
-    if (!bytes) {
+    uint32_t first, last;
+    if (!bytes)
         return SPARK_STATUS_OK;
-    }
     first = (uint32_t)(offset / arena->chunk_bytes);
     last = (uint32_t)((offset + bytes - 1ull) / arena->chunk_bytes);
     for (uint32_t index = first; index <= last && index < arena->chunk_count; index++) {
         void *handle = 0;
-        if (arena->chunk_handles[index]) {
+        if (arena->chunk_handles[index])
             continue;
-        }
-        if (wd_dev_alloc(arena->chunk_bytes, "weightd arena", &handle) != SPARK_STATUS_OK) {
+        if (wd_dev_alloc(arena->chunk_bytes, "weightd arena", &handle))
             SPARK_FAIL(SPARK_STATUS_CAPACITY_EXCEEDED);
-        }
         if (wd_dev_map(base + (uintptr_t)index * arena->chunk_bytes,
-                arena->chunk_bytes, handle, 1u) != SPARK_STATUS_OK) {
-            (void)wd_dev_release(handle);
+                arena->chunk_bytes, handle, 1u) ) {
+            wd_dev_release(handle);
             SPARK_FAIL(SPARK_STATUS_CAPACITY_EXCEEDED);
         }
         arena->chunk_handles[index] = handle;
@@ -193,17 +178,15 @@ static SparkStatus wd_vmm_ensure_range(SparkWeightdArena *arena, uint64_t offset
 static SparkWeightdArena *wd_find_arena(SparkWeightdServer *server,
     const SparkWeightdIdentity *identity) {
     for (uint32_t index = 0u; index < server->arena_count; index++) {
-        if (SparkWeightdIdentityEqual(&server->arenas[index].identity, identity)) {
+        if (SparkWeightdIdentityEqual(&server->arenas[index].identity, identity))
             return &server->arenas[index];
-        }
     }
     return 0;
 }
 
 static uint32_t wd_arena_has_owner_leases(const SparkWeightdArena *arena, uint64_t owner) {
-    if (!arena->leases) {
+    if (!arena->leases)
         return 0u;
-    }
     for (uint32_t i = 0u; i < SPARK_WEIGHTD_LEASE_COUNT_MAX; i++) {
         if (arena->leases->leases[i].count &&
             (!owner || arena->leases->leases[i].owner == owner)) {
@@ -218,12 +201,10 @@ static uint32_t wd_arena_has_leases(const SparkWeightdArena *arena) {
 }
 
 static uint64_t wd_arena_resident_bytes(const SparkWeightdArena *arena) {
-    if (!arena->lazy) {
+    if (!arena->lazy)
         return arena->identity.arena_bytes;
-    }
-    if (arena->slot_handles) {
+    if (arena->slot_handles)
         return arena->pool_committed_bytes + (uint64_t)arena->free_slot_count * arena->chunk_bytes;
-    }
     return arena->pool_committed_bytes;
 }
 
@@ -240,12 +221,10 @@ static void wd_remap_moved_arena(SparkWeightdServer *server, uint64_t moved_gen,
 }
 
 static void wd_free_arena_slot(SparkWeightdServer *server, uint32_t slot) {
-    uint64_t moved_generation;
-    uint64_t resident = wd_arena_resident_bytes(&server->arenas[slot]);
-    if (server->arenas[slot].device_base) {
+    uint64_t moved_generation, resident = wd_arena_resident_bytes(&server->arenas[slot]);
+    if (server->arenas[slot].device_base)
         wd_vmm_release(&server->arenas[slot]);
-    }
-    server->resident_bytes -= resident;
+    server->resident_bytes = server->resident_bytes > resident ? server->resident_bytes - resident : 0u;
     free(server->arenas[slot].experts);
     SparkWeightdLeaseTableFree(server->arenas[slot].leases);
     SparkWeightdManifestDestroy(&server->arenas[slot].manifest);
@@ -258,9 +237,8 @@ static void wd_free_arena_slot(SparkWeightdServer *server, uint32_t slot) {
     }
     moved_generation = server->arenas[server->arena_count].generation;
     server->arenas[slot] = server->arenas[server->arena_count];
-    if (server->arenas[slot].leases) {
+    if (server->arenas[slot].leases)
         server->arenas[slot].leases->manifest = &server->arenas[slot].manifest;
-    }
     memset(&server->arenas[server->arena_count], 0, sizeof(server->arenas[server->arena_count]));
     wd_remap_moved_arena(server, moved_generation, slot);
 }
@@ -271,17 +249,16 @@ static uint64_t wd_kv_floor(const SparkWeightdServer *server) {
 }
 
 static uint64_t wd_arena_ceiling(const SparkWeightdServer *server) {
-    return server->config.device_bytes_max - wd_kv_floor(server);
+    uint64_t fl = wd_kv_floor(server);
+    return server->config.device_bytes_max > fl ? server->config.device_bytes_max - fl : 0u;
 }
 
 static uint64_t wd_arena_full_bytes(const SparkWeightdArena *arena) {
-    if (!arena->lazy) {
-        return arena->identity.arena_bytes;
-    }
-    if (arena->pool_export_handle) {
-        return arena->chunk_bytes * (uint64_t)arena->chunk_count;
-    }
-    return arena->preload_chunk_bytes + arena->expert_pool_bytes;
+    uint64_t full = 0u;
+    if (!arena->lazy) return arena->identity.arena_bytes;
+    if (arena->pool_export_handle)
+        return __builtin_mul_overflow(arena->chunk_bytes, (uint64_t)arena->chunk_count, &full) ? UINT64_MAX : full;
+    return __builtin_add_overflow(arena->preload_chunk_bytes, arena->expert_pool_bytes, &full) ? UINT64_MAX : full;
 }
 
 static uint32_t wd_attached_arena_budget(const SparkWeightdServer *server, uint64_t *budget) {
@@ -289,7 +266,8 @@ static uint32_t wd_attached_arena_budget(const SparkWeightdServer *server, uint6
     *budget = 0u;
     for (uint32_t index = 0u; index < server->arena_count; index++) {
         if (server->arenas[index].refcount) {
-            *budget += wd_arena_full_bytes(&server->arenas[index]);
+            uint64_t fb = wd_arena_full_bytes(&server->arenas[index]);
+            *budget = fb > UINT64_MAX - *budget ? UINT64_MAX : *budget + fb;
             attached++;
         }
     }
@@ -297,20 +275,17 @@ static uint32_t wd_attached_arena_budget(const SparkWeightdServer *server, uint6
 }
 
 static uint64_t wd_kv_limit(const SparkWeightdServer *server) {
-    uint64_t budget = 0u;
-    uint64_t lent;
-    if (wd_attached_arena_budget(server, &budget) == 0u || !server->config.kv_reserve_bytes) {
+    uint64_t budget = 0u, lent;
+    if (!wd_attached_arena_budget(server, &budget) || !server->config.kv_reserve_bytes)
         return server->config.kv_reserve_bytes;
-    }
     lent = budget < server->config.device_bytes_max ? server->config.device_bytes_max - budget : 0u;
     return lent > server->config.kv_reserve_bytes ? lent : server->config.kv_reserve_bytes;
 }
 
 static uint32_t wd_srv_short(const SparkWeightdServer *server, uint64_t needed_bytes) {
     uint64_t ceiling = wd_arena_ceiling(server);
-    if (server->resident_bytes > ceiling || needed_bytes > ceiling - server->resident_bytes) {
+    if (server->resident_bytes > ceiling || needed_bytes > ceiling - server->resident_bytes)
         return 1u;
-    }
     return 0u;
 }
 
@@ -329,29 +304,27 @@ static uint32_t wd_coldest_group(const SparkWeightdArena *arena) {
 static void wd_evict_cold_groups(SparkWeightdServer *server, SparkWeightdArena *arena,
     uint64_t needed_bytes) {
     if (!arena->lazy || arena->pool_export_handle ||
-        arena->experts == 0 || !arena->leases) {
+        !arena->experts || !arena->leases) {
         return;
     }
-    while (wd_srv_short(server, needed_bytes) != 0u) {
+    while (wd_srv_short(server, needed_bytes)) {
         uint32_t victim;
         if (arena->slot_handles && arena->free_slot_count) {
-            if (wd_slot_release(server, arena) != SPARK_STATUS_OK) {
+            if (wd_slot_release(server, arena))
                 return;
-            }
             continue;
         }
         victim = wd_coldest_group(arena);
         if (victim == arena->manifest.group_count ||
-            wd_evict_group(server, arena, victim) != SPARK_STATUS_OK) {
+            wd_evict_group(server, arena, victim)) {
             return;
         }
     }
 }
 
 static uint32_t wd_arena_older(const SparkWeightdArena *cand, const SparkWeightdArena *cur) {
-    if (cand->last_use_ns != cur->last_use_ns) {
+    if (cand->last_use_ns != cur->last_use_ns)
         return cand->last_use_ns < cur->last_use_ns ? 1u : 0u;
-    }
     return cand->generation < cur->generation ? 1u : 0u;
 }
 
@@ -359,47 +332,41 @@ static uint32_t wd_find_coldest_arena(const SparkWeightdServer *server, uint32_t
     uint32_t best = server->arena_count;
     for (uint32_t i = 0u; i < server->arena_count; i++) {
         const SparkWeightdArena *a = &server->arenas[i];
-        if (a->refcount || wd_arena_has_leases(a) != 0u) {
+        if (a->refcount || wd_arena_has_leases(a))
             continue;
-        }
-        if (need_free_slots && (!a->slot_handles || !a->free_slot_count)) {
+        if (need_free_slots && (!a->slot_handles || !a->free_slot_count))
             continue;
-        }
-        if (best == server->arena_count || wd_arena_older(a, &server->arenas[best]) != 0u) {
+        if (best == server->arena_count || wd_arena_older(a, &server->arenas[best]))
             best = i;
-        }
     }
     return best;
 }
 
 static void wd_reclaim_cold_weights(SparkWeightdServer *server, uint64_t needed_bytes) {
-    while (wd_srv_short(server, needed_bytes) != 0u) {
+    while (wd_srv_short(server, needed_bytes)) {
         uint32_t slot = wd_find_coldest_arena(server, 1u);
         if (slot == server->arena_count ||
-            wd_slot_release(server, &server->arenas[slot]) != SPARK_STATUS_OK) {
+            wd_slot_release(server, &server->arenas[slot])) {
             break;
         }
     }
-    while (wd_srv_short(server, needed_bytes) != 0u) {
+    while (wd_srv_short(server, needed_bytes)) {
         uint32_t slot = wd_find_coldest_arena(server, 0u);
-        if (slot == server->arena_count) {
+        if (slot == server->arena_count)
             return;
-        }
         wd_evict_cold_groups(server, &server->arenas[slot], needed_bytes);
-        if (wd_srv_short(server, needed_bytes) == 0u) {
+        if (!wd_srv_short(server, needed_bytes))
             return;
-        }
         wd_free_arena_slot(server, slot);
     }
 }
 
 static void wd_reclaim_cold(SparkWeightdServer *server, uint64_t needed_bytes) {
-    while (wd_srv_short(server, needed_bytes) != 0u &&
+    while (wd_srv_short(server, needed_bytes) &&
            server->kv_committed_bytes > server->config.kv_reserve_bytes) {
         uint32_t victim = wd_kv_oldest_detached(server, 0);
-        if (victim == SPARK_WEIGHTD_KV_POOL_COUNT_MAX) {
+        if (victim == SPARK_WEIGHTD_KV_POOL_COUNT_MAX)
             break;
-        }
         SparkWeightdKvPoolRelease(server, victim, "arena_needs_room");
     }
     wd_reclaim_cold_weights(server, needed_bytes);
@@ -407,26 +374,22 @@ static void wd_reclaim_cold(SparkWeightdServer *server, uint64_t needed_bytes) {
 
 static void wd_reclaim_arena_slot(SparkWeightdServer *server) {
     uint32_t slot;
-    if (server->arena_count < SPARK_WEIGHTD_ARENA_COUNT_MAX) {
+    if (server->arena_count < SPARK_WEIGHTD_ARENA_COUNT_MAX)
         return;
-    }
     slot = wd_find_coldest_arena(server, 0u);
-    if (slot != server->arena_count) {
+    if (slot != server->arena_count)
         wd_free_arena_slot(server, slot);
-    }
 }
 
 static SparkStatus wd_attach_register(SparkWeightdServer *server,
     SparkWeightdConnection *connection, uint32_t arena_slot) {
     SparkWeightdArena *arena = &server->arenas[arena_slot];
     for (uint32_t index = 0u; index < connection->attach_count; index++) {
-        if (connection->attaches[index].arena_generation == arena->generation) {
+        if (connection->attaches[index].arena_generation == arena->generation)
             SPARK_FAIL(SPARK_STATUS_DUPLICATE);
-        }
     }
-    if (connection->attach_count >= SPARK_WEIGHTD_ATTACHES_PER_CONNECTION_MAX) {
+    if (connection->attach_count >= SPARK_WEIGHTD_ATTACHES_PER_CONNECTION_MAX)
         SPARK_FAIL(SPARK_STATUS_CAPACITY_EXCEEDED);
-    }
     arena->refcount++;
     arena->last_use_ns = wd_now_ns();
     connection->attaches[connection->attach_count].arena_generation = arena->generation;
@@ -440,13 +403,12 @@ static void wd_detach_release(SparkWeightdServer *server, SparkWeightdConnection
     uint32_t slot = connection->attaches[attach_index].arena_slot;
     uint64_t gen = connection->attaches[attach_index].arena_generation;
     if (slot < server->arena_count && server->arenas[slot].generation == gen &&
-        server->arenas[slot].refcount != 0u) {
+        server->arenas[slot].refcount) {
         server->arenas[slot].refcount--;
         server->arenas[slot].last_use_ns = wd_now_ns();
     }
-    for (uint32_t i = attach_index; i + 1u < connection->attach_count; i++) {
+    for (uint32_t i = attach_index; i + 1u < connection->attach_count; i++)
         connection->attaches[i] = connection->attaches[i + 1u];
-    }
     connection->attach_count--;
 }
 
@@ -454,13 +416,11 @@ static SparkStatus wd_sidecar_ck128(const char *pack_path, char hex[SPARK_CK128_
     char sidecar_path[SPARK_WEIGHTD_PATH_BYTES + 8];
     FILE *sidecar;
     int32_t written = snprintf(sidecar_path, sizeof(sidecar_path), "%s.ck128", pack_path);
-    if (written <= 0 || (size_t)written >= sizeof(sidecar_path)) {
+    if (written <= 0 || (size_t)written >= sizeof(sidecar_path))
         SPARK_FAIL(SPARK_STATUS_NOT_FOUND);
-    }
     sidecar = fopen(sidecar_path, "rb");
-    if (!sidecar) {
+    if (!sidecar)
         SPARK_FAIL(SPARK_STATUS_NOT_FOUND);
-    }
     if (fread(hex, sizeof(hex[0]), SPARK_CK128_HEX_BYTES - 1u, sidecar) !=
         SPARK_CK128_HEX_BYTES - 1u || hex[0] == '\0') {
         (void)fclose(sidecar);
@@ -470,28 +430,23 @@ static SparkStatus wd_sidecar_ck128(const char *pack_path, char hex[SPARK_CK128_
     (void)fclose(sidecar);
     for (uint32_t i = 0u; i < 32u; i++) {
         char c = hex[i];
-        if ((c < '0' || c > '9') && (c < 'a' || c > 'f')) {
+        if ((c < '0' || c > '9') && (c < 'a' || c > 'f'))
             SPARK_FAIL(SPARK_STATUS_NOT_FOUND);
-        }
     }
     return SPARK_STATUS_OK;
 }
 
 static int32_t SparkWeightdSpineSpansValid(const SparkWeightdManifest *m, uint64_t limit_bytes) {
-    if (!m || (m->spine_count && !m->spine)) {
+    if (!m || (m->spine_count && !m->spine))
         return 0;
-    }
     for (uint32_t i = 0u; i < m->spine_count; i++) {
         const SparkWeightdSpan *s = &m->spine[i];
-        if (!s->bytes || s->bytes > UINT64_MAX - s->offset) {
+        if (!s->bytes || s->bytes > UINT64_MAX - s->offset)
             return 0;
-        }
-        if (limit_bytes && s->offset + s->bytes > limit_bytes) {
+        if (limit_bytes && s->offset + s->bytes > limit_bytes)
             return 0;
-        }
-        if (i > 0u && s->offset < m->spine[i - 1u].offset + m->spine[i - 1u].bytes) {
+        if (i > 0u && s->offset < m->spine[i - 1u].offset + m->spine[i - 1u].bytes)
             return 0;
-        }
     }
     return 1;
 }
@@ -499,28 +454,22 @@ static int32_t SparkWeightdSpineSpansValid(const SparkWeightdManifest *m, uint64
 static SparkStatus wd_sink_write_spine(SparkWeightdVerifySink *sink, const uint8_t *data,
     uint64_t offset, uint64_t bytes) {
     uint64_t limit = offset + bytes;
-    if (!SparkWeightdSpineSpansValid(sink->spine_manifest, 0u)) {
+    if (!SparkWeightdSpineSpansValid(sink->spine_manifest, 0u))
         SPARK_FAIL(SPARK_STATUS_PARSE_ERROR);
-    }
     while (sink->spine_index < sink->spine_manifest->spine_count) {
         const SparkWeightdSpan *span = &sink->spine_manifest->spine[sink->spine_index];
-        uint64_t start = span->offset > offset ? span->offset : offset;
-        uint64_t end = span->offset + span->bytes;
-        if (span->offset >= limit) {
+        uint64_t start = span->offset > offset ? span->offset : offset, end = span->offset + span->bytes;
+        if (span->offset >= limit)
             break;
-        }
-        if (end > limit) {
+        if (end > limit)
             end = limit;
-        }
         if (end > start) {
             SparkStatus st = wd_dev_write(sink->device + start, data + (start - offset), end - start);
-            if (st != SPARK_STATUS_OK) {
+            if (st)
                 SPARK_RETURN(st);
-            }
         }
-        if (span->offset + span->bytes > limit) {
+        if (span->offset + span->bytes > limit)
             break;
-        }
         sink->spine_index++;
     }
     return SPARK_STATUS_OK;
@@ -530,34 +479,28 @@ static SparkStatus SparkWeightdVerifySinkWrite(void *context, const uint8_t *dat
     uint64_t offset, uint64_t bytes) {
     SparkWeightdVerifySink *sink = (SparkWeightdVerifySink *)context;
     SparkStatus paced;
-    if (bytes > UINT64_MAX - offset) {
+    if (bytes > UINT64_MAX - offset)
         SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
-    }
     paced = SparkWeightdServerPace(sink->server, bytes);
-    if (paced != SPARK_STATUS_OK) {
+    if (paced)
         return paced;
-    }
     if (sink->hash == 1u) {
         SparkSha256Update(&sink->sha, data, (size_t)bytes);
-    } else if (sink->hash == 2u) {
+    } else if (sink->hash == 2u)
         SparkCk128Update(&sink->ck, data, (size_t)bytes);
-    }
     if (sink->host) {
         memcpy(sink->host + offset, data, (size_t)bytes);
         return SPARK_STATUS_OK;
     }
     if (sink->arena) {
         SparkStatus ens = wd_vmm_ensure_range(sink->arena, offset, bytes);
-        if (ens != SPARK_STATUS_OK) {
+        if (ens)
             SPARK_RETURN(ens);
-        }
     }
-    if (sink->device && sink->spine_manifest) {
+    if (sink->device && sink->spine_manifest)
         return wd_sink_write_spine(sink, data, offset, bytes);
-    }
-    if (sink->device) {
+    if (sink->device)
         SPARK_RETURN(wd_dev_write(sink->device + offset, data, bytes));
-    }
     return SPARK_STATUS_OK;
 }
 
@@ -578,8 +521,8 @@ static SparkStatus wd_pack_check_digest(SparkWeightdVerifySink *sink, const WdPa
     int32_t sidecar, const char *ck_hex, const char *mode) {
     char computed[SPARK_SHA256_HEX_BYTES];
     uint8_t digest[SPARK_SHA256_DIGEST_BYTES];
-    const char *tag = a->host != 0 ? "hold" : "pack-verify";
-    const char *expected = sidecar != 0 ? ck_hex : a->identity->pack_sha256;
+    const char *tag = a->host ? "hold" : "pack-verify";
+    const char *expected = sidecar ? ck_hex : a->identity->pack_sha256;
     struct stat after;
     if (sink->hash == 2u) {
         SparkCk128Finalize(&sink->ck, digest);
@@ -588,19 +531,19 @@ static SparkStatus wd_pack_check_digest(SparkWeightdVerifySink *sink, const WdPa
         SparkSha256Finalize(&sink->sha, digest);
         SparkSha256DigestToHex(digest, computed);
     }
-    if (sink->hash != 0u && strcmp(computed, expected) != 0) {
+    if (sink->hash && strcmp(computed, expected)) {
         fprintf(stderr, "weightd %s HASH MISMATCH path=%s mode=%s expected=%s computed=%s\n",
             tag, a->pack_path, mode, expected, computed);
         return SPARK_STATUS_HASH_MISMATCH;
     }
-    if (fstat(a->fd, &after) != 0 || SparkWeightdPackStatSame(a->before, &after) == 0) {
+    if (fstat(a->fd, &after) || !SparkWeightdPackStatSame(a->before, &after)) {
         fprintf(stderr, "weightd %s path=%s changed while it was read\n", tag, a->pack_path);
         return SPARK_STATUS_HASH_MISMATCH;
     }
     if (sink->hash &&
         SparkWeightdReceiptRecord(a->pack_path, a->fd, a->before,
             sink->hash == 1u ? a->identity->pack_sha256 : 0,
-            sink->hash == 2u ? ck_hex : 0, "weightd") != SPARK_STATUS_OK) {
+            sink->hash == 2u ? ck_hex : 0, "weightd")) {
         fprintf(stderr, "weightd %s path=%s receipt not written: the next cold load verifies again\n",
             tag, a->pack_path);
     }
@@ -618,14 +561,13 @@ static const char *wd_pack_init_sink(SparkWeightdVerifySink *sink, const WdPackL
     sink->device = a->device;
     sink->host = a->host;
     st = SparkWeightdReceiptCheck(a->pack_path, a->fd, a->identity->pack_sha256,
-        sidecar != 0 ? ck_hex : 0, &reason);
-    if (st == SPARK_STATUS_OK) {
+        sidecar ? ck_hex : 0, &reason);
+    if (!st)
         return "receipt";
-    }
-    sink->hash = sidecar != 0 ? 2u : 1u;
+    sink->hash = sidecar ? 2u : 1u;
     if (!a->host) {
         fprintf(stderr, "weightd pack-verify path=%s receipt=%s status=%s: full %s verification\n",
-            a->pack_path, reason, SparkStatusToString(st), sidecar != 0 ? "ck128" : "sha256");
+            a->pack_path, reason, SparkStatusToString(st), sidecar ? "ck128" : "sha256");
     }
     if (sidecar) {
         SparkCk128Initialize(&sink->ck);
@@ -639,36 +581,33 @@ static SparkStatus wd_pack_verified_load(const WdPackLoadArgs *a) {
     SparkWeightdVerifySink sink;
     SparkWeightdStreamStats stats;
     char ck_hex[SPARK_SHA256_HEX_BYTES];
-    const char *tag = a->host != 0 ? "hold" : "pack-verify";
-    int32_t sidecar = wd_sidecar_ck128(a->pack_path, ck_hex) == SPARK_STATUS_OK ? 1 : 0;
+    const char *tag = a->host ? "hold" : "pack-verify";
+    int32_t sidecar = !wd_sidecar_ck128(a->pack_path, ck_hex) ? 1 : 0;
     const char *mode = wd_pack_init_sink(&sink, a, sidecar, ck_hex);
     SparkStatus st = SPARK_STATUS_OK;
     double gbps;
-    if (a->streamed_out) {
+    if (a->streamed_out)
         *a->streamed_out = 0u;
-    }
     memset(&stats, 0, sizeof(stats));
     if (sink.hash || a->host || (a->device && !a->spine_manifest)) {
         st = SparkWeightdPackStream(a->pack_path, a->fd, a->identity->arena_bytes,
             SparkWeightdVerifySinkWrite, &sink, &stats);
-        if (st == SPARK_STATUS_OK && a->streamed_out) {
+        if (!st && a->streamed_out)
             *a->streamed_out = 1u;
-        }
     }
-    if (st != SPARK_STATUS_OK) {
+    if (st) {
         fprintf(stderr, "weightd %s path=%s read failed status=%s\n",
             tag, a->pack_path, SparkStatusToString(st));
         return st;
     }
     st = wd_pack_check_digest(&sink, a, sidecar, ck_hex, mode);
-    if (st != SPARK_STATUS_OK) {
+    if (st)
         return st;
-    }
-    gbps = stats.elapsed_ns != 0u ? (double)stats.bytes / (double)stats.elapsed_ns : 0.0;
+    gbps = stats.elapsed_ns ? (double)stats.bytes / (double)stats.elapsed_ns : 0.0;
     printf("weightd %s path=%s mode=%s bytes=%" PRIu64 " seconds=%.3f gbps=%.2f io=%s "
         "read_wait_s=%.3f work_s=%.3f\n",
-        a->host != 0 ? "hold-verify" : "pack-verify", a->pack_path, mode, stats.bytes,
-        (double)stats.elapsed_ns / 1e9, gbps, stats.direct != 0u ? "direct" : "buffered",
+        a->host ? "hold-verify" : "pack-verify", a->pack_path, mode, stats.bytes,
+        (double)stats.elapsed_ns / 1e9, gbps, stats.direct ? "direct" : "buffered",
         (double)stats.wait_ns / 1e9, (double)stats.sink_ns / 1e9);
     fflush(stdout);
     return SPARK_STATUS_OK;
@@ -681,7 +620,7 @@ static SparkStatus wd_open_cold_pack(const char *pack_path, uint64_t arena_bytes
         fprintf(stderr, "WDATTACH open-fail path=%s errno=%d\n", pack_path, errno);
         return SPARK_STATUS_IO_ERROR;
     }
-    if (fstat(fd, st_out) != 0 || S_ISREG(st_out->st_mode) == 0 ||
+    if (fstat(fd, st_out) || !S_ISREG(st_out->st_mode) ||
         st_out->st_size < 0 || (uint64_t)st_out->st_size != arena_bytes) {
         fprintf(stderr, "WDATTACH size-mismatch path=%s size=%" PRId64 " arena=%" PRIu64 "\n",
             pack_path, (int64_t)st_out->st_size, arena_bytes);
@@ -725,18 +664,15 @@ static SparkStatus wd_admit_cold_arena(SparkWeightdServer *server,
 
 static SparkStatus wd_load_cold_pending(WdPackLoadArgs *args, SparkWeightdArena *pending) {
     SparkStatus st = wd_vmm_reserve_alloc(args->identity->arena_bytes, pending, 0u);
-    if (st != SPARK_STATUS_OK) {
+    if (st)
         return SPARK_STATUS_CAPACITY_EXCEEDED;
-    }
     args->arena = pending;
     args->device = (uint8_t *)pending->device_base;
     st = wd_pack_verified_load(args);
-    if (st == SPARK_STATUS_OK) {
+    if (!st)
         st = wd_vmm_ensure_range(pending, 0u, args->identity->arena_bytes);
-    }
-    if (st != SPARK_STATUS_OK) {
+    if (st)
         wd_vmm_release(pending);
-    }
     return st;
 }
 
@@ -758,7 +694,7 @@ static void wd_commit_cold_arena(SparkWeightdServer *server, SparkWeightdConnect
     server->arena_count++;
     server->resident_bytes += id->arena_bytes;
     st = wd_attach_register(server, conn, slot);
-    if (st != SPARK_STATUS_OK) {
+    if (st) {
         wd_free_arena_slot(server, slot);
         result->status = (uint32_t)st;
         result->resident_bytes = server->resident_bytes;
@@ -780,31 +716,29 @@ static void wd_srv_attach_cold(SparkWeightdServer *server, SparkWeightdConnectio
     result->resident_bytes = server->resident_bytes;
     result->arena_count = server->arena_count;
     st = wd_identity_prepare(&identity);
-    if (st == SPARK_STATUS_OK) {
+    if (!st)
         st = wd_str_bounded(request->pack_path, SPARK_WEIGHTD_PATH_BYTES);
-    }
-    if (st != SPARK_STATUS_OK) {
+    if (st) {
         result->status = (uint32_t)st;
         return;
     }
     arena = wd_find_arena(server, &identity);
     if (arena) {
         uint32_t slot = (uint32_t)(arena - server->arenas);
-        st = arena->lazy != 0u ? SPARK_STATUS_INVALID_ARGUMENT
+        st = arena->lazy ? SPARK_STATUS_INVALID_ARGUMENT
                                : wd_attach_register(server, conn, slot);
         result->status = (uint32_t)st;
-        if (st == SPARK_STATUS_OK) {
+        if (!st)
             wd_fill_cold_attach_ok(server, slot, 0u, result);
-        }
         return;
     }
     st = wd_open_cold_pack(request->pack_path, identity.arena_bytes, &st_before, &pack_fd);
-    if (st != SPARK_STATUS_OK) {
+    if (st) {
         result->status = (uint32_t)st;
         return;
     }
     st = wd_admit_cold_arena(server, &identity);
-    if (st == SPARK_STATUS_OK) {
+    if (!st) {
         {
             WdPackLoadArgs args;
             memset(&args, 0, sizeof(args));
@@ -819,7 +753,7 @@ static void wd_srv_attach_cold(SparkWeightdServer *server, SparkWeightdConnectio
     (void)close(pack_fd);
     result->resident_bytes = server->resident_bytes;
     result->arena_count = server->arena_count;
-    if (st != SPARK_STATUS_OK) {
+    if (st) {
         result->status = (uint32_t)st;
         return;
     }

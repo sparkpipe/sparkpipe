@@ -25,7 +25,7 @@ typedef struct OrchCompCtx {
 } OrchCompCtx;
 
 typedef struct OrchDriver {
-    bool active;
+    atomic_bool active;
     SparkOrchestratorNodeHandle node_handle;
     SparkLoadedModelDriver loaded_driver;
     void *driver_instance;
@@ -62,23 +62,30 @@ struct SparkOrchestrator {
     atomic_uint_fast32_t closing;
 };
 
-static uint64_t slab_span(uint64_t count, size_t elem)
+static bool slab_add_span(uint64_t base, uint64_t count, size_t elem, uint64_t *out)
 {
-    return (count * elem + 63u) & ~63ULL;
+    uint64_t raw = 0u, pad = 0u;
+    if (__builtin_mul_overflow(count, (uint64_t)elem, &raw) ||
+        __builtin_add_overflow(raw, 63u, &pad))
+        return false;
+    return !__builtin_add_overflow(base, pad & ~63ULL, out);
 }
 
 static SparkStatus orchestrator_slab_create(
     const SparkOrchestratorConfiguration *cfg,
     SparkOrchestrator **out)
 {
-    uint64_t o0 = slab_span(1u, sizeof(SparkOrchestrator));
-    uint64_t o1 = o0 + slab_span(cfg->node_capacity, sizeof(OrchNode));
-    uint64_t o2 = o1 + slab_span(cfg->driver_capacity, sizeof(OrchDriver));
-    uint64_t o3 = o2 + slab_span(cfg->route_capacity, sizeof(OrchRoute));
-    uint64_t total = o3 + slab_span(cfg->route_endpoint_capacity, sizeof(OrchEndpoint));
+    uint64_t o0 = 0u, o1 = 0u, o2 = 0u, o3 = 0u, total = 0u;
     uint8_t *base;
     SparkOrchestrator *orch;
-    if (total > SIZE_MAX) SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
+    if (!slab_add_span(0u, 1u, sizeof(SparkOrchestrator), &o0) ||
+        !slab_add_span(o0, cfg->node_capacity, sizeof(OrchNode), &o1) ||
+        !slab_add_span(o1, cfg->driver_capacity, sizeof(OrchDriver), &o2))
+        SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
+    if (!slab_add_span(o2, cfg->route_capacity, sizeof(OrchRoute), &o3) ||
+        !slab_add_span(o3, cfg->route_endpoint_capacity, sizeof(OrchEndpoint), &total) ||
+        total > (1ULL << 30))
+        SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
     base = calloc(1u, (size_t)total);
     if (!base) SPARK_FAIL(SPARK_STATUS_INTERNAL_ERROR);
     orch = (SparkOrchestrator *)base;
@@ -130,14 +137,18 @@ static void driver_completion_cb(
     desc = drv->loaded_driver.interface->descriptor;
     fn = orch->configuration.completion_function;
     fn_ctx = orch->configuration.completion_context;
+    if (fn)
+        fn(fn_ctx, completion);
+    bool matched = false;
     for (uint32_t idx = 0u; idx < desc->program_count; ++idx) {
         if (desc->programs[idx].program_id == completion->program_id) {
             release_inflight(drv, idx);
+            matched = true;
             break;
         }
     }
-    if (fn)
-        fn(fn_ctx, completion);
+    if (!matched)
+        decrement_if_nonzero(&drv->outstanding);
     atomic_fetch_sub_explicit(&drv->in_cb, 1u, memory_order_seq_cst);
 }
 
@@ -159,7 +170,7 @@ void SparkDestroyOrchestrator(SparkOrchestrator *orchestrator)
     atomic_store_explicit(&orchestrator->closing, 1u, memory_order_seq_cst);
     for (uint32_t idx = orchestrator->driver_count; idx; --idx) {
         OrchDriver *drv = &orchestrator->drivers[idx - 1u];
-        if (drv->active && drv->loaded_driver.interface) {
+        if (atomic_load_explicit(&drv->active, memory_order_acquire) && drv->loaded_driver.interface) {
             while (atomic_load_explicit(&drv->outstanding, memory_order_seq_cst) ||
                    atomic_load_explicit(&drv->in_cb, memory_order_seq_cst)) {
                 sched_yield();
@@ -167,7 +178,7 @@ void SparkDestroyOrchestrator(SparkOrchestrator *orchestrator)
             drv->loaded_driver.interface->destroy(drv->driver_instance);
             drv->driver_instance = 0;
             SparkUnloadModelDriver(&drv->loaded_driver);
-            drv->active = false;
+            atomic_store_explicit(&drv->active, false, memory_order_release);
         }
     }
     orchestrator_slab_destroy(orchestrator);
@@ -190,7 +201,8 @@ SparkStatus SparkOrchestratorAddNode(
 
     if (!orchestrator || !node_handle || !non_empty_str(node_id) || !non_empty_str(target))
         SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
-    if (orchestrator->route_count) SPARK_FAIL(SPARK_STATUS_BUSY);
+    if (atomic_load_explicit(&orchestrator->closing, memory_order_acquire) || orchestrator->route_count)
+        SPARK_FAIL(SPARK_STATUS_BUSY);
     if (orchestrator->node_count >= orchestrator->configuration.node_capacity)
         SPARK_FAIL(SPARK_STATUS_CAPACITY_EXCEEDED);
     for (uint32_t idx = 0u; idx < orchestrator->node_count; ++idx)
@@ -256,6 +268,8 @@ SparkStatus SparkOrchestratorBindDriver(
         SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
     if (args->node_handle >= orchestrator->node_count)
         SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
+    if (atomic_load_explicit(&orchestrator->closing, memory_order_acquire))
+        SPARK_FAIL(SPARK_STATUS_BUSY);
     if (orchestrator->route_count) {
         SparkSetError(args->error_buffer, args->error_buffer_bytes,
             "drivers must be attached before routes are resolved");
@@ -275,7 +289,7 @@ SparkStatus SparkOrchestratorBindDriver(
     drv->node_handle = args->node_handle;
     atomic_init(&drv->outstanding, 0u);
     atomic_init(&drv->in_cb, 0u);
-    drv->active = true;
+    atomic_store_explicit(&drv->active, true, memory_order_release);
     *driver_handle = orchestrator->driver_count++;
     return SPARK_STATUS_OK;
 }
@@ -330,7 +344,7 @@ static SparkStatus scan_route_drivers(
     for (uint32_t idx = 0u; idx < orch->driver_count; ++idx) {
         OrchDriver *drv = &orch->drivers[idx];
         const SparkModelDriverDescriptor *desc;
-        if (!drv->active) continue;
+        if (!atomic_load_explicit(&drv->active, memory_order_acquire)) continue;
         desc = drv->loaded_driver.interface->descriptor;
         if (!descriptor_matches_stage(desc, key) ||
             !SparkFindLoadedModelDriverProgram(&drv->loaded_driver, key->program_name)) {
@@ -394,7 +408,7 @@ static void bind_route_endpoints(
         const SparkModelDriverProgramDescriptor *prog;
         OrchEndpoint *ep;
 
-        if (!drv->active) continue;
+        if (!atomic_load_explicit(&drv->active, memory_order_acquire)) continue;
         desc = drv->loaded_driver.interface->descriptor;
         if (!descriptor_matches_stage(desc, key) ||
             strcmp(desc->model_description_sha256, scan->model_sha) ||
@@ -426,6 +440,8 @@ SparkStatus SparkOrchestratorBindRoute(
         !non_empty_str(key->program_name)) {
         SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
     }
+    if (atomic_load_explicit(&orchestrator->closing, memory_order_acquire))
+        SPARK_FAIL(SPARK_STATUS_BUSY);
     if (find_existing_route(orchestrator, key, route_handle)) return SPARK_STATUS_OK;
     if (orchestrator->route_count >= orchestrator->configuration.route_capacity)
         SPARK_FAIL(SPARK_STATUS_CAPACITY_EXCEEDED);
@@ -495,12 +511,12 @@ static bool evaluate_endpoint_admission(
             memory_order_relaxed) >= ep->program->max_inflight) {
         return false;
     }
-    (void)SparkAdmissionRequestFromFrame(ep->program->program_id, frame, 0, 0u, &req);
-    if (!req.new_token_count)
+    SparkAdmissionRequestFromFrame(ep->program->program_id, frame, frame->cache_lanes, 0u, &req);
+    if (!req.new_token_count && !(frame->flags & SPARK_MODEL_DRIVER_FRAME_FLAG_CACHE_PUBLISH))
         req.new_token_count = 1u;
     memset(decision_out, 0, sizeof(*decision_out));
-    if (drv->loaded_driver.interface->admit(drv->driver_instance, &req, decision_out) !=
-        SPARK_STATUS_OK || !SparkModelDriverAdmissionDecisionIsValid(decision_out)) {
+    if (drv->loaded_driver.interface->admit(drv->driver_instance, &req, decision_out)  ||
+    	!SparkModelDriverAdmissionDecisionIsValid(decision_out)) {
         return false;
     }
     return decision_out->accepted != 0u;
@@ -590,7 +606,7 @@ uint64_t SparkOrchestratorGetDriverOutstanding(
     SparkOrchestratorDriverHandle driver_handle)
 {
     if (!orchestrator || driver_handle >= orchestrator->driver_count ||
-        !orchestrator->drivers[driver_handle].active) {
+        !atomic_load_explicit(&orchestrator->drivers[driver_handle].active, memory_order_acquire)) {
         return UINT64_MAX;
     }
     return atomic_load_explicit(

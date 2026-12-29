@@ -28,10 +28,6 @@
       "bare_int_types": 0,
       "hot_heap_allocs": 3
     },
-    "runtime/stage_kv_binding.c": {
-      "bare_int_types": 127,
-      "hot_heap_allocs": 124
-    },
     "skl2/compiler_c/skl2_lex.c": {
       "bare_int_types": 38,
       "hot_heap_allocs": 4

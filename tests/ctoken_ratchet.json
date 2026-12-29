@@ -72,15 +72,6 @@
       "max_line_chars": 401,
       "packed_lines": 390
     },
-    "runtime/stage_kv_binding.c": {
-      "tokens": 35528,
-      "lines": 3678,
-      "max_func_tokens": 1103,
-      "max_func_lines": 122,
-      "long_lines": 374,
-      "max_line_chars": 370,
-      "packed_lines": 39
-    },
     "skl2/compiler_c/skl2_lex.c": {
       "tokens": 7321,
       "lines": 462,

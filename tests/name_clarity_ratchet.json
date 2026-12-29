@@ -33,20 +33,6 @@
       "max_func_name_words": 8,
       "sibling_collisions": 0
     },
-    "runtime/device/nvrm/spark_gpu_nvrm.c": {
-      "long_func_names": 1,
-      "max_func_name_chars": 49,
-      "wordy_func_names": 10,
-      "max_func_name_words": 8,
-      "sibling_collisions": 0
-    },
-    "runtime/stage_kv_binding.c": {
-      "long_func_names": 0,
-      "max_func_name_chars": 40,
-      "wordy_func_names": 118,
-      "max_func_name_words": 8,
-      "sibling_collisions": 1
-    },
     "skl2/compiler_c/skl2_lex.c": {
       "long_func_names": 0,
       "max_func_name_chars": 22,
