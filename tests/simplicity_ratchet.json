@@ -36,15 +36,6 @@
       "assign_in_cond": 0,
       "goto_count": 0
     },
-    "inference/runner/device_collective.c": {
-      "max_nesting": 1,
-      "max_cognitive": 6,
-      "max_params": 7,
-      "max_bool_ops": 1,
-      "max_ternary_depth": 1,
-      "assign_in_cond": 0,
-      "goto_count": 0
-    },
     "inference/runner/device_collective_tb5.c": {
       "max_nesting": 3,
       "max_cognitive": 44,
@@ -88,24 +79,6 @@
       "max_bool_ops": 7,
       "max_ternary_depth": 2,
       "assign_in_cond": 0,
-      "goto_count": 0
-    },
-    "inference/runner/stage_model_gpu.h": {
-      "max_nesting": 3,
-      "max_cognitive": 19,
-      "max_params": 14,
-      "max_bool_ops": 9,
-      "max_ternary_depth": 1,
-      "assign_in_cond": 5,
-      "goto_count": 0
-    },
-    "inference/runner/stage_runner.c": {
-      "max_nesting": 4,
-      "max_cognitive": 57,
-      "max_params": 9,
-      "max_bool_ops": 17,
-      "max_ternary_depth": 2,
-      "assign_in_cond": 18,
       "goto_count": 0
     },
     "model-families/common/include/sparkpipe/spark_tp_mesh_hw_routes.h": {

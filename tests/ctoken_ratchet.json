@@ -81,24 +81,6 @@
       "max_line_chars": 502,
       "packed_lines": 67
     },
-    "inference/runner/stage_model_gpu.h": {
-      "tokens": 8429,
-      "lines": 793,
-      "max_func_tokens": 551,
-      "max_func_lines": 43,
-      "long_lines": 95,
-      "max_line_chars": 373,
-      "packed_lines": 24
-    },
-    "inference/runner/stage_runner.c": {
-      "tokens": 30863,
-      "lines": 2430,
-      "max_func_tokens": 1442,
-      "max_func_lines": 90,
-      "long_lines": 497,
-      "max_line_chars": 357,
-      "packed_lines": 214
-    },
     "model-families/common/validation/spark_gdn_reference.c": {
       "tokens": 5304,
       "lines": 507,

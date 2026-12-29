@@ -583,6 +583,7 @@ PYTHON_TESTS := \
 	tests/test_score_merge.py \
 	tests/test_kernel_spill_audit.py \
 	tests/test_stage_runner_link_rules.py \
+	tests/test_wave11_it11_12_stage_runner.py \
 	tests/test_release_rollout_gx.py \
 	tests/test_tp_mesh_cancel_lifetime.py \
 	tests/test_clamped_up_gate.py \
@@ -973,7 +974,7 @@ $(SKL2_BUNDLE_DIR)/GigaChat4Skl2.skl2bin: $(SKL2_COMPILER_DEPS) skl2/models/fami
 .PHONY: skl2-bundles
 skl2-bundles: $(SKL2_BUNDLES)
 
-STAGE_RUNNER_HEADER_DEPS := $(SKL2_ALLREDUCE_POLICY_H) $(SKL2_ALLREDUCE_EMBEDDED) $(SKL2_HEAD_EMBEDDED) $(SKL2_NORM_EMBEDDED)
+STAGE_RUNNER_HEADER_DEPS := $(SKL2_ALLREDUCE_POLICY_H) $(SKL2_ALLREDUCE_EMBEDDED) $(SKL2_HEAD_EMBEDDED) $(SKL2_NORM_EMBEDDED) inference/runner/stage_runner_types.h inference/runner/stage_runner_collective.h inference/runner/stage_runner_head.h inference/runner/stage_runner_lanes.h inference/runner/stage_runner_graph.h inference/runner/stage_runner_weights.h inference/runner/stage_runner_setup.h inference/runner/stage_runner_api.h inference/runner/stage_runner_submit.h inference/runner/stage_runner_dist_util.h inference/runner/stage_runner_sms.h
 
 CUDA_HEADER_DEPS := $(SKL2_ALLREDUCE_POLICY_H) $(SKL2_ALLREDUCE_EMBEDDED) $(SKL2_HEAD_EMBEDDED) $(SKL2_LINEAR_EMBEDDED) $(SKL2_ROUTE_EMBEDDED) $(SKL2_NORM_EMBEDDED) $(SKL2_ATTN_SHARED_EMBEDDED) $(wildcard inference/kernels/*.h inference/kernels/formats/*.h \
 	inference/runner/*.h runtime/*.h runtime/device/*.h runtime/device/nvrm/*.h \
