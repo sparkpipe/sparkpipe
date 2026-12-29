@@ -264,13 +264,6 @@
       "max_func_name_words": 8,
       "sibling_collisions": 0
     },
-    "skl2/kernels/inkling2.skl2": {
-      "long_func_names": 0,
-      "max_func_name_chars": 26,
-      "wordy_func_names": 16,
-      "max_func_name_words": 10,
-      "sibling_collisions": 1
-    },
     "skl2/kernels/linear.skl2": {
       "long_func_names": 0,
       "max_func_name_chars": 31,
@@ -306,13 +299,6 @@
       "max_func_name_words": 8,
       "sibling_collisions": 1
     },
-    "skl2/kernels/raon1.skl2": {
-      "long_func_names": 0,
-      "max_func_name_chars": 31,
-      "wordy_func_names": 17,
-      "max_func_name_words": 10,
-      "sibling_collisions": 0
-    },
     "skl2/kernels/recurrent.skl2": {
       "long_func_names": 0,
       "max_func_name_chars": 38,
@@ -324,13 +310,6 @@
       "long_func_names": 0,
       "max_func_name_chars": 35,
       "wordy_func_names": 22,
-      "max_func_name_words": 9,
-      "sibling_collisions": 0
-    },
-    "skl2/kernels/step5.skl2": {
-      "long_func_names": 0,
-      "max_func_name_chars": 27,
-      "wordy_func_names": 13,
       "max_func_name_words": 9,
       "sibling_collisions": 0
     },

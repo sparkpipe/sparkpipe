@@ -495,15 +495,6 @@
       "assign_in_cond": 0,
       "goto_count": 0
     },
-    "skl2/kernels/inkling2.skl2": {
-      "max_nesting": 4,
-      "max_cognitive": 35,
-      "max_params": 24,
-      "max_bool_ops": 3,
-      "max_ternary_depth": 1,
-      "assign_in_cond": 0,
-      "goto_count": 0
-    },
     "skl2/kernels/linear.skl2": {
       "max_nesting": 4,
       "max_cognitive": 23,
@@ -549,15 +540,6 @@
       "assign_in_cond": 0,
       "goto_count": 0
     },
-    "skl2/kernels/raon1.skl2": {
-      "max_nesting": 4,
-      "max_cognitive": 25,
-      "max_params": 18,
-      "max_bool_ops": 1,
-      "max_ternary_depth": 1,
-      "assign_in_cond": 0,
-      "goto_count": 0
-    },
     "skl2/kernels/recurrent.skl2": {
       "max_nesting": 5,
       "max_cognitive": 28,
@@ -571,15 +553,6 @@
       "max_nesting": 4,
       "max_cognitive": 35,
       "max_params": 23,
-      "max_bool_ops": 2,
-      "max_ternary_depth": 2,
-      "assign_in_cond": 0,
-      "goto_count": 0
-    },
-    "skl2/kernels/step5.skl2": {
-      "max_nesting": 4,
-      "max_cognitive": 22,
-      "max_params": 19,
       "max_bool_ops": 2,
       "max_ternary_depth": 2,
       "assign_in_cond": 0,
