@@ -855,19 +855,19 @@ static void *CudaPointer(const SparkDeviceAllocation *allocation, uint64_t offse
 static SparkStatus CudaCopyByCallback(SparkDeviceQueue *queue, uint8_t *destination, const uint8_t *source, uint64_t bytes);
 static SparkStatus CudaBounce(SparkDeviceQueue *queue, const char *operation);
 
-SparkStatus SparkDeviceBackendCopyMapped(SparkDeviceQueue *queue, const SparkDeviceAllocation *destination, uint64_t destination_at,
-	const SparkDeviceAllocation *source, uint64_t source_at, uint64_t bytes)
+SparkStatus SparkBackendCopyMap(SparkDeviceQueue *queue, const SparkBackendCopySpec *spec)
 {
 	CudaQueue *cuda = (CudaQueue *)queue->backend;
-	void *to = destination != 0 ? CudaPointer(destination,destination_at,1u) : (void *)(uintptr_t)destination_at;
-	const void *from = source != 0 ? CudaPointer(source,source_at,1u) : (const void *)(uintptr_t)source_at;
-	return(CudaStatus(cudaMemcpyAsync(to,from,(size_t)bytes,cudaMemcpyDeviceToDevice,cuda->stream),"copy_addresses",queue->owner));
+	void *to = spec->destination != 0 ? CudaPointer(spec->destination,spec->destination_offset,1u) : (void *)(uintptr_t)spec->destination_offset;
+	const void *from = spec->source != 0 ? CudaPointer(spec->source,spec->source_offset,1u) : (const void *)(uintptr_t)spec->source_offset;
+	return(CudaStatus(cudaMemcpyAsync(to,from,(size_t)spec->bytes,cudaMemcpyDeviceToDevice,cuda->stream),"copy_addresses",queue->owner));
 }
 
-SparkStatus SparkDeviceBackendCopy(SparkDeviceQueue *queue, SparkDeviceDirection direction,
-	const SparkDeviceAllocation *destination, uint64_t destination_offset,
-	const SparkDeviceAllocation *source, uint64_t source_offset, uint64_t bytes)
+SparkStatus SparkBackendCopy(SparkDeviceQueue *queue, const SparkBackendCopySpec *spec)
 {
+	const SparkDeviceDirection direction = spec->direction;
+	const SparkDeviceAllocation *destination = spec->destination, *source = spec->source;
+	const uint64_t destination_offset = spec->destination_offset, source_offset = spec->source_offset, bytes = spec->bytes;
 	CudaQueue *cuda = (CudaQueue *)queue->backend;
 	uint32_t source_pageable = ((const CudaAllocation *)source->backend)->pageable;
 	uint32_t destination_pageable = ((const CudaAllocation *)destination->backend)->pageable;

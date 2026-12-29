@@ -23,11 +23,15 @@ ssize_t SparkIoSend(int32_t fd, const void *data, size_t bytes)
 
 static SparkStatus spark_io_xfer(int32_t fd, void *buf, size_t bytes, bool is_write)
 {
+	if (fd < 0 || (bytes > 0u && buf == NULL)) {
+		SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
+	}
 	size_t done = 0u;
 	while (done < bytes) {
 		uint8_t *ptr = (uint8_t *)buf + done;
 		const size_t rem = bytes - done;
-		const ssize_t n = is_write ? write(fd, ptr, rem) : read(fd, ptr, rem);
+		const size_t chunk = rem > SPARK_IO_MAX_CHUNK ? SPARK_IO_MAX_CHUNK : rem;
+		const ssize_t n = is_write ? write(fd, ptr, chunk) : read(fd, ptr, chunk);
 		if (n < 0 && errno == EINTR) {
 			continue;
 		}
@@ -101,7 +105,7 @@ static SparkStatus SparkIoWait(int32_t fd, int16_t events, uint64_t deadline_ns)
 			.events = events,
 			.revents = 0,
 		};
-		const int32_t tms = rem_ms > (uint64_t)INT_MAX ? INT_MAX : (int32_t)rem_ms;
+		const int32_t tms = rem_ms > (uint64_t)INT32_MAX ? INT32_MAX : (int32_t)rem_ms;
 		const int32_t rdy = poll(&pfd, 1u, tms);
 		if (rdy < 0 && errno == EINTR) {
 			continue;
@@ -116,8 +120,16 @@ static SparkStatus SparkIoWait(int32_t fd, int16_t events, uint64_t deadline_ns)
 	}
 }
 
+static bool spark_io_retryable(int32_t err)
+{
+	return err == EINTR || err == EAGAIN || err == EWOULDBLOCK;
+}
+
 SparkStatus SparkIoRecvAllBefore(int32_t fd, void *data, size_t bytes, uint64_t deadline_ns)
 {
+	if (fd < 0 || (bytes > 0u && data == NULL)) {
+		SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
+	}
 	size_t done = 0u;
 	while (done < bytes) {
 		const SparkStatus st = SparkIoWait(fd, POLLIN, deadline_ns);
@@ -125,7 +137,7 @@ SparkStatus SparkIoRecvAllBefore(int32_t fd, void *data, size_t bytes, uint64_t 
 			return st;
 		}
 		const ssize_t got = recv(fd, (uint8_t *)data + done, bytes - done, 0);
-		if (got < 0 && (errno == EINTR || errno == EAGAIN || errno == EWOULDBLOCK)) {
+		if (got < 0 && spark_io_retryable(errno)) {
 			continue;
 		}
 		if (got <= 0) {
@@ -138,10 +150,13 @@ SparkStatus SparkIoRecvAllBefore(int32_t fd, void *data, size_t bytes, uint64_t 
 
 SparkStatus SparkIoSendAllBefore(int32_t fd, const void *data, size_t bytes, uint64_t deadline_ns)
 {
+	if (fd < 0 || (bytes > 0u && data == NULL)) {
+		SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
+	}
 	size_t done = 0u;
 	while (done < bytes) {
 		const ssize_t put = SparkIoSend(fd, (const uint8_t *)data + done, bytes - done);
-		if (put < 0 && (errno == EINTR || errno == EAGAIN || errno == EWOULDBLOCK)) {
+		if (put < 0 && spark_io_retryable(errno)) {
 			const SparkStatus st = errno == EINTR ? SPARK_STATUS_OK : SparkIoWait(fd, POLLOUT, deadline_ns);
 			if (st != SPARK_STATUS_OK) {
 				return st;

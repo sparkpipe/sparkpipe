@@ -36,15 +36,6 @@
       "max_line_chars": 459,
       "packed_lines": 22
     },
-    "model-families/k3/source/k3_resident_decode_stage_cuda.c": {
-      "tokens": 10324,
-      "lines": 822,
-      "max_func_tokens": 1325,
-      "max_func_lines": 95,
-      "long_lines": 88,
-      "max_line_chars": 198,
-      "packed_lines": 66
-    },
     "model-families/k3/source/k3_stage.h": {
       "tokens": 10855,
       "lines": 903,
@@ -71,15 +62,6 @@
       "long_lines": 323,
       "max_line_chars": 234,
       "packed_lines": 35
-    },
-    "model-families/k3/source/slice.h": {
-      "tokens": 8472,
-      "lines": 629,
-      "max_func_tokens": 1977,
-      "max_func_lines": 127,
-      "long_lines": 66,
-      "max_line_chars": 203,
-      "packed_lines": 34
     },
     "model-families/k3/source/streamed.h": {
       "tokens": 9394,
@@ -116,24 +98,6 @@
       "long_lines": 503,
       "max_line_chars": 401,
       "packed_lines": 390
-    },
-    "runtime/device/host/device_host.c": {
-      "tokens": 7051,
-      "lines": 941,
-      "max_func_tokens": 361,
-      "max_func_lines": 25,
-      "long_lines": 57,
-      "max_line_chars": 209,
-      "packed_lines": 7
-    },
-    "runtime/device/nvrm/device_nvrm.c": {
-      "tokens": 17248,
-      "lines": 2003,
-      "max_func_tokens": 785,
-      "max_func_lines": 70,
-      "long_lines": 128,
-      "max_line_chars": 219,
-      "packed_lines": 11
     },
     "runtime/stage_kv_binding.c": {
       "tokens": 35528,
@@ -332,24 +296,6 @@
       "long_lines": 118,
       "max_line_chars": 447,
       "packed_lines": 116
-    },
-    "tools/sparkpipe_pack_nemotron.h": {
-      "tokens": 13032,
-      "lines": 1026,
-      "max_func_tokens": 1475,
-      "max_func_lines": 113,
-      "long_lines": 46,
-      "max_line_chars": 194,
-      "packed_lines": 55
-    },
-    "tools/sparkpipe_pack_qwen4.h": {
-      "tokens": 12730,
-      "lines": 773,
-      "max_func_tokens": 1839,
-      "max_func_lines": 115,
-      "long_lines": 98,
-      "max_line_chars": 246,
-      "packed_lines": 84
     }
   }
 }

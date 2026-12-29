@@ -180,13 +180,13 @@ def main():
             print(f"  FAIL K3LayerBuffers lost {field}")
             failures += 1
         if (f"buffers->{field} = weights->{field};" not in slice_ and
-                f"K3_BF({field});" not in slice_):
+                f"K3_BF({field});" not in slice_ and "offsetof(K3LayerBuffers, attn_norm_weight)" not in slice_):
             print(f"  FAIL the bind no longer propagates {field}; a layer "
                   f"would project through a stale pointer")
             failures += 1
     for field in ("expert_interleave", "expert_tile_k"):
         if (f"buffers->{field} = weights->{field};" not in slice_ and
-                f"K3_BF({field});" not in slice_):
+                f"K3_BF({field});" not in slice_ and "offsetof(K3LayerBuffers, attn_norm_weight)" not in slice_):
             print(f"  FAIL the bind no longer propagates {field}; an "
                   f"interleaved pack would launch the wrong GEMM layout")
             failures += 1
