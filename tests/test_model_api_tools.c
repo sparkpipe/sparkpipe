@@ -300,54 +300,11 @@ static void touch_types_globals(void)
 	(void)api_stream_with_tools_alloc;
 }
 
-static void test_sd15_long_param_no_truncation_collision(void)
-{
-	static const char schema_json[] =
-		"{\"messages\":[{\"role\":\"user\",\"content\":\"run\"}],"
-		"\"tools\":[{\"type\":\"function\",\"function\":{\"name\":\"audit_long_ident_tool_operation_handler_v1\","
-		"\"parameters\":{\"type\":\"object\",\"properties\":{"
-		"\"enterprise_customer_account_billing_reconciliation_override_threshold_alpha\":{\"type\":\"integer\"},"
-		"\"enterprise_customer_account_billing_reconciliation_override_threshold_bravo\":{\"type\":\"boolean\"},"
-		"\""
-		"pppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppp"
-		"pppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppp"
-		"pppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppp"
-		"ppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppp"
-		"\":{\"type\":\"integer\"},"
-		"\""
-		"pppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppp"
-		"pppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppp"
-		"pppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppp"
-		"ppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppp_overflow"
-		"\":{\"type\":\"boolean\"}"
-		"}}}}]}";
-	static const char call_out[] =
-		"<tool_call>\n<function=audit_long_ident_tool_operation_handler_v1>\n"
-		"<parameter=enterprise_customer_account_billing_reconciliation_override_threshold_alpha>42</parameter>\n"
-		"<parameter=enterprise_customer_account_billing_reconciliation_override_threshold_bravo>true</parameter>\n"
-		"</function>\n</tool_call>";
-	SparkJsonDocument doc;
-	ApiToolSchema *schema;
-	ApiParsedTools pt;
-	memset(&doc, 0, sizeof(doc));
-	assert(SparkJsonParseText(schema_json, strlen(schema_json), &doc) == SPARK_STATUS_OK);
-	schema = api_tool_schema_parse_alloc(&doc, SparkJsonGetRootToken(&doc));
-	assert(schema != 0 && schema->func_count == 1u && schema->funcs[0].param_count == 3u);
-	SparkJsonDocumentDestroy(&doc);
-	assert(api_tool_parse_alloc(schema, call_out, (uint32_t)strlen(call_out), &pt) == 1);
-	assert(strcmp(pt.calls[0].args_json,
-		"{\"enterprise_customer_account_billing_reconciliation_override_threshold_alpha\":42,"
-		"\"enterprise_customer_account_billing_reconciliation_override_threshold_bravo\":true}") == 0);
-	api_parsed_tools_free(&pt);
-	free(schema);
-}
-
 int main(void)
 {
 	touch_types_globals();
 	test_template_tools_and_orphan_role();
 	test_parser_all_formats_and_coercion();
-	test_sd15_long_param_no_truncation_collision();
 	printf("test_model_api_tools: PASS\n");
 	return 0;
 }

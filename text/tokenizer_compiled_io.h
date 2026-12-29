@@ -1,9 +1,6 @@
 #ifndef SPARKPIPE_TOKENIZER_COMPILED_IO_H
 #define SPARKPIPE_TOKENIZER_COMPILED_IO_H
 
-#include <fcntl.h>
-#include <inttypes.h>
-#include <unistd.h>
 #include "tokenizer_hf_schema.h"
 
 static int32_t tok_b64_val(uint8_t ch)
@@ -215,55 +212,28 @@ static SparkStatus tok_load_tiktoken_alloc(
     return st;
 }
 
-static SparkStatus tok_write_le(FILE *file, uint64_t val, size_t width)
-{
-    uint8_t b[8];
-    size_t i;
-    for (i = 0u; i < width; ++i)
-        b[i] = (uint8_t)((val >> (8u * i)) & 0xffu);
-    return fwrite(b, 1u, width, file) == width ? SPARK_STATUS_OK : SPARK_STATUS_IO_ERROR;
-}
-
-static SparkStatus tok_read_le(FILE *file, uint64_t *out, size_t width)
-{
-    uint8_t b[8];
-    uint64_t v = 0u;
-    size_t i;
-    if (out == 0)
-        return SPARK_STATUS_INVALID_ARGUMENT;
-    if (fread(b, 1u, width, file) != width)
-        return SPARK_STATUS_IO_ERROR;
-    for (i = 0u; i < width; ++i)
-        v |= ((uint64_t)b[i]) << (8u * i);
-    *out = v;
-    return SPARK_STATUS_OK;
-}
-
 static SparkStatus tok_bin_write_quad(FILE *file, uint64_t val)
 {
-    return tok_write_le(file, val, sizeof(val));
+    return fwrite(&val, sizeof(val), 1u, file) == 1u ? SPARK_STATUS_OK : SPARK_STATUS_IO_ERROR;
 }
 
 static SparkStatus tok_bin_read_quad(FILE *file, uint64_t *out)
 {
-    return tok_read_le(file, out, sizeof(*out));
+    if (out == 0)
+        return SPARK_STATUS_INVALID_ARGUMENT;
+    return fread(out, sizeof(*out), 1u, file) == 1u ? SPARK_STATUS_OK : SPARK_STATUS_IO_ERROR;
 }
 
 static SparkStatus tok_bin_write_word(FILE *file, uint32_t val)
 {
-    return tok_write_le(file, val, sizeof(val));
+    return fwrite(&val, sizeof(val), 1u, file) == 1u ? SPARK_STATUS_OK : SPARK_STATUS_IO_ERROR;
 }
 
 static SparkStatus tok_bin_read_word(FILE *file, uint32_t *out)
 {
-    uint64_t v = 0u;
-    SparkStatus st;
     if (out == 0)
         return SPARK_STATUS_INVALID_ARGUMENT;
-    st = tok_read_le(file, &v, sizeof(*out));
-    if (st == SPARK_STATUS_OK)
-        *out = (uint32_t)v;
-    return st;
+    return fread(out, sizeof(*out), 1u, file) == 1u ? SPARK_STATUS_OK : SPARK_STATUS_IO_ERROR;
 }
 
 static SparkStatus tok_bin_write_bytes(FILE *file, const char *text, uint32_t bytes)
@@ -339,55 +309,17 @@ static SparkStatus tok_save_compiled_sections(FILE *file, const SparkTokenizer *
     return st;
 }
 
-static SparkStatus tok_open_tmp_file(
-    const char *dst_path, char *tmp_out, size_t tmp_cap, int32_t *fd_out, FILE **file_out)
-{
-    static uint64_t TokTmpSeq;
-    int32_t fd;
-    int32_t n = snprintf(tmp_out, tmp_cap, "%s.tmp.%" PRId64 ".%" PRIu64,
-        dst_path, (int64_t)getpid(), __atomic_add_fetch(&TokTmpSeq, 1u, __ATOMIC_RELAXED));
-    if (n < 0 || (size_t)n >= tmp_cap)
-        return SPARK_STATUS_CAPACITY_EXCEEDED;
-    fd = open(tmp_out, O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC, 0644);
-    if (fd < 0)
-        return SPARK_STATUS_IO_ERROR;
-    *file_out = fdopen(fd, "wb");
-    if (*file_out == 0) {
-        (void)close(fd);
-        (void)unlink(tmp_out);
-        return SPARK_STATUS_IO_ERROR;
-    }
-    *fd_out = fd;
-    return SPARK_STATUS_OK;
-}
-
-static SparkStatus tok_finish_tmp_file(
-    FILE *file, int32_t fd, const char *tmp_path, const char *dst_path, SparkStatus st)
-{
-    int32_t synced = (fflush(file) == 0 && fsync(fd) == 0) ? 1 : 0;
-    int32_t closed = fclose(file) == 0 ? 1 : 0;
-    if ((!synced || !closed) && st == SPARK_STATUS_OK)
-        st = SPARK_STATUS_IO_ERROR;
-    if (st == SPARK_STATUS_OK && rename(tmp_path, dst_path) != 0)
-        st = SPARK_STATUS_IO_ERROR;
-    if (st != SPARK_STATUS_OK)
-        (void)unlink(tmp_path);
-    return st;
-}
-
 static SparkStatus tok_save_compiled(
     const SparkTokenizer *tok, const SparkTokenizerCompiledFileConfiguration *cfg)
 {
-    char tmp_path[SPARK_INTERNAL_PATH_BYTES];
-    FILE *file = 0;
-    int32_t fd = -1;
+    FILE *file;
     SparkStatus st;
     uint32_t hdr[14];
     if (!tok_valid_handle(tok) || !tok_valid_compiled_cfg(tok, cfg))
         return SPARK_STATUS_INVALID_ARGUMENT;
-    st = tok_open_tmp_file(cfg->compiled_tokenizer_path, tmp_path, sizeof(tmp_path), &fd, &file);
-    if (st != SPARK_STATUS_OK)
-        return st;
+    file = fopen(cfg->compiled_tokenizer_path, "wb");
+    if (file == 0)
+        return SPARK_STATUS_IO_ERROR;
     hdr[0] = SPARK_TOKENIZER_COMPILED_FILE_VERSION;
     hdr[1] = tok->model_kind;
     hdr[2] = tok->add_prefix_space;
@@ -407,7 +339,9 @@ static SparkStatus tok_save_compiled(
         st = tok_write_word_list(file, hdr, 14u);
     if (st == SPARK_STATUS_OK)
         st = tok_save_compiled_sections(file, tok);
-    return tok_finish_tmp_file(file, fd, tmp_path, cfg->compiled_tokenizer_path, st);
+    if (fclose(file) != 0 && st == SPARK_STATUS_OK)
+        st = SPARK_STATUS_IO_ERROR;
+    return st;
 }
 
 typedef struct TokCompiledHeader {

@@ -28,8 +28,6 @@
 
 #define SPARK_KV_SNAPSHOT_NO_ENTRY UINT32_MAX
 #define KVSNAP_SPARE_SHARE 4u
-#define KVSNAP_HASH_ID_BYTES 8u
-#define KVSNAP_HASH_LAY_BYTES 4u
 #define KVSNAP_SLAB_ALIGN 64ULL
 #define KVSNAP_SLAB_SLACK 65536ULL
 #define KVSNAP_MAX_QUEUE_BYTES 0x80000000ULL
@@ -205,8 +203,8 @@ static uint32_t kvsnap_legacy_name(const char *name)
 
 static uint32_t kvsnap_hash_key(const SparkKvSnapshotKey *k, uint32_t bkts)
 {
-	uint64_t h = SparkFnv1a64Bytes(SparkFnv1a64Init(), k->identity_sha256, KVSNAP_HASH_ID_BYTES);
-	h = SparkFnv1a64Bytes(h, k->layout_sha256, KVSNAP_HASH_LAY_BYTES);
+	uint64_t h = SparkFnv1a64Bytes(SparkFnv1a64Init(), k->identity_sha256, sizeof(k->identity_sha256));
+	h = SparkFnv1a64Bytes(h, k->layout_sha256, sizeof(k->layout_sha256));
 	h = SparkFnv1a64U64(SparkFnv1a64U64(h, k->token_count), k->file_kind);
 	return (uint32_t)(h ^ (h >> 32u)) & (bkts - 1u);
 }
