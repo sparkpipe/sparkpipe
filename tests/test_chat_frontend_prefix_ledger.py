@@ -108,6 +108,13 @@ background = asyncio.run(frontend.memory_complete(fork, [1, 3, 6, 7], 4))
 check(captured and captured[-1].get("cache_points") == [2],
       f"a background completion that shares a prefix declares the same cache point: {captured[-1].get('cache_points') if captured else None}")
 
+frontend.public_prefixes = {}
+frontend.public_prefix_ledger("account:old", fork).record([1, 3, 4, 9], now=1000)
+frontend.public_prefix_ledger("account:fresh", fork).record([1, 3, 4, 9], now=200000)
+dropped_pub = frontend.expire_public_prefixes(lambda used: used < 200000 - chat_frontend.PUBLIC_PREFIX_TTL_SECONDS)
+check(dropped_pub == 1 and ("account:old", "fake") not in frontend.public_prefixes and ("account:fresh", "fake") in frontend.public_prefixes,
+      f"public_prefixes expires stale per-account ledgers while keeping fresh ones: {dropped_pub} {list(frontend.public_prefixes)}")
+
 for failure in failures:
     print("FAIL test_chat_frontend_prefix_ledger: " + failure)
 if failures:

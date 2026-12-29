@@ -511,7 +511,11 @@ static ApiRequest *api_request_create(ApiParsedComp *pc)
 	if (!req)
 		return 0;
 	pthread_mutex_init(&req->mutex, 0);
-	pthread_cond_init(&req->cond, 0);
+	if (api_cond_init(&req->cond) != 0) {
+		pthread_mutex_destroy(&req->mutex);
+		free(req);
+		return 0;
+	}
 	if (!api_req_buffers_alloc(req, pc)) {
 		api_request_destroy(req);
 		return 0;

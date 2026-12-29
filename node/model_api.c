@@ -72,12 +72,7 @@ static uint32_t api_run_cache_probe(const ApiCacheReq *cr, SparkModelBatchCacheS
 	while (Probe.stage != API_PROBE_DONE && S.running &&
 		api_now_ms() < Probe.deadline_ms + API_CACHE_STATE_GRACE_MS) {
 		struct timespec until;
-		clock_gettime(CLOCK_REALTIME, &until);
-		until.tv_nsec += (int32_t)API_CACHE_STATE_SLICE_MS * 1000000;
-		if (until.tv_nsec >= 1000000000) {
-			until.tv_sec += 1;
-			until.tv_nsec -= 1000000000;
-		}
+		api_cond_deadline_ms(API_CACHE_STATE_SLICE_MS, &until);
 		(void)pthread_cond_timedwait(&Probe.cond, &Probe.mutex, &until);
 		if (Probe.stage != API_PROBE_DONE)
 			api_wake_worker();
@@ -490,6 +485,9 @@ int main(int argc, char **argv)
 	signal(SIGTERM, api_term_signal);
 	signal(SIGINT, api_term_signal);
 	pthread_mutex_init(&S.queue_mutex, 0);
+	(void)pthread_cond_destroy(&Probe.cond);
+	if (api_cond_init(&Probe.cond) != 0)
+		return 1;
 	if (api_init_wake_pipe() != 0)
 		return 1;
 	srv = api_open_listener(a.port_s);
