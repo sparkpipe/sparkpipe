@@ -99,15 +99,6 @@
       "max_line_chars": 357,
       "packed_lines": 214
     },
-    "model-families/beam/source/beam_stage.h": {
-      "tokens": 7837,
-      "lines": 614,
-      "max_func_tokens": 1111,
-      "max_func_lines": 61,
-      "long_lines": 83,
-      "max_line_chars": 331,
-      "packed_lines": 7
-    },
     "model-families/common/validation/spark_gdn_reference.c": {
       "tokens": 5304,
       "lines": 507,
@@ -125,24 +116,6 @@
       "long_lines": 124,
       "max_line_chars": 437,
       "packed_lines": 35
-    },
-    "model-families/ergo/source/ergo_stage.h": {
-      "tokens": 8101,
-      "lines": 591,
-      "max_func_tokens": 1028,
-      "max_func_lines": 58,
-      "long_lines": 97,
-      "max_line_chars": 388,
-      "packed_lines": 12
-    },
-    "model-families/ernie55/source/ernie55_stage.h": {
-      "tokens": 12016,
-      "lines": 809,
-      "max_func_tokens": 1656,
-      "max_func_lines": 77,
-      "long_lines": 148,
-      "max_line_chars": 505,
-      "packed_lines": 5
     },
     "model-families/gemma4/device/gemma4_device_stage.c": {
       "tokens": 5251,
@@ -170,15 +143,6 @@
       "long_lines": 0,
       "max_line_chars": 116,
       "packed_lines": 0
-    },
-    "model-families/gigachat4/source/gigachat4_stage.h": {
-      "tokens": 10177,
-      "lines": 711,
-      "max_func_tokens": 1460,
-      "max_func_lines": 59,
-      "long_lines": 87,
-      "max_line_chars": 428,
-      "packed_lines": 8
     },
     "model-families/glm52/device/glm52_device_stage.c": {
       "tokens": 5019,
@@ -315,15 +279,6 @@
       "max_line_chars": 279,
       "packed_lines": 18
     },
-    "model-families/keye_vl/source/keye_vl_stage.h": {
-      "tokens": 6756,
-      "lines": 496,
-      "max_func_tokens": 1564,
-      "max_func_lines": 75,
-      "long_lines": 72,
-      "max_line_chars": 453,
-      "packed_lines": 3
-    },
     "model-families/ling/source/ling_stage.h": {
       "tokens": 20491,
       "lines": 1137,
@@ -333,15 +288,6 @@
       "max_line_chars": 701,
       "packed_lines": 23
     },
-    "model-families/mimo26/source/mimo26_stage.h": {
-      "tokens": 8781,
-      "lines": 553,
-      "max_func_tokens": 2180,
-      "max_func_lines": 98,
-      "long_lines": 120,
-      "max_line_chars": 459,
-      "packed_lines": 5
-    },
     "model-families/minimax_m3/source/minimax_m3_stage.h": {
       "tokens": 5935,
       "lines": 501,
@@ -350,15 +296,6 @@
       "long_lines": 36,
       "max_line_chars": 271,
       "packed_lines": 4
-    },
-    "model-families/mistral4/source/mistral4_stage.h": {
-      "tokens": 7899,
-      "lines": 592,
-      "max_func_tokens": 965,
-      "max_func_lines": 41,
-      "long_lines": 93,
-      "max_line_chars": 430,
-      "packed_lines": 5
     },
     "model-families/motif/source/motif_stage.h": {
       "tokens": 7953,

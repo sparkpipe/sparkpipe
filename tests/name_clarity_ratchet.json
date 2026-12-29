@@ -124,13 +124,6 @@
       "max_func_name_words": 6,
       "sibling_collisions": 0
     },
-    "model-families/gigachat4/source/gigachat4_stage.h": {
-      "long_func_names": 0,
-      "max_func_name_chars": 21,
-      "wordy_func_names": 1,
-      "max_func_name_words": 7,
-      "sibling_collisions": 0
-    },
     "model-families/glm52/source/glm52_stage.h": {
       "long_func_names": 0,
       "max_func_name_chars": 24,
@@ -213,13 +206,6 @@
       "max_func_name_chars": 28,
       "wordy_func_names": 4,
       "max_func_name_words": 7,
-      "sibling_collisions": 0
-    },
-    "model-families/mistral4/source/mistral4_stage.h": {
-      "long_func_names": 0,
-      "max_func_name_chars": 17,
-      "wordy_func_names": 2,
-      "max_func_name_words": 6,
       "sibling_collisions": 0
     },
     "model-families/muse_spark/source/muse_spark_stage.h": {
