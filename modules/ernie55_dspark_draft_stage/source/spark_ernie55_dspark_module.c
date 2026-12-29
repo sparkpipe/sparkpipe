@@ -77,12 +77,7 @@ typedef struct E55dLayer {
 	E55dFp8 moe_w1, moe_w3, moe_w2;
 } E55dLayer;
 
-typedef struct E55dDraft {
-	const uint16_t *ring;
-	uint32_t positions[E55D_BLOCK], anchor, start, block_at, masked;
-	float inverse_temperature;
-	uint8_t valid[E55D_WINDOW];
-} E55dDraft;
+SPARK_DRAFT_RING_BLOCK_TYPE(E55dDraft, E55D_BLOCK, E55D_WINDOW);
 
 typedef struct E55dPicks {
 	uint32_t tokens[E55D_BLOCK], alt_tokens[E55D_BLOCK];
@@ -500,29 +495,24 @@ static SparkStatus ErnieIngestRows(DsparkRingSequence *seq, uint32_t part, void 
 	return DsparkSettle(st->stream, ErnieIngestStep(st, part));
 }
 
+static const SparkDraftTapDesc kErnieTap = {
+	ErnieIngestRows, offsetof(E55dState, ring), offsetof(E55dState, stream),
+	offsetof(E55dState, host_taps), offsetof(E55dState, host_positions),
+	offsetof(E55dState, taps), offsetof(E55dState, positions),
+	offsetof(E55dState, frames), offsetof(E55dState, rows),
+	E55D_VOCAB, E55D_TAPS, E55D_HIDDEN, E55D_INGEST_ROWS,
+};
+
 static SparkStatus ErnieIngest(void *o, const SparkTapStreamReaderFrame *fr)
 {
-	E55dState *st = (E55dState *)o;
-	return DsparkRingIngestFrame(
-		&st->ring, E55D_TAPS, E55D_HIDDEN, E55D_INGEST_ROWS, fr,
-		st->host_taps, st->host_positions, st->taps, st->positions,
-		st->stream, &st->frames, &st->rows, ErnieIngestRows, st);
+	return SparkDraftIngestTapRing(&kErnieTap, o, fr);
 }
 
 static SparkStatus ErnieCopySlots(
 	DsparkRingSequence *dst, const DsparkRingSequence *src, uint32_t slot, uint32_t count, void *ctx)
 {
-	E55dState *st = (E55dState *)ctx;
-	const size_t bytes = (size_t)count * E55D_HEAD_DIM * sizeof(uint16_t);
-	for (uint32_t l = 0u; l < E55D_LAYERS; ++l) {
-		const uint64_t off = (uint64_t)l * E55D_LAYER_RING + (uint64_t)slot * E55D_HEAD_DIM;
-		if (SparkGpuMemcpyAsync(
-				dst->cache + off, src->cache + off, bytes,
-				SPARK_GPU_COPY_DEVICE_TO_DEVICE, st->stream) != SPARK_GPU_SUCCESS) {
-			SPARK_FAIL(SPARK_STATUS_IO_ERROR);
-		}
-	}
-	return SPARK_STATUS_OK;
+	const uint64_t dims[2] = { ((uint64_t)E55D_LAYERS << 32u) | E55D_HEAD_DIM, E55D_LAYER_RING };
+	return SparkDraftCopyRingLayers(dst, src, ((E55dState *)ctx)->stream, ((uint64_t)slot << 32u) | count, dims);
 }
 
 static SparkStatus ErnieHcPre(E55dState *st, const E55dHc *hc, const uint16_t *norm_w)
@@ -579,14 +569,14 @@ static SparkStatus ErnieReplayAttn(E55dState *st, const E55dLayer *L, uint64_t l
 	E5T(ErnieAttnQkv(st, L));
 	E5G(DSPARK_DRAFTERS(DRAFTERSSKL2_draft_e55_kv_ring_store_256, E55D_BLOCK, 1u, DSPARK_THREADS, 0u, sm,
 		DA_P(st->kv_raw), DA_P(L->kv_norm), DA_P(st->inv_freq), DA_P(&d->positions[0]),
-		DA_P(&d->ring), DA_P(&d->block_at), DA_U64(loff), DA_U32(E55D_BLOCK),
+		DA_P(&d->h.ring), DA_P(&d->h.block_at), DA_U64(loff), DA_U32(E55D_BLOCK),
 		DA_U32(E55D_WINDOW), DA_U32(0u), DA_F32(st->epsilon)));
 	E5G(Ernie55Skl2_e55_hca_q_kv_rope_256(
 		E55D_BLOCK, 1u, 1u, 0u, 1u, sm, st->q_buf, st->kv_raw, st->inv_freq,
 		&d->positions[0], E55D_BLOCK, E55D_HEADS, E55D_HEAD_DIM, E55D_NOPE));
 	E5G(DSPARK_DRAFTERS(DRAFTERSSKL2_draft_e55_swa_attn_256, E55D_HEADS, E55D_BLOCK, DSPARK_THREADS, 0u, sm,
-		DA_P(st->q_buf), DA_P(&d->ring), DA_P(&d->start), DA_P(&d->block_at),
-		DA_P(&d->masked), DA_P(&d->valid[0]), DA_P(L->attn_sink), DA_P(st->attn_o),
+		DA_P(st->q_buf), DA_P(&d->h.ring), DA_P(&d->h.start), DA_P(&d->h.block_at),
+		DA_P(&d->h.masked), DA_P(&d->valid[0]), DA_P(L->attn_sink), DA_P(st->attn_o),
 		DA_U64(loff), DA_U32(E55D_BLOCK), DA_U32(E55D_HEADS), DA_F32(E55D_ATTN_SCALE)));
 	E5G(Ernie55Skl2_e55_vha_u_proj_256(
 		E55D_VHA_RANK, E55D_BLOCK, 1u, 0u, 1u, sm, st->attn_o, L->vha_u, st->vha_z,
@@ -684,10 +674,10 @@ static SparkStatus ErnieReplayMarkov(E55dState *st)
 	for (uint32_t step = 0u; step < E55D_BLOCK; ++step) {
 		E5G(DSPARK_DRAFTERS(DRAFTERSSKL2_draft_e55_markov_row_256, E55D_CANDS / DSPARK_WARPS, 1u, DSPARK_THREADS, 0u, sm,
 			DA_P(st->cands), DA_P(st->logits), DA_P(st->markov_w1), DA_P(st->markov_w2),
-			DA_P(&d->anchor), DA_P(pk->tokens), DA_P(st->mm_ranges), DA_P(st->mm_ts),
+			DA_P(&d->h.anchor), DA_P(pk->tokens), DA_P(st->mm_ranges), DA_P(st->mm_ts),
 			DA_P(st->mrow), DA_U32(step), DA_U32(E55D_VOCAB), DA_U32(E55D_MARKOV), DA_U32(E55D_CANDS)));
 		E5G(DSPARK_DRAFTERS(DRAFTERSSKL2_draft_m4_pick_256, 1u, 1u, DSPARK_THREADS, 0u, sm,
-			DA_P(st->mrow), DA_P(st->cands), DA_P(&d->inverse_temperature), DA_P(pk->tokens),
+			DA_P(st->mrow), DA_P(st->cands), DA_P(&d->h.inverse_temperature), DA_P(pk->tokens),
 			DA_P(pk->scores), DA_P(pk->alt_tokens), DA_P(pk->alt_scores), DA_U32(step), DA_U32(E55D_CANDS)));
 	}
 	if (SparkGpuMemcpyAsync(st->host_picks, pk, sizeof(*pk), SPARK_GPU_COPY_DEVICE_TO_HOST, sm) != SPARK_GPU_SUCCESS) {
@@ -706,7 +696,7 @@ static SparkStatus ErnieReplay(void *ctx)
 		SPARK_FAIL(SPARK_STATUS_IO_ERROR);
 	}
 	E5G(DSPARK_DRAFTERS(DRAFTERSSKL2_draft_e55_embed_256, E55D_BLOCK, 1u, DSPARK_THREADS, 0u, sm,
-		DA_P(st->embed), DA_P(&st->draft->anchor), DA_P(st->streams), DA_U32(E55D_BLOCK), DA_U32(E55D_HIDDEN),
+		DA_P(st->embed), DA_P(&st->draft->h.anchor), DA_P(st->streams), DA_U32(E55D_BLOCK), DA_U32(E55D_HIDDEN),
 			DA_U32(E55D_NOISE)));
 	for (uint32_t l = 0u; l < E55D_LAYERS; ++l) {
 		E5T(ErnieReplayAttn(st, &st->layers[l], (uint64_t)l * E55D_LAYER_RING));
@@ -722,43 +712,28 @@ static SparkStatus ErnieReplay(void *ctx)
 }
 
 static void ErniePrepareDraft(
-	E55dDraft *hd, DsparkRingSequence *seq, const SparkDraftServerRequest *req, uint64_t checked)
+	void *raw_hd, DsparkRingSequence *seq, const SparkDraftServerRequest *req, uint64_t checked)
 {
-	memset(hd, 0, sizeof(*hd));
-	hd->ring = seq->cache;
-	hd->anchor = req->anchor_token_id;
-	hd->inverse_temperature = req->sampling.inverse_temperature;
-	for (uint32_t i = 0u; i < E55D_BLOCK; ++i) {
-		hd->positions[i] = (uint32_t)(req->position + i);
-	}
-	DsparkRingSpan(
-		E55D_WINDOW, E55D_BLOCK, E55D_WINDOW, true, seq, checked, req->position,
-		&hd->start, &hd->block_at, &hd->masked, hd->valid, sizeof(hd->valid));
+	E55dDraft *hd = (E55dDraft *)raw_hd;
+	const SparkDraftRingOut out = {
+		&hd->h, hd->positions, hd->valid, (checked << 32u) | ((uint64_t)E55D_WINDOW << 16u) | E55D_BLOCK,
+	};
+	SparkDraftFillRingHead(&out, seq, req);
 }
+
+static const SparkDraftMarkovDesc kErnieMarkov = {
+	ErnieCopySlots, ErniePrepareDraft, ErnieReplay,
+	offsetof(E55dState, ring), offsetof(E55dState, graphs), offsetof(E55dState, stream),
+	offsetof(E55dState, host_draft), offsetof(E55dState, host_picks),
+	offsetof(E55dPicks, alt_tokens), offsetof(E55dPicks, scores), offsetof(E55dPicks, alt_scores),
+	1u, E55D_VOCAB, E55D_WINDOW, E55D_BLOCK,
+};
 
 static SparkStatus ErniePropose(
 	void *o, const SparkDraftServerRequest *req, SparkDraftBridgeNode *nodes, uint32_t cap, uint32_t *count)
 {
-	E55dState *st = (E55dState *)o;
-	DsparkRingSequence *seq = 0;
-	SparkDraftProposePlan plan;
-	const uint64_t first = req->position > E55D_WINDOW ? req->position - E55D_WINDOW : 0u;
-	SparkStatus s = SparkDraftStageProposeRingBegin(
-		&st->ring, req, first, E55D_BLOCK, cap, st->stream, ErnieCopySlots, st, &seq, &plan, count);
-	if (s != SPARK_STATUS_OK) {
-		return s;
-	}
-	ErniePrepareDraft(st->host_draft, seq, req, plan.checked);
-	s = SparkDrafterGraphRun(&st->graphs, st->stream, 1u, ErnieReplay, st);
-	s = DsparkSettle(st->stream, s);
-	if (s != SPARK_STATUS_OK) {
-		return s;
-	}
-	const E55dPicks *p = st->host_picks;
-	*count = DsparkPackMarkovTree(
-		req->anchor_token_id, plan.source, p->tokens, p->scores, p->alt_tokens, p->alt_scores,
-		0, 0, 0, 0, 0u, 0u, plan.tree, plan.drafts, plan.requested, plan.limit, nodes);
-	return SPARK_DRAFTER_MODULE_PROPOSE_DRAFTS;
+	const SparkDraftNodeBuf out = { nodes, count, cap };
+	return SparkDraftProposeMarkov(&kErnieMarkov, o, req, &out);
 }
 
 SPARK_DRAFT_STAGE_EXPORT(e55d, "ernie55-dspark", ErnieOpen, ErnieIngest, ErniePropose, ErnieClose)

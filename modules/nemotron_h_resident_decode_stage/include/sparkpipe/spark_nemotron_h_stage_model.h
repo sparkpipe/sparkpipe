@@ -37,29 +37,37 @@ typedef struct SparkNemotronHMtpDraftRequest {
 } SparkNemotronHMtpDraftRequest;
 
 typedef struct SparkNemotronHMtpDraftResult {
+	uint64_t next_position;
 	uint32_t drafted_count;
 	uint32_t draft_tokens[SPARK_NEMOTRON_H_STAGE_MAX_MTP_LAYERS];
 	float draft_scores[SPARK_NEMOTRON_H_STAGE_MAX_MTP_LAYERS];
 } SparkNemotronHMtpDraftResult;
 
-typedef struct SparkNemotronHMtpVerifyResult {
-	uint32_t accepted_count;
-	uint32_t bonus_token;
-	uint32_t next_position;
-} SparkNemotronHMtpVerifyResult;
-
-const SparkStageRunnerModelInterface *SparkNemotronHStageModel(void);
-SparkStatus SparkNemotronHMtpDraft(void *model, const SparkNemotronHMtpDraftRequest *request,
-    SparkNemotronHMtpDraftResult *result, void *queue);
 typedef struct SparkNemotronHMtpVerifyRequest {
 	uint32_t sequence_slot;
 	uint32_t anchor_position;
+	uint32_t draft_count;
+	uint32_t target_count;
 	const uint32_t *draft_tokens;
 	const uint32_t *target_tokens;
-	uint32_t draft_count;
 } SparkNemotronHMtpVerifyRequest;
 
-SparkStatus SparkNemotronHMtpVerify(void *model, const SparkNemotronHMtpVerifyRequest *request,
+typedef struct SparkNemotronHMtpVerifyResult {
+	uint64_t next_position;
+	uint32_t accepted_count;
+	uint32_t bonus_token;
+	uint8_t all_accepted;
+} SparkNemotronHMtpVerifyResult;
+
+const SparkStageRunnerModelInterface *SparkNemotronHStageModel(void);
+SparkStatus SparkNemotronHMtpDraft(
+	void *model,
+	const SparkNemotronHMtpDraftRequest *request,
+	SparkNemotronHMtpDraftResult *result,
+	void *queue);
+SparkStatus SparkNemotronHMtpVerify(
+	void *model,
+	const SparkNemotronHMtpVerifyRequest *request,
 	SparkNemotronHMtpVerifyResult *result);
 SparkStatus SparkNemotronHMtpReset(void *model, uint32_t sequence_slot, void *queue);
 

@@ -252,15 +252,6 @@
       "max_line_chars": 116,
       "packed_lines": 0
     },
-    "model-families/nemotron_h/source/nemotron_h_stage.h": {
-      "tokens": 12917,
-      "lines": 966,
-      "max_func_tokens": 1360,
-      "max_func_lines": 77,
-      "long_lines": 124,
-      "max_line_chars": 290,
-      "packed_lines": 26
-    },
     "model-families/qwen38/device/qwen38_device_stage.c": {
       "tokens": 6684,
       "lines": 630,

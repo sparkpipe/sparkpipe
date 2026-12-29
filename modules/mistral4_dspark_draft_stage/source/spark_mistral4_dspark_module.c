@@ -35,12 +35,7 @@ typedef struct M4dLayer {
 	const uint16_t *attn_norm, *ffn_norm, *wq, *wkv_a, *kv_a_norm, *uk, *uv, *wo, *w1, *w2, *w3;
 } M4dLayer;
 
-typedef struct M4dDraft {
-	const uint16_t *ring;
-	uint32_t positions[M4D_BLOCK], anchor, start, block_at, masked;
-	float inverse_temperature;
-	uint8_t valid[M4D_WINDOW];
-} M4dDraft;
+SPARK_DRAFT_RING_BLOCK_TYPE(M4dDraft, M4D_BLOCK, M4D_WINDOW);
 
 typedef struct M4dPicks {
 	uint32_t tokens[M4D_BLOCK], alt_tokens[M4D_BLOCK];
@@ -86,14 +81,35 @@ typedef struct MtlSlot {
 	size_t bytes;
 } MtlSlot;
 
+static bool MtlAllocSlot(const MtlSlot *sp, bool host, void **out)
+{
+	void *p = 0;
+	if (host) {
+		if (!DsparkAllocHost(&p, sp->bytes)) {
+			return false;
+		}
+		memset(p, 0, sp->bytes);
+		*out = p;
+		return true;
+	}
+	if (SparkGpuMalloc(&p, sp->bytes) != SPARK_GPU_SUCCESS) {
+		return false;
+	}
+	if (SparkGpuMemset(p, 0, sp->bytes) != SPARK_GPU_SUCCESS) {
+		(void)SparkGpuFree(p);
+		return false;
+	}
+	*out = p;
+	return true;
+}
+
 static bool MtlRunSlots(M4dState *st, const MtlSlot *sp, uint32_t n, bool host, bool alloc)
 {
 	for (uint32_t i = 0u; i < n; ++i) {
 		void *p = 0;
 		memcpy(&p, (char *)st + sp[i].off, sizeof(p));
 		if (alloc) {
-			const bool ok = host ? DsparkAllocHost(&p, sp[i].bytes) : SparkGpuMalloc(&p, sp[i].bytes) == SPARK_GPU_SUCCESS;
-			if (!ok) {
+			if (!MtlAllocSlot(&sp[i], host, &p)) {
 				return false;
 			}
 			memcpy((char *)st + sp[i].off, &p, sizeof(p));
@@ -247,7 +263,10 @@ static SparkStatus MtlInit(void *o, const SparkDrafterModuleLane *lane)
 			!MtlSyncBuffers(st, true)) {
 		return SPARK_STATUS_CAPACITY_EXCEEDED;
 	}
-	st->multiprocessors = (uint32_t)mps;
+	if (SparkGpuMemset(st->rnn_state, 0, (size_t)M4D_MARKOV * sizeof(float)) != SPARK_GPU_SUCCESS) {
+		return SPARK_STATUS_IO_ERROR;
+	}
+	st->multiprocessors = mps > 0 ? (uint32_t)mps : 48u;
 	return SparkDrafterTopkBf16Alloc(&st->topk_ws, M4D_BLOCK);
 }
 
@@ -298,29 +317,24 @@ static SparkStatus MtlIngestRows(DsparkRingSequence *seq, uint32_t part, void *c
 	return DsparkSettle(st->stream, MtlIngestStep(st, part));
 }
 
+static const SparkDraftTapDesc kMtlTap = {
+	MtlIngestRows, offsetof(M4dState, ring), offsetof(M4dState, stream),
+	offsetof(M4dState, host_taps), offsetof(M4dState, host_positions),
+	offsetof(M4dState, taps), offsetof(M4dState, positions),
+	offsetof(M4dState, frames), offsetof(M4dState, rows),
+	M4D_VOCAB, M4D_TAPS, M4D_HIDDEN, M4D_INGEST_ROWS,
+};
+
 static SparkStatus MtlIngest(void *o, const SparkTapStreamReaderFrame *fr)
 {
-	M4dState *st = (M4dState *)o;
-	return DsparkRingIngestFrame(
-		&st->ring, M4D_TAPS, M4D_HIDDEN, M4D_INGEST_ROWS, fr,
-		st->host_taps, st->host_positions, st->taps, st->positions,
-		st->stream, &st->frames, &st->rows, MtlIngestRows, st);
+	return SparkDraftIngestTapRing(&kMtlTap, o, fr);
 }
 
 static SparkStatus MtlCopySlots(
 	DsparkRingSequence *dst, const DsparkRingSequence *src, uint32_t slot, uint32_t count, void *ctx)
 {
-	M4dState *st = (M4dState *)ctx;
-	const size_t bytes = (size_t)count * M4D_SLOT * sizeof(uint16_t);
-	for (uint32_t l = 0u; l < M4D_LAYERS; ++l) {
-		const uint64_t off = (uint64_t)l * M4D_LAYER_RING + (uint64_t)slot * M4D_SLOT;
-		if (SparkGpuMemcpyAsync(
-				dst->cache + off, src->cache + off, bytes,
-				SPARK_GPU_COPY_DEVICE_TO_DEVICE, st->stream) != SPARK_GPU_SUCCESS) {
-			SPARK_FAIL(SPARK_STATUS_IO_ERROR);
-		}
-	}
-	return SPARK_STATUS_OK;
+	const uint64_t dims[2] = { ((uint64_t)M4D_LAYERS << 32u) | M4D_SLOT, M4D_LAYER_RING };
+	return SparkDraftCopyRingLayers(dst, src, ((M4dState *)ctx)->stream, ((uint64_t)slot << 32u) | count, dims);
 }
 
 static SparkStatus MtlAttnPrep(M4dState *st, const M4dLayer *L, uint64_t loff)
@@ -333,7 +347,7 @@ static SparkStatus MtlAttnPrep(M4dState *st, const M4dLayer *L, uint64_t loff)
 	M4T(DsparkGemm(L->wkv_a, st->normed, st->kv_raw, M4D_BLOCK, M4D_HIDDEN, M4D_SLOT, st->multiprocessors, sm));
 	M4G(DSPARK_DRAFTERS(DRAFTERSSKL2_draft_m4_kv_ring_store_256, M4D_BLOCK, 1u, DSPARK_THREADS, 0u, sm,
 		DA_P(st->kv_raw), DA_P(L->kv_a_norm), DA_P(st->inv_freq), DA_P(&d->positions[0]),
-		DA_P(&d->ring), DA_P(&d->block_at), DA_U64(loff), DA_U32(M4D_BLOCK),
+		DA_P(&d->h.ring), DA_P(&d->h.block_at), DA_U64(loff), DA_U32(M4D_BLOCK),
 		DA_U32(M4D_WINDOW), DA_U32(0u), DA_F32(st->epsilon)));
 	return SPARK_STATUS_OK;
 }
@@ -351,8 +365,8 @@ static SparkStatus MtlReplayAttn(M4dState *st, const M4dLayer *L, uint64_t loff)
 		DA_P(st->q_raw), DA_P(st->q_abs), DA_P(st->inv_freq), DA_P(&d->positions[0]),
 		DA_U32(M4D_BLOCK), DA_U32(M4D_HEADS)));
 	M4G(DSPARK_DRAFTERS(DRAFTERSSKL2_draft_m4_mla_attn_256, M4D_HEADS, M4D_BLOCK, DSPARK_THREADS, 0u, sm,
-		DA_P(st->q_abs), DA_P(&d->ring), DA_P(&d->start), DA_P(&d->block_at),
-		DA_P(&d->masked), DA_P(&d->valid[0]), DA_P(st->attn_lat), DA_U64(loff),
+		DA_P(st->q_abs), DA_P(&d->h.ring), DA_P(&d->h.start), DA_P(&d->h.block_at),
+		DA_P(&d->h.masked), DA_P(&d->valid[0]), DA_P(st->attn_lat), DA_U64(loff),
 		DA_U32(M4D_BLOCK), DA_U32(M4D_HEADS), DA_F32(M4D_ATTN_SCALE)));
 	M4G(DSPARK_DRAFTERS(DRAFTERSSKL2_draft_m4_head_proj_128, M4D_V_DIM / 4u, M4D_HEADS, 128u, 0u, sm,
 		DA_P(st->attn_lat), DA_P(L->uv), DA_P(st->attn_v), DA_U32(M4D_BLOCK), DA_U32(M4D_HEADS),
@@ -384,7 +398,7 @@ static SparkStatus MtlReplayRnnStep(M4dState *st, uint32_t step)
 	M4dPicks *pk = st->picks;
 	SparkStatus s;
 	M4G(DSPARK_DRAFTERS(DRAFTERSSKL2_draft_m4_rnn_concat_256, 1u, 1u, DSPARK_THREADS, 0u, sm,
-		DA_P(st->rnn_state), DA_P(st->rnn_emb), DA_P(st->normed), DA_P(&d->anchor),
+		DA_P(st->rnn_state), DA_P(st->rnn_emb), DA_P(st->normed), DA_P(&d->h.anchor),
 		DA_P(pk->tokens), DA_P(st->rnn_z), DA_U32(step), DA_U32(M4D_HIDDEN), DA_U32(M4D_MARKOV)));
 	M4T(DsparkGemmF32(st->rnn_proj_w, st->rnn_z, st->rnn_proj_f32, 1u, M4D_RNN_IN, M4D_RNN_OUT,
 		st->multiprocessors, sm));
@@ -395,7 +409,7 @@ static SparkStatus MtlReplayRnnStep(M4dState *st, uint32_t step)
 		DA_P(st->cands), DA_P(st->logits), DA_P(st->rnn_vec), DA_P(st->rnn_out), DA_P(st->mrow),
 		DA_U32(step), DA_U32(M4D_VOCAB), DA_U32(M4D_MARKOV), DA_U32(M4D_CANDS), DA_F32(st->softcap)));
 	M4G(DSPARK_DRAFTERS(DRAFTERSSKL2_draft_m4_pick_256, 1u, 1u, DSPARK_THREADS, 0u, sm,
-		DA_P(st->mrow), DA_P(st->cands), DA_P(&d->inverse_temperature), DA_P(pk->tokens),
+		DA_P(st->mrow), DA_P(st->cands), DA_P(&d->h.inverse_temperature), DA_P(pk->tokens),
 		DA_P(pk->scores), DA_P(pk->alt_tokens), DA_P(pk->alt_scores), DA_U32(step), DA_U32(M4D_CANDS)));
 	return SPARK_STATUS_OK;
 }
@@ -405,12 +419,13 @@ static SparkStatus MtlReplay(void *ctx)
 	M4dState *st = (M4dState *)ctx;
 	SparkGpuStream sm = st->stream;
 	SparkStatus s;
-	if (SparkGpuMemcpyAsync(st->draft, st->host_draft, sizeof(*st->draft), SPARK_GPU_COPY_HOST_TO_DEVICE,
+	if (SparkGpuMemsetAsync(st->rnn_state, 0, (size_t)M4D_MARKOV * sizeof(float), sm) != SPARK_GPU_SUCCESS ||
+		SparkGpuMemcpyAsync(st->draft, st->host_draft, sizeof(*st->draft), SPARK_GPU_COPY_HOST_TO_DEVICE,
 		sm) != SPARK_GPU_SUCCESS) {
 		SPARK_FAIL(SPARK_STATUS_IO_ERROR);
 	}
 	M4G(DSPARK_DRAFTERS(DRAFTERSSKL2_draft_m4_embed_256, M4D_BLOCK, 1u, DSPARK_THREADS, 0u, sm,
-		DA_P(st->embed), DA_P(st->mask_emb), DA_P(&st->draft->anchor), DA_P(st->x), DA_U32(M4D_BLOCK), DA_U32(M4D_HIDDEN)));
+		DA_P(st->embed), DA_P(st->mask_emb), DA_P(&st->draft->h.anchor), DA_P(st->x), DA_U32(M4D_BLOCK), DA_U32(M4D_HIDDEN)));
 	for (uint32_t l = 0u; l < M4D_LAYERS; ++l) {
 		M4T(MtlReplayAttn(st, &st->layers[l], (uint64_t)l * M4D_LAYER_RING));
 		M4T(MtlReplayFfn(st, &st->layers[l]));
@@ -429,43 +444,28 @@ static SparkStatus MtlReplay(void *ctx)
 }
 
 static void MtlFillDraft(
-	M4dDraft *hd, DsparkRingSequence *seq, const SparkDraftServerRequest *req, uint64_t checked)
+	void *raw_hd, DsparkRingSequence *seq, const SparkDraftServerRequest *req, uint64_t checked)
 {
-	memset(hd, 0, sizeof(*hd));
-	hd->ring = seq->cache;
-	hd->anchor = req->anchor_token_id;
-	hd->inverse_temperature = req->sampling.inverse_temperature;
-	for (uint32_t i = 0u; i < M4D_BLOCK; ++i) {
-		hd->positions[i] = (uint32_t)(req->position + i);
-	}
-	DsparkRingSpan(
-		M4D_WINDOW, M4D_BLOCK, M4D_WINDOW, true, seq, checked, req->position,
-		&hd->start, &hd->block_at, &hd->masked, hd->valid, sizeof(hd->valid));
+	M4dDraft *hd = (M4dDraft *)raw_hd;
+	const SparkDraftRingOut out = {
+		&hd->h, hd->positions, hd->valid, (checked << 32u) | ((uint64_t)M4D_WINDOW << 16u) | M4D_BLOCK,
+	};
+	SparkDraftFillRingHead(&out, seq, req);
 }
+
+static const SparkDraftMarkovDesc kMtlMarkov = {
+	MtlCopySlots, MtlFillDraft, MtlReplay,
+	offsetof(M4dState, ring), offsetof(M4dState, graphs), offsetof(M4dState, stream),
+	offsetof(M4dState, host_draft), offsetof(M4dState, host_picks),
+	offsetof(M4dPicks, alt_tokens), offsetof(M4dPicks, scores), offsetof(M4dPicks, alt_scores),
+	1u, M4D_VOCAB, M4D_WINDOW, M4D_BLOCK,
+};
 
 static SparkStatus MtlPropose(
 	void *o, const SparkDraftServerRequest *req, SparkDraftBridgeNode *nodes, uint32_t cap, uint32_t *count)
 {
-	M4dState *st = (M4dState *)o;
-	DsparkRingSequence *seq = 0;
-	SparkDraftProposePlan plan;
-	const uint64_t first = req->position > M4D_WINDOW ? req->position - M4D_WINDOW : 0u;
-	SparkStatus s = SparkDraftStageProposeRingBegin(
-		&st->ring, req, first, M4D_BLOCK, cap, st->stream, MtlCopySlots, st, &seq, &plan, count);
-	if (s != SPARK_STATUS_OK) {
-		return s;
-	}
-	MtlFillDraft(st->host_draft, seq, req, plan.checked);
-	s = SparkDrafterGraphRun(&st->graphs, st->stream, 1u, MtlReplay, st);
-	s = DsparkSettle(st->stream, s);
-	if (s != SPARK_STATUS_OK) {
-		return s;
-	}
-	const M4dPicks *p = st->host_picks;
-	*count = DsparkPackMarkovTree(
-		req->anchor_token_id, plan.source, p->tokens, p->scores, p->alt_tokens, p->alt_scores,
-		0, 0, 0, 0, 0u, 0u, plan.tree, plan.drafts, plan.requested, plan.limit, nodes);
-	return SPARK_DRAFTER_MODULE_PROPOSE_DRAFTS;
+	const SparkDraftNodeBuf out = { nodes, count, cap };
+	return SparkDraftProposeMarkov(&kMtlMarkov, o, req, &out);
 }
 
 SPARK_DRAFT_STAGE_EXPORT(m4d, "mistral4-dspark", MtlOpen, MtlIngest, MtlPropose, MtlClose)
