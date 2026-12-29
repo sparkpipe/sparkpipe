@@ -53,16 +53,16 @@ SparkNvrmBundle *SparkNvrmBundleSlotAcquire(SparkNvrmBundleSlot *slot);
 #define SPARK_NVRM_BUNDLE_OVERRIDE_ENV "SPARKPIPE_SKL2_BUNDLE_DIR"
 
 SparkStatus SparkNvrmBundleOverrideDir(const char *dir);
-const char *SparkNvrmBundleOverrideDirGet(void);
-size_t SparkNvrmBundleOverrideDirCopy(char *out, size_t out_cap);
+const char *SparkNvrmOverrideGet(void);
+size_t SparkNvrmOverrideCopy(char *out, size_t out_cap);
 SparkStatus SparkNvrmBundleRegisterPrefix(const char *prefix, const char *arch, const char *const *names,
 	uint32_t kernel_count, SparkNvrmBundleSlot **out_slot);
 SparkNvrmBundleSlot *SparkNvrmBundleFindPrefix(const char *prefix);
 SparkNvrmBundle *SparkNvrmBundleAcquireEmbedded(const char *prefix, const char *arch,
 	const char *const *names, uint32_t kernel_count, const void **key_io, const uint8_t **cubin_io,
 	uint64_t *cubin_bytes_io, const char **manifest_io, uint64_t *manifest_bytes_io);
-SparkNvrmBundle *SparkNvrmBundleAcquireByKey(const void *key);
-SparkNvrmBundle *SparkNvrmBundleAcquireForKernel(const char *kernel_name);
+SparkNvrmBundle *SparkNvrmAcquireKey(const void *key);
+SparkNvrmBundle *SparkNvrmAcquireKernel(const char *kernel_name);
 SparkStatus SparkNvrmBundleReloadAll(SparkGpuStream stream);
 uint64_t SparkNvrmBundleGeneration(void);
 SparkDeviceLibrary *SparkNvrmBundleAcquireLibrary(const char *kernel_name, SparkNvrmBundle **out_bundle);
@@ -72,5 +72,10 @@ void SparkNvrmBundleRegistryReset(void);
 #ifdef __cplusplus
 }
 #endif
+
+#define SparkNvrmBundleOverrideDirCopy SparkNvrmOverrideCopy
+#define SparkNvrmBundleOverrideDirGet SparkNvrmOverrideGet
+#define SparkNvrmBundleAcquireByKey SparkNvrmAcquireKey
+#define SparkNvrmBundleAcquireForKernel SparkNvrmAcquireKernel
 
 #endif

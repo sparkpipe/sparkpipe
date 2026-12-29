@@ -40,14 +40,6 @@
       "bare_int_types": 15,
       "hot_heap_allocs": 43
     },
-    "runtime/device/nvrm/nvrm_register.c": {
-      "bare_int_types": 32,
-      "hot_heap_allocs": 26
-    },
-    "runtime/device/nvrm/spark_gpu_nvrm.c": {
-      "bare_int_types": 42,
-      "hot_heap_allocs": 24
-    },
     "runtime/filesystem.c": {
       "bare_int_types": 0,
       "hot_heap_allocs": 3

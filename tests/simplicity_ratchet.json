@@ -63,15 +63,6 @@
       "assign_in_cond": 7,
       "goto_count": 0
     },
-    "model-families/common/include/sparkpipe/spark_tp_mesh_hw_routes.h": {
-      "max_nesting": 3,
-      "max_cognitive": 20,
-      "max_params": 12,
-      "max_bool_ops": 3,
-      "max_ternary_depth": 1,
-      "assign_in_cond": 0,
-      "goto_count": 0
-    },
     "model-families/hy4/source/hy4_stage.h": {
       "max_nesting": 3,
       "max_cognitive": 64,

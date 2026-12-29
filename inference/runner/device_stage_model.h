@@ -188,7 +188,7 @@ SparkTensor SparkDeviceStageRecurrent(
 	const SparkDeviceStage *stage, uint32_t pool, uint32_t layer);
 SparkTensor SparkDeviceStageUnitScale(const SparkDeviceStage *stage);
 uint64_t SparkDeviceStageRecurrentBytes(const SparkDeviceStage *stage);
-SparkStatus SparkDeviceStageNoteKvRead(
+SparkStatus SparkStageNoteKvRead(
 	SparkDeviceStage *stage, uint32_t window, uint64_t position_bytes);
 uint64_t SparkDeviceStageStateBytes(const SparkDeviceStage *stage, uint32_t context);
 SparkStatus SparkDeviceStageStepTables(
@@ -209,10 +209,10 @@ void SparkDeviceStageNoteRouted(
 	SparkDeviceStage *stage, uint64_t bytes, uint32_t experts, uint32_t top_k);
 SparkStatus SparkDeviceStageAllReduce(
 	SparkDeviceStage *stage, SparkDeviceQueue *queue, SparkTensor rows, uint32_t count);
-SparkStatus SparkDeviceStageAllReduceWidth(
+SparkStatus SparkStageReduceWidth(
 	SparkDeviceStage *stage, SparkDeviceQueue *queue,
 	SparkTensor rows, uint32_t count, uint32_t width);
-SparkStatus SparkDeviceStageAllReduceF32(
+SparkStatus SparkStageReduceFp(
 	SparkDeviceStage *stage, SparkDeviceQueue *queue,
 	SparkTensor partial, SparkTensor rows, uint32_t count);
 SparkStatus SparkDeviceStageGatherRows(
@@ -244,6 +244,9 @@ SparkStatus SparkDeviceStageLane(
 	void *model, uint32_t lane, const SparkStageRunnerStep *step,
 	const SparkStageRunnerServices *services, void **lane_model);
 
+#define SparkDeviceStageNoteKvRead SparkStageNoteKvRead
+#define SparkDeviceStageAllReduceWidth SparkStageReduceWidth
+#define SparkDeviceStageAllReduceF32 SparkStageReduceFp
 #ifdef __cplusplus
 }
 #endif
