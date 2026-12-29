@@ -1,5 +1,6 @@
 #include <math.h>
 #include "inference/runner/device_stage_c.h"
+#include "model-families/common/include/sparkpipe/spark_device_stage_ext.h"
 #include "sparkpipe/spark_gemma4_26b_stage_model.h"
 #include "sparkpipe/spark_gemma4_31b_stage_model.h"
 #include "sparkpipe/spark_gemma4_device_stage.h"
@@ -61,8 +62,7 @@ static float GemmaDeviceSwigluLimit(const GemmaDeviceVariant *v,
 static uint32_t GemmaDeviceActivationOf(const GemmaDeviceVariant *v,
 	const GemmaDeviceLayer *l) { return v->gelu_mlp != 0u ? SPARK_GATED_GELU_TANH : isfinite(l->limit) ?
 	SPARK_GATED_SILU_GATE_LIMIT : SPARK_GATED_SILU; }
-static void GemmaDevicePreInit(void *raw,
-	const void *variant) { ((GemmaDeviceState *)raw)->v = (const GemmaDeviceVariant *)variant; }
+SDS_PRE_INIT_PTR(GemmaDevicePreInit, GemmaDeviceState, GemmaDeviceVariant, v)
 static SparkDeviceAttentionShape GemmaDeviceAttentionOf(const GemmaDeviceState *s, uint32_t i)
 { SparkDeviceAttentionShape a = GemmaDeviceFull(s->v, i) ? s->full : s->sliding;
 	a.window = GemmaDeviceWindow(s->v, i);
@@ -75,13 +75,32 @@ static SparkDeviceExpertsShape GemmaDeviceExpertsOf(const GemmaDeviceState *s, c
 	return e;
 }
 
+static SparkDeviceAttentionShape GemmaFullShape(const GemmaDeviceVariant *v, SparkDeviceAttentionShape f)
+{
+	f.heads = v->full_heads;
+	f.kv_heads = v->full_kv_heads;
+	f.head_dimension = v->full_dim;
+	f.rope_dimension = v->full_rope_dim;
+	f.rope_theta = v->full_theta;
+	f.window = 0u;
+	f.key_is_value = v->key_is_value;
+	f.rope_pairs = v->full_rope_pairs;
+	f.rope_scale = v->full_rope_scale;
+	f.yarn_factor = v->yarn_factor;
+	f.yarn_original = v->yarn_original;
+	f.yarn_beta_fast = v->yarn_beta_fast;
+	f.yarn_beta_slow = v->yarn_beta_slow;
+	return f;
+}
+
 static void GemmaDeviceShapes(void *raw) {
 	GemmaDeviceState *state = (GemmaDeviceState *)raw;
 	const GemmaDeviceVariant *v = state->v;
 	const bool sl = v->sliding_kv_heads * v->sliding_dim >= v->full_kv_heads * v->full_dim;
 	state->base.shape = (SparkDeviceStageShape){
 		.tag = v->tag, .hidden = v->hidden, .vocab = v->vocab, .layers = v->layers, .kv_layers = v->layers,
-		.kv_heads = sl ? v->sliding_kv_heads : v->full_kv_heads, .kv_head_dimension = sl ? v->sliding_dim : v->full_dim,
+		.kv_heads = sl ? v->sliding_kv_heads : v->full_kv_heads,
+			.kv_head_dimension = sl ? v->sliding_dim : v->full_dim,
 		.pack_alignment = GEMMA_PACK_ALIGNMENT, .epsilon = v->norm_epsilon, .post_epsilon = v->post_epsilon,
 		.norm_round_first = v->norm_round_first, .tied_head = v->tied_head, .logit_softcap = v->logit_softcap,
 			.logit_scale = v->logit_scale,
@@ -91,24 +110,13 @@ static void GemmaDeviceShapes(void *raw) {
 		.heads = v->sliding_heads, .kv_heads = v->sliding_kv_heads, .head_dimension = v->sliding_dim,
 			.rope_dimension = v->sliding_dim,
 		.rope_theta = v->sliding_theta, .epsilon = v->norm_epsilon, .scale = v->attention_scale,
-		.output_gate = v->output_gate != 0u ? SPARK_ATTENTION_GATE_SIGMOID_BF16 : 0u, .gate_projection = v->output_gate,
+		.output_gate = v->output_gate != 0u ? SPARK_ATTENTION_GATE_SIGMOID_BF16 : 0u,
+			.gate_projection = v->output_gate,
 		.value_norm = v->value_norm, .qk_weightless = v->qk_weightless, .qk_plain = v->qk_plain,
 			.query_multiply = v->query_multiply, .window = v->window,
-		.rope_rounding = SPARK_ROPE_ROUNDING_TERMS, .head_gate = v->head_gate, .norm_round_first = v->norm_round_first };
-	state->full = state->sliding;
-	state->full.heads = v->full_heads;
-	state->full.kv_heads = v->full_kv_heads;
-	state->full.head_dimension = v->full_dim;
-	state->full.rope_dimension = v->full_rope_dim;
-	state->full.rope_theta = v->full_theta;
-	state->full.window = 0u;
-	state->full.key_is_value = v->key_is_value;
-	state->full.rope_pairs = v->full_rope_pairs;
-	state->full.rope_scale = v->full_rope_scale;
-	state->full.yarn_factor = v->yarn_factor;
-	state->full.yarn_original = v->yarn_original;
-	state->full.yarn_beta_fast = v->yarn_beta_fast;
-	state->full.yarn_beta_slow = v->yarn_beta_slow;
+		.rope_rounding = SPARK_ROPE_ROUNDING_TERMS, .head_gate = v->head_gate,
+			.norm_round_first = v->norm_round_first };
+	state->full = GemmaFullShape(v, state->sliding);
 	state->experts_shape = (SparkDeviceExpertsShape){
 		.experts = v->experts, .top_k = v->top_k, .intermediate = v->moe_inter,
 			.activation = v->gelu_mlp != 0u ? SPARK_GATED_GELU_TANH : SPARK_GATED_SILU,
@@ -116,50 +124,65 @@ static void GemmaDeviceShapes(void *raw) {
 			.tensor_parallel = v->local_experts == v->experts ? 1u : 0u };
 }
 
-static uint32_t GemmaDeviceScratchSlices(void *raw, SparkDeviceStageSlice *slices) {
-	GemmaDeviceState *state = (GemmaDeviceState *)raw;
-	const GemmaDeviceVariant *v = state->v;
-	const uint64_t rows = state->base.stage.max_rows, hidden = v->hidden;
-	const uint64_t fused = SparkDeviceStageMax(SparkDeviceAttentionFusedWidth(&state->sliding),
-		SparkDeviceAttentionFusedWidth(&state->full));
-	const uint64_t query = SparkDeviceStageMax(SparkDeviceAttentionQueryWidth(&state->sliding),
-		SparkDeviceAttentionQueryWidth(&state->full));
-	const uint64_t kv = SparkDeviceStageMax(SparkDeviceAttentionKvWidth(&state->sliding),
-		SparkDeviceAttentionKvWidth(&state->full));
-	const SparkDeviceStageSlice plan[] = {
-		{ rows * hidden * 2u, &state->normed }, { rows * hidden * 2u, &state->partial }, { rows * hidden * 2u,
-			&state->expert_out },
-		{ rows * fused * 2u, &state->attention.qkv }, { rows * query * 2u, &state->attention.query }, { rows * kv * 2u,
-			&state->attention.key },
-		{ rows * kv * 2u, &state->attention.value }, { rows * query * 2u, &state->attention.gated },
-		{ SparkDeviceStageMax(SparkOpsAttentionScratchBytes(state->base.stage.max_rows, state->full.heads,
-			state->full.head_dimension, state->base.stage.max_positions),
-			SparkOpsAttentionScratchBytes(state->base.stage.max_rows, state->sliding.heads, state->sliding.head_dimension,
-				state->base.stage.max_positions)), &state->attention.records },
-		{ rows * SparkDeviceStageMax(query, SparkDeviceStageMax(SparkDeviceAttentionHeadGateRows(&state->sliding,
-			v->tp_degree),
-			SparkDeviceAttentionHeadGateRows(&state->full, v->tp_degree))) * 2u, &state->attention.gate },
-		{ rows * fused / v->tp_degree * 2u, &state->attention.qkv_local }, { rows * fused * 2u,
-			&state->attention.qkv_gathered },
-		{ rows * 2u * state->ffn * 2u, &state->ffn_scratch.gate_up }, { rows * state->ffn * 2u,
-			&state->ffn_scratch.act } };
-	uint32_t count = 0u;
-	for ( uint32_t i = 0u; i < sizeof(plan) / sizeof(plan[0]); i++ )
-		if ( (v->moe != 0u || plan[i].target != &state->expert_out) && (v->output_gate != 0u || v->head_gate != 0u ||
-			plan[i].target != &state->attention.gate) &&
-			(v->tp_degree > 1u || (plan[i].target != &state->attention.qkv_local && plan[i].target !=
-				&state->attention.qkv_gathered)) )
-			slices[count++] = plan[i];
-	return v->moe != 0u ? SparkDeviceStageAppendExpertsScratch(&state->base.stage, &state->experts_shape,
-		&state->experts, slices, count) : count;
+static bool GemmaKeepSlice(const GemmaDeviceState *st, const SparkTensor *t)
+{
+	const GemmaDeviceVariant *v = st->v;
+	if ( t == &st->expert_out ) return v->moe != 0u;
+	if ( t == &st->attention.gate ) return v->output_gate != 0u || v->head_gate != 0u;
+	if ( t == &st->attention.qkv_local || t == &st->attention.qkv_gathered ) return v->tp_degree > 1u;
+	return true;
 }
 
+static uint64_t GemmaRecBytes(const GemmaDeviceState *st)
+{
+	const SparkDeviceStage *s = &st->base.stage;
+	return SparkDeviceStageMax(
+		SparkOpsAttentionScratchBytes(s->max_rows, st->full.heads, st->full.head_dimension, s->max_positions),
+		SparkOpsAttentionScratchBytes(s->max_rows, st->sliding.heads, st->sliding.head_dimension, s->max_positions));
+}
+
+static uint64_t GemmaGateRows(const GemmaDeviceState *st, uint64_t qu)
+{
+	return SparkDeviceStageMax(qu, SparkDeviceStageMax(
+		SparkDeviceAttentionHeadGateRows(&st->sliding, st->v->tp_degree),
+		SparkDeviceAttentionHeadGateRows(&st->full, st->v->tp_degree)));
+}
+
+static uint32_t GemmaDeviceScratchSlices(void *raw, SparkDeviceStageSlice *slices)
+{
+	GemmaDeviceState *st = (GemmaDeviceState *)raw;
+	SparkDeviceStage *s = &st->base.stage;
+	const GemmaDeviceVariant *v = st->v;
+	const uint64_t r = s->max_rows, hb = r * v->hidden * 2u;
+	const uint64_t fu = SparkDeviceStageMax(SparkDeviceAttentionFusedWidth(&st->sliding),
+		SparkDeviceAttentionFusedWidth(&st->full));
+	const uint64_t qu = SparkDeviceStageMax(SparkDeviceAttentionQueryWidth(&st->sliding),
+		SparkDeviceAttentionQueryWidth(&st->full));
+	const uint64_t kv = SparkDeviceStageMax(SparkDeviceAttentionKvWidth(&st->sliding),
+		SparkDeviceAttentionKvWidth(&st->full));
+	const uint64_t rec = GemmaRecBytes(st), hg = GemmaGateRows(st, qu);
+	const SparkDeviceStageSlice plan[] = {
+		{ hb, &st->normed }, { hb, &st->partial }, { hb, &st->expert_out },
+		{ r * fu * 2u, &st->attention.qkv }, { r * qu * 2u, &st->attention.query },
+		{ r * kv * 2u, &st->attention.key }, { r * kv * 2u, &st->attention.value },
+		{ r * qu * 2u, &st->attention.gated }, { rec, &st->attention.records },
+		{ r * hg * 2u, &st->attention.gate }, { r * fu / v->tp_degree * 2u, &st->attention.qkv_local },
+		{ r * fu * 2u, &st->attention.qkv_gathered },
+		{ r * 4u * st->ffn, &st->ffn_scratch.gate_up }, { r * 2u * st->ffn, &st->ffn_scratch.act }
+	};
+	uint32_t c = 0u;
+	for ( uint32_t i = 0u; i < sizeof(plan) / sizeof(plan[0]); i++ )
+		if ( GemmaKeepSlice(st, plan[i].target) )
+			slices[c++] = plan[i];
+	return v->moe != 0u ? SparkDeviceStageAppendExpertsScratch(s, &st->experts_shape, &st->experts, slices, c) : c;
+}
 static SparkStatus GemmaDeviceConfigure(void *raw, const SparkStageRunnerModelOpen *request) {
 	GemmaDeviceState *state = (GemmaDeviceState *)raw;
 	const GemmaDeviceVariant *v = state->v;
 	(void)request;
 	const SparkDeviceStageConfigValue config[] = {
-		{ "hidden", v->hidden }, { "layers", v->layers }, { "vocab", v->vocab }, { "vocab_rows", SparkCeilDivU32(v->vocab,
+		{ "hidden", v->hidden }, { "layers", v->layers }, { "vocab", v->vocab }, { "vocab_rows",
+			SparkCeilDivU32(v->vocab,
 			v->tp_degree) },
 		{ "sliding_window", v->window }, { "experts", v->experts }, { "top_k", v->top_k }, { "full_period",
 			v->period } };
@@ -173,13 +196,7 @@ static SparkStatus GemmaDeviceConfigure(void *raw, const SparkStageRunnerModelOp
 	return status;
 }
 
-static SparkStatus GemmaDeviceAfterReserve(void *raw, const SparkStageRunnerModelOpen *request) {
-	GemmaDeviceState *s = (GemmaDeviceState *)raw;
-	(void)request;
-	SparkDeviceAttentionRopePrepare(&s->sliding, &s->sliding_rope);
-	SparkDeviceAttentionRopePrepare(&s->full, &s->full_rope);
-	return SPARK_STATUS_OK;
-}
+SDS_AFTER_RESERVE_ATTN2(GemmaDeviceAfterReserve, GemmaDeviceState, sliding, sliding_rope, full, full_rope)
 static SparkStatus GemmaDeviceBindLayer(GemmaDeviceState *state, const SparkStageRunnerDeviceWeights *weights,
 	uint32_t index) {
 	static const char *const norms[] = { "input_norm", "pre_ff_norm", "post_attn_norm", "post_ff_norm",
@@ -204,13 +221,15 @@ static SparkStatus GemmaDeviceBindLayer(GemmaDeviceState *state, const SparkStag
 	SPARK_TRY(status, SparkDeviceStageEntry(s, key, "bf16", &offset, &bytes, &gate_up_rows));
 	layer->ffn = gate_up_rows / 2u;
 	if ( status == SPARK_STATUS_OK && (gate_up_rows % 2u != 0u || layer->ffn > state->ffn) )
-		status = SparkDeviceStageRefuse(s, SPARK_STATUS_SCHEMA_ERROR, "a layer's MLP is wider than the pack's ffn_rows");
+		status = SparkDeviceStageRefuse(s, SPARK_STATUS_SCHEMA_ERROR,
+			"a layer's MLP is wider than the pack's ffn_rows");
 	if ( v->layer_scalar != 0u ) SPARK_TRY(status, SparkDeviceStageLayerTensor(s, weights, index, "layer_scalar",
 		"f32", sizeof(float), &layer->layer_scalar));
 	SPARK_TRY(status, SparkDeviceAttentionBind(s, weights, index, &attention, &layer->attention));
 	SPARK_TRY(status, SparkDeviceFfnBind(s, weights, index, layer->ffn, &layer->ffn_weights));
 	if ( v->moe != 0u && index >= v->first_moe_layer )
-		SPARK_TRY(status, (v->sigmoid_router != 0u ? SparkDeviceSigmoidExpertsBind : SparkDeviceExpertsBind)(s, weights,
+		SPARK_TRY(status,
+			(v->sigmoid_router != 0u ? SparkDeviceSigmoidExpertsBind : SparkDeviceExpertsBind)(s, weights,
 			index, &state->experts_shape, &layer->experts));
 	return status;
 }
@@ -223,101 +242,100 @@ static SparkStatus GemmaDeviceBindWeights(void *raw, const SparkStageRunnerDevic
 	return status;
 }
 
-static SparkStatus GemmaDeviceStep(void *model, const SparkStageRunnerStep *step, SparkDeviceQueue *queue) {
-	GemmaDeviceState *state = (GemmaDeviceState *)model;
-	SparkDeviceStage *s = &state->base.stage;
-	const GemmaDeviceVariant *v = state->v;
-	const bool pre = v->pre_norm != 0u;
-	SparkDeviceFrame frame;
-	SparkStatus status = SparkDeviceStageBeginFrame(s, step, queue, &frame);
+static SparkStatus GemmaEmbedPrep(GemmaDeviceState *st, SparkDeviceFrame *f, SparkStatus status)
+{
+	SparkDeviceStage *s = &st->base.stage;
+	const GemmaDeviceVariant *v = st->v;
 	if ( status == SPARK_STATUS_OK && v->embed_norm != 0u ) {
-		const SparkNormParams params = SparkDeviceStageNormParamsEx(frame.t.rows, v->hidden, v->norm_epsilon, 0u, 0u,
-			1u);
-		status = SparkOpsRmsNormResidual(s->ops, frame.queue, frame.t.hidden, 0, frame.t.hidden, frame.t.hidden,
-			&params);
-	} else if ( status == SPARK_STATUS_OK && v->embed_scale != 0.0f )
-		status = SparkOpsScaleRows(s->ops, frame.queue, frame.t.hidden, (uint64_t)frame.t.rows * v->hidden,
-			v->embed_scale);
-	if ( pre ) SPARK_TRY(status, SparkDeviceStageRmsNorm(s, &frame, state->layers[0].input_norm, state->normed));
-	for ( uint32_t index = 0u; index < v->layers && status == SPARK_STATUS_OK; index++ ) {
-		const GemmaDeviceLayer *l = &state->layers[index];
-		const bool moe = v->moe != 0u && index >= v->first_moe_layer;
-		const SparkDeviceAttentionShape attn = GemmaDeviceAttentionOf(state, index);
-		if ( !pre ) status = SparkDeviceStageRmsNorm(s, &frame, l->input_norm, state->normed);
-		SPARK_TRY(status, SparkDeviceAttention(s, frame.queue, &attn, GemmaDeviceFull(v,
-			index) ? &state->full_rope : &state->sliding_rope,
-			&frame.t, &l->attention, index, &state->attention, state->normed, state->partial));
-		SPARK_TRY(status, SparkDeviceStageAllReduce(s, frame.queue, state->partial, frame.t.rows));
-		if ( pre ) SPARK_TRY(status, SparkDeviceStageAddRmsNorm(s, &frame, state->partial, l->pre_ff_norm,
-			state->normed));
-		else {
-			SPARK_TRY(status, SparkDeviceBranchNorm(s, frame.queue, &frame.t, state->partial, 0, 0, 0, l->post_attn_norm,
-				0));
-			SPARK_TRY(status, SparkDeviceStageRmsNorm(s, &frame, l->pre_ff_norm, state->normed));
-		}
-		SPARK_TRY(status, SparkDeviceGatedFfn(s, frame.queue, l->ffn, GemmaDeviceActivationOf(v, l),
-			isfinite(l->limit) ? l->limit : 0.0f,
-			&frame.t, &l->ffn_weights, &state->ffn_scratch, state->normed, state->partial));
-		if ( moe && status == SPARK_STATUS_OK && (!pre || v->sigmoid_router != 0u) ) {
-			const SparkDeviceExpertsShape e = GemmaDeviceExpertsOf(state, l);
-			status = pre ? SparkDeviceSigmoidExperts(s, frame.queue, &e, &frame.t, index, &l->experts, &state->experts,
-				state->normed, state->partial, state->expert_out) :
-				SparkDeviceExperts(s, frame.queue, &e, &frame.t, index, &l->experts, &state->experts, state->expert_out);
-		}
-		if ( pre ) {
-			const SparkTensor ffn = moe ? state->expert_out : state->partial;
-			SPARK_TRY(status, SparkDeviceStageAllReduce(s, frame.queue, ffn, frame.t.rows));
-			SPARK_TRY(status, index + 1u < v->layers ?
-				SparkDeviceStageAddRmsNorm(s, &frame, ffn, state->layers[index + 1u].input_norm,
-					state->normed) : SparkDeviceStageAddRows(s, &frame, ffn));
-		} else {
-			SPARK_TRY(status, SparkDeviceStageAllReduce(s, frame.queue, state->partial, frame.t.rows));
-			if ( moe ) SPARK_TRY(status, SparkDeviceStageAllReduce(s, frame.queue, state->expert_out, frame.t.rows));
-			SPARK_TRY(status, SparkDeviceBranchNorm(s, frame.queue, &frame.t, state->partial, moe ? &state->expert_out : 0,
-				moe ? &l->post_ff_norm_1 : 0, moe ? &l->post_ff_norm_2 : 0, l->post_ff_norm,
-					moe || v->layer_scalar != 0u ? &l->layer_scalar : 0));
-		}
-		SPARK_TRY(status, SparkDeviceStageLayerDoneDump(s, &frame, index));
+		const SparkNormParams np = SparkDeviceStageNormParamsEx(f->t.rows, v->hidden, v->norm_epsilon, 0u, 0u, 1u);
+		status = SparkOpsRmsNormResidual(s->ops, f->queue, f->t.hidden, 0, f->t.hidden, f->t.hidden, &np);
+	} else if ( status == SPARK_STATUS_OK && v->embed_scale != 0.0f ) {
+		status = SparkOpsScaleRows(s->ops, f->queue, f->t.hidden, (uint64_t)f->t.rows * v->hidden, v->embed_scale);
 	}
+	if ( v->pre_norm != 0u )
+		SPARK_TRY(status, SparkDeviceStageRmsNorm(s, f, st->layers[0].input_norm, st->normed));
 	return status;
 }
 
-static const SparkDeviceAttentionShape *GemmaDeviceKeepShape(const void *raw,
-	uint32_t i) { const GemmaDeviceState *s = (const GemmaDeviceState *)raw;
-	return GemmaDeviceFull(s->v, i) ? &s->full : &s->sliding;
+static SparkStatus GemmaLayerFinish(
+	GemmaDeviceState *st, SparkDeviceFrame *f, const GemmaDeviceLayer *l, bool moe, SparkStatus status)
+{
+	SparkDeviceStage *s = &st->base.stage;
+	const GemmaDeviceVariant *v = st->v;
+	if ( v->pre_norm != 0u ) {
+		const SparkTensor ffn = moe ? st->expert_out : st->partial;
+		SPARK_TRY(status, SparkDeviceStageAllReduce(s, f->queue, ffn, f->t.rows));
+		SPARK_TRY(status, l->index + 1u < v->layers
+			? SparkDeviceStageAddRmsNorm(s, f, ffn, st->layers[l->index + 1u].input_norm, st->normed)
+			: SparkDeviceStageAddRows(s, f, ffn));
+	} else {
+		SPARK_TRY(status, SparkDeviceStageAllReduce(s, f->queue, st->partial, f->t.rows));
+		if ( moe )
+			SPARK_TRY(status, SparkDeviceStageAllReduce(s, f->queue, st->expert_out, f->t.rows));
+		SPARK_TRY(status, SparkDeviceBranchNorm(s, f->queue, &f->t, st->partial,
+			moe ? &st->expert_out : 0, moe ? &l->post_ff_norm_1 : 0, moe ? &l->post_ff_norm_2 : 0,
+			l->post_ff_norm, (moe || v->layer_scalar != 0u) ? &l->layer_scalar : 0));
+	}
+	SPARK_TRY(status, SparkDeviceStageLayerDoneDump(s, f, l->index));
+	return status;
 }
-static SparkStatus GemmaDeviceKeepRows(void *model, const SparkStageRunnerStep *step, const uint32_t *kept,
-	SparkDeviceQueue *queue) { GemmaDeviceState *s = (GemmaDeviceState *)model;
-	return SparkDeviceStageKeepAttentionKv(&s->base.stage, queue, step, kept, s->v->layers, GemmaDeviceKeepShape, s);
-}
-static const SparkDeviceStageSpec gemma_device_spec = { sizeof(GemmaDeviceState), 1u, GemmaDevicePreInit,
-	GemmaDeviceShapes, GemmaDeviceConfigure, 0, GemmaDeviceScratchSlices, GemmaDeviceAfterReserve,
-	GemmaDeviceBindWeights, 0, 0 };
-static SparkStatus GemmaDeviceBindDevice(void *model, const SparkStageRunnerDeviceWeights *weights,
-	SparkStageRunnerModelGeometry *geometry) { return SparkDeviceStageModelBindDevice(&gemma_device_spec, model,
-	weights, geometry); }
 
-#define GEMMA4_BASE(tag_s, tp, proj, pfx, h, emb) \
-	.tag = (tag_s), .tp_degree = (tp), .projection = (proj), .hidden = pfx##_HIDDEN, .layers = pfx##_LAYERS, \
-		.vocab = 262144u, .period = pfx##_PERIOD, \
-	.phase = 5u, .sliding_heads = (h), .full_heads = (h), .sliding_kv_heads = pfx##_SLIDING_KV_HEADS, \
-		.sliding_dim = pfx##_SLIDING_DIM, \
-	.full_kv_heads = pfx##_FULL_KV_HEADS, .full_dim = pfx##_FULL_DIM, .key_is_value = 1u, .window = 1024u, \
-		.sliding_theta = 10000.0f, .full_theta = 1000000.0f, \
-	.full_rope_dim = pfx##_FULL_DIM, .full_rope_pairs = 64u, .full_rope_scale = 1.0f, .embed_scale = (emb), \
-		.logit_softcap = 30.0f, .norm_epsilon = 1e-6f, \
+static SparkStatus GemmaLayerStep(GemmaDeviceState *st, SparkDeviceFrame *f, uint32_t idx)
+{
+	SparkDeviceStage *s = &st->base.stage;
+	const GemmaDeviceVariant *v = st->v;
+	const GemmaDeviceLayer *l = &st->layers[idx];
+	const bool pre = v->pre_norm != 0u, moe = v->moe != 0u && idx >= v->first_moe_layer;
+	const SparkDeviceAttentionShape attn = GemmaDeviceAttentionOf(st, idx);
+	SparkStatus status = pre ? SPARK_STATUS_OK : SparkDeviceStageRmsNorm(s, f, l->input_norm, st->normed);
+	SPARK_TRY(status, SparkDeviceAttention(s, f->queue, &attn,
+		GemmaDeviceFull(v, idx) ? &st->full_rope : &st->sliding_rope,
+		&f->t, &l->attention, idx, &st->attention, st->normed, st->partial));
+	SPARK_TRY(status, SparkDeviceStageAllReduce(s, f->queue, st->partial, f->t.rows));
+	if ( pre ) {
+		SPARK_TRY(status, SparkDeviceStageAddRmsNorm(s, f, st->partial, l->pre_ff_norm, st->normed));
+	} else {
+		SPARK_TRY(status, SparkDeviceBranchNorm(s, f->queue, &f->t, st->partial, 0, 0, 0, l->post_attn_norm, 0));
+		SPARK_TRY(status, SparkDeviceStageRmsNorm(s, f, l->pre_ff_norm, st->normed));
+	}
+	SPARK_TRY(status, SparkDeviceGatedFfn(s, f->queue, l->ffn, GemmaDeviceActivationOf(v, l),
+		isfinite(l->limit) ? l->limit : 0.0f, &f->t, &l->ffn_weights, &st->ffn_scratch, st->normed, st->partial));
+	if ( moe && status == SPARK_STATUS_OK && (!pre || v->sigmoid_router != 0u) ) {
+		const SparkDeviceExpertsShape e = GemmaDeviceExpertsOf(st, l);
+		status = pre
+			? SparkDeviceSigmoidExperts(s, f->queue, &e, &f->t, idx, &l->experts, &st->experts,
+				st->normed, st->partial, st->expert_out)
+			: SparkDeviceExperts(s, f->queue, &e, &f->t, idx, &l->experts, &st->experts, st->expert_out);
+	}
+	return GemmaLayerFinish(st, f, l, moe, status);
+}
+
+static SparkStatus GemmaDeviceStep(void *model, const SparkStageRunnerStep *step, SparkDeviceQueue *queue)
+{
+	GemmaDeviceState *st = (GemmaDeviceState *)model;
+	SparkDeviceFrame frame;
+	SparkStatus status = GemmaEmbedPrep(st, &frame, SparkDeviceStageBeginFrame(&st->base.stage, step, queue, &frame));
+	for ( uint32_t i = 0u; i < st->v->layers && status == SPARK_STATUS_OK; i++ )
+		status = GemmaLayerStep(st, &frame, i);
+	return status;
+}
+
+SDS_KEEP_ATTN_FNS(GemmaDeviceKeepRows, GemmaDeviceKeepShape, GemmaDeviceState, s->v->layers, GemmaDeviceFull(s->v, i),
+	full, sliding)
+SDS_SPEC_AND_BIND(gemma_device_spec, GemmaDeviceBindDevice, GemmaDeviceState, 1u, GemmaDevicePreInit,
+	GemmaDeviceShapes, GemmaDeviceConfigure, 0, GemmaDeviceScratchSlices, GemmaDeviceAfterReserve,
+		GemmaDeviceBindWeights)
+#define GEMMA4_DENSE_CUSTOM(tag_s, tp, proj, H, L, per, h, skvh, sdim, fkvh, fdim, kiv, win, emb) \
+	.tag = (tag_s), .tp_degree = (tp), .projection = (proj), .hidden = (H), .layers = (L), .vocab = 262144u, \
+	.period = (per), .phase = 5u, .sliding_heads = (h), .full_heads = (h), .sliding_kv_heads = (skvh), \
+	.sliding_dim = (sdim), .full_kv_heads = (fkvh), .full_dim = (fdim), .key_is_value = (kiv), .window = (win), \
+	.sliding_theta = 10000.0f, .full_theta = 1000000.0f, .full_rope_dim = (fdim), .full_rope_pairs = 64u, \
+	.full_rope_scale = 1.0f, .embed_scale = (emb), .logit_softcap = 30.0f, .norm_epsilon = 1e-6f, \
 	.post_epsilon = 1e-6f, .value_norm = 1u, .attention_scale = 1.0f, .gelu_mlp = 1u, .tied_head = 1u, \
 		.layer_scalar = 1u
-#define GEMMA4_DENSE_CUSTOM(tag_s, tp, H, L, h, skvh, fkvh, kiv, win, emb) \
-	.tag = (tag_s), .tp_degree = (tp), .projection = SPARK_PROJECTION_ROW_TILES, .hidden = (H), .layers = (L), \
-		.vocab = 262144u, .period = 6u, \
-	.phase = 5u, .sliding_heads = (h), .full_heads = (h), .sliding_kv_heads = (skvh), .sliding_dim = 256u, \
-		.full_kv_heads = (fkvh), .full_dim = 512u, \
-	.key_is_value = (kiv), .window = (win), .sliding_theta = 10000.0f, .full_theta = 1000000.0f, \
-		.full_rope_dim = 512u, .full_rope_pairs = 64u, \
-	.full_rope_scale = 1.0f, .embed_scale = (emb), .logit_softcap = 30.0f, .norm_epsilon = 1e-6f, \
-		.post_epsilon = 1e-6f, .value_norm = 1u, \
-	.attention_scale = 1.0f, .gelu_mlp = 1u, .tied_head = 1u, .layer_scalar = 1u
+#define GEMMA4_BASE(tag_s, tp, proj, pfx, h, emb) \
+	GEMMA4_DENSE_CUSTOM(tag_s, tp, proj, pfx##_HIDDEN, pfx##_LAYERS, pfx##_PERIOD, h, \
+		pfx##_SLIDING_KV_HEADS, pfx##_SLIDING_DIM, pfx##_FULL_KV_HEADS, pfx##_FULL_DIM, 1u, 1024u, emb)
 #define GEMMA_MOE_PRE_BASE(tag_s, tp, pfx) \
 	.tag = (tag_s), .tp_degree = (tp), .projection = SPARK_PROJECTION_GEMV, .hidden = pfx##_HIDDEN, \
 		.layers = pfx##_LAYERS, \
@@ -330,36 +348,27 @@ static SparkStatus GemmaDeviceBindDevice(void *model, const SparkStageRunnerDevi
 	.moe = 1u, .experts = 128u, .local_experts = 128u / (tp), .top_k = 8u, .moe_inter = 704u }
 #define GEMMA4_31B_VARIANT(tp) { GEMMA4_BASE("sparkpipe_gemma4_31b_device", tp, SPARK_PROJECTION_ROW_TILES, \
 	SPARK_GEMMA4_31B_STAGE, 32u, 73.5f) }
-#define GEMMA4_12B_VARIANT(tp) { GEMMA4_DENSE_CUSTOM("sparkpipe_gemma4_12b_device", tp, 3840u, 48u, 16u, 8u, 1u, \
-	1u, 1024u, 61.96773353931867f) }
-#define GEMMA4_E4B_VARIANT(tp) { GEMMA4_DENSE_CUSTOM("sparkpipe_gemma4_e4b_device", tp, 2560u, 42u, 8u, 2u, 2u, \
-	0u, 512u, 50.59644256269407f) }
-#define DSV2_PROVER_7B_VARIANT(tp) { .tag = "sparkpipe_dsv2_prover_7b_device", .tp_degree = (tp), \
-	.projection = SPARK_PROJECTION_ROW_TILES, \
-	.hidden = 4096u, .layers = 30u, .vocab = 102400u, .period = 1u, .phase = 0u, .sliding_heads = 32u, \
-		.full_heads = 32u, .sliding_kv_heads = 32u, \
-	.sliding_dim = 128u, .full_kv_heads = 32u, .full_dim = 128u, .full_rope_dim = 128u, .sliding_theta = 10000.0f, \
-		.full_theta = 10000.0f, \
-	.full_rope_scale = 1.0f, .norm_epsilon = 1e-6f, .post_epsilon = 1e-6f, .qk_plain = 1u, \
-		.attention_scale = 0.08838834764831845f, .pre_norm = 1u }
-#define JOYAI_VL_VARIANT(tp) { .tag = "sparkpipe_joyai_vl_device", .tp_degree = (tp), \
-	.projection = SPARK_PROJECTION_ROW_TILES, \
-	.hidden = 4096u, .layers = 36u, .vocab = 151936u, .period = 1u, .phase = 0u, .sliding_heads = 32u, \
-		.full_heads = 32u, .sliding_kv_heads = 8u, \
-	.sliding_dim = 128u, .full_kv_heads = 8u, .full_dim = 128u, .full_rope_dim = 128u, .sliding_theta = 5000000.0f, \
-		.full_theta = 5000000.0f, \
-	.full_rope_scale = 1.0f, .norm_epsilon = 1e-6f, .post_epsilon = 1e-6f, .attention_scale = 0.08838834764831845f, \
-		.pre_norm = 1u }
-#define AION_23B_VARIANT(tp) { .tag = "sparkpipe_aion_23b_device", .tp_degree = (tp), \
-	.projection = SPARK_PROJECTION_ROW_TILES, \
-	.hidden = 2048u, .layers = 28u, .vocab = 200029u, .period = 4u, .phase = 3u, .sliding_heads = 24u, \
-		.full_heads = 24u, .sliding_kv_heads = 8u, \
-	.sliding_dim = 128u, .full_kv_heads = 8u, .full_dim = 128u, .full_rope_dim = 128u, .window = 2048u, \
-		.sliding_theta = 32000.0f, \
-	.full_theta = 32000.0f, .full_rope_scale = 1.0f, .yarn_factor = 16.0f, .yarn_original = 2048.0f, \
-		.yarn_beta_fast = 32.0f, .yarn_beta_slow = 1.0f, \
-	.norm_epsilon = 1e-6f, .post_epsilon = 1e-6f, .attention_scale = 0.08838834764831845f, .tied_head = 1u, \
-		.pre_norm = 1u, .layer_window = AionLayerWindow }
+#define GEMMA4_12B_VARIANT(tp) { GEMMA4_DENSE_CUSTOM("sparkpipe_gemma4_12b_device", tp, \
+	SPARK_PROJECTION_ROW_TILES, 3840u, 48u, \
+	6u, 16u, 8u, 256u, 1u, 512u, 1u, 1024u, 61.96773353931867f) }
+#define GEMMA4_E4B_VARIANT(tp) { GEMMA4_DENSE_CUSTOM("sparkpipe_gemma4_e4b_device", tp, \
+	SPARK_PROJECTION_ROW_TILES, 2560u, 42u, \
+	6u, 8u, 2u, 256u, 2u, 512u, 0u, 512u, 50.59644256269407f) }
+#define GEMMA_PLAIN_PRE(tag_s, tp, H, L, voc, per, ph, h, kvh, th) \
+	.tag = (tag_s), .tp_degree = (tp), .projection = SPARK_PROJECTION_ROW_TILES, .hidden = (H), .layers = (L), \
+	.vocab = (voc), .period = (per), .phase = (ph), .sliding_heads = (h), .full_heads = (h), \
+	.sliding_kv_heads = (kvh), .sliding_dim = 128u, .full_kv_heads = (kvh), .full_dim = 128u, \
+	.full_rope_dim = 128u, .sliding_theta = (th), .full_theta = (th), .full_rope_scale = 1.0f, \
+	.norm_epsilon = 1e-6f, .post_epsilon = 1e-6f, .attention_scale = 0.08838834764831845f, .pre_norm = 1u
+#define DSV2_PROVER_7B_VARIANT(tp) { \
+	GEMMA_PLAIN_PRE("sparkpipe_dsv2_prover_7b_device", tp, 4096u, 30u, 102400u, 1u, 0u, 32u, 32u, 10000.0f), \
+	.qk_plain = 1u }
+#define JOYAI_VL_VARIANT(tp) { \
+	GEMMA_PLAIN_PRE("sparkpipe_joyai_vl_device", tp, 4096u, 36u, 151936u, 1u, 0u, 32u, 8u, 5000000.0f) }
+#define AION_23B_VARIANT(tp) { \
+	GEMMA_PLAIN_PRE("sparkpipe_aion_23b_device", tp, 2048u, 28u, 200029u, 4u, 3u, 24u, 8u, 32000.0f), \
+	.window = 2048u, .yarn_factor = 16.0f, .yarn_original = 2048.0f, .yarn_beta_fast = 32.0f, \
+	.yarn_beta_slow = 1.0f, .tied_head = 1u, .layer_window = AionLayerWindow }
 #define MUSE_GLIMMER_VARIANT(tp) { .tag = "sparkpipe_muse_glimmer_device", .tp_degree = (tp), \
 	.projection = SPARK_PROJECTION_ROW_TILES, \
 	.hidden = SPARK_MUSE_TP16_STAGE_HIDDEN, .layers = SPARK_MUSE_TP16_STAGE_LAYERS, .vocab = 202048u, \
@@ -388,9 +397,8 @@ static SparkStatus GemmaDeviceBindDevice(void *model, const SparkStageRunnerDevi
 		.moe_inter = 2048u / (tp), .first_moe_layer = 2u, \
 	.router_float = 1u, .layer_window = Kexaone2LayerWindow, .layer_swiglu_limit = Kexaone2SwigluLimit }
 #define GEMMA_MODEL(fn_name, id, tag_s, name_s, V) \
-	static const GemmaDeviceVariant id##_variants[4] = { V(1u), V(2u), V(4u), V(8u) }; \
-	SPARK_DEVICE_STAGE_DEFINE_TP4(fn_name, Gemma, id, tag_s, name_s, &gemma_device_spec, id##_variants, \
-		SparkDeviceStageClose, GemmaDeviceStep, GemmaDeviceKeepRows, GemmaDeviceBindDevice)
+	SDS_DEFINE_TP4_VAR(fn_name, Gemma, id, tag_s, name_s, gemma_device_spec, GemmaDeviceVariant, V, \
+		GemmaDeviceStep, GemmaDeviceKeepRows, GemmaDeviceBindDevice)
 
 GEMMA_MODEL(SparkGemma4_26bDeviceStageModelAt, gemma4_26b, "sparkpipe_gemma4_26b_device", "gemma4-26b-a4b",
 	GEMMA4_26B_VARIANT)
@@ -411,9 +419,6 @@ GEMMA_MODEL(SparkMuseGlimmerDeviceStageModelAt, muse, "sparkpipe_muse_glimmer_de
 GEMMA_MODEL(SparkLagunaDeviceStageModelAt, laguna, "sparkpipe_laguna_device", "laguna-s-2.1", LAGUNA_VARIANT)
 GEMMA_MODEL(SparkKexaone2DeviceStageModelAt, kexaone2, "sparkpipe_kexaone2_device", "k-exaone-2.0",
 	KEXAONE2_VARIANT)
-const SparkStageRunnerModelInterface *SparkGemma4_26bDeviceStageModel(
-	void) { return SparkGemma4_26bDeviceStageModelAt(1u); }
-const SparkStageRunnerModelInterface *SparkGemma4_31bDeviceStageModel(
-	void) { return SparkGemma4_31bDeviceStageModelAt(1u); }
-const SparkStageRunnerModelInterface *SparkMuseGlimmerDeviceStageModel(
-	void) { return SparkMuseGlimmerDeviceStageModelAt(1u); }
+SDS_DEFINE_TP1_ALIAS(SparkGemma4_26bDeviceStageModel, SparkGemma4_26bDeviceStageModelAt)
+SDS_DEFINE_TP1_ALIAS(SparkGemma4_31bDeviceStageModel, SparkGemma4_31bDeviceStageModelAt)
+SDS_DEFINE_TP1_ALIAS(SparkMuseGlimmerDeviceStageModel, SparkMuseGlimmerDeviceStageModelAt)

@@ -4,504 +4,460 @@
 #include <stdlib.h>
 #include <string.h>
 
+#define GDN_CHUNK 64u
 
-static uint64_t SparkGdnRefNext(uint64_t *state)
+typedef struct GdnSeq {
+	const float *q, *k, *v, *g, *beta;
+	uint32_t dk, dv;
+} GdnSeq;
+
+typedef struct GdnAttnReq {
+	const float *qf, *kc, *vc, *qnw;
+	float *out;
+	uint32_t grp, hd, rd, tok;
+	float eps;
+} GdnAttnReq;
+
+typedef struct GdnChunkWork {
+	float qn[GDN_CHUNK * 256u], kn[GDN_CHUNK * 256u], cg[GDN_CHUNK];
+	float dec[GDN_CHUNK * GDN_CHUNK], attn[GDN_CHUNK * GDN_CHUNK];
+	float w[GDN_CHUNK * 256u], kg[GDN_CHUNK * 256u], vn[GDN_CHUNK * 256u];
+} GdnChunkWork;
+
+static uint64_t GdnNext(uint64_t *st)
 {
-	uint64_t value = *state;
-	value ^= value >> 12;
-	value ^= value << 25;
-	value ^= value >> 27;
-	*state = value;
-	return(value * 2685821657736338717ull);
+	uint64_t v = *st;
+	v ^= v >> 12;
+	v ^= v << 25;
+	v ^= v >> 27;
+	*st = v;
+	return v * 2685821657736338717ull;
 }
 
-static float SparkGdnRefUniform(uint64_t *state)
+static float GdnUniform(uint64_t *st)
 {
-	return(((float)(SparkGdnRefNext(state) & 0xffffffu) / 8388608.0f) - 1.0f);
+	return ((float)(GdnNext(st) & 0xffffffu) / 8388608.0f) - 1.0f;
 }
 
-static void SparkGdnRefFill(float *buffer, uint64_t count, uint64_t *state)
+static void GdnFill(float *buf, uint64_t n, uint64_t *st)
 {
-	uint64_t index;
-	for (index = 0; index < count; index++)
-		buffer[index] = SparkGdnRefUniform(state) * 0.5f;
+	for ( uint64_t i = 0u; i < n; ++i )
+		buf[i] = GdnUniform(st) * 0.5f;
 }
 
-static float SparkGdnRefSilu(float value)
+static float GdnSilu(float x) { return x / (1.0f + expf(-x)); }
+static float GdnSigmoid(float x) { return 1.0f / (1.0f + expf(-x)); }
+
+static float GdnDot(const float *a, const float *b, uint32_t n)
 {
-	return(value / (1.0f + expf(-value)));
+	float s = 0.0f;
+	for ( uint32_t i = 0u; i < n; ++i )
+		s += a[i] * b[i];
+	return s;
 }
 
-static float SparkGdnRefSigmoid(float value)
+static float GdnMaxDiff(const float *a, const float *b, uint32_t n)
 {
-	return(1.0f / (1.0f + expf(-value)));
-}
-
-static void SparkGdnRefL2Norm(const float *input, float *output, uint32_t dimension)
-{
-	uint32_t element;
-	float total = 0.0f;
-	for (element = 0; element < dimension; element++)
-		total += (input[element] * input[element]);
-	total = 1.0f / sqrtf(total + 1e-6f);
-	for (element = 0; element < dimension; element++)
-		output[element] = input[element] * total;
-}
-
-static void SparkGdnRefGdnRecurrence(const float *q, const float *k, const float *v, const float *g, const float *beta, float *state, float *output, uint32_t tokens, uint32_t dk, uint32_t dv)
-{
-	float qn[256],kn[256],delta[256];
-	float scale = 1.0f / sqrtf((float)dk),decay,kv_mem;
-	uint32_t token,row,column;
-	for (token = 0; token < tokens; token++)
+	float mx = 0.0f;
+	for ( uint32_t i = 0u; i < n; ++i )
 	{
-		SparkGdnRefL2Norm(q + ((uint64_t)token * dk),qn,dk);
-		SparkGdnRefL2Norm(k + ((uint64_t)token * dk),kn,dk);
-		for (row = 0; row < dk; row++)
-			qn[row] *= scale;
-		decay = expf(g[token]);
-		for (row = 0; row < dk; row++)
-			for (column = 0; column < dv; column++)
-				state[(row * dv) + column] *= decay;
-		for (column = 0; column < dv; column++)
+		float d = fabsf(a[i] - b[i]);
+		if ( d > mx )
+			mx = d;
+	}
+	return mx;
+}
+
+static void GdnL2Norm(const float *in, float *out, uint32_t dim)
+{
+	float inv = 1.0f / sqrtf(GdnDot(in, in, dim) + 1e-6f);
+	for ( uint32_t i = 0u; i < dim; ++i )
+		out[i] = in[i] * inv;
+}
+
+static GdnSeq GdnSlice(const GdnSeq *s, uint32_t off)
+{
+	GdnSeq r = {
+		s->q + (uint64_t)off * s->dk, s->k + (uint64_t)off * s->dk,
+		s->v + (uint64_t)off * s->dv, s->g + off, s->beta + off, s->dk, s->dv
+	};
+	return r;
+}
+
+static void GdnRecToken(const GdnSeq *s, uint32_t tok, float *st, float *out)
+{
+	float qn[256], kn[256];
+	uint32_t dk = s->dk, dv = s->dv;
+	float sc = 1.0f / sqrtf((float)dk), dec = expf(s->g[tok]);
+	GdnL2Norm(s->q + (uint64_t)tok * dk, qn, dk);
+	GdnL2Norm(s->k + (uint64_t)tok * dk, kn, dk);
+	for ( uint32_t r = 0u; r < dk; ++r )
+		qn[r] *= sc;
+	for ( uint32_t i = 0u; i < dk * dv; ++i )
+		st[i] *= dec;
+	for ( uint32_t c = 0u; c < dv; ++c )
+	{
+		float mem = 0.0f, acc = 0.0f;
+		for ( uint32_t r = 0u; r < dk; ++r )
+			mem += st[r * dv + c] * kn[r];
+		float d = (s->v[(uint64_t)tok * dv + c] - mem) * s->beta[tok];
+		for ( uint32_t r = 0u; r < dk; ++r )
 		{
-			kv_mem = 0.0f;
-			for (row = 0; row < dk; row++)
-				kv_mem += (state[(row * dv) + column] * kn[row]);
-			delta[column] = (v[((uint64_t)token * dv) + column] - kv_mem) * beta[token];
+			st[r * dv + c] += kn[r] * d;
+			acc += st[r * dv + c] * qn[r];
 		}
-		for (row = 0; row < dk; row++)
-			for (column = 0; column < dv; column++)
-				state[(row * dv) + column] += (kn[row] * delta[column]);
-		for (column = 0; column < dv; column++)
+		out[(uint64_t)tok * dv + c] = acc;
+	}
+}
+
+static void GdnRecurrence(const GdnSeq *s, uint32_t tok, float *st, float *out)
+{
+	for ( uint32_t t = 0u; t < tok; ++t )
+		GdnRecToken(s, t, st, out);
+}
+
+static void GdnConvChan(const float *in, const float *w, float *tail, float *out, uint32_t tok)
+{
+	for ( uint32_t t = 0u; t < tok; ++t )
+	{
+		float win[4] = { tail[0], tail[1], tail[2], in[t] };
+		out[t] = GdnSilu(GdnDot(win, w, 4u));
+		tail[0] = tail[1];
+		tail[1] = tail[2];
+		tail[2] = in[t];
+	}
+}
+
+static void GdnGatedNorm(const float *in, const float *z, const float *w, float *out, uint32_t dim)
+{
+	float inv = 1.0f / sqrtf((GdnDot(in, in, dim) / (float)dim) + 1e-6f);
+	for ( uint32_t i = 0u; i < dim; ++i )
+		out[i] = (in[i] * inv) * w[i] * GdnSilu(z[i]);
+}
+
+static void GdnRope(float *vec, uint32_t rdim, uint32_t pos, float theta)
+{
+	uint32_t half = rdim / 2u;
+	for ( uint32_t p = 0u; p < half; ++p )
+	{
+		float ang = (float)pos * powf(theta, -((float)(2u * p) / (float)rdim));
+		float cs = cosf(ang), sn = sinf(ang), lo = vec[p], hi = vec[p + half];
+		vec[p] = (lo * cs) - (hi * sn);
+		vec[p + half] = (hi * cs) + (lo * sn);
+	}
+}
+
+static void GdnAttnHead(const GdnAttnReq *a, uint32_t h)
+{
+	float qh[512], sc[128], mx = -3.0e38f, tot = 0.0f;
+	uint32_t hd = a->hd;
+	const float *fu = a->qf + (uint64_t)h * 2u * hd;
+	float inv = 1.0f / sqrtf((GdnDot(fu, fu, hd) / (float)hd) + a->eps);
+	float qsc = 1.0f / sqrtf((float)hd);
+	for ( uint32_t e = 0u; e < hd; ++e )
+		qh[e] = fu[e] * inv * a->qnw[e];
+	GdnRope(qh, a->rd, a->tok - 1u, 10000000.0f);
+	for ( uint32_t t = 0u; t < a->tok; ++t )
+	{
+		sc[t] = GdnDot(qh, a->kc + (uint64_t)t * hd, hd) * qsc;
+		if ( sc[t] > mx )
+			mx = sc[t];
+	}
+	for ( uint32_t t = 0u; t < a->tok; ++t )
+	{
+		sc[t] = expf(sc[t] - mx);
+		tot += sc[t];
+	}
+	for ( uint32_t e = 0u; e < hd; ++e )
+	{
+		float p = 0.0f;
+		for ( uint32_t t = 0u; t < a->tok; ++t )
+			p += (sc[t] / tot) * a->vc[(uint64_t)t * hd + e];
+		a->out[(uint64_t)h * hd + e] = p * GdnSigmoid(fu[hd + e]);
+	}
+}
+
+static void GdnAttention(const GdnAttnReq *a)
+{
+	for ( uint32_t h = 0u; h < a->grp; ++h )
+		GdnAttnHead(a, h);
+}
+
+static void GdnChunkPrep(const GdnSeq *s, GdnChunkWork *wk)
+{
+	uint32_t dk = s->dk;
+	float sc = 1.0f / sqrtf((float)dk), run = 0.0f;
+	for ( uint32_t r = 0u; r < GDN_CHUNK; ++r )
+	{
+		GdnL2Norm(s->q + (uint64_t)r * dk, wk->qn + r * dk, dk);
+		GdnL2Norm(s->k + (uint64_t)r * dk, wk->kn + r * dk, dk);
+		for ( uint32_t e = 0u; e < dk; ++e )
+			wk->qn[r * dk + e] *= sc;
+		run += s->g[r];
+		wk->cg[r] = run;
+	}
+	for ( uint32_t r = 0u; r < GDN_CHUNK; ++r )
+	{
+		for ( uint32_t c = 0u; c < GDN_CHUNK; ++c )
 		{
-			kv_mem = 0.0f;
-			for (row = 0; row < dk; row++)
-				kv_mem += (state[(row * dv) + column] * qn[row]);
-			output[((uint64_t)token * dv) + column] = kv_mem;
+			float d = c <= r ? expf(wk->cg[r] - wk->cg[c]) : 0.0f;
+			float pr = c < r ? GdnDot(wk->kn + r * dk, wk->kn + c * dk, dk) * s->beta[r] : 0.0f;
+			wk->dec[r * GDN_CHUNK + c] = d;
+			wk->attn[r * GDN_CHUNK + c] = c < r ? -(pr * d) : 0.0f;
 		}
 	}
 }
 
-static void SparkGdnRefConvChannel(const float *input, const float *weight, float *tail, float *output, uint32_t tokens)
+static void GdnChunkSolve(float *attn)
 {
-	float window[4];
-	uint32_t token,tap;
-	float accumulator;
-	for (token = 0; token < tokens; token++)
+	for ( uint32_t r = 1u; r < GDN_CHUNK; ++r )
 	{
-		window[0] = token >= 3u ? input[token - 3u] : tail[token];
-		window[1] = token >= 2u ? input[token - 2u] : tail[token + 1u];
-		window[2] = token >= 1u ? input[token - 1u] : tail[token + 2u];
-		window[3] = input[token];
-		accumulator = 0.0f;
-		for (tap = 0; tap < 4u; tap++)
-			accumulator += (window[tap] * weight[tap]);
-		output[token] = SparkGdnRefSilu(accumulator);
-	}
-	tail[0] = tokens >= 3u ? input[tokens - 3u] : (tokens == 2u ? tail[2] : (tokens == 1u ? tail[1] : tail[0]));
-	tail[1] = tokens >= 2u ? input[tokens - 2u] : (tokens == 1u ? tail[2] : tail[1]);
-	tail[2] = tokens >= 1u ? input[tokens - 1u] : tail[2];
-}
-
-static void SparkGdnRefGatedNorm(const float *input, const float *z, const float *weight, float *output, uint32_t dimension, float epsilon)
-{
-	float variance = 0.0f,inverse;
-	uint32_t element;
-	for (element = 0; element < dimension; element++)
-		variance += (input[element] * input[element]);
-	inverse = 1.0f / sqrtf((variance / (float)dimension) + epsilon);
-	for (element = 0; element < dimension; element++)
-		output[element] = (input[element] * inverse) * weight[element] * SparkGdnRefSilu(z[element]);
-}
-
-static void SparkGdnRefRope(float *vector, uint32_t rope_dim, uint32_t position, float theta)
-{
-	uint32_t pair,half = rope_dim / 2u;
-	float frequency,angle,cosine,sine,low,high;
-	for (pair = 0; pair < half; pair++)
-	{
-		frequency = powf(theta,-((float)(2u * pair) / (float)rope_dim));
-		angle = (float)position * frequency;
-		cosine = cosf(angle);
-		sine = sinf(angle);
-		low = vector[pair];
-		high = vector[pair + half];
-		vector[pair] = (low * cosine) - (high * sine);
-		vector[pair + half] = (high * cosine) + (low * sine);
-	}
-}
-
-static void SparkGdnRefAttention(const float *q_fused, const float *k_cache, const float *v_cache, const float *q_norm_weight, float *output, uint32_t group, uint32_t head_dim, uint32_t rope_dim, uint32_t tokens, float epsilon)
-{
-	float qh[512],scores[128],probability;
-	float scale = 1.0f / sqrtf((float)head_dim),maximum,total,variance,inverse;
-	uint32_t head,element,token;
-	for (head = 0; head < group; head++)
-	{
-		const float *fused = q_fused + ((uint64_t)head * 2u * head_dim);
-		variance = 0.0f;
-		for (element = 0; element < head_dim; element++)
-			variance += (fused[element] * fused[element]);
-		inverse = 1.0f / sqrtf((variance / (float)head_dim) + epsilon);
-		for (element = 0; element < head_dim; element++)
-			qh[element] = fused[element] * inverse * q_norm_weight[element];
-		SparkGdnRefRope(qh,rope_dim,tokens - 1u,10000000.0f);
-		maximum = -3.0e38f;
-		for (token = 0; token < tokens; token++)
+		for ( uint32_t c = 0u; c < r; ++c )
 		{
-			probability = 0.0f;
-			for (element = 0; element < head_dim; element++)
-				probability += (qh[element] * k_cache[((uint64_t)token * head_dim) + element]);
-			scores[token] = probability * scale;
-			if ( scores[token] > maximum )
-				maximum = scores[token];
+			float acc = attn[r * GDN_CHUNK + c];
+			for ( uint32_t e = 0u; e < r; ++e )
+				acc += attn[r * GDN_CHUNK + e] * attn[e * GDN_CHUNK + c];
+			attn[r * GDN_CHUNK + c] = acc;
 		}
-		total = 0.0f;
-		for (token = 0; token < tokens; token++)
+	}
+	for ( uint32_t r = 0u; r < GDN_CHUNK; ++r )
+		attn[r * GDN_CHUNK + r] += 1.0f;
+}
+
+static void GdnChunkXform(const GdnSeq *s, GdnChunkWork *wk)
+{
+	uint32_t dk = s->dk, dv = s->dv;
+	for ( uint32_t r = 0u; r < GDN_CHUNK; ++r )
+	{
+		for ( uint32_t c = 0u; c < dv; ++c )
 		{
-			scores[token] = expf(scores[token] - maximum);
-			total += scores[token];
+			float acc = 0.0f;
+			for ( uint32_t e = 0u; e < GDN_CHUNK; ++e )
+				acc += wk->attn[r * GDN_CHUNK + e] * s->v[e * dv + c] * s->beta[e];
+			wk->w[r * dv + c] = acc;
 		}
-		for (element = 0; element < head_dim; element++)
+		for ( uint32_t c = 0u; c < dk; ++c )
 		{
-			probability = 0.0f;
-			for (token = 0; token < tokens; token++)
-				probability += ((scores[token] / total) * v_cache[((uint64_t)token * head_dim) + element]);
-			output[((uint64_t)head * head_dim) + element] = probability * SparkGdnRefSigmoid(fused[head_dim + element]);
+			float acc = 0.0f;
+			for ( uint32_t e = 0u; e < GDN_CHUNK; ++e )
+				acc += wk->attn[r * GDN_CHUNK + e] * wk->kn[e * dk + c] * s->beta[e] * expf(wk->cg[e]);
+			wk->kg[r * dk + c] = acc;
 		}
 	}
 }
 
-#define SPARK_GDN_REF_CHUNK 64u
-
-static void SparkGdnRefChunkPrepare(const float *q, const float *k, const float *beta, const float *g, float *qn, float *kn, float *cum_g, float *decay, float *attn, uint32_t dk)
+static void GdnChunkVnew(const GdnSeq *s, GdnChunkWork *wk, const float *st)
 {
-	uint32_t row,column,element;
-	float scale = 1.0f / sqrtf((float)dk),running = 0.0f,product;
-	for (row = 0; row < SPARK_GDN_REF_CHUNK; row++)
+	uint32_t dk = s->dk, dv = s->dv;
+	for ( uint32_t r = 0u; r < GDN_CHUNK; ++r )
 	{
-		SparkGdnRefL2Norm(q + ((uint64_t)row * dk),qn + ((uint64_t)row * dk),dk);
-		SparkGdnRefL2Norm(k + ((uint64_t)row * dk),kn + ((uint64_t)row * dk),dk);
-		for (element = 0; element < dk; element++)
-			qn[(row * dk) + element] *= scale;
-		running += g[row];
-		cum_g[row] = running;
-	}
-	for (row = 0; row < SPARK_GDN_REF_CHUNK; row++)
-		for (column = 0; column < SPARK_GDN_REF_CHUNK; column++)
-			decay[(row * SPARK_GDN_REF_CHUNK) + column] = column <= row ? expf(cum_g[row] - cum_g[column]) : 0.0f;
-	for (row = 0; row < SPARK_GDN_REF_CHUNK; row++)
-		for (column = 0; column < SPARK_GDN_REF_CHUNK; column++)
+		for ( uint32_t c = 0u; c < dv; ++c )
 		{
-			product = 0.0f;
-			for (element = 0; element < dk && column < row; element++)
-				product += (kn[(row * dk) + element] * beta[row] * kn[(column * dk) + element]);
-			attn[(row * SPARK_GDN_REF_CHUNK) + column] = column < row ? -(product * decay[(row * SPARK_GDN_REF_CHUNK) + column]) : 0.0f;
-		}
-}
-
-static void SparkGdnRefChunkForwardSubstitute(float *attn)
-{
-	uint32_t row,column,element;
-	float accumulator;
-	for (row = 1; row < SPARK_GDN_REF_CHUNK; row++)
-		for (column = 0; column < row; column++)
-		{
-			accumulator = attn[(row * SPARK_GDN_REF_CHUNK) + column];
-			for (element = 0; element < row; element++)
-				accumulator += (attn[(row * SPARK_GDN_REF_CHUNK) + element] * attn[(element * SPARK_GDN_REF_CHUNK) + column]);
-			attn[(row * SPARK_GDN_REF_CHUNK) + column] = accumulator;
-		}
-	for (row = 0; row < SPARK_GDN_REF_CHUNK; row++)
-		attn[(row * SPARK_GDN_REF_CHUNK) + row] += 1.0f;
-}
-
-static void SparkGdnRefChunkTransform(const float *attn, const float *kn, const float *v, const float *beta, const float *cum_g, float *w, float *kg, uint32_t dk, uint32_t dv)
-{
-	uint32_t row,column,element;
-	float accumulator;
-	for (row = 0; row < SPARK_GDN_REF_CHUNK; row++)
-	{
-		for (column = 0; column < dv; column++)
-		{
-			accumulator = 0.0f;
-			for (element = 0; element < SPARK_GDN_REF_CHUNK; element++)
-				accumulator += (attn[(row * SPARK_GDN_REF_CHUNK) + element] * v[(element * dv) + column] * beta[element]);
-			w[(row * dv) + column] = accumulator;
-		}
-		for (column = 0; column < dk; column++)
-		{
-			accumulator = 0.0f;
-			for (element = 0; element < SPARK_GDN_REF_CHUNK; element++)
-				accumulator += (attn[(row * SPARK_GDN_REF_CHUNK) + element] * kn[(element * dk) + column] * beta[element] * expf(cum_g[element]));
-			kg[(row * dk) + column] = accumulator;
+			float sc = 0.0f;
+			for ( uint32_t e = 0u; e < dk; ++e )
+				sc += wk->kg[r * dk + e] * st[e * dv + c];
+			wk->vn[r * dv + c] = wk->w[r * dv + c] - sc;
 		}
 	}
 }
 
-static void SparkGdnRefChunkStep(const float *qn, const float *kn, const float *w, const float *kg, const float *cum_g, const float *decay, float *state, float *output, uint32_t dk, uint32_t dv)
+static void GdnChunkOut(const GdnSeq *s, const GdnChunkWork *wk, const float *st, float *out)
 {
-	float v_new[SPARK_GDN_REF_CHUNK * 256u],score;
-	uint32_t row,column,element;
-	float g_last = cum_g[SPARK_GDN_REF_CHUNK - 1u],carry;
-	for (row = 0; row < SPARK_GDN_REF_CHUNK; row++)
-		for (column = 0; column < dv; column++)
+	uint32_t dk = s->dk, dv = s->dv;
+	for ( uint32_t r = 0u; r < GDN_CHUNK; ++r )
+	{
+		float eg = expf(wk->cg[r]);
+		for ( uint32_t c = 0u; c < dv; ++c )
 		{
-			score = 0.0f;
-			for (element = 0; element < dk; element++)
-				score += (kg[(row * dk) + element] * state[(element * dv) + column]);
-			v_new[(row * dv) + column] = w[(row * dv) + column] - score;
-		}
-	for (row = 0; row < SPARK_GDN_REF_CHUNK; row++)
-		for (column = 0; column < dv; column++)
-		{
-			score = 0.0f;
-			for (element = 0; element < dk; element++)
-				score += (qn[(row * dk) + element] * expf(cum_g[row]) * state[(element * dv) + column]);
-			for (element = 0; element <= row; element++)
+			float sc = 0.0f;
+			for ( uint32_t e = 0u; e < dk; ++e )
+				sc += wk->qn[r * dk + e] * eg * st[e * dv + c];
+			for ( uint32_t e = 0u; e <= r; ++e )
 			{
-				float dot = 0.0f;
-				uint32_t inner;
-				for (inner = 0; inner < dk; inner++)
-					dot += (qn[(row * dk) + inner] * kn[(element * dk) + inner]);
-				score += (dot * decay[(row * SPARK_GDN_REF_CHUNK) + element] * v_new[(element * dv) + column]);
+				float dot = GdnDot(wk->qn + r * dk, wk->kn + e * dk, dk);
+				sc += dot * wk->dec[r * GDN_CHUNK + e] * wk->vn[e * dv + c];
 			}
-			output[(row * dv) + column] = score;
+			out[r * dv + c] = sc;
 		}
-	for (element = 0; element < dk; element++)
-		for (column = 0; column < dv; column++)
+	}
+}
+
+static void GdnChunkCarry(const GdnSeq *s, const GdnChunkWork *wk, float *st)
+{
+	uint32_t dk = s->dk, dv = s->dv;
+	float gl = wk->cg[GDN_CHUNK - 1u], egl = expf(gl);
+	for ( uint32_t e = 0u; e < dk; ++e )
+	{
+		for ( uint32_t c = 0u; c < dv; ++c )
 		{
-			carry = state[(element * dv) + column] * expf(g_last);
-			for (row = 0; row < SPARK_GDN_REF_CHUNK; row++)
-				carry += (kn[(row * dk) + element] * expf(g_last - cum_g[row]) * v_new[(row * dv) + column]);
-			state[(element * dv) + column] = carry;
+			float cy = st[e * dv + c] * egl;
+			for ( uint32_t r = 0u; r < GDN_CHUNK; ++r )
+				cy += wk->kn[r * dk + e] * expf(gl - wk->cg[r]) * wk->vn[r * dv + c];
+			st[e * dv + c] = cy;
 		}
-}
-
-static void SparkGdnRefGdnChunk(const float *q, const float *k, const float *v, const float *g, const float *beta, float *state, float *output, uint32_t tokens, uint32_t dk, uint32_t dv)
-{
-	float qn[SPARK_GDN_REF_CHUNK * 256u],kn[SPARK_GDN_REF_CHUNK * 256u];
-	float cum_g[SPARK_GDN_REF_CHUNK],decay[SPARK_GDN_REF_CHUNK * SPARK_GDN_REF_CHUNK],attn[SPARK_GDN_REF_CHUNK * SPARK_GDN_REF_CHUNK];
-	float w[SPARK_GDN_REF_CHUNK * 256u],kg[SPARK_GDN_REF_CHUNK * 256u];
-	uint32_t chunk,base;
-	for (chunk = 0; chunk < tokens / SPARK_GDN_REF_CHUNK; chunk++)
-	{
-		base = chunk * SPARK_GDN_REF_CHUNK;
-		SparkGdnRefChunkPrepare(q + ((uint64_t)base * dk),k + ((uint64_t)base * dk),beta + base,g + base,qn,kn,cum_g,decay,attn,dk);
-		SparkGdnRefChunkForwardSubstitute(attn);
-		SparkGdnRefChunkTransform(attn,kn,v + ((uint64_t)base * dv),beta + base,cum_g,w,kg,dk,dv);
-		SparkGdnRefChunkStep(qn,kn,w,kg,cum_g,decay,state,output + ((uint64_t)base * dv),dk,dv);
 	}
 }
 
-static int32_t SparkGdnRefTestChunkAgainstRecurrence(void)
+static void GdnChunk(const GdnSeq *s, uint32_t tok, float *st, float *out)
 {
-	float q[192u * 32u],k[192u * 32u],v[192u * 32u],g[192u],beta[192u];
-	float state_rec[32u * 32u],state_chunk[32u * 32u],out_rec[192u * 32u],out_chunk[192u * 32u];
-	uint64_t noise = 0xc4a1c4a1u;
-	float difference = 0.0f,state_difference = 0.0f,delta;
-	uint32_t index;
-	SparkGdnRefFill(q,192u * 32u,&noise);
-	SparkGdnRefFill(k,192u * 32u,&noise);
-	SparkGdnRefFill(v,192u * 32u,&noise);
-	for (index = 0; index < 192u; index++)
+	GdnChunkWork wk;
+	for ( uint32_t ch = 0u; ch < tok / GDN_CHUNK; ++ch )
 	{
-		g[index] = -0.05f - (0.4f * fabsf(SparkGdnRefUniform(&noise)));
-		beta[index] = 0.2f + (0.6f * fabsf(SparkGdnRefUniform(&noise)));
+		uint32_t b = ch * GDN_CHUNK;
+		GdnSeq cs = GdnSlice(s, b);
+		GdnChunkPrep(&cs, &wk);
+		GdnChunkSolve(wk.attn);
+		GdnChunkXform(&cs, &wk);
+		GdnChunkVnew(&cs, &wk, st);
+		GdnChunkOut(&cs, &wk, st, out + (uint64_t)b * s->dv);
+		GdnChunkCarry(&cs, &wk, st);
 	}
-	memset(state_rec,0,sizeof(state_rec));
-	SparkGdnRefGdnRecurrence(q,k,v,g,beta,state_rec,out_rec,64u,32u,32u);
-	memcpy(state_chunk,state_rec,sizeof(state_rec));
-	SparkGdnRefGdnRecurrence(q + (64u * 32u),k + (64u * 32u),v + (64u * 32u),g + 64u,beta + 64u,state_rec,out_rec + (64u * 32u),128u,32u,32u);
-	SparkGdnRefGdnChunk(q + (64u * 32u),k + (64u * 32u),v + (64u * 32u),g + 64u,beta + 64u,state_chunk,out_chunk + (64u * 32u),128u,32u,32u);
-	for (index = 64u * 32u; index < 192u * 32u; index++)
-	{
-		delta = fabsf(out_rec[index] - out_chunk[index]);
-		if ( delta > difference )
-			difference = delta;
-	}
-	for (index = 0; index < 32u * 32u; index++)
-	{
-		delta = fabsf(state_rec[index] - state_chunk[index]);
-		if ( delta > state_difference )
-			state_difference = delta;
-	}
-	printf("chunk_vs_recurrence out_max_abs_diff=%.3e state_max_abs_diff=%.3e\n",(double)difference,(double)state_difference);
-	return((difference < 1e-4f && state_difference < 1e-4f) ? 0 : -1);
 }
 
-static int32_t SparkGdnRefTestCarry(void)
+static void GdnInitRand(GdnSeq *s, float *buf, uint32_t tok, uint64_t seed)
 {
-	float q[128u * 32u],k[128u * 32u],v[128u * 32u],g[128u],beta[128u];
-	float state_one[32u * 32u],state_two[32u * 32u],out_one[128u * 32u],out_two[128u * 32u];
-	uint64_t noise = 0x51363636u;
-	float difference = 0.0f,delta;
-	uint32_t index;
-	SparkGdnRefFill(q,128u * 32u,&noise);
-	SparkGdnRefFill(k,128u * 32u,&noise);
-	SparkGdnRefFill(v,128u * 32u,&noise);
-	for (index = 0; index < 128u; index++)
+	uint64_t ns = seed;
+	float *q = buf, *k = q + tok * 32u, *v = k + tok * 32u;
+	float *g = v + tok * 32u, *b = g + tok;
+	GdnFill(q, tok * 32u, &ns);
+	GdnFill(k, tok * 32u, &ns);
+	GdnFill(v, tok * 32u, &ns);
+	for ( uint32_t i = 0u; i < tok; ++i )
 	{
-		g[index] = -0.05f - (0.4f * fabsf(SparkGdnRefUniform(&noise)));
-		beta[index] = 0.2f + (0.6f * fabsf(SparkGdnRefUniform(&noise)));
+		g[i] = -0.05f - (0.4f * fabsf(GdnUniform(&ns)));
+		b[i] = 0.2f + (0.6f * fabsf(GdnUniform(&ns)));
 	}
-	memset(state_one,0,sizeof(state_one));
-	memset(state_two,0,sizeof(state_two));
-	SparkGdnRefGdnRecurrence(q,k,v,g,beta,state_one,out_one,128u,32u,32u);
-	SparkGdnRefGdnRecurrence(q,k,v,g,beta,state_two,out_two,64u,32u,32u);
-	SparkGdnRefGdnRecurrence(q + (64u * 32u),k + (64u * 32u),v + (64u * 32u),g + 64u,beta + 64u,state_two,out_two + (64u * 32u),64u,32u,32u);
-	for (index = 0; index < 128u * 32u; index++)
-	{
-		delta = fabsf(out_one[index] - out_two[index]);
-		if ( delta > difference )
-			difference = delta;
-	}
-	printf("carry max_abs_diff=%.3e\n",(double)difference);
-	return(difference < 1e-6f ? 0 : -1);
+	*s = (GdnSeq){ q, k, v, g, b, 32u, 32u };
 }
 
-static int32_t SparkGdnRefTestSaturatedDecay(void)
+static int32_t GdnTestChunk(void)
 {
-	float q[32u],k[32u],v[32u],qn[32u],kn[32u],state[32u * 32u],output[32u];
-	float g = -30.0f,beta = 0.7f,expected,alignment = 0.0f,difference = 0.0f,delta;
-	uint64_t noise = 0xbeef51u;
-	uint32_t index;
-	SparkGdnRefFill(q,32u,&noise);
-	SparkGdnRefFill(k,32u,&noise);
-	SparkGdnRefFill(v,32u,&noise);
-	SparkGdnRefFill(state,32u * 32u,&noise);
-	SparkGdnRefGdnRecurrence(q,k,v,&g,&beta,state,output,1u,32u,32u);
-	SparkGdnRefL2Norm(q,qn,32u);
-	SparkGdnRefL2Norm(k,kn,32u);
-	for (index = 0; index < 32u; index++)
-		alignment += (qn[index] * kn[index]);
-	alignment /= sqrtf(32.0f);
-	for (index = 0; index < 32u; index++)
-	{
-		expected = alignment * beta * v[index];
-		delta = fabsf(output[index] - expected);
-		if ( delta > difference )
-			difference = delta;
-	}
-	printf("saturated_decay max_abs_diff=%.3e\n",(double)difference);
-	return(difference < 1e-5f ? 0 : -1);
+	float buf[192u * 98u], sr[(32u * 32u)], sc[(32u * 32u)], or_[(192u * 32u)], oc[(192u * 32u)];
+	GdnSeq s, tail;
+	GdnInitRand(&s, buf, 192u, 0xc4a1c4a1u);
+	memset(sr, 0, sizeof(sr));
+	GdnRecurrence(&s, 64u, sr, or_);
+	memcpy(sc, sr, sizeof(sr));
+	tail = GdnSlice(&s, 64u);
+	GdnRecurrence(&tail, 128u, sr, or_ + (64u * 32u));
+	GdnChunk(&tail, 128u, sc, oc + (64u * 32u));
+	float od = GdnMaxDiff(or_ + (64u * 32u), oc + (64u * 32u), (128u * 32u));
+	float sd = GdnMaxDiff(sr, sc, (32u * 32u));
+	printf("chunk_vs_recurrence out_max_abs_diff=%.3e state_max_abs_diff=%.3e\n", (double)od, (double)sd);
+	return (od < 1e-4f && sd < 1e-4f) ? 0 : -1;
 }
 
-static int32_t SparkGdnRefTestConv(void)
+static int32_t GdnTestCarry(void)
 {
-	float weight[4] = {0.3f,-0.5f,0.8f,0.4f};
-	float input[24u],one_pass[24u],two_pass[24u],tail_one[3],tail_two[3];
-	uint64_t noise = 0xc0471u ^ 0x1234u;
-	float difference = 0.0f,delta,impulse_in[8u] = {1.0f,0,0,0,0,0,0,0},impulse_out[8u],tail_zero[3] = {0,0,0};
-	uint32_t index;
-	SparkGdnRefConvChannel(impulse_in,weight,tail_zero,impulse_out,8u);
-	for (index = 0; index < 4u; index++)
-	{
-		delta = fabsf(impulse_out[index] - SparkGdnRefSilu(weight[3u - index]));
-		if ( delta > difference )
-			difference = delta;
-	}
-	SparkGdnRefFill(input,24u,&noise);
-	memset(tail_one,0,sizeof(tail_one));
-	memset(tail_two,0,sizeof(tail_two));
-	SparkGdnRefConvChannel(input,weight,tail_one,one_pass,24u);
-	SparkGdnRefConvChannel(input,weight,tail_two,two_pass,10u);
-	SparkGdnRefConvChannel(input + 10u,weight,tail_two,two_pass + 10u,14u);
-	for (index = 0; index < 24u; index++)
-	{
-		delta = fabsf(one_pass[index] - two_pass[index]);
-		if ( delta > difference )
-			difference = delta;
-	}
-	printf("conv max_abs_diff=%.3e\n",(double)difference);
-	return(difference < 1e-6f ? 0 : -1);
+	float buf[128u * 98u], s1[(32u * 32u)], s2[(32u * 32u)], o1[(128u * 32u)], o2[(128u * 32u)];
+	GdnSeq s, tail;
+	GdnInitRand(&s, buf, 128u, 0x51363636u);
+	memset(s1, 0, sizeof(s1));
+	memset(s2, 0, sizeof(s2));
+	GdnRecurrence(&s, 128u, s1, o1);
+	GdnRecurrence(&s, 64u, s2, o2);
+	tail = GdnSlice(&s, 64u);
+	GdnRecurrence(&tail, 64u, s2, o2 + (64u * 32u));
+	float d = GdnMaxDiff(o1, o2, (128u * 32u));
+	printf("carry max_abs_diff=%.3e\n", (double)d);
+	return d < 1e-6f ? 0 : -1;
 }
 
-static int32_t SparkGdnRefTestGatedNorm(void)
+static int32_t GdnTestDecay(void)
 {
-	float input[128u],z[128u],weight[128u],output[128u];
-	uint64_t noise = 0x9a9a9au;
-	float variance = 0.0f,inverse,expected,difference = 0.0f,delta;
-	uint32_t index;
-	SparkGdnRefFill(input,128u,&noise);
-	SparkGdnRefFill(z,128u,&noise);
-	for (index = 0; index < 128u; index++)
-		weight[index] = 1.0f + (0.1f * SparkGdnRefUniform(&noise));
-	SparkGdnRefGatedNorm(input,z,weight,output,128u,1e-6f);
-	for (index = 0; index < 128u; index++)
-		variance += (input[index] * input[index]);
-	inverse = 1.0f / sqrtf((variance / 128.0f) + 1e-6f);
-	for (index = 0; index < 128u; index++)
-	{
-		expected = input[index] * inverse * weight[index] * SparkGdnRefSilu(z[index]);
-		delta = fabsf(output[index] - expected);
-		if ( delta > difference )
-			difference = delta;
-	}
-	memset(z,0,sizeof(z));
-	SparkGdnRefGatedNorm(input,z,weight,output,128u,1e-6f);
-	for (index = 0; index < 128u; index++)
-		if ( fabsf(output[index]) > difference )
-			difference = fabsf(output[index]);
-	printf("gated_norm max_abs_diff=%.3e\n",(double)difference);
-	return(difference < 1e-6f ? 0 : -1);
+	float q[32u], k[32u], v[32u], qn[32u], kn[32u], st[(32u * 32u)], out[32u], exp_o[32u];
+	float g = -30.0f, b = 0.7f;
+	uint64_t ns = 0xbeef51u;
+	GdnFill(q, 32u, &ns);
+	GdnFill(k, 32u, &ns);
+	GdnFill(v, 32u, &ns);
+	GdnFill(st, (32u * 32u), &ns);
+	GdnSeq s = { q, k, v, &g, &b, 32u, 32u };
+	GdnRecurrence(&s, 1u, st, out);
+	GdnL2Norm(q, qn, 32u);
+	GdnL2Norm(k, kn, 32u);
+	float al = GdnDot(qn, kn, 32u) / sqrtf(32.0f);
+	for ( uint32_t i = 0u; i < 32u; ++i )
+		exp_o[i] = al * b * v[i];
+	float d = GdnMaxDiff(out, exp_o, 32u);
+	printf("saturated_decay max_abs_diff=%.3e\n", (double)d);
+	return d < 1e-5f ? 0 : -1;
 }
 
-static int32_t SparkGdnRefTestAttention(void)
+static int32_t GdnTestConv(void)
 {
-	float q_fused[2u * 2u * 256u],k_cache[48u * 256u],v_cache[48u * 256u],q_norm[256u],output[2u * 256u];
-	float head[256u],rotated_q[256u],rotated_k[256u],dot_before,dot_after,difference = 0.0f,delta;
-	uint64_t noise = 0xa77e0u;
-	uint32_t index,token;
-	SparkGdnRefFill(q_fused,2u * 2u * 256u,&noise);
-	SparkGdnRefFill(k_cache,48u * 256u,&noise);
-	for (index = 0; index < 256u; index++)
-		q_norm[index] = 1.0f;
-	for (token = 0; token < 48u; token++)
-		for (index = 0; index < 256u; index++)
-			v_cache[(token * 256u) + index] = 0.25f;
-	SparkGdnRefAttention(q_fused,k_cache,v_cache,q_norm,output,2u,256u,64u,48u,1e-6f);
-	for (index = 0; index < 2u * 256u; index++)
-	{
-		const float *fused = q_fused + (((index / 256u) * 2u * 256u) + 256u);
-		delta = fabsf(output[index] - (0.25f * SparkGdnRefSigmoid(fused[index % 256u])));
-		if ( delta > difference )
-			difference = delta;
-	}
-	SparkGdnRefFill(head,256u,&noise);
-	memcpy(rotated_q,head,sizeof(head));
-	SparkGdnRefFill(head,256u,&noise);
-	memcpy(rotated_k,head,sizeof(head));
-	dot_before = 0.0f;
-	for (index = 0; index < 64u; index++)
-		dot_before += (rotated_q[index] * rotated_k[index]);
-	SparkGdnRefRope(rotated_q,64u,17u,10000000.0f);
-	SparkGdnRefRope(rotated_k,64u,17u,10000000.0f);
-	dot_after = 0.0f;
-	for (index = 0; index < 64u; index++)
-		dot_after += (rotated_q[index] * rotated_k[index]);
-	delta = fabsf(dot_before - dot_after);
-	if ( delta > difference )
-		difference = delta;
-	printf("attention max_abs_diff=%.3e\n",(double)difference);
-	return(difference < 1e-4f ? 0 : -1);
+	float w[4] = { 0.3f, -0.5f, 0.8f, 0.4f }, in[24u], p1[24u], p2[24u];
+	float t1[3] = { 0 }, t2[3] = { 0 }, tz[3] = { 0 }, imp[8] = { 1.0f }, io[8], eo[4];
+	uint64_t ns = 0xc0471u ^ 0x1234u;
+	GdnConvChan(imp, w, tz, io, 8u);
+	for ( uint32_t i = 0u; i < 4u; ++i )
+		eo[i] = GdnSilu(w[3u - i]);
+	float d1 = GdnMaxDiff(io, eo, 4u);
+	GdnFill(in, 24u, &ns);
+	GdnConvChan(in, w, t1, p1, 24u);
+	GdnConvChan(in, w, t2, p2, 10u);
+	GdnConvChan(in + 10u, w, t2, p2 + 10u, 14u);
+	float d2 = GdnMaxDiff(p1, p2, 24u);
+	float d = d1 > d2 ? d1 : d2;
+	printf("conv max_abs_diff=%.3e\n", (double)d);
+	return d < 1e-6f ? 0 : -1;
+}
+
+static int32_t GdnTestNorm(void)
+{
+	float in[128u], z[128u], w[128u], out[128u], exp_o[128u], zero[128u] = { 0 };
+	uint64_t ns = 0x9a9a9au;
+	GdnFill(in, 128u, &ns);
+	GdnFill(z, 128u, &ns);
+	for ( uint32_t i = 0u; i < 128u; ++i )
+		w[i] = 1.0f + (0.1f * GdnUniform(&ns));
+	GdnGatedNorm(in, z, w, out, 128u);
+	float inv = 1.0f / sqrtf((GdnDot(in, in, 128u) / 128.0f) + 1e-6f);
+	for ( uint32_t i = 0u; i < 128u; ++i )
+		exp_o[i] = in[i] * inv * w[i] * GdnSilu(z[i]);
+	float d1 = GdnMaxDiff(out, exp_o, 128u);
+	GdnGatedNorm(in, zero, w, out, 128u);
+	float d2 = GdnMaxDiff(out, zero, 128u);
+	float d = d1 > d2 ? d1 : d2;
+	printf("gated_norm max_abs_diff=%.3e\n", (double)d);
+	return d < 1e-6f ? 0 : -1;
+}
+
+static int32_t GdnTestAttn(void)
+{
+	float qf[(32u * 32u)], kc[(48u * 256u)], vc[(48u * 256u)], qn[256u], out[(2u * 256u)], eo[(2u * 256u)];
+	float rq[256u], rk[256u];
+	uint64_t ns = 0xa77e0u;
+	GdnFill(qf, (32u * 32u), &ns);
+	GdnFill(kc, (48u * 256u), &ns);
+	for ( uint32_t i = 0u; i < 256u; ++i )
+		qn[i] = 1.0f;
+	for ( uint32_t i = 0u; i < (48u * 256u); ++i )
+		vc[i] = 0.25f;
+	GdnAttnReq req = { qf, kc, vc, qn, out, 2u, 256u, 64u, 48u, 1e-6f };
+	GdnAttention(&req);
+	for ( uint32_t i = 0u; i < (2u * 256u); ++i )
+		eo[i] = 0.25f * GdnSigmoid(qf[((i / 256u) * (2u * 256u)) + 256u + (i % 256u)]);
+	float d1 = GdnMaxDiff(out, eo, (2u * 256u));
+	GdnFill(rq, 256u, &ns);
+	GdnFill(rk, 256u, &ns);
+	float db = GdnDot(rq, rk, 64u);
+	GdnRope(rq, 64u, 17u, 10000000.0f);
+	GdnRope(rk, 64u, 17u, 10000000.0f);
+	float d2 = fabsf(db - GdnDot(rq, rk, 64u));
+	float d = d1 > d2 ? d1 : d2;
+	printf("attention max_abs_diff=%.3e\n", (double)d);
+	return d < 1e-4f ? 0 : -1;
 }
 
 int main(void)
 {
-	if ( SparkGdnRefTestCarry() != 0 )
-		return(1);
-	if ( SparkGdnRefTestChunkAgainstRecurrence() != 0 )
-		return(6);
-	if ( SparkGdnRefTestSaturatedDecay() != 0 )
-		return(2);
-	if ( SparkGdnRefTestConv() != 0 )
-		return(3);
-	if ( SparkGdnRefTestGatedNorm() != 0 )
-		return(4);
-	if ( SparkGdnRefTestAttention() != 0 )
-		return(5);
+	if ( GdnTestCarry() != 0 ) return 1;
+	if ( GdnTestChunk() != 0 ) return 6;
+	if ( GdnTestDecay() != 0 ) return 2;
+	if ( GdnTestConv() != 0 ) return 3;
+	if ( GdnTestNorm() != 0 ) return 4;
+	if ( GdnTestAttn() != 0 ) return 5;
 	printf("PASS all cpu oracles agree\n");
-	return(0);
+	return 0;
 }

@@ -63,60 +63,6 @@
       "max_line_chars": 199,
       "packed_lines": 24
     },
-    "inference/runner/mesh_fast_kernels.h": {
-      "tokens": 13489,
-      "lines": 615,
-      "max_func_tokens": 1639,
-      "max_func_lines": 32,
-      "long_lines": 194,
-      "max_line_chars": 502,
-      "packed_lines": 67
-    },
-    "model-families/common/validation/spark_gdn_reference.c": {
-      "tokens": 5304,
-      "lines": 507,
-      "max_func_tokens": 442,
-      "max_func_lines": 35,
-      "long_lines": 15,
-      "max_line_chars": 227,
-      "packed_lines": 0
-    },
-    "model-families/dsv41_flash/source/dsv41_flash_stage_kernels.h": {
-      "tokens": 10501,
-      "lines": 551,
-      "max_func_tokens": 1408,
-      "max_func_lines": 80,
-      "long_lines": 124,
-      "max_line_chars": 437,
-      "packed_lines": 35
-    },
-    "model-families/gemma4/device/gemma4_device_stage.c": {
-      "tokens": 5251,
-      "lines": 282,
-      "max_func_tokens": 875,
-      "max_func_lines": 48,
-      "long_lines": 0,
-      "max_line_chars": 116,
-      "packed_lines": 0
-    },
-    "model-families/glm52/device/glm52_device_stage.c": {
-      "tokens": 5019,
-      "lines": 334,
-      "max_func_tokens": 566,
-      "max_func_lines": 24,
-      "long_lines": 0,
-      "max_line_chars": 116,
-      "packed_lines": 0
-    },
-    "model-families/glm5_next/device/glm5_next_device_stage.c": {
-      "tokens": 4998,
-      "lines": 340,
-      "max_func_tokens": 630,
-      "max_func_lines": 28,
-      "long_lines": 0,
-      "max_line_chars": 116,
-      "packed_lines": 0
-    },
     "model-families/hy4/source/hy4_stage.h": {
       "tokens": 15907,
       "lines": 971,
@@ -125,15 +71,6 @@
       "long_lines": 224,
       "max_line_chars": 459,
       "packed_lines": 22
-    },
-    "model-families/inkling2/source/inkling2_stage.h": {
-      "tokens": 10995,
-      "lines": 677,
-      "max_func_tokens": 2602,
-      "max_func_lines": 132,
-      "long_lines": 141,
-      "max_line_chars": 346,
-      "packed_lines": 15
     },
     "model-families/k3/source/k3_resident_decode_stage_cuda.c": {
       "tokens": 10324,
@@ -188,42 +125,6 @@
       "long_lines": 147,
       "max_line_chars": 279,
       "packed_lines": 18
-    },
-    "model-families/motif/source/motif_stage.h": {
-      "tokens": 7953,
-      "lines": 513,
-      "max_func_tokens": 1864,
-      "max_func_lines": 93,
-      "long_lines": 105,
-      "max_line_chars": 520,
-      "packed_lines": 4
-    },
-    "model-families/nemotron_h/device/nemotron_h_device_stage.c": {
-      "tokens": 6018,
-      "lines": 371,
-      "max_func_tokens": 878,
-      "max_func_lines": 56,
-      "long_lines": 0,
-      "max_line_chars": 116,
-      "packed_lines": 0
-    },
-    "model-families/qwen38/device/qwen38_device_stage.c": {
-      "tokens": 6684,
-      "lines": 630,
-      "max_func_tokens": 518,
-      "max_func_lines": 37,
-      "long_lines": 0,
-      "max_line_chars": 118,
-      "packed_lines": 1
-    },
-    "model-families/raon1/source/raon1_stage.h": {
-      "tokens": 10422,
-      "lines": 693,
-      "max_func_tokens": 1300,
-      "max_func_lines": 47,
-      "long_lines": 94,
-      "max_line_chars": 279,
-      "packed_lines": 6
     },
     "node/draftd.c": {
       "tokens": 9147,
