@@ -53,7 +53,10 @@ typedef struct HyConfig
 #define HyLayerRankHeads(g, l) (HyLayerHeads(g, l) / (g)->tp_degree)
 #define HyMaxRankHeads(g) (((g)->swa_heads > (g)->heads ? (g)->swa_heads : (g)->heads) / (g)->tp_degree)
 #define HyLayerRopeTheta(g, l) (HyLayerIsSwa(g, l) ? (g)->swa_rope_theta : (g)->rope_theta)
-#define HyMoeHidden(g) ((g)->moe_hidden ? (g)->moe_hidden : (g)->hidden)
+static inline uint32_t HyMoeHidden(const HyConfig *g)
+{
+	return g->moe_hidden ? g->moe_hidden : g->hidden;
+}
 #define HyIndexKvLayers(g) ((g)->index_kpool > 1u ? 2u * (g)->index_layers : (g)->index_layers)
 #define HyEngramSlot(g, l) (((g)->engram_layers && ((l) % 10u == 1u) && (l) <= 31u) ? (int32_t)((l) / 10u) : -1)
 #define HyEngramTotalHeads(g) (2u * (g)->engram_heads_per_order)
@@ -61,9 +64,18 @@ typedef struct HyConfig
 #define HyEngramWidth(g) (HyEngramTotalHeads(g) * (g)->engram_head_dim)
 #define HyQkDim(g) ((g)->nope + (g)->rope)
 #define HySlot(g) ((g)->latent + (g)->rope)
-#define HyResidual(g) ((g)->streams * (g)->hidden)
-#define HyIndexWidth(g) ((g)->index_heads * (g)->index_dim)
-#define HyRecord(g) LM_LATENT_SHARD_RECORD_FLOATS((g)->latent)
+static inline uint32_t HyResidual(const HyConfig *g)
+{
+	return g->streams * g->hidden;
+}
+static inline uint32_t HyIndexWidth(const HyConfig *g)
+{
+	return g->index_heads * g->index_dim;
+}
+static inline uint32_t HyRecord(const HyConfig *g)
+{
+	return (uint32_t)LM_LATENT_SHARD_RECORD_FLOATS(g->latent);
+}
 #define HyKvSlotBytes(g) (HySlot(g) * 2u)
 #define HyIndexSlotBytes(g) ((g)->index_dim * 2u)
 

@@ -376,10 +376,10 @@ static inline SparkStatus HyGlobalTensors(void *model, CudaStageTensors *t)
 
 typedef struct HyScaledSpec
 {
-	const char *name;
 	HyScaled *field;
 	uint64_t rows;
 	uint32_t cols;
+	const char *name;
 } HyScaledSpec;
 
 static inline SparkStatus HyAddScaledBatch(
@@ -425,8 +425,8 @@ static inline SparkStatus HyLayerIdxTensors(HyState *s, CudaStageTensors *t, uin
 	if ( HyIndexerLayer(idx) )
 	{
 		const HyScaledSpec isc[] = {
-			{ "index_q", &ly->index_q, HyIndexWidth(g), g->q_lora },
-			{ "index_k", &ly->index_k, g->index_dim, g->hidden }
+			{ &ly->index_q, HyIndexWidth(g), g->q_lora, "index_q" },
+			{ &ly->index_k, g->index_dim, g->hidden, "index_k" }
 		};
 		STG_OK(HyAddScaledBatch(s, t, idx, isc, 2u));
 		StageAddF32(t, "index_k_norm", g->index_dim, &ly->index_k_norm);
@@ -512,11 +512,11 @@ static inline SparkStatus HyLayerAttnTensors(HyState *s, CudaStageTensors *t, ui
 		StageAddBf16(t, "mlp_post_norm", g->hidden, &ly->mlp_post_norm);
 	}
 	const HyScaledSpec sc[] = {
-		{ "q_a", &ly->q_a, g->q_lora, g->hidden },
-		{ "q_b", &ly->q_b, (uint64_t)rh * HyQkDim(g), g->q_lora },
-		{ "kv_a", &ly->kv_a, HySlot(g), g->hidden },
-		{ "gate", &ly->gate, (uint64_t)rh * g->value_dim, g->hidden },
-		{ "out", &ly->out, g->hidden, rh * g->value_dim }
+		{ &ly->q_a, g->q_lora, g->hidden, "q_a" },
+		{ &ly->q_b, (uint64_t)rh * HyQkDim(g), g->q_lora, "q_b" },
+		{ &ly->kv_a, HySlot(g), g->hidden, "kv_a" },
+		{ &ly->gate, (uint64_t)rh * g->value_dim, g->hidden, "gate" },
+		{ &ly->out, g->hidden, rh * g->value_dim, "out" }
 	};
 	STG_OK(HyAddScaledBatch(s, t, idx, sc, 5u));
 	return SPARK_STATUS_OK;
@@ -531,8 +531,8 @@ static inline SparkStatus HyLayerTensors(void *model, uint32_t idx, CudaStageTen
 	if ( idx < g->dense_layers )
 	{
 		const HyScaledSpec dsc[] = {
-			{ "ffn_gate_up", &ly->ffn_gate_up, 2u * (uint64_t)s->ffn_rows, g->hidden },
-			{ "ffn_down", &ly->ffn_down, g->hidden, s->ffn_rows }
+			{ &ly->ffn_gate_up, 2u * (uint64_t)s->ffn_rows, g->hidden, "ffn_gate_up" },
+			{ &ly->ffn_down, g->hidden, s->ffn_rows, "ffn_down" }
 		};
 		STG_OK(HyAddScaledBatch(s, t, idx, dsc, 2u));
 	}
@@ -547,11 +547,11 @@ static inline SparkStatus HyLayerTensors(void *model, uint32_t idx, CudaStageTen
 			StageAddBf16(t, "moe_up_proj", (uint64_t)g->hidden * mh, &ly->moe_up_proj);
 		}
 		const HyScaledSpec msc[] = {
-			{ "moe_w1", &ly->moe_w1, (uint64_t)g->local_experts * g->moe_inter, mh },
-			{ "moe_w3", &ly->moe_w3, (uint64_t)g->local_experts * g->moe_inter, mh },
-			{ "moe_w2", &ly->moe_w2, (uint64_t)g->local_experts * mh, g->moe_inter },
-			{ "shared_gate_up", &ly->shared_gate_up, 2u * (uint64_t)s->shared_rows, g->hidden },
-			{ "shared_down", &ly->shared_down, g->hidden, s->shared_rows }
+			{ &ly->moe_w1, (uint64_t)g->local_experts * g->moe_inter, mh, "moe_w1" },
+			{ &ly->moe_w3, (uint64_t)g->local_experts * g->moe_inter, mh, "moe_w3" },
+			{ &ly->moe_w2, (uint64_t)g->local_experts * mh, g->moe_inter, "moe_w2" },
+			{ &ly->shared_gate_up, 2u * (uint64_t)s->shared_rows, g->hidden, "shared_gate_up" },
+			{ &ly->shared_down, g->hidden, s->shared_rows, "shared_down" }
 		};
 		STG_OK(HyAddScaledBatch(s, t, idx, msc, 5u));
 	}
