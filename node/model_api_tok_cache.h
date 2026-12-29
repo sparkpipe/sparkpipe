@@ -3,7 +3,7 @@
 
 #include "model_api_http_helpers.h"
 
-typedef struct ApiTokCacheSlot {
+typedef struct {
 	uint64_t hash, tick;
 	uint32_t state, bytes, count, chat, suffix_off, cache_pt, min_adv;
 } ApiTokCacheSlot;
@@ -13,13 +13,18 @@ static uint32_t ApiWsState[API_WORKSPACE_POOL_SIZE];
 static ApiTokCacheSlot ApiTokCache[8];
 static char ApiTokTextPool[8][1u << 20];
 static uint32_t ApiTokIdsPool[8][(1u << 20) + 1u];
-static uint32_t ApiTokBasePool[4][(1u << 20) + 1u];
-static uint32_t ApiTokBaseBusy;
+#define API_TOK_BASE_BYTES (((1u << 20) + 1u) * sizeof(uint32_t))
+#define API_PROMPT_TEXT_BYTES (API_MAX_BODY + 1u)
+static ApiSlabPool ApiTokBasePool = {0, API_TOK_BASE_BYTES, API_POOL_SLOTS, {0}};
 static uint64_t ApiTokCacheTick;
-static char ApiPromptTextPool[8][API_MAX_BODY + 1u];
-static uint32_t ApiPromptTextBusy;
+static ApiSlabPool ApiPromptTextPool = {0, API_PROMPT_TEXT_BYTES, API_POOL_SLOTS, {0}};
+__attribute__((constructor)) static void api_tok_pools_init(void)
+{
+	api_slab_pool_init(&ApiTokBasePool);
+	api_slab_pool_init(&ApiPromptTextPool);
+}
 
-typedef struct ApiPromptInput {
+typedef struct {
 	int32_t fd;
 	char *text;
 	uint32_t bytes, chat, suffix_off;
@@ -29,9 +34,8 @@ typedef struct ApiPromptInput {
 
 static int32_t api_workspace_acquire(SparkTokenizerWorkspace *workspace, uint32_t min_symbols)
 {
-	uint32_t i;
 	SparkTokenizerWorkspaceReset(workspace);
-	for (i = 0u; i < API_WORKSPACE_POOL_SIZE; ++i) {
+	for (uint32_t i = 0u; i < API_WORKSPACE_POOL_SIZE; ++i) {
 		uint32_t exp = 1u;
 		if (__atomic_compare_exchange_n(&ApiWsState[i], &exp, 2u,
 				0, __ATOMIC_ACQ_REL, __ATOMIC_RELAXED)) {
@@ -45,9 +49,8 @@ static int32_t api_workspace_acquire(SparkTokenizerWorkspace *workspace, uint32_
 
 static void api_workspace_release(SparkTokenizerWorkspace *workspace)
 {
-	uint32_t i;
 	if (workspace->maximum_symbol_count <= API_WORKSPACE_POOL_MAX_SYMBOLS) {
-		for (i = 0u; i < API_WORKSPACE_POOL_SIZE; ++i) {
+		for (uint32_t i = 0u; i < API_WORKSPACE_POOL_SIZE; ++i) {
 			uint32_t exp = 0u;
 			if (__atomic_compare_exchange_n(&ApiWsState[i], &exp, 2u,
 					0, __ATOMIC_ACQ_REL, __ATOMIC_RELAXED)) {
@@ -85,8 +88,7 @@ static void api_set_chat_cache_pt(
 	const SparkTokenizerEncoding *enc, ApiOptions *opt)
 {
 	const SparkModelServingAdapterDescriptor *ad = api_adapter_desc();
-	uint32_t sfx_b = in->bytes - in->suffix_off;
-	uint32_t sfx_ids[256];
+	uint32_t sfx_b = in->bytes - in->suffix_off, sfx_ids[256];
 	SparkTokenizerEncoding sfx_enc;
 	uint32_t body_end, margin, gran;
 	if (!api_chat_cache_ready(ad, sfx_b))
@@ -101,7 +103,7 @@ static void api_set_chat_cache_pt(
 		return;
 	body_end = enc->token_count - sfx_enc.token_count;
 	margin = !memcmp(enc->token_ids + body_end, sfx_ids,
-		(size_t)sfx_enc.token_count * sizeof(uint32_t)) ? 1u : 2u;
+		sfx_enc.token_count * sizeof(uint32_t)) ? 1u : 2u;
 	if (body_end < 4u * ad->cache_block_token_count || body_end <= margin)
 		return;
 	gran = ad->cache_block_token_count >= 32u ? 32u : 1u;
@@ -118,7 +120,7 @@ static void api_push_periodic_pt(ApiOptions *opt, uint32_t pt)
 		return;
 	if (i < n)
 		memmove(opt->cache_points + i + 1u, opt->cache_points + i,
-			(size_t)(n - i) * sizeof(uint32_t));
+			(n - i) * sizeof(uint32_t));
 	opt->cache_points[i] = pt;
 	opt->cache_point_count = n + 1u;
 }
@@ -161,8 +163,7 @@ static void api_maybe_add_periodic_pts(uint32_t prompt_len, ApiOptions *options)
 static uint64_t api_fnv1a64(const char *s, uint32_t n)
 {
 	uint64_t h = UINT64_C(14695981039346656037);
-	uint32_t i;
-	for (i = 0u; i < n; ++i) {
+	for (uint32_t i = 0u; i < n; ++i) {
 		h ^= (uint8_t)s[i];
 		h *= UINT64_C(1099511628211);
 	}
@@ -217,7 +218,7 @@ static void api_tok_slot_store_alloc(
 			0, __ATOMIC_ACQ_REL, __ATOMIC_RELAXED))
 		return;
 	memcpy(ApiTokTextPool[vic], in->text, in->bytes);
-	memcpy(ApiTokIdsPool[vic], toks, (size_t)count * sizeof(uint32_t));
+	memcpy(ApiTokIdsPool[vic], toks, count * sizeof(uint32_t));
 	ApiTokCache[vic].hash = h;
 	ApiTokCache[vic].tick = __atomic_add_fetch(&ApiTokCacheTick, 1u, __ATOMIC_RELAXED);
 	ApiTokCache[vic].bytes = in->bytes;
@@ -242,8 +243,8 @@ static int32_t api_tok_exact_hit_alloc(
 	if (!dst)
 		return 0;
 	__atomic_store_n(&e->tick, __atomic_add_fetch(&ApiTokCacheTick, 1u, __ATOMIC_RELAXED), __ATOMIC_RELAXED);
-	memcpy(dst, TextPromptPrefix, (size_t)pfx_n * sizeof(uint32_t));
-	memcpy(dst + pfx_n, ApiTokIdsPool[idx], (size_t)e->count * sizeof(uint32_t));
+	memcpy(dst, TextPromptPrefix, pfx_n * sizeof(uint32_t));
+	memcpy(dst + pfx_n, ApiTokIdsPool[idx], e->count * sizeof(uint32_t));
 	if (in->chat && !opt->cache_point_count && e->cache_pt ) {
 		opt->cache_points[0] = e->cache_pt;
 		opt->cache_point_count = 1u;
@@ -254,7 +255,7 @@ static int32_t api_tok_exact_hit_alloc(
 	return 1;
 }
 
-typedef struct ApiTokPrefixBase {
+typedef struct {
 	uint32_t *toks;
 	uint32_t cnt, bytes;
 	int32_t slot;
@@ -271,10 +272,10 @@ static void api_tok_prefix_cand_pool(
 	if (memcmp(ApiTokTextPool[idx], in->text, e->bytes) != 0)
 		return;
 	if (base->slot < 0)
-		base->slot = api_pool_slot_claim(&ApiTokBaseBusy, 4u);
+		base->slot = api_pool_slot_claim(&ApiTokBasePool);
 	if (base->slot >= 0) {
-		base->toks = ApiTokBasePool[base->slot];
-		memcpy(base->toks, ApiTokIdsPool[idx], (size_t)e->count * sizeof(uint32_t));
+		base->toks = api_pool_slot_ptr(&ApiTokBasePool, base->slot);
+		memcpy(base->toks, ApiTokIdsPool[idx], e->count * sizeof(uint32_t));
 		base->cnt = e->count;
 		base->bytes = e->bytes;
 		__atomic_store_n(&e->tick, __atomic_add_fetch(&ApiTokCacheTick, 1u, __ATOMIC_RELAXED), __ATOMIC_RELAXED);
@@ -298,7 +299,7 @@ static uint32_t api_tok_unique_overlap(
 	for (k = 16u; k <= k_max; ++k) {
 		const uint32_t *sfx = base_toks + (base_cnt - k);
 		if (sfx[0] == tail_ids[0] && sfx[k - 1u] == tail_ids[k - 1u] &&
-				!memcmp(sfx, tail_ids, (size_t)k * sizeof(uint32_t))) {
+				!memcmp(sfx, tail_ids, k * sizeof(uint32_t))) {
 			k_hit = k;
 			matches++;
 		}
@@ -313,11 +314,10 @@ static int32_t api_tok_splice_tail_alloc(
 	uint32_t tail_b = in->bytes - back;
 	SparkTokenizerWorkspace ws;
 	SparkTokenizerEncoding tenc;
-	uint32_t tail_ids[18432];
-	uint32_t k_hit = 0u;
+	uint32_t tail_ids[18432], k_hit = 0u;
 	uint32_t *dst = 0;
 	if (tail_b >= 18431u || !api_workspace_acquire(&ws, tail_b + 1u)) {
-		api_pool_slot_release(&ApiTokBaseBusy, base->slot);
+		api_pool_slot_release(&ApiTokBasePool, base->slot);
 		return 0;
 	}
 	SparkTokenizerEncodingReset(&tenc);
@@ -333,21 +333,21 @@ static int32_t api_tok_splice_tail_alloc(
 		SparkTokenizerEncoding fenc = {
 			.token_ids = dst + pfx_n, .token_count = tot, .token_capacity = tot,
 		};
-		memcpy(dst, TextPromptPrefix, (size_t)pfx_n * sizeof(uint32_t));
-		memcpy(dst + pfx_n, base->toks, (size_t)(base->cnt - k_hit) * sizeof(uint32_t));
+		memcpy(dst, TextPromptPrefix, pfx_n * sizeof(uint32_t));
+		memcpy(dst + pfx_n, base->toks, (base->cnt - k_hit) * sizeof(uint32_t));
 		memcpy(dst + pfx_n + base->cnt - k_hit, tail_ids,
-			(size_t)tenc.token_count * sizeof(uint32_t));
+			tenc.token_count * sizeof(uint32_t));
 		if (in->chat && !opt->cache_point_count && in->suffix_off < in->bytes)
 			api_set_chat_cache_pt(in, pfx_n, &ws, &fenc, opt);
 		api_workspace_release(&ws);
-		api_pool_slot_release(&ApiTokBaseBusy, base->slot);
+		api_pool_slot_release(&ApiTokBasePool, base->slot);
 		api_tok_slot_store_alloc(in, dst + pfx_n, tot, opt);
 		in->prompt = dst;
 		in->prompt_len = tot + pfx_n;
 		return 1;
 	}
 	api_workspace_release(&ws);
-	api_pool_slot_release(&ApiTokBaseBusy, base->slot);
+	api_pool_slot_release(&ApiTokBasePool, base->slot);
 	return 0;
 }
 
@@ -355,16 +355,15 @@ static int32_t api_tok_cache_alloc(ApiPromptInput *in, uint32_t pfx_n, ApiOption
 {
 	uint64_t h;
 	ApiTokPrefixBase base = {0, 0u, 0u, -1};
-	uint32_t i;
 	if (in->bytes < 1024u || in->bytes > (1u << 20))
 		return 0;
 	h = api_fnv1a64(in->text, in->bytes);
-	for (i = 0u; i < 8u; ++i) {
+	for (uint32_t i = 0u; i < 8u; ++i) {
 		if (!api_tok_pin_read(&ApiTokCache[i]))
 			continue;
 		if (api_tok_exact_hit_alloc(i, h, pfx_n, in, opt)) {
 			api_tok_unpin_read(&ApiTokCache[i]);
-			api_pool_slot_release(&ApiTokBaseBusy, base.slot);
+			api_pool_slot_release(&ApiTokBasePool, base.slot);
 			return 1;
 		}
 		api_tok_prefix_cand_pool(i, in, &base);
@@ -378,26 +377,22 @@ static int32_t api_tok_cache_alloc(ApiPromptInput *in, uint32_t pfx_n, ApiOption
 static int32_t api_decode_prompt_pool(
 	const SparkJsonDocument *doc, int32_t pm, ApiPromptInput *in)
 {
-	int32_t slot = api_pool_slot_claim(&ApiPromptTextBusy, 8u);
+	int32_t slot = api_pool_slot_claim(&ApiPromptTextPool);
+	char *dst;
 	if (slot < 0)
 		return 0;
-	if (SparkJsonDecodeBytes(doc, pm, ApiPromptTextPool[slot],
-			(uint32_t)sizeof(ApiPromptTextPool[0]), &in->bytes) != SPARK_STATUS_OK) {
-		api_pool_slot_release(&ApiPromptTextBusy, slot);
+	dst = api_pool_slot_ptr(&ApiPromptTextPool, slot);
+	if (SparkJsonDecodeBytes(doc, pm, dst, API_PROMPT_TEXT_BYTES, &in->bytes) != SPARK_STATUS_OK) {
+		api_pool_slot_release(&ApiPromptTextPool, slot);
 		return 0;
 	}
-	in->text = ApiPromptTextPool[slot];
+	in->text = dst;
 	return 1;
 }
 
 static void api_prompt_text_free(ApiPromptInput *in)
 {
-	uintptr_t p = (uintptr_t)in->text;
-	uintptr_t base = (uintptr_t)&ApiPromptTextPool[0][0];
-	if (in->text && p >= base && p < base + sizeof(ApiPromptTextPool))
-		api_pool_slot_release(&ApiPromptTextBusy,
-			(int32_t)((p - base) / sizeof(ApiPromptTextPool[0])));
-	else
+	if (!api_pool_ptr_release(&ApiPromptTextPool, in->text))
 		free(in->text);
 	in->text = 0;
 }
@@ -420,7 +415,7 @@ static int32_t api_encode_prompt_alloc(ApiPromptInput *in, ApiOptions *options)
 		api_prompt_text_free(in);
 		return 1;
 	}
-	prompt = malloc(((size_t)in->bytes + 1u + pfx_n) * sizeof(uint32_t));
+	prompt = malloc((in->bytes + 1u + pfx_n) * sizeof(uint32_t));
 	if (!prompt || !api_workspace_acquire(&ws, in->bytes + 1u)) {
 		api_prompt_text_free(in);
 		free(prompt);
@@ -431,24 +426,24 @@ static int32_t api_encode_prompt_alloc(ApiPromptInput *in, ApiOptions *options)
 	enc.token_capacity = in->bytes + 1u;
 	enc.token_ids = prompt + pfx_n;
 	st = SparkTokenizerSidecarEncodeText(&Sidecar, in->text, in->bytes, 0u, &ws, &enc);
-	if (st == SPARK_STATUS_OK && in->chat &&
+	if (!st && in->chat &&
 		!options->cache_point_count && in->suffix_off < in->bytes)
 		api_set_chat_cache_pt(in, pfx_n, &ws, &enc, options);
 	api_workspace_release(&ws);
-	if (st == SPARK_STATUS_OK)
+	if (!st)
 		api_tok_slot_store_alloc(in, prompt + pfx_n, enc.token_count, options);
 	api_prompt_text_free(in);
-	if (st != SPARK_STATUS_OK) {
+	if (st) {
 		char err[160];
 		free(prompt);
-		snprintf(err, sizeof(err),
+		snprintf(err, sizeof err,
 			"{\"error\":{\"message\":\"tokenizer sidecar failed to encode the prompt "
 			"(status %u)\",\"type\":\"invalid_request_error\",\"code\":\"encode_failed\"}}",
-			(uint32_t)st);
+			st);
 		send_response(in->fd, 400, err);
 		return 0;
 	}
-	memcpy(prompt, TextPromptPrefix, (size_t)pfx_n * sizeof(uint32_t));
+	memcpy(prompt, TextPromptPrefix, pfx_n * sizeof(uint32_t));
 	in->prompt = prompt;
 	in->prompt_len = enc.token_count + pfx_n;
 	return 1;

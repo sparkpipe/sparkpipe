@@ -1959,7 +1959,7 @@ int main(void)
 	memset(endpoints,0,sizeof(endpoints));
 	for (rank=0u; rank<TEST_MODEL_PIPELINE_RANK_COUNT; rank++)
 	{
-		assert(snprintf(paths[rank],sizeof(paths[rank]),"/tmp/sparkpipe-pipeline-%ld-%u.sock",(long)getpid(),rank) > 0);
+		{ char d[64]; assert(snprintf(d,sizeof(d),"/tmp/sp-pipeline-%ld",(long)getpid()) > 0); (void)mkdir(d,0700); assert(chmod(d,0700) == 0); assert(snprintf(paths[rank],sizeof(paths[rank]),"%s/r%u.sock",d,rank) > 0); }
 		unlink(paths[rank]);
 		endpoints[rank].abi_version = SPARK_MODEL_RESIDENT_ENDPOINT_ABI_VERSION;
 		endpoints[rank].descriptor_bytes = SPARK_MODEL_RESIDENT_ENDPOINT_BYTES;
@@ -2151,5 +2151,6 @@ int main(void)
 	TestModelPipelinePeerTransportCancel(&deployment,deployment_path,paths,children);
 	SparkModelResidentDeploymentDestroy(&deployment);
 	unlink(deployment_path);
+	{ char d[64]; assert(snprintf(d,sizeof(d),"/tmp/sp-pipeline-%ld",(long)getpid()) > 0); (void)rmdir(d); }
 	return(0);
 }

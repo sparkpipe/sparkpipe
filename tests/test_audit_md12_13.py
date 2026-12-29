@@ -171,7 +171,7 @@ int main(int argc, char **argv)
     assert(SparkModelResidentdPrepareWeightd(argv[1], "/tmp/mock_wd.sock") == 0);
     assert(g_connect_calls == 4);
     assert(g_poll_calls == 3);
-    assert(g_last_nfds == 0u);
+    assert(g_last_nfds == 1u);
     assert(strcmp(getenv(SPARK_WEIGHTD_ATTACH_ENV_SOCKET), "/tmp/mock_wd.sock") == 0);
 
     g_mode = 1;

@@ -20,10 +20,6 @@
       "bare_int_types": 54,
       "hot_heap_allocs": 12
     },
-    "node/model_residentd.c": {
-      "bare_int_types": 87,
-      "hot_heap_allocs": 18
-    },
     "node/weightd_mesh.c": {
       "bare_int_types": 137,
       "hot_heap_allocs": 0

@@ -25,6 +25,27 @@ static SparkGpuError TestCreatePriorityStream(SparkGpuStream *stream,unsigned in
 #define SparkGpuStreamCreateWithFlags TestCreateStream
 #define SparkGpuStreamCreateWithPriority TestCreatePriorityStream
 #include "../node/model_residentd.c"
+#define SparkModelResidentdStop resd_stop_flag
+#define SparkModelResidentdSetNonblocking resd_set_nonblocking
+#define SparkModelResidentdAllocateCuda resd_alloc_cuda
+#define SparkModelResidentdWake resd_wake
+#define SparkModelResidentdQueueRawLocked resd_queue_raw_locked
+#define SparkModelResidentdCloseClient resd_close_client
+#define SparkModelResidentdDetachClient resd_detach_client
+static SparkStatus resd_adopt_candidate(
+    SparkModelResidentdRuntime *r, const SparkModelResidentIpcHello *h)
+{
+    memcpy(r->cand_in[0], h, SPARK_MODEL_RESIDENT_IPC_HELLO_BYTES);
+    return resd_adopt_cand(r, 0u);
+}
+
+#define SparkModelResidentdAdoptCandidate resd_adopt_candidate
+#define SparkModelResidentdProcessMessage resd_process_message
+#define SparkModelResidentdWriteClient resd_write_client
+#define SparkModelResidentdCloseFailedRouteLocked resd_close_failed_locked
+#define SparkModelResidentdReportStuckRoutes resd_report_stuck
+#define SparkModelResidentdProgressReset resd_progress_reset
+#define SparkModelResidentdRun resd_run
 #undef SparkGpuStreamCreateWithPriority
 #undef SparkGpuStreamCreateWithFlags
 #undef main
@@ -87,6 +108,7 @@ static void TestInitialize(TestSession *test)
 	assert(pthread_mutex_init(&runtime->mutex,0) == 0);
 	atomic_init(&runtime->failed_status,SPARK_STATUS_OK);
 	runtime->client.fd = runtime->candidate_fd = runtime->listen_fd = -1;
+	runtime->extra_cand_fds[0] = runtime->extra_cand_fds[1] = runtime->extra_cand_fds[2] = -1;
 	runtime->wake_read_fd = runtime->wake_write_fd = -1;
 	runtime->client.generation = 7u;
 	runtime->client.session_epoch = 100u;
@@ -492,8 +514,100 @@ static void TestCancelledAndExpiredRoutesAbortPreparedCache(void)
 	assert(pthread_mutex_destroy(&test.runtime.mutex) == 0);
 }
 
+static int TestDialUnix(const char *socket_path)
+{
+	struct sockaddr_un addr;
+	int fd = socket(AF_UNIX,SOCK_STREAM,0);
+	assert(fd >= 0);
+	memset(&addr,0,sizeof(addr));
+	addr.sun_family = AF_UNIX;
+	memcpy(addr.sun_path,socket_path,strlen(socket_path) + 1u);
+	assert(connect(fd,(const struct sockaddr *)&addr,sizeof(addr)) == 0);
+	return(fd);
+}
+
+static void TestRt13UnixSocketAndHandshakeSlots(void)
+{
+	TestSession test;
+	SparkModelResidentIpcHello hello;
+	struct stat st;
+	char base_dir[] = "/tmp/spark-rt13-XXXXXX";
+	char good_dir[128],bad_dir[128],link_dir[128];
+	char good_sock[160],bad_sock[160],link_sock[160];
+	int stall[4],legit;
+	uint8_t eof_byte = 0u;
+	assert(mkdtemp(base_dir) != 0);
+	assert(snprintf(good_dir,sizeof(good_dir),"%s/good",base_dir) > 0);
+	assert(snprintf(bad_dir,sizeof(bad_dir),"%s/bad",base_dir) > 0);
+	assert(snprintf(link_dir,sizeof(link_dir),"%s/link",base_dir) > 0);
+	assert(mkdir(good_dir,0700) == 0 && chmod(good_dir,0700) == 0);
+	assert(mkdir(bad_dir,0700) == 0 && chmod(bad_dir,0777) == 0);
+	assert(symlink(good_dir,link_dir) == 0);
+	assert(snprintf(good_sock,sizeof(good_sock),"%s/resd.sock",good_dir) > 0);
+	assert(snprintf(bad_sock,sizeof(bad_sock),"%s/resd.sock",bad_dir) > 0);
+	assert(snprintf(link_sock,sizeof(link_sock),"%s/resd.sock",link_dir) > 0);
+	TestInitialize(&test);
+	assert(resd_open_unix_listen(&test.runtime,bad_sock) == SPARK_STATUS_INVALID_ARGUMENT);
+	assert(chmod(bad_dir,0720) == 0);
+	assert(resd_open_unix_listen(&test.runtime,bad_sock) == SPARK_STATUS_INVALID_ARGUMENT);
+	assert(chmod(bad_dir,0750) == 0);
+	assert(resd_open_unix_listen(&test.runtime,bad_sock) == SPARK_STATUS_INVALID_ARGUMENT);
+	assert(resd_open_unix_listen(&test.runtime,link_sock) == SPARK_STATUS_INVALID_ARGUMENT);
+	assert(resd_open_unix_listen(&test.runtime,good_sock) == SPARK_STATUS_OK);
+	assert(resd_open_wake_pipe(&test.runtime) == SPARK_STATUS_OK);
+	assert((fcntl(test.runtime.listen_fd,F_GETFD,0) & FD_CLOEXEC) != 0);
+	assert((fcntl(test.runtime.wake_read_fd,F_GETFD,0) & FD_CLOEXEC) != 0);
+	assert((fcntl(test.runtime.wake_write_fd,F_GETFD,0) & FD_CLOEXEC) != 0);
+	assert(lstat(good_sock,&st) == 0 && S_ISSOCK(st.st_mode));
+	assert((st.st_mode & 0777) == 0600);
+	test.runtime.control_endpoint_kind = SPARK_MODEL_RESIDENT_ENDPOINT_KIND_UNIX;
+	SparkModelResidentdDetachClient(&test.runtime);
+	for (uint32_t i=0u; i<3u; i++)
+	{
+		stall[i] = TestDialUnix(good_sock);
+		resd_accept_client(&test.runtime);
+	}
+	assert(test.runtime.candidate_fd >= 0);
+	assert(test.runtime.extra_cand_fds[0] >= 0 && test.runtime.extra_cand_fds[1] >= 0);
+	assert(test.runtime.extra_cand_fds[2] == -1 && resd_has_cand_slot(&test.runtime) == 1u);
+	assert((fcntl(test.runtime.candidate_fd,F_GETFD,0) & FD_CLOEXEC) != 0);
+	assert((fcntl(test.runtime.extra_cand_fds[0],F_GETFD,0) & FD_CLOEXEC) != 0);
+	assert((fcntl(test.runtime.extra_cand_fds[1],F_GETFD,0) & FD_CLOEXEC) != 0);
+	legit = TestDialUnix(good_sock);
+	resd_accept_client(&test.runtime);
+	assert(test.runtime.extra_cand_fds[2] >= 0);
+	assert(SparkModelResidentIpcInitializeHello(&hello,1u,0u,0u,101u,&test.descriptor) == SPARK_STATUS_OK);
+	assert(write(legit,&hello,sizeof(hello)) == (ssize_t)sizeof(hello));
+	resd_read_extra_cand(&test.runtime,2u);
+	assert(test.runtime.extra_cand_fds[2] == -1 && test.runtime.client.fd >= 0);
+	assert(SparkModelResidentdProgressReset(&test.runtime) == SPARK_STATUS_OK);
+	TestReadHello(&test,legit);
+	stall[3] = TestDialUnix(good_sock);
+	resd_accept_client(&test.runtime);
+	assert(resd_has_cand_slot(&test.runtime) == 0u);
+	resd_expire_cands(&test.runtime,SparkMonotonicNs() + RESD_CAND_TIMEOUT_NS + 1u);
+	assert(resd_any_cand_open(&test.runtime) == 0u && resd_has_cand_slot(&test.runtime) == 1u);
+	for (uint32_t i=0u; i<4u; i++)
+	{
+		assert(read(stall[i],&eof_byte,1u) == 0);
+		close(stall[i]);
+	}
+	close(legit);
+	SparkModelResidentdCloseClient(&test.runtime);
+	close(test.runtime.listen_fd);
+	close(test.runtime.wake_read_fd);
+	close(test.runtime.wake_write_fd);
+	unlink(good_sock);
+	unlink(link_dir);
+	rmdir(bad_dir);
+	rmdir(good_dir);
+	rmdir(base_dir);
+	assert(pthread_mutex_destroy(&test.runtime.mutex) == 0);
+}
+
 int main(void)
 {
+	TestRt13UnixSocketAndHandshakeSlots();
 	TestCudaStartupFailureNamesStream();
 	TestCompetingClientPreservesOwner();
 	TestHelloReportsSubmissionFloor();

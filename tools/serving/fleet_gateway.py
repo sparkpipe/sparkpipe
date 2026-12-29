@@ -9,6 +9,7 @@ import posixpath
 import re
 import shlex
 import signal
+import stat
 import sys
 import time
 from pathlib import Path, PurePosixPath
@@ -63,23 +64,24 @@ def canonical_engine_log_rel(node_start):
 def valid_approver(val):
     return isinstance(val, str) and bool(val) and val == val.strip() and not any(c in val for c in "\r\n\x00")
 DEFAULT_ALLOWED_COMMANDS = frozenset({
-    "awk", "bash", "cat", "cp", "crontab", "cut", "date", "df", "dmesg", "du",
-    "echo", "egrep", "env", "ethtool", "false", "fgrep", "find", "free", "git",
-    "grep", "gzip", "head", "hostname", "ibstat", "ibv_devinfo", "id", "ip",
-    "journalctl", "less", "ls", "lsblk", "lscpu", "lspci", "md5sum", "mkdir",
-    "mlxconfig", "mv", "nice", "nohup", "nvidia-smi", "pgrep", "ping", "printf",
-    "ps", "pwd", "python3", "rdma", "rsync", "sed", "sh", "sha256sum", "sleep",
-    "sort", "ss", "stat", "systemctl", "tail", "tar", "tee", "test", "time",
+    "cat", "cp", "cut", "date", "df", "dmesg", "du", "echo", "egrep", "env",
+    "ethtool", "false", "fgrep", "free", "grep", "gzip", "head", "hostname",
+    "ibstat", "ibv_devinfo", "id", "ip", "journalctl", "less", "ls", "lsblk",
+    "lscpu", "lspci", "md5sum", "mkdir", "mlxconfig", "mv", "nice", "nohup",
+    "nvidia-smi", "pgrep", "ping", "printf", "ps", "pwd", "rdma",
+    "sha256sum", "sleep", "sort", "ss", "stat", "tail", "tee", "test", "time",
     "timeout", "top", "touch", "tr", "true", "uname", "uniq", "uptime", "wc",
-    "whoami", "xargs", "zstd", "[",
+    "whoami", "zstd", "[",
 })
 SHELL_KEYWORDS = frozenset({"if", "then", "elif", "else", "fi", "for", "in", "do", "done", "while", "until", "case", "esac", "!"})
-TRANSPARENT_WRAPPERS = frozenset({"env", "nice", "nohup", "time", "timeout", "xargs"})
+TRANSPARENT_WRAPPERS = frozenset({"env", "nice", "nohup", "time", "timeout"})
 ASSIGNMENT = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*=.*$")
 SUBSHELL_SUBST = re.compile(r"(?:`|\$\(|<\(|>\()")
 
 
 def validate_command_allowlist(command, allowed, depth=0):
+    if not isinstance(command, str) or any(c in command for c in "\r\n\x00"):
+        return "newlines and control characters are not allowed"
     if depth > 4:
         return "nested shell depth exceeded"
     if SUBSHELL_SUBST.search(command):
@@ -111,6 +113,21 @@ def validate_command_allowlist(command, allowed, depth=0):
         prog = os.path.basename(tok)
         if not prog or prog not in allowed:
             return f"subcommand {prog or tok!r} is not in the fixed allowlist"
+        if "/" in tok and tok not in ("/bin/" + prog, "/usr/bin/" + prog, "/sbin/" + prog, "/usr/sbin/" + prog):
+            return f"subcommand path {tok!r} is not in a trusted system directory"
+        if prog == "env":
+            i += 1
+            while i < len(tokens) and tokens[i].startswith("-"):
+                flag = tokens[i]
+                if flag in ("-i", "-0"):
+                    i += 1
+                elif flag == "-u":
+                    if i + 1 >= len(tokens) or set(tokens[i + 1]) <= set(";&|()"):
+                        return "env -u requires a variable name"
+                    i += 2
+                else:
+                    return f"env flag {flag!r} is not allowed"
+            continue
         if prog in TRANSPARENT_WRAPPERS:
             i += 1
             while i < len(tokens) and tokens[i].startswith("-"):
@@ -122,7 +139,7 @@ def validate_command_allowlist(command, allowed, depth=0):
                 i += 1
             continue
         if prog in ("bash", "sh"):
-            j = i + 1
+            j, has_c = i + 1, False
             while j < len(tokens) and not set(tokens[j]) <= set(";&|()"):
                 if tokens[j] == "-c" or (tokens[j].startswith("-") and not tokens[j].startswith("--") and "c" in tokens[j][1:]):
                     if j + 1 >= len(tokens):
@@ -130,8 +147,11 @@ def validate_command_allowlist(command, allowed, depth=0):
                     nested = validate_command_allowlist(tokens[j + 1], allowed, depth + 1)
                     if nested is not None:
                         return nested
+                    has_c = True
                     break
                 j += 1
+            if not has_c:
+                return "shell execution requires inline -c script"
         expect_cmd = False
         i += 1
     return None
@@ -384,15 +404,21 @@ class Gateway:
             path = Path(self.logs[name])
         elif name.startswith("api:") and NAME.match(name[4:]):
             path = self.logs_dir / f"{name[4:]}-kv-api.log"
+            if path.is_symlink() or path.resolve().parent != self.logs_dir.resolve():
+                return web.json_response({"error": f"{name} has no log file"}, status=404)
         else:
             known = sorted(self.logs) + ["api:<name>", "engine"]
             return web.json_response({"error": f"unknown log {name!r}; known: {', '.join(known)}"}, status=404)
-        if not path.is_file():
+        try:
+            fd = os.open(str(path), os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0))
+        except OSError:
             return web.json_response({"error": f"{name} has no log file"}, status=404)
-        with path.open("rb") as handle:
-            handle.seek(0, 2)
-            size = handle.tell()
-            handle.seek(max(0, size - 4 * 1024 * 1024))
+        st = os.fstat(fd)
+        if not stat.S_ISREG(st.st_mode):
+            os.close(fd)
+            return web.json_response({"error": f"{name} has no log file"}, status=404)
+        with os.fdopen(fd, "rb") as handle:
+            handle.seek(max(0, st.st_size - 4 * 1024 * 1024))
             tail = handle.read().decode("utf-8", "replace").splitlines()[-lines:]
         return web.json_response({"name": name, "text": clip(redact("\n".join(tail)), self.max_output)})
 

@@ -35,10 +35,11 @@ def main():
             failures.append(message)
 
     turn = {"role": "assistant", "content": "  Checking.\n", "reasoning_content": "think", "tool_calls": [{"id": "t1", "function": {"name": "read", "arguments": '{"path": "a"}'}}]}
-    same = {"role": "assistant", "content": "Checking.", "tool_calls": [{"id": "t1", "type": "function", "function": {"name": "read", "arguments": {"path": "a"}}}]}
+    same = {"role": "assistant", "content": "Checking.", "reasoning_content": "  think\n", "tool_calls": [{"id": "t1", "type": "function", "function": {"name": "read", "arguments": {"path": "a"}}}]}
+    no_reason = {k: v for k, v in same.items() if k != "reasoning_content"}
     view = chat_replay.view_digest(MODEL, turn)
     check(view == chat_replay.view_digest(MODEL, same), "a turn's view ignores whitespace around the text, reasoning and how the arguments are encoded")
-    check(view != chat_replay.view_digest(MODEL, dict(same, content="Checking!")) and view != chat_replay.view_digest("other", same),
+    check(view != chat_replay.view_digest(MODEL, dict(same, reasoning_content="edited")) and view != chat_replay.view_digest(MODEL, dict(same, content="Checking!")) and view != chat_replay.view_digest("other", same),
           "a changed reply text or another model changes the view")
     check(chat_replay.view_digest(MODEL, {"role": "assistant", "content": None}) == chat_replay.view_digest(MODEL, {"role": "assistant", "content": [{"type": "text", "text": ""}]}),
           "an empty assistant text is the same as a null or empty text part list")
@@ -59,7 +60,8 @@ def main():
         t0 = time.monotonic()
         sp_h, sp_r = chat_replay.splice(big_a, big_b, {STOP})
         check(sp_h == big_a and sp_r == big_b and (time.monotonic() - t0) < 0.25, "SX-10: linear KMP splice completes 32k overlap miss in <250ms")
-        check(list(store.find("account:acme", "m1", MODEL, [], view, CONTEXT)) == generated,
+        check(store.find("account:acme", "m1", MODEL, ["toolu_1"], chat_replay.view_digest(MODEL, dict(same, reasoning_content="edited")), CONTEXT) is None, "SX-10: edited reasoning_content invalidates replay") or True
+        check(list(store.find("account:acme", "m1", MODEL, [], chat_replay.view_digest(MODEL, no_reason), CONTEXT)) == generated,
               "a turn without a known handle is found by its reply after the same earlier conversation, as chat completions sends it back")
         check(store.find("account:acme", "m1", MODEL, [], view, OTHER) is None,
               "the same reply after a different earlier conversation is not this turn")

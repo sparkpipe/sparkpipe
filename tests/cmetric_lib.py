@@ -578,9 +578,11 @@ def _file_digest(paths: list[pathlib.Path]) -> str:
 def compile_and_load_all(skl2c_bin: pathlib.Path, cache_dir: pathlib.Path) -> tuple[dict[str, tuple[str, dict, list]], dict]:
     cache_dir.mkdir(parents=True, exist_ok=True)
     bin_sha = hashlib.sha256(skl2c_bin.read_bytes()).hexdigest()[:16]
-    stdlib_files = sorted((ROOT / "skl2" / "stdlib").glob("*.skl2"))
+    all_kdir = sorted((ROOT / "skl2" / "kernels").glob("*.skl2"))
+    kernel_files = [p for p in all_kdir if re.search(r"\bkernel\b", p.read_text(encoding="utf-8"))]
+    helper_files = [p for p in all_kdir if p not in kernel_files]
+    stdlib_files = sorted((ROOT / "skl2" / "stdlib").glob("*.skl2")) + helper_files
     std_sha = _file_digest(stdlib_files)[:16]
-    kernel_files = sorted((ROOT / "skl2" / "kernels").glob("*.skl2"))
 
     def build_one(kfile: pathlib.Path) -> tuple[str, str, bytes]:
         f_sha = hashlib.sha256(kfile.read_bytes()).hexdigest()[:16]

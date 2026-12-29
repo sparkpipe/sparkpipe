@@ -300,11 +300,47 @@ static void touch_types_globals(void)
 	(void)api_stream_with_tools_alloc;
 }
 
+
+static void *slab_worker_fn(void *arg)
+{
+	int32_t *out = (int32_t *)arg, i;
+	for (i = 0; i < 4; ++i) {
+		out[i] = api_pool_slot_claim(&ApiToolArgsPool);
+		assert(out[i] >= 0 && out[i] < (int32_t)API_MAX_CONNECTIONS);
+		((char *)api_pool_slot_ptr(&ApiToolArgsPool, out[i]))[0] = (char)(out[i] & 0x7f);
+	}
+	return 0;
+}
+
+static void test_slab_pool_256_concurrency(void)
+{
+	pthread_t th[64];
+	int32_t claimed[64][4], seen[256] = {0}, i, j;
+	assert(API_WORKSPACE_POOL_SIZE == API_MAX_CONNECTIONS);
+	for (i = 0; i < 64; ++i)
+		assert(pthread_create(&th[i], 0, slab_worker_fn, claimed[i]) == 0);
+	for (i = 0; i < 64; ++i)
+		assert(pthread_join(th[i], 0) == 0);
+	assert(api_pool_slot_claim(&ApiToolArgsPool) == -1);
+	for (i = 0; i < 64; ++i)
+		for (j = 0; j < 4; ++j) {
+			int32_t sl = claimed[i][j];
+			assert(!seen[sl]++);
+			if ((sl & 1) == 0)
+				assert(api_pool_ptr_release(&ApiToolArgsPool, api_pool_slot_ptr(&ApiToolArgsPool, sl)) == 1);
+			else
+				api_pool_slot_release(&ApiToolArgsPool, sl);
+		}
+	for (i = 0; i < 4; ++i)
+		assert(ApiToolArgsPool.busy[i] == 0u);
+}
+
 int main(void)
 {
 	touch_types_globals();
 	test_template_tools_and_orphan_role();
 	test_parser_all_formats_and_coercion();
+	test_slab_pool_256_concurrency();
 	printf("test_model_api_tools: PASS\n");
 	return 0;
 }

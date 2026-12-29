@@ -9,7 +9,7 @@
 
 #define PROGRAM_GROWTH 64u
 #define PROGRAM_ARENA_SLAB 65536u
-#define PROGRAM_INLINE_SCRATCH 4096u
+#define PROGRAM_INLINE_SCRATCH 65536u
 #define PROGRAM_DIGEST_SEED 1469598103934665603ull
 #define PROGRAM_DIGEST_PRIME 1099511628211ull
 
@@ -353,7 +353,7 @@ SparkStatus SparkDeviceProgramReplay(
 {
 	if (!p || p->broken)
 		return program_broken_error(p, "program_run", "program");
-	uint8_t local[PROGRAM_INLINE_SCRATCH];
+	static _Thread_local uint8_t local[PROGRAM_INLINE_SCRATCH];
 	if (p->place_count && p->scratch_bytes > sizeof(local)) {
 		SparkStatus st = SparkDeviceRecordError(
 			SPARK_STATUS_CAPACITY_EXCEEDED, "program_run", p->name, 0, "out of host memory for patched constants");

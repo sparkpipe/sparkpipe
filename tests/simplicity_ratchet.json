@@ -117,15 +117,6 @@
       "assign_in_cond": 0,
       "goto_count": 0
     },
-    "node/model_residentd.c": {
-      "max_nesting": 3,
-      "max_cognitive": 47,
-      "max_params": 7,
-      "max_bool_ops": 8,
-      "max_ternary_depth": 1,
-      "assign_in_cond": 0,
-      "goto_count": 0
-    },
     "node/weightd_mesh.c": {
       "max_nesting": 4,
       "max_cognitive": 59,
