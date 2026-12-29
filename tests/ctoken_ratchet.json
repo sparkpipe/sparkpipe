@@ -108,15 +108,6 @@
       "max_line_chars": 116,
       "packed_lines": 0
     },
-    "model-families/gemma4/source/gemma4_stage.h": {
-      "tokens": 17389,
-      "lines": 1037,
-      "max_func_tokens": 2578,
-      "max_func_lines": 133,
-      "long_lines": 244,
-      "max_line_chars": 372,
-      "packed_lines": 39
-    },
     "model-families/glm52/device/glm52_device_stage.c": {
       "tokens": 5019,
       "lines": 334,
@@ -225,15 +216,6 @@
       "max_line_chars": 279,
       "packed_lines": 18
     },
-    "model-families/ling/source/ling_stage.h": {
-      "tokens": 20491,
-      "lines": 1137,
-      "max_func_tokens": 2915,
-      "max_func_lines": 139,
-      "long_lines": 301,
-      "max_line_chars": 701,
-      "packed_lines": 23
-    },
     "model-families/motif/source/motif_stage.h": {
       "tokens": 7953,
       "lines": 513,
@@ -260,15 +242,6 @@
       "long_lines": 0,
       "max_line_chars": 118,
       "packed_lines": 1
-    },
-    "model-families/qwen38/source/qwen38_hybrid_stage.h": {
-      "tokens": 20733,
-      "lines": 1222,
-      "max_func_tokens": 2226,
-      "max_func_lines": 70,
-      "long_lines": 278,
-      "max_line_chars": 440,
-      "packed_lines": 56
     },
     "model-families/raon1/source/raon1_stage.h": {
       "tokens": 10422,

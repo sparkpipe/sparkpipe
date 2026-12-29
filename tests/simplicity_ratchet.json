@@ -117,15 +117,6 @@
       "assign_in_cond": 0,
       "goto_count": 0
     },
-    "model-families/gemma4/source/gemma4_stage.h": {
-      "max_nesting": 4,
-      "max_cognitive": 148,
-      "max_params": 18,
-      "max_bool_ops": 9,
-      "max_ternary_depth": 2,
-      "assign_in_cond": 0,
-      "goto_count": 0
-    },
     "model-families/glm5_next/device/glm5_next_device_stage.c": {
       "max_nesting": 2,
       "max_cognitive": 18,
@@ -225,15 +216,6 @@
       "assign_in_cond": 7,
       "goto_count": 0
     },
-    "model-families/ling/source/ling_stage.h": {
-      "max_nesting": 4,
-      "max_cognitive": 114,
-      "max_params": 12,
-      "max_bool_ops": 10,
-      "max_ternary_depth": 2,
-      "assign_in_cond": 6,
-      "goto_count": 0
-    },
     "model-families/motif/source/motif_stage.h": {
       "max_nesting": 3,
       "max_cognitive": 73,
@@ -250,15 +232,6 @@
       "max_bool_ops": 1,
       "max_ternary_depth": 1,
       "assign_in_cond": 0,
-      "goto_count": 0
-    },
-    "model-families/qwen38/source/qwen38_hybrid_stage.h": {
-      "max_nesting": 4,
-      "max_cognitive": 119,
-      "max_params": 12,
-      "max_bool_ops": 18,
-      "max_ternary_depth": 2,
-      "assign_in_cond": 3,
       "goto_count": 0
     },
     "model-families/raon1/source/raon1_stage.h": {

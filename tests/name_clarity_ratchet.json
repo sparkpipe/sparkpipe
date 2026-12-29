@@ -96,13 +96,6 @@
       "max_func_name_words": 8,
       "sibling_collisions": 0
     },
-    "model-families/gemma4/source/gemma4_stage.h": {
-      "long_func_names": 0,
-      "max_func_name_chars": 23,
-      "wordy_func_names": 2,
-      "max_func_name_words": 8,
-      "sibling_collisions": 0
-    },
     "model-families/glm5_next/device/glm5_next_device_stage.c": {
       "long_func_names": 0,
       "max_func_name_chars": 24,
@@ -159,25 +152,11 @@
       "max_func_name_words": 7,
       "sibling_collisions": 0
     },
-    "model-families/ling/source/ling_stage.h": {
-      "long_func_names": 0,
-      "max_func_name_chars": 28,
-      "wordy_func_names": 4,
-      "max_func_name_words": 7,
-      "sibling_collisions": 0
-    },
     "model-families/qwen38/device/qwen38_device_stage.c": {
       "long_func_names": 0,
       "max_func_name_chars": 40,
       "wordy_func_names": 4,
       "max_func_name_words": 10,
-      "sibling_collisions": 0
-    },
-    "model-families/qwen38/source/qwen38_hybrid_stage.h": {
-      "long_func_names": 0,
-      "max_func_name_chars": 27,
-      "wordy_func_names": 2,
-      "max_func_name_words": 7,
       "sibling_collisions": 0
     },
     "model-families/raon1/source/raon1_stage.h": {
