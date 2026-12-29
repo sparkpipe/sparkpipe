@@ -1,3 +1,5 @@
+import Std.Tactic.BVDecide
+
 theorem e49_step_gt (x : Nat) : x + 1 > x := Nat.lt_succ_self x
 
 theorem e49_text_core_step_ge (x : Nat) : x + 1 >= x := Nat.le_succ x

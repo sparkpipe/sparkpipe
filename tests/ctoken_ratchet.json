@@ -332,24 +332,6 @@
       "long_lines": 118,
       "max_line_chars": 447,
       "packed_lines": 116
-    },
-    "tools/sparkpipe_pack_nemotron.h": {
-      "tokens": 13032,
-      "lines": 1026,
-      "max_func_tokens": 1475,
-      "max_func_lines": 113,
-      "long_lines": 46,
-      "max_line_chars": 194,
-      "packed_lines": 55
-    },
-    "tools/sparkpipe_pack_qwen4.h": {
-      "tokens": 12730,
-      "lines": 773,
-      "max_func_tokens": 1839,
-      "max_func_lines": 115,
-      "long_lines": 98,
-      "max_line_chars": 246,
-      "packed_lines": 84
     }
   }
 }
