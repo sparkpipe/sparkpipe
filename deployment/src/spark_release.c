@@ -668,12 +668,6 @@ static SparkStatus rel_resolve_sync_root(const SparkReleaseManifest *manifest, c
     return SparkReleaseResolveInstallRoot(manifest, &local_id, install_root, cap);
 }
 
-typedef struct RelStagePaths {
-    const char *rel_dir;
-    const char *inst_root;
-    const char *stage_dir;
-} RelStagePaths;
-
 static void rel_record_file_flags(const SparkReleaseFile *file, uint32_t changed,
     uint32_t *boundary_changed, SparkReleaseSyncResult *result) {
     uint32_t rflags = SPARK_RELEASE_FILE_FLAG_RESTART_ON_CHANGE |
@@ -707,18 +701,18 @@ static SparkStatus rel_finalize_staged_mode(const SparkReleaseFile *file, const 
     return SPARK_STATUS_OK;
 }
 
-static SparkStatus rel_stage_single_file(const SparkReleaseFile *file, const RelStagePaths *paths,
+static SparkStatus rel_stage_single_file(const SparkReleaseFile *file, const char *const dirs[3],
     uint32_t *boundary_changed, SparkReleaseSyncResult *result) {
     char src_path[SPARK_RELEASE_MAX_PATH_BYTES];
     char live_path[SPARK_RELEASE_MAX_PATH_BYTES];
     char dst_path[SPARK_RELEASE_MAX_PATH_BYTES];
     uint32_t changed = 1u;
-    SparkStatus st = rel_join_two(paths->rel_dir, file->path, src_path, sizeof(src_path));
+    SparkStatus st = rel_join_two(dirs[0], file->path, src_path, sizeof(src_path));
     if (st == SPARK_STATUS_OK) {
-        st = rel_join_two(paths->inst_root, file->path, live_path, sizeof(live_path));
+        st = rel_join_two(dirs[1], file->path, live_path, sizeof(live_path));
     }
     if (st == SPARK_STATUS_OK) {
-        st = rel_join_two(paths->stage_dir, file->path, dst_path, sizeof(dst_path));
+        st = rel_join_two(dirs[2], file->path, dst_path, sizeof(dst_path));
     }
     if (st == SPARK_STATUS_OK) {
         st = SparkReleaseEnsureParentDirectory(dst_path);
@@ -805,12 +799,12 @@ SparkStatus SparkReleaseActivateStagedDirectory(const char *staged_directory, co
     return rel_swap_dir_fallback(staged_directory, clean_inst);
 }
 
-static SparkStatus rel_stage_all_files(const SparkReleaseManifest *manifest, const RelStagePaths *paths,
+static SparkStatus rel_stage_all_files(const SparkReleaseManifest *manifest, const char *const dirs[3],
     SparkReleaseSyncResult *result) {
     uint32_t idx;
     uint32_t boundary_changed = 0u;
     for (idx = 0u; idx < manifest->file_count; ++idx) {
-        SparkStatus st = rel_stage_single_file(&manifest->files[idx], paths, &boundary_changed, result);
+        SparkStatus st = rel_stage_single_file(&manifest->files[idx], dirs, &boundary_changed, result);
         if (st != SPARK_STATUS_OK) {
             return st;
         }
@@ -827,7 +821,7 @@ SparkStatus SparkReleaseStageDirectory(const SparkReleaseManifest *manifest,
     char raw_inst[SPARK_RELEASE_MAX_PATH_BYTES];
     char clean_inst[SPARK_RELEASE_MAX_PATH_BYTES];
     char manifest_path[SPARK_RELEASE_MAX_PATH_BYTES];
-    RelStagePaths paths;
+    const char *dirs[3];
     SparkStatus st;
     if (manifest == 0 || release_directory == 0 || staged_directory == 0 || result == 0) {
         return SPARK_STATUS_INVALID_ARGUMENT;
@@ -853,10 +847,10 @@ SparkStatus SparkReleaseStageDirectory(const SparkReleaseManifest *manifest,
     if (st != SPARK_STATUS_OK) {
         return st;
     }
-    paths.rel_dir = release_directory;
-    paths.inst_root = clean_inst;
-    paths.stage_dir = staged_directory;
-    st = rel_stage_all_files(manifest, &paths, result);
+    dirs[0] = release_directory;
+    dirs[1] = clean_inst;
+    dirs[2] = staged_directory;
+    st = rel_stage_all_files(manifest, dirs, result);
     if (st != SPARK_STATUS_OK) {
         (void)SparkRemoveDirectoryTree(staged_directory);
         staged_directory[0] = '\0';
