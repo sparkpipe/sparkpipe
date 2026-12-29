@@ -160,7 +160,7 @@ macro qmma_run_emit(USE_REDG, s_a, s_b, ptrs, scfg) {
 
 @pdl @concept(train_gemm) template kernel[32, 96] moe_bwd_dx_tpl<MODE>(
     global u8* dy_codes, global u8* dy_scales, global u8* wt_codes, global u8* wt_scales,
-    global u32* group_off, global f32* dx_f32, u32 experts, u32 n_dim, u32 k_dim) {
+    global u32* group_off, global f32* dx_f32, u32 experts, u32 n_dim, u32 k_dim, u32 m_padded) {
     shared u32 s_a[128];
     shared u32 s_b[64];
     acqbulk();
@@ -170,13 +170,15 @@ macro qmma_run_emit(USE_REDG, s_a, s_b, ptrs, scfg) {
         return;
     }
     reg u32 tok_beg = ldg32_persist(ptr_add(group_off, exp_id, 4));
-    reg u32 tok_end = ldg32_persist(ptr_add(group_off, exp_id + 1, 4));
-    reg u32 m0 = tok_beg + (ctaid_y() << 4);
+    reg u32 raw_end = ldg32_persist(ptr_add(group_off, exp_id + 1, 4));
+    reg u32 tok_end = (raw_end < m_padded) ? raw_end : m_padded;
+    reg u32 cta_m = ctaid_y() << 4;
     reg u32 k0 = ctaid_x() << 3;
-    if (tok_beg >= tok_end || (ctaid_y() << 4) >= (tok_end - tok_beg) || k0 >= k_dim) {
+    if (tok_beg >= tok_end || cta_m >= (tok_end - tok_beg) || k0 >= k_dim) {
         preexit();
         return;
     }
+    reg u32 m0 = tok_beg + cta_m;
     reg u32 n_tiles = n_dim >> 5;
     reg u64 ek_rows = mul_wide_u32(exp_id, k_dim);
     reg u64 ptrs[5];

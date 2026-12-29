@@ -113,7 +113,7 @@ instantiate rmsnorm_bwd_tpl<0> as fused_residual_rmsnorm_bwd_f32;
     if (IS_BWD == 1) global f32* dw_tok,
     if (IS_BWD == 1) global f32* dw_ktok,
     if (IS_BWD == 1) global f32* dw_engram,
-    u32 n_rows, u32 d_model, u32 k_half_mask, u32 e_mask, f32 ktok_scale, f32 engram_scale) {
+    u32 n_rows, u32 d_model, u32 vocab_size, u32 k_half_mask, u32 e_mask, f32 ktok_scale, f32 engram_scale) {
     acqbulk();
     reg u32 row = ctaid_x();
     reg u32 col = ctaid_y() * 256 + tid_x();
@@ -123,17 +123,21 @@ instantiate rmsnorm_bwd_tpl<0> as fused_residual_rmsnorm_bwd_f32;
         reg u64 r_off = mul_wide_u32(row, d_model) + c64;
         reg u64 t_off = mul_wide_u32(tok, d_model) + c64;
         reg u32 base = row << 2;
-        reg u32 half = k_half_mask + 1;
-        reg u32 k1 = ldg32_persist(ptr_add(ktok_meta, base, 4)) & k_half_mask;
-        reg u32 k2 = half + (ldg32_persist(ptr_add(ktok_meta, base + 1, 4)) & k_half_mask);
-        reg u32 k3 = (half << 1) + (ldg32_persist(ptr_add(ktok_meta, base + 2, 4)) & k_half_mask);
+        reg u64 h64 = u32_to_u64(k_half_mask) + u32_to_u64(1);
+        reg u64 dm64 = u32_to_u64(d_model);
+        reg u64 k1 = u32_to_u64(ldg32_persist(ptr_add(ktok_meta, base, 4)) & k_half_mask);
+        reg u64 k2 = h64 + u32_to_u64(ldg32_persist(ptr_add(ktok_meta, base + 1, 4)) & k_half_mask);
+        reg u64 k3 = (h64 << 1) + u32_to_u64(ldg32_persist(ptr_add(ktok_meta, base + 2, 4)) & k_half_mask);
         reg u32 ke = ldg32_persist(ptr_add(ktok_meta, base + 3, 4)) & e_mask;
-        reg u64 o1 = mul_wide_u32(k1, d_model) + c64;
-        reg u64 o2 = mul_wide_u32(k2, d_model) + c64;
-        reg u64 o3 = mul_wide_u32(k3, d_model) + c64;
+        reg u64 o1 = k1 * dm64 + c64;
+        reg u64 o2 = k2 * dm64 + c64;
+        reg u64 o3 = k3 * dm64 + c64;
         reg u64 oe = mul_wide_u32(ke, d_model) + c64;
         if constexpr (IS_BWD == 0) {
-            reg f32 val = u32_as_f32(ldg32_persist(ptr_add(w_tok, t_off, 4)));
+            reg f32 val = 0.0f;
+            if (tok < vocab_size) {
+                val = u32_as_f32(ldg32_persist(ptr_add(w_tok, t_off, 4)));
+            }
             if (ktok_scale != 0.0f) {
                 reg f32 kv = u32_as_f32(ldg32_persist(ptr_add(w_ktok, o1, 4)))
                     + u32_as_f32(ldg32_persist(ptr_add(w_ktok, o2, 4)))
@@ -146,7 +150,9 @@ instantiate rmsnorm_bwd_tpl<0> as fused_residual_rmsnorm_bwd_f32;
             stg32(ptr_add(out_x, r_off, 4), f32_as_u32(val));
         } else {
             reg f32 g = u32_as_f32(ldg32_stream(ptr_add(d_x, r_off, 4)));
-            redg_add_f32(ptr_add(dw_tok, t_off, 4), g);
+            if (tok < vocab_size) {
+                redg_add_f32(ptr_add(dw_tok, t_off, 4), g);
+            }
             if (ktok_scale != 0.0f) {
                 reg f32 gk = g * ktok_scale;
                 redg_add_f32(ptr_add(dw_ktok, o1, 4), gk);
