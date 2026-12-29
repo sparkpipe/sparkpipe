@@ -1,4 +1,9 @@
+#ifndef _GNU_SOURCE
+#define _GNU_SOURCE
+#endif
+#ifndef _POSIX_C_SOURCE
 #define _POSIX_C_SOURCE 200809L
+#endif
 
 #include "spark_release_confinement.h"
 
@@ -61,7 +66,8 @@ static SparkStatus rel_parse_file(const SparkJsonDocument *doc, int32_t tok_idx,
         return st == SPARK_STATUS_OK ? SPARK_STATUS_SCHEMA_ERROR : st;
     }
     st = rel_opt_str(doc, tok_idx, "sha256", file->sha256, sizeof(file->sha256));
-    if (st == SPARK_STATUS_OK) {
+    if (st == SPARK_STATUS_OK && SparkJsonFindObjectMember(doc, tok_idx, "bytes") >= 0) {
+        file->flags |= SPARK_RELEASE_FILE_FLAG_HAS_BYTES;
         st = rel_opt_wide(doc, tok_idx, "bytes", 0u, &file->bytes);
     }
     if (st == SPARK_STATUS_OK) {
@@ -340,7 +346,7 @@ static bool rel_role_is_valid(const SparkReleaseRole *role) {
     if (role->pid_file[0] == '\0' || rel_has_dotdot_seg(role->pid_file)) {
         return false;
     }
-    return role->readiness_file[0] != '\0' && !rel_has_dotdot_seg(role->readiness_file);
+    return role->readiness_file[0] == '\0' || !rel_has_dotdot_seg(role->readiness_file);
 }
 
 static bool rel_manifest_meta_valid(const SparkReleaseManifest *m) {
@@ -664,10 +670,12 @@ static SparkStatus rel_resolve_sync_root(const SparkReleaseManifest *manifest, c
 
 static void rel_record_file_flags(const SparkReleaseFile *file, uint32_t changed,
     uint32_t *boundary_changed, SparkReleaseSyncResult *result) {
+    uint32_t rflags = SPARK_RELEASE_FILE_FLAG_RESTART_ON_CHANGE |
+        SPARK_RELEASE_FILE_FLAG_RESIDENT_RELOAD_BOUNDARY | SPARK_RELEASE_FILE_FLAG_EXECUTABLE;
     if ((file->flags & SPARK_RELEASE_FILE_FLAG_CUDA_PACK) != 0u) {
         result->cuda_pack_file_count += 1u;
     }
-    if ((file->flags & SPARK_RELEASE_FILE_FLAG_RESTART_ON_CHANGE) != 0u && changed != 0u) {
+    if ((file->flags & rflags) != 0u && changed != 0u) {
         result->action_flags |= SPARK_RELEASE_ACTION_FLAG_RESTART_REQUIRED;
     }
     if ((file->flags & SPARK_RELEASE_FILE_FLAG_RESIDENT_RELOAD_BOUNDARY) != 0u && changed != 0u) {
@@ -680,45 +688,60 @@ static void rel_record_file_flags(const SparkReleaseFile *file, uint32_t changed
     result->verified_file_count += 1u;
 }
 
-static SparkStatus rel_sync_single_file(const SparkReleaseFile *file, const char *rel_dir,
-    const char *install_root, uint32_t *boundary_changed, SparkReleaseSyncResult *result) {
-    char src_path[SPARK_RELEASE_MAX_PATH_BYTES];
-    char dst_path[SPARK_RELEASE_MAX_PATH_BYTES];
-    uint32_t changed = 1u;
-    SparkStatus st = rel_join_two(rel_dir, file->path, src_path, sizeof(src_path));
-    if (st == SPARK_STATUS_OK) {
-        st = rel_join_two(install_root, file->path, dst_path, sizeof(dst_path));
+static SparkStatus rel_finalize_staged_mode(const SparkReleaseFile *file, const char *dst_path,
+    uint32_t changed, uint32_t *boundary_changed, SparkReleaseSyncResult *result) {
+    bool is_exec = (file->flags & SPARK_RELEASE_FILE_FLAG_EXECUTABLE) != 0u;
+    if (chmod(dst_path, is_exec ? 0555 : 0444) != 0) {
+        return SPARK_STATUS_IO_ERROR;
     }
-    if (st != SPARK_STATUS_OK) {
-        return st;
-    }
-    if (SparkPathExists(dst_path) && rel_verify_file_digest(dst_path, file) == SPARK_STATUS_OK) {
-        changed = 0u;
-    }
-    if (changed != 0u) {
-        st = SparkReleaseEnsureParentDirectory(dst_path);
-        if (st == SPARK_STATUS_OK) {
-            st = rel_stream_copy_atomic(src_path, dst_path);
-        }
-        if (st != SPARK_STATUS_OK) {
-            return st;
-        }
-        result->copied_file_count += 1u;
-        result->changed_file_count += 1u;
-        result->action_flags |= SPARK_RELEASE_ACTION_FLAG_FILES_CHANGED;
-    }
-    st = rel_verify_file_digest(dst_path, file);
-    if (st != SPARK_STATUS_OK) {
-        return st;
-    }
-    if ((file->flags & SPARK_RELEASE_FILE_FLAG_EXECUTABLE) != 0u) {
-        if (chmod(dst_path, 0755) != 0) {
-            return SPARK_STATUS_IO_ERROR;
-        }
+    if (is_exec) {
         result->executable_file_count += 1u;
     }
     rel_record_file_flags(file, changed, boundary_changed, result);
     return SPARK_STATUS_OK;
+}
+
+static SparkStatus rel_stage_single_file(const SparkReleaseFile *file, const char *const dirs[3],
+    uint32_t *boundary_changed, SparkReleaseSyncResult *result) {
+    char src_path[SPARK_RELEASE_MAX_PATH_BYTES];
+    char live_path[SPARK_RELEASE_MAX_PATH_BYTES];
+    char dst_path[SPARK_RELEASE_MAX_PATH_BYTES];
+    uint32_t changed = 1u;
+    SparkStatus st = rel_join_two(dirs[0], file->path, src_path, sizeof(src_path));
+    if (st == SPARK_STATUS_OK) {
+        st = rel_join_two(dirs[1], file->path, live_path, sizeof(live_path));
+    }
+    if (st == SPARK_STATUS_OK) {
+        st = rel_join_two(dirs[2], file->path, dst_path, sizeof(dst_path));
+    }
+    if (st == SPARK_STATUS_OK) {
+        st = SparkReleaseEnsureParentDirectory(dst_path);
+    }
+    if (st != SPARK_STATUS_OK) {
+        return st;
+    }
+    if (rel_verify_file_digest(live_path, file) == SPARK_STATUS_OK) {
+        changed = 0u;
+    }
+    if (changed == 0u) {
+        if (link(live_path, dst_path) != 0) {
+            st = rel_stream_copy_atomic(src_path, dst_path);
+        }
+    } else {
+        st = rel_stream_copy_atomic(src_path, dst_path);
+        if (st == SPARK_STATUS_OK) {
+            result->copied_file_count += 1u;
+            result->changed_file_count += 1u;
+            result->action_flags |= SPARK_RELEASE_ACTION_FLAG_FILES_CHANGED;
+        }
+    }
+    if (st == SPARK_STATUS_OK) {
+        st = rel_verify_file_digest(dst_path, file);
+    }
+    if (st != SPARK_STATUS_OK) {
+        return st;
+    }
+    return rel_finalize_staged_mode(file, dst_path, changed, boundary_changed, result);
 }
 
 static SparkStatus rel_verify_all_sources(const SparkReleaseManifest *manifest, const char *rel_dir) {
@@ -736,40 +759,52 @@ static SparkStatus rel_verify_all_sources(const SparkReleaseManifest *manifest, 
     return SPARK_STATUS_OK;
 }
 
-SparkStatus SparkReleaseSyncDirectory(const SparkReleaseManifest *manifest,
-    const char *release_directory, const char *install_directory_override, SparkReleaseSyncResult *result) {
-    char install_root[SPARK_RELEASE_MAX_PATH_BYTES];
-    char manifest_path[SPARK_RELEASE_MAX_PATH_BYTES];
-    uint32_t idx;
-    uint32_t boundary_changed = 0u;
-    SparkStatus st;
-    if (manifest == 0 || release_directory == 0 || result == 0) {
+SparkStatus SparkReleaseAbortStagedDirectory(const char *staged_directory) {
+    if (staged_directory == 0 || staged_directory[0] == '\0') {
         return SPARK_STATUS_INVALID_ARGUMENT;
     }
-    SparkReleaseSyncResultInitialize(result);
-    st = rel_join_two(release_directory, "sparkpipe.json", manifest_path, sizeof(manifest_path));
+    return SparkRemoveDirectoryTree(staged_directory);
+}
+
+SparkStatus SparkReleaseActivateStagedDirectory(const char *staged_directory, const char *install_directory) {
+    char clean_inst[SPARK_RELEASE_MAX_PATH_BYTES];
+    struct stat sst;
+    struct stat ist;
+    SparkStatus st;
+    if (staged_directory == 0 || staged_directory[0] == '\0' || install_directory == 0) {
+        return SPARK_STATUS_INVALID_ARGUMENT;
+    }
+    if (lstat(staged_directory, &sst) != 0 || S_ISLNK(sst.st_mode) || !S_ISDIR(sst.st_mode)) {
+        return SPARK_STATUS_IO_ERROR;
+    }
+    st = rel_clean_dir_path(install_directory, clean_inst, sizeof(clean_inst));
     if (st != SPARK_STATUS_OK) {
         return st;
     }
-    if (SparkPathExists(manifest_path)) {
-        st = SparkSha256File(manifest_path, result->manifest_sha256);
-        if (st != SPARK_STATUS_OK) {
-            return st;
+    if (lstat(clean_inst, &ist) != 0) {
+        if (errno != ENOENT) {
+            return SPARK_STATUS_IO_ERROR;
         }
+        return rename(staged_directory, clean_inst) == 0 ? SPARK_STATUS_OK : SPARK_STATUS_IO_ERROR;
     }
-    st = rel_resolve_sync_root(manifest, install_directory_override, install_root, sizeof(install_root));
-    if (st == SPARK_STATUS_OK) {
-        st = SparkCreateDirectories(install_root);
+    if (S_ISLNK(ist.st_mode) || !S_ISDIR(ist.st_mode)) {
+        return SPARK_STATUS_IO_ERROR;
     }
-    if (st != SPARK_STATUS_OK) {
-        return st;
+#if defined(__linux__) && defined(SYS_renameat2)
+    if (syscall(SYS_renameat2, AT_FDCWD, staged_directory, AT_FDCWD, clean_inst, 2u) == 0) {
+        (void)SparkRemoveDirectoryTree(staged_directory);
+        return SPARK_STATUS_OK;
     }
-    st = rel_verify_all_sources(manifest, release_directory);
-    if (st != SPARK_STATUS_OK) {
-        return st;
-    }
+#endif
+    return rel_swap_dir_fallback(staged_directory, clean_inst);
+}
+
+static SparkStatus rel_stage_all_files(const SparkReleaseManifest *manifest, const char *const dirs[3],
+    SparkReleaseSyncResult *result) {
+    uint32_t idx;
+    uint32_t boundary_changed = 0u;
     for (idx = 0u; idx < manifest->file_count; ++idx) {
-        st = rel_sync_single_file(&manifest->files[idx], release_directory, install_root, &boundary_changed, result);
+        SparkStatus st = rel_stage_single_file(&manifest->files[idx], dirs, &boundary_changed, result);
         if (st != SPARK_STATUS_OK) {
             return st;
         }
@@ -780,6 +815,70 @@ SparkStatus SparkReleaseSyncDirectory(const SparkReleaseManifest *manifest,
     return SPARK_STATUS_OK;
 }
 
+SparkStatus SparkReleaseStageDirectory(const SparkReleaseManifest *manifest,
+    const char *release_directory, const char *install_directory_override,
+    char *staged_directory, SparkReleaseSyncResult *result) {
+    char raw_inst[SPARK_RELEASE_MAX_PATH_BYTES];
+    char clean_inst[SPARK_RELEASE_MAX_PATH_BYTES];
+    char manifest_path[SPARK_RELEASE_MAX_PATH_BYTES];
+    const char *dirs[3];
+    SparkStatus st;
+    if (manifest == 0 || release_directory == 0 || staged_directory == 0 || result == 0) {
+        return SPARK_STATUS_INVALID_ARGUMENT;
+    }
+    staged_directory[0] = '\0';
+    SparkReleaseSyncResultInitialize(result);
+    st = rel_join_two(release_directory, "sparkpipe.json", manifest_path, sizeof(manifest_path));
+    if (st == SPARK_STATUS_OK && SparkPathExists(manifest_path)) {
+        st = SparkSha256File(manifest_path, result->manifest_sha256);
+    }
+    if (st == SPARK_STATUS_OK) {
+        st = rel_resolve_sync_root(manifest, install_directory_override, raw_inst, sizeof(raw_inst));
+    }
+    if (st == SPARK_STATUS_OK) {
+        st = rel_clean_dir_path(raw_inst, clean_inst, sizeof(clean_inst));
+    }
+    if (st == SPARK_STATUS_OK) {
+        st = rel_verify_all_sources(manifest, release_directory);
+    }
+    if (st == SPARK_STATUS_OK) {
+        st = rel_create_stage_dir(clean_inst, manifest->generation, staged_directory, SPARK_RELEASE_MAX_PATH_BYTES);
+    }
+    if (st != SPARK_STATUS_OK) {
+        return st;
+    }
+    dirs[0] = release_directory;
+    dirs[1] = clean_inst;
+    dirs[2] = staged_directory;
+    st = rel_stage_all_files(manifest, dirs, result);
+    if (st != SPARK_STATUS_OK) {
+        (void)SparkRemoveDirectoryTree(staged_directory);
+        staged_directory[0] = '\0';
+    }
+    return st;
+}
+
+SparkStatus SparkReleaseSyncDirectory(const SparkReleaseManifest *manifest,
+    const char *release_directory, const char *install_directory_override, SparkReleaseSyncResult *result) {
+    char install_root[SPARK_RELEASE_MAX_PATH_BYTES];
+    char stage_dir[SPARK_RELEASE_MAX_PATH_BYTES];
+    SparkStatus st;
+    if (manifest == 0 || release_directory == 0 || result == 0) {
+        return SPARK_STATUS_INVALID_ARGUMENT;
+    }
+    st = rel_resolve_sync_root(manifest, install_directory_override, install_root, sizeof(install_root));
+    if (st == SPARK_STATUS_OK) {
+        st = SparkReleaseStageDirectory(manifest, release_directory, install_root, stage_dir, result);
+    }
+    if (st != SPARK_STATUS_OK) {
+        return st;
+    }
+    st = SparkReleaseActivateStagedDirectory(stage_dir, install_root);
+    if (st != SPARK_STATUS_OK) {
+        (void)SparkReleaseAbortStagedDirectory(stage_dir);
+    }
+    return st;
+}
 SparkStatus SparkReleaseWriteExampleManifest(const char *path) {
     static const char kExampleManifest[] =
         "{\n"

@@ -87,7 +87,7 @@ static void SparkTestReleaseParseResolveAndSync(void)
 {
     char daemon_sha256[SPARK_SHA256_HEX_BYTES];
     char library_sha256[SPARK_SHA256_HEX_BYTES];
-    SparkReleaseManifest manifest;
+    static SparkReleaseManifest manifest;
     SparkReleaseNodeIdentity identity;
     const SparkReleaseRole *role;
     SparkReleaseResolvedRole resolved_role;
@@ -169,7 +169,7 @@ static void SparkTestReleaseParseResolveAndSync(void)
 
 static void SparkTestReleaseExampleResidentDeployment(void)
 {
-    SparkReleaseManifest manifest;
+    static SparkReleaseManifest manifest;
     SparkReleaseNodeIdentity identity;
     const SparkReleaseRole *role;
     SparkReleaseResolvedRole resolved_role;
@@ -265,7 +265,7 @@ static void SparkTestReleaseMd08TemplateConfinement(void)
         "\"files\":[{\"path\":\"bin/d\",\"sha256\":\"0000000000000000000000000000000000000000000000000000000000000000\"}],"
         "\"roles\":[{\"name\":\"worker_1\",\"selector\":\"hosts\",\"hosts\":[\"spark3a\",\"spark65\"],"
         "\"command\":\"{install_root}/bin/d\"}]}";
-    SparkReleaseManifest manifest;
+    static SparkReleaseManifest manifest;
     SparkReleaseNodeIdentity bad_id;
     SparkReleaseResolvedRole resolved;
     char root_buf[SPARK_RELEASE_MAX_PATH_BYTES];
@@ -292,11 +292,14 @@ static void SparkTestReleaseMd08TemplateConfinement(void)
         SPARK_STATUS_SCHEMA_ERROR);
 }
 
+#include "test_release_md04_07_10.h"
+
 int main(void)
 {
     SparkTestReleaseParseResolveAndSync();
     SparkTestReleaseExampleResidentDeployment();
     SparkTestReleaseRejectsSymlinkDirectories();
     SparkTestReleaseMd08TemplateConfinement();
+    SparkTestReleaseMd04Md07Md10();
     return 0;
 }

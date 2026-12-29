@@ -3,6 +3,13 @@
 
 #include "spark_release_json.h"
 
+#if defined(__linux__)
+#include <sys/syscall.h>
+#endif
+#ifndef AT_FDCWD
+#define AT_FDCWD (-100)
+#endif
+
 #define REL_STREAM_CHUNK_BYTES 65536u
 
 typedef struct RelExpandCtx {
@@ -231,14 +238,19 @@ static SparkStatus rel_stream_copy_atomic(const char *src_path, const char *dst_
 static SparkStatus rel_verify_file_digest(const char *path, const SparkReleaseFile *file) {
     char digest[SPARK_SHA256_HEX_BYTES];
     struct stat st;
-    SparkStatus status = SparkSha256File(path, digest);
+    bool check_bytes = file->bytes != 0u || (file->flags & SPARK_RELEASE_FILE_FLAG_HAS_BYTES) != 0u;
+    SparkStatus status;
+    if (lstat(path, &st) != 0 || S_ISLNK(st.st_mode) || !S_ISREG(st.st_mode)) {
+        return SPARK_STATUS_IO_ERROR;
+    }
+    status = SparkSha256File(path, digest);
     if (status != SPARK_STATUS_OK) {
         return status;
     }
     if (strcmp(digest, file->sha256) != 0) {
         return SPARK_STATUS_HASH_MISMATCH;
     }
-    if (file->bytes != 0u && (stat(path, &st) != 0 || (uint64_t)st.st_size != file->bytes)) {
+    if (check_bytes && (st.st_size < 0 || (uint64_t)st.st_size != file->bytes)) {
         return SPARK_STATUS_HASH_MISMATCH;
     }
     return SPARK_STATUS_OK;
@@ -251,6 +263,77 @@ static SparkStatus rel_join_two(const char *left, const char *right, char *out, 
     }
     wr = snprintf(out, cap, "%s/%s", left, right);
     return (wr < 0 || (uint32_t)wr >= cap) ? SPARK_STATUS_CAPACITY_EXCEEDED : SPARK_STATUS_OK;
+}
+
+static SparkStatus rel_clean_dir_path(const char *src, char *dst, uint32_t cap) {
+    size_t len;
+    SparkStatus st = rel_copy_field(dst, cap, src);
+    if (st != SPARK_STATUS_OK) {
+        return st;
+    }
+    len = strlen(dst);
+    while (len > 1u && dst[len - 1u] == '/') {
+        dst[--len] = '\0';
+    }
+    if (len == 0u || strcmp(dst, "/") == 0 || strcmp(dst, ".") == 0 || strcmp(dst, "..") == 0) {
+        return SPARK_STATUS_INVALID_ARGUMENT;
+    }
+    return SPARK_STATUS_OK;
+}
+
+static uint64_t rel_next_stage_seq(void) {
+    static uint64_t rel_stage_seq;
+    return __atomic_add_fetch(&rel_stage_seq, 1u, __ATOMIC_RELAXED);
+}
+
+static SparkStatus rel_swap_dir_fallback(const char *stage_dir, const char *clean_inst) {
+    char prev_dir[SPARK_RELEASE_MAX_PATH_BYTES];
+    int32_t wr = snprintf(prev_dir, sizeof(prev_dir), "%s.prev.%" PRId64 ".%" PRIu64,
+        clean_inst, (int64_t)getpid(), rel_next_stage_seq());
+    if (wr < 0 || (size_t)wr >= sizeof(prev_dir)) {
+        return SPARK_STATUS_CAPACITY_EXCEEDED;
+    }
+    if (rename(clean_inst, prev_dir) != 0) {
+        return SPARK_STATUS_IO_ERROR;
+    }
+    if (rename(stage_dir, clean_inst) != 0) {
+        (void)rename(prev_dir, clean_inst);
+        return SPARK_STATUS_IO_ERROR;
+    }
+    (void)SparkRemoveDirectoryTree(prev_dir);
+    return SPARK_STATUS_OK;
+}
+
+static SparkStatus rel_create_stage_dir(const char *clean_inst, uint64_t generation, char *stage_dir, uint32_t cap) {
+    char parent_buf[SPARK_RELEASE_MAX_PATH_BYTES];
+    struct stat ist;
+    char *slash;
+    int32_t wr;
+    SparkStatus st;
+    if (lstat(clean_inst, &ist) == 0 && (S_ISLNK(ist.st_mode) || !S_ISDIR(ist.st_mode))) {
+        return SPARK_STATUS_IO_ERROR;
+    }
+    st = SparkReleaseEnsureParentDirectory(clean_inst);
+    if (st != SPARK_STATUS_OK) {
+        return st;
+    }
+    SparkCopyString(parent_buf, sizeof(parent_buf), clean_inst);
+    slash = strrchr(parent_buf, '/');
+    if (slash == 0) {
+        wr = snprintf(stage_dir, cap, ".%s.gen.%" PRIu64 ".%" PRId64 ".%" PRIu64,
+            parent_buf, generation, (int64_t)getpid(), rel_next_stage_seq());
+    } else if (slash == parent_buf) {
+        wr = snprintf(stage_dir, cap, "/.%s.gen.%" PRIu64 ".%" PRId64 ".%" PRIu64,
+            slash + 1, generation, (int64_t)getpid(), rel_next_stage_seq());
+    } else {
+        *slash = '\0';
+        wr = snprintf(stage_dir, cap, "%s/.%s.gen.%" PRIu64 ".%" PRId64 ".%" PRIu64,
+            parent_buf, slash + 1, generation, (int64_t)getpid(), rel_next_stage_seq());
+    }
+    if (wr < 0 || (uint32_t)wr >= cap) {
+        return SPARK_STATUS_CAPACITY_EXCEEDED;
+    }
+    return mkdir(stage_dir, 0755) == 0 ? SPARK_STATUS_OK : SPARK_STATUS_IO_ERROR;
 }
 
 #endif

@@ -35,6 +35,7 @@ extern "C" {
 #define SPARK_RELEASE_FILE_FLAG_CUDA_PACK 0x00000008u
 #define SPARK_RELEASE_FILE_FLAG_RESTART_ON_CHANGE 0x00000010u
 #define SPARK_RELEASE_FILE_FLAG_RESIDENT_RELOAD_BOUNDARY 0x00000020u
+#define SPARK_RELEASE_FILE_FLAG_HAS_BYTES 0x00000040u
 
 #define SPARK_RELEASE_ROLE_FLAG_RESTART_ON_UPDATE 0x00000001u
 #define SPARK_RELEASE_ROLE_FLAG_KEEP_ALIVE 0x00000002u
@@ -152,6 +153,17 @@ SparkStatus SparkReleaseResolveInstallRoot(
     const SparkReleaseNodeIdentity *identity,
     char *install_root,
     uint32_t install_root_bytes);
+SparkStatus SparkReleaseStageDirectory(
+    const SparkReleaseManifest *manifest,
+    const char *release_directory,
+    const char *install_directory_override,
+    char *staged_directory,
+    SparkReleaseSyncResult *result);
+SparkStatus SparkReleaseActivateStagedDirectory(
+    const char *staged_directory,
+    const char *install_directory);
+SparkStatus SparkReleaseAbortStagedDirectory(
+    const char *staged_directory);
 SparkStatus SparkReleaseSyncDirectory(
     const SparkReleaseManifest *manifest,
     const char *release_directory,

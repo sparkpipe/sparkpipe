@@ -8,6 +8,7 @@
 #include <limits.h>
 #include <netdb.h>
 #include <netinet/in.h>
+#include <poll.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -16,6 +17,7 @@
 #include <sys/stat.h>
 #include <sys/time.h>
 #include <sys/types.h>
+#include <time.h>
 #include <unistd.h>
 
 #include "sparkpipe/spark_release.h"
@@ -36,6 +38,34 @@
 #define SPARK_RELEASE_MANAGER_HTTP_HEADER_BYTES 4096u
 #define SPARK_RELEASE_MANAGER_COMMAND_LINE_BYTES 8192u
 #define SPARK_RELEASE_MANAGER_AGENT_IDLE_SLEEP_MS 1000u
+#define SPARK_RELEASE_MANAGER_HTTP_TIMEOUT_MS 15000u
+#define SPARK_RELEASE_MANAGER_MAX_MANIFEST_BYTES (16ull * 1024ull * 1024ull)
+#define SPARK_RELEASE_MANAGER_MAX_UNSPEC_FILE_BYTES (256ull * 1024ull * 1024ull)
+
+static uint64_t rm_monotonic_ms(void) {
+    struct timespec ts;
+    if (clock_gettime(CLOCK_MONOTONIC, &ts) != 0) {
+        return 0u;
+    }
+    return ((uint64_t)ts.tv_sec * 1000ull) + ((uint64_t)ts.tv_nsec / 1000000ull);
+}
+
+static void rm_sleep_ms(uint32_t ms) {
+    struct timespec req;
+    req.tv_sec = (time_t)(ms / 1000u);
+    req.tv_nsec = (time_t)(ms % 1000u) * (time_t)1000000;
+    while (nanosleep(&req, &req) != 0 && errno == EINTR) {
+    }
+}
+
+static uint32_t rm_http_timeout_ms(void) {
+    const char *env = getenv("SPARKPIPE_RELEASE_HTTP_TIMEOUT_MS");
+    uint32_t ms = 0u;
+    if (env != 0 && SparkNetParseU32(env, &ms) == 0 && ms >= 10u && ms <= 300000u) {
+        return ms;
+    }
+    return SPARK_RELEASE_MANAGER_HTTP_TIMEOUT_MS;
+}
 
 static const char kRmHttpHdrEnd[] = "\r\n\r\n";
 static const char kRmHttp10Ok[] = "HTTP/1.0 200";
@@ -156,11 +186,80 @@ static SparkStatus rm_build_url_path(const SparkReleaseManagerUrl *base, const c
     return (wr < 0 || (uint32_t)wr >= cap) ? SPARK_STATUS_CAPACITY_EXCEEDED : SPARK_STATUS_OK;
 }
 
+static SparkStatus rm_set_sock_timeouts(int32_t fd, uint32_t timeout_ms) {
+    struct timeval tv;
+    tv.tv_sec = (time_t)(timeout_ms / 1000u);
+    tv.tv_usec = (suseconds_t)((timeout_ms % 1000u) * 1000u);
+    if (setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof(tv)) != 0 ||
+        setsockopt(fd, SOL_SOCKET, SO_SNDTIMEO, &tv, sizeof(tv)) != 0) {
+        return SPARK_STATUS_IO_ERROR;
+    }
+    return SPARK_STATUS_OK;
+}
+
+static int32_t rm_poll_connect_done(int32_t fd, uint32_t timeout_ms) {
+    uint64_t deadline = rm_monotonic_ms() + timeout_ms;
+    for (;;) {
+        struct pollfd pfd;
+        uint64_t now = rm_monotonic_ms();
+        int32_t wait_ms;
+        int32_t prc;
+        if (now >= deadline) {
+            return -1;
+        }
+        wait_ms = (int32_t)((deadline - now) > (uint64_t)INT32_MAX ? (uint64_t)INT32_MAX : (deadline - now));
+        pfd.fd = fd;
+        pfd.events = POLLOUT;
+        pfd.revents = 0;
+        prc = (int32_t)poll(&pfd, 1u, wait_ms);
+        if (prc < 0) {
+            if (errno == EINTR) {
+                continue;
+            }
+            return -1;
+        }
+        if (prc == 0) {
+            return -1;
+        }
+        {
+            int32_t so_err = 0;
+            socklen_t slen = (socklen_t)sizeof(so_err);
+            return (getsockopt(fd, SOL_SOCKET, SO_ERROR, &so_err, &slen) == 0 && so_err == 0) ? 0 : -1;
+        }
+    }
+}
+
+static int32_t rm_connect_addr_timed(const struct addrinfo *cur, uint32_t timeout_ms) {
+    int32_t fd = (int32_t)socket(cur->ai_family, cur->ai_socktype, cur->ai_protocol);
+    int32_t fl;
+    if (fd < 0) {
+        return -1;
+    }
+    (void)fcntl(fd, F_SETFD, FD_CLOEXEC);
+    fl = (int32_t)fcntl(fd, F_GETFL, 0);
+    if (fl < 0 || fcntl(fd, F_SETFL, fl | O_NONBLOCK) != 0) {
+        close(fd);
+        return -1;
+    }
+    if (connect(fd, cur->ai_addr, cur->ai_addrlen) != 0) {
+        if (errno != EINPROGRESS || rm_poll_connect_done(fd, timeout_ms) != 0) {
+            close(fd);
+            return -1;
+        }
+    }
+    if (fcntl(fd, F_SETFL, fl) != 0 || rm_set_sock_timeouts(fd, timeout_ms) != SPARK_STATUS_OK) {
+        close(fd);
+        return -1;
+    }
+    return fd;
+}
+
 static int32_t rm_connect_tcp(const char *host, uint32_t port) {
     struct addrinfo hints;
     struct addrinfo *res = 0;
     struct addrinfo *cur;
     char svc[32];
+    uint32_t timeout_ms = rm_http_timeout_ms();
     int32_t fd = -1;
     memset(&hints, 0, sizeof(hints));
     hints.ai_socktype = SOCK_STREAM;
@@ -170,13 +269,9 @@ static int32_t rm_connect_tcp(const char *host, uint32_t port) {
         return -1;
     }
     for (cur = res; cur != 0; cur = cur->ai_next) {
-        fd = (int32_t)socket(cur->ai_family, cur->ai_socktype, cur->ai_protocol);
-        if (fd >= 0 && connect(fd, cur->ai_addr, cur->ai_addrlen) == 0) {
-            break;
-        }
+        fd = rm_connect_addr_timed(cur, timeout_ms);
         if (fd >= 0) {
-            close(fd);
-            fd = -1;
+            break;
         }
     }
     freeaddrinfo(res);
@@ -337,9 +432,37 @@ typedef struct RmHttpRx {
     uint32_t hdr_bytes;
     uint32_t hdr_done;
     uint32_t has_cl;
+    uint32_t exact_bytes;
     uint64_t cl;
+    uint64_t max_bytes;
     uint64_t body_bytes;
+    uint64_t hdr_deadline_ms;
 } RmHttpRx;
+
+static SparkStatus rm_validate_http_cl(const RmHttpRx *rx) {
+    if (rx->has_cl == 0u) {
+        return SPARK_STATUS_IO_ERROR;
+    }
+    if (rx->cl > rx->max_bytes) {
+        return SPARK_STATUS_CAPACITY_EXCEEDED;
+    }
+    if (rx->exact_bytes != 0u && rx->cl != rx->max_bytes) {
+        return SPARK_STATUS_IO_ERROR;
+    }
+    return SPARK_STATUS_OK;
+}
+
+static SparkStatus rm_finish_http_hdr(RmHttpRx *rx) {
+    bool ok10 = strncmp(rx->hdr, kRmHttp10Ok, sizeof(kRmHttp10Ok) - 1u) == 0;
+    bool ok11 = strncmp(rx->hdr, kRmHttp11Ok, sizeof(kRmHttp11Ok) - 1u) == 0;
+    SparkStatus st;
+    rx->hdr_done = 1u;
+    if (!ok10 && !ok11) {
+        return SPARK_STATUS_NOT_FOUND;
+    }
+    st = rm_parse_content_len(rx->hdr, rx->hdr_bytes, &rx->has_cl, &rx->cl);
+    return st == SPARK_STATUS_OK ? rm_validate_http_cl(rx) : st;
+}
 
 static SparkStatus rm_consume_hdr_bytes(RmHttpRx *rx, const uint8_t *buf, uint32_t len, uint32_t *off_io) {
     size_t end_len = sizeof(kRmHttpHdrEnd) - 1u;
@@ -355,21 +478,18 @@ static SparkStatus rm_consume_hdr_bytes(RmHttpRx *rx, const uint8_t *buf, uint32
         rx->hdr[rx->hdr_bytes] = '\0';
         if (rx->hdr_bytes >= end_len &&
             memcmp(rx->hdr + rx->hdr_bytes - end_len, kRmHttpHdrEnd, end_len) == 0) {
-            bool ok10 = strncmp(rx->hdr, kRmHttp10Ok, sizeof(kRmHttp10Ok) - 1u) == 0;
-            bool ok11 = strncmp(rx->hdr, kRmHttp11Ok, sizeof(kRmHttp11Ok) - 1u) == 0;
-            rx->hdr_done = 1u;
-            if (!ok10 && !ok11) {
-                return SPARK_STATUS_NOT_FOUND;
-            }
-            return rm_parse_content_len(rx->hdr, rx->hdr_bytes, &rx->has_cl, &rx->cl);
+            return rm_finish_http_hdr(rx);
         }
     }
     return SPARK_STATUS_OK;
 }
 
 static SparkStatus rm_append_body_slice(int32_t tmp_fd, RmHttpRx *rx, const uint8_t *buf, uint32_t chunk) {
+    if ((uint64_t)chunk > rx->max_bytes - rx->body_bytes) {
+        return SPARK_STATUS_CAPACITY_EXCEEDED;
+    }
     rx->body_bytes += chunk;
-    if (rx->has_cl != 0u && rx->body_bytes > rx->cl) {
+    if (rx->has_cl == 0u || rx->body_bytes > rx->cl) {
         return SPARK_STATUS_IO_ERROR;
     }
     return rm_write_fd_all(tmp_fd, buf, chunk);
@@ -389,10 +509,21 @@ static SparkStatus rm_process_http_chunk(int32_t tmp_fd, RmHttpRx *rx, const uin
     return SPARK_STATUS_OK;
 }
 
+static bool rm_hdr_timed_out(const RmHttpRx *rx) {
+    return rx->hdr_done == 0u && rm_monotonic_ms() > rx->hdr_deadline_ms;
+}
+
 static SparkStatus rm_stream_http_body(int32_t sock_fd, int32_t tmp_fd, RmHttpRx *rx) {
     uint8_t buf[SPARK_RELEASE_MANAGER_BUFFER_BYTES];
+    uint32_t timeout_ms = rm_http_timeout_ms();
+    (void)rm_set_sock_timeouts(sock_fd, timeout_ms);
+    rx->hdr_deadline_ms = rm_monotonic_ms() + timeout_ms;
     for (;;) {
-        ssize_t rd = recv(sock_fd, buf, sizeof(buf), 0);
+        ssize_t rd;
+        if (rm_hdr_timed_out(rx)) {
+            return SPARK_STATUS_IO_ERROR;
+        }
+        rd = recv(sock_fd, buf, sizeof(buf), 0);
         if (rd < 0) {
             if (errno == EINTR) {
                 continue;
@@ -409,13 +540,11 @@ static SparkStatus rm_stream_http_body(int32_t sock_fd, int32_t tmp_fd, RmHttpRx
             }
         }
     }
-    if (rx->hdr_done == 0u || (rx->has_cl != 0u && rx->body_bytes != rx->cl)) {
-        return SPARK_STATUS_IO_ERROR;
-    }
-    return SPARK_STATUS_OK;
+    return (rx->hdr_done != 0u && rx->body_bytes == rx->cl) ? SPARK_STATUS_OK : SPARK_STATUS_IO_ERROR;
 }
 
-static SparkStatus rm_read_http_to_file(int32_t sock_fd, const char *output_path) {
+static SparkStatus rm_read_http_to_file(int32_t sock_fd, const char *output_path,
+    uint64_t max_bytes, uint32_t exact_bytes) {
     int32_t dir_fd = -1;
     int32_t tmp_fd = -1;
     char tmp_name[SPARK_RELEASE_MAX_STRING_BYTES];
@@ -426,6 +555,8 @@ static SparkStatus rm_read_http_to_file(int32_t sock_fd, const char *output_path
         return st;
     }
     memset(&rx, 0, sizeof(rx));
+    rx.max_bytes = max_bytes;
+    rx.exact_bytes = exact_bytes;
     st = rm_stream_http_body(sock_fd, tmp_fd, &rx);
     if (close(tmp_fd) != 0 && st == SPARK_STATUS_OK) {
         st = SPARK_STATUS_IO_ERROR;
@@ -439,7 +570,8 @@ static SparkStatus rm_read_http_to_file(int32_t sock_fd, const char *output_path
     return SPARK_STATUS_OK;
 }
 
-static SparkStatus rm_http_get_to_file(const SparkReleaseManagerUrl *base, const char *rel, const char *out_path) {
+static SparkStatus rm_http_get_to_file(const SparkReleaseManagerUrl *base, const char *rel,
+    const char *out_path, uint64_t max_bytes, uint32_t exact_bytes) {
     char url_path[SPARK_RELEASE_MANAGER_MAX_URL_BYTES];
     char req[SPARK_RELEASE_MANAGER_MAX_URL_BYTES + 512u];
     int32_t sock_fd;
@@ -459,12 +591,15 @@ static SparkStatus rm_http_get_to_file(const SparkReleaseManagerUrl *base, const
     }
     st = rm_send_all(sock_fd, req, (size_t)wr);
     if (st == SPARK_STATUS_OK) {
-        st = rm_read_http_to_file(sock_fd, out_path);
+        st = rm_read_http_to_file(sock_fd, out_path, max_bytes, exact_bytes);
     }
     close(sock_fd);
     return st;
 }
 
+#define SparkReleaseManagerConnectTcp rm_connect_tcp
+#define SparkReleaseManagerReadHttpResponseToFile(fd, out) \
+    rm_read_http_to_file((fd), (out), SPARK_RELEASE_MANAGER_MAX_MANIFEST_BYTES, 0u)
 static int32_t rm_bind_tcp(const char *bind_addr, uint32_t port) {
     struct addrinfo hints;
     struct addrinfo *res = 0;

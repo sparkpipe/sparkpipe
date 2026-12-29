@@ -16,7 +16,7 @@ def make_release_dir(root: Path, pack_bytes: int = 530000) -> tuple[Path, bytes]
     (rel / "bin").mkdir(parents=True)
     (rel / "packs").mkdir(parents=True)
     daemon = rel / "bin" / "role_ok"
-    daemon.write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
+    daemon.write_text("#!/bin/sh\nmkdir -p \"$(dirname \"$1\")\" && : > \"$1\"\nexit 0\n", encoding="utf-8")
     daemon.chmod(0o755)
     payload = (b"CUDA_PACK_STREAM_CHUNK_" * ((pack_bytes // 23) + 1))[:pack_bytes]
     pack = rel / "packs" / "weights.spnp"
@@ -51,7 +51,7 @@ def make_release_dir(root: Path, pack_bytes: int = 530000) -> tuple[Path, bytes]
                 "name": "worker",
                 "selector": "rank",
                 "command": "bin/role_ok",
-                "argv": [],
+                "argv": ["{state_root}/run/{role}.ready"],
                 "env": [],
             }
         ],
