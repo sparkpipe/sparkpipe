@@ -1,5 +1,6 @@
 #include "sparkpipe/spark_glm52_model.h"
 #include "inference/kernels/dspark_standard_transformer.h"
+#include "sparkpipe/spark_draft_slab_ext.h"
 
 #define G53_HIDDEN SPARK_GLM52_MODEL_HIDDEN_DIMENSION
 #define G53_TAPS 5u
@@ -26,40 +27,21 @@ static SparkStatus GlmCheckShape(DsparkStandardState *state, const SparkJsonDocu
 		{ tf, "intermediate_size", G53_MLP }, { tf, "num_hidden_layers", G53_LAYERS },
 		{ tf, "num_attention_heads", G53_HEADS }, { tf, "num_key_value_heads", G53_KV_HEADS },
 		{ tf, "head_dim", G53_HEAD_DIM }, { tf, "sliding_window", G53_SLIDING },
-		{ tf, "vocab_size", G53_VOCAB },
+		{ tf, "vocab_size", G53_VOCAB }
 	};
 	const DsparkExpectedBool flags[] = {
 		{ ckpt, "sample_from_anchor", true }, { ckpt, "enable_confidence_head", true },
-		{ ckpt, "confidence_head_with_markov", true }, { ckpt, "sliding_window_non_causal", false },
+		{ ckpt, "confidence_head_with_markov", true }, { ckpt, "sliding_window_non_causal", false }
 	};
-	float theta = 0.0f;
 	SparkStatus s = DsparkCheckU64Table(doc, "glm53 dspark", exp, 11u);
-	if (s == SPARK_STATUS_OK) {
+	if ( s == SPARK_STATUS_OK )
 		s = DsparkCheckBoolTable(doc, "glm53 dspark", flags, 4u);
-	}
-	if (s != SPARK_STATUS_OK) {
+	if ( s != SPARK_STATUS_OK )
 		return s;
-	}
-	const int32_t mht = DsparkMember(doc, ckpt, "markov_head_type");
-	if (mht < 0 || !SparkJsonStringEquals(doc, mht, "vanilla") ||
-			aux < 0 || SparkJsonGetArrayElementCount(doc, aux) != G53_TAPS) {
-		SPARK_FAIL(SPARK_STATUS_SCHEMA_ERROR);
-	}
-	s = DsparkGetU32Bound(doc, ckpt, "mask_token_id", G53_VOCAB, &state->mask_token);
-	if (s == SPARK_STATUS_OK) {
-		s = DsparkGetFloatReq(doc, tf, "rms_norm_eps", &state->epsilon, false);
-	}
-	if (s == SPARK_STATUS_OK) {
-		s = DsparkGetFloatReq(doc, rope, "rope_theta", &theta, true);
-	}
-	if (s != SPARK_STATUS_OK) {
-		return s;
-	}
-	state->softmax_scale = (float)(1.0 / sqrt((double)G53_HEAD_DIM));
-	if (!DSPARK_DEVICE(state->rope_inverse, G53_HEAD_DIM / 2u)) {
-		SPARK_FAIL(SPARK_STATUS_CAPACITY_EXCEEDED);
-	}
-	return DsparkUploadRopeTable(state->rope_inverse, G53_HEAD_DIM / 2u, G53_HEAD_DIM, theta, state->stream);
+	const SdmVanillaReq vr = {
+		ckpt, "markov_head_type", aux, G53_TAPS, ckpt, "mask_token_id", G53_VOCAB, tf, false, rope, G53_HEAD_DIM
+	};
+	return SdmFinishVanilla(state, doc, &vr);
 }
 
 static const DsparkStandardConfig g53_config = {

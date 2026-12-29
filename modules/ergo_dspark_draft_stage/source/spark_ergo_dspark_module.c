@@ -1,4 +1,5 @@
 #include "inference/kernels/dspark_standard_transformer.h"
+#include "sparkpipe/spark_draft_slab_ext.h"
 
 #define ERGO_D_HIDDEN 8192u
 #define ERGO_D_TAPS 5u
@@ -19,44 +20,12 @@ static bool ErgoMatchStr(const SparkJsonDocument *doc, int32_t obj, const char *
 	return tok >= 0 && SparkJsonStringEquals(doc, tok, val);
 }
 
-static SparkStatus ErgoCheckFields(
-	DsparkStandardState *state, const SparkJsonDocument *doc, int32_t ckpt, int32_t dflash)
-{
-	const int32_t rope = DsparkMember(doc, ckpt, "rope_parameters");
-	const int32_t taps = DsparkMember(doc, dflash, "target_layer_ids");
-	float theta = 0.0f;
-	if (!ErgoMatchStr(doc, ckpt, "markov_head_type", "vanilla") ||
-			!ErgoMatchStr(doc, dflash, "projector_type", "dspark") ||
-			!ErgoMatchStr(doc, dflash, "attention_mode", "gqa")) {
-		SPARK_FAIL(SPARK_STATUS_SCHEMA_ERROR);
-	}
-	if (taps < 0 || SparkJsonGetArrayElementCount(doc, taps) != ERGO_D_TAPS) {
-		SPARK_FAIL(SPARK_STATUS_SCHEMA_ERROR);
-	}
-	SparkStatus s = DsparkGetU32Bound(doc, dflash, "mask_token_id", ERGO_D_VOCAB, &state->mask_token);
-	if (s == SPARK_STATUS_OK) {
-		s = DsparkGetFloatReq(doc, ckpt, "rms_norm_eps", &state->epsilon, true);
-	}
-	const int32_t rope_obj = DsparkMember(doc, rope, "rope_theta") >= 0 ? rope : ckpt;
-	if (s == SPARK_STATUS_OK) {
-		s = DsparkGetFloatReq(doc, rope_obj, "rope_theta", &theta, true);
-	}
-	if (s != SPARK_STATUS_OK) {
-		return s;
-	}
-	state->softmax_scale = (float)(1.0 / sqrt((double)ERGO_D_HEAD_DIM));
-	if (!DSPARK_DEVICE(state->rope_inverse, ERGO_D_HEAD_DIM / 2u)) {
-		SPARK_FAIL(SPARK_STATUS_CAPACITY_EXCEEDED);
-	}
-	return DsparkUploadRopeTable(
-		state->rope_inverse, ERGO_D_HEAD_DIM / 2u, ERGO_D_HEAD_DIM, theta, state->stream);
-}
-
 static SparkStatus ErgoDsparkCheckShape(DsparkStandardState *state, const SparkJsonDocument *doc)
 {
 	const int32_t cfg = DsparkMember(doc, SparkJsonGetRootToken(doc), "config");
 	const int32_t ckpt = DsparkMember(doc, cfg, "checkpoint_config");
 	const int32_t dflash = DsparkMember(doc, ckpt, "dflash_config");
+	const int32_t rope = DsparkMember(doc, ckpt, "rope_parameters");
 	const int32_t ltypes = DsparkMember(doc, ckpt, "layer_types");
 	const DsparkExpectedU64 exp[] = {
 		{ ckpt, "block_size", ERGO_D_BLOCK }, { ckpt, "num_hidden_layers", ERGO_D_LAYERS },
@@ -64,21 +33,29 @@ static SparkStatus ErgoDsparkCheckShape(DsparkStandardState *state, const SparkJ
 		{ ckpt, "hidden_size", ERGO_D_HIDDEN }, { ckpt, "intermediate_size", ERGO_D_MLP },
 		{ ckpt, "num_attention_heads", ERGO_D_HEADS }, { ckpt, "num_key_value_heads", ERGO_D_KV_HEADS },
 		{ ckpt, "head_dim", ERGO_D_HEAD_DIM }, { ckpt, "vocab_size", ERGO_D_VOCAB },
-		{ ckpt, "draft_vocab_size", ERGO_D_VOCAB }, { ckpt, "sliding_window", ERGO_D_SLIDING },
+		{ ckpt, "draft_vocab_size", ERGO_D_VOCAB }, { ckpt, "sliding_window", ERGO_D_SLIDING }
 	};
 	const DsparkExpectedBool flags[] = {
 		{ ckpt, "enable_confidence_head", true },
 		{ ckpt, "confidence_head_with_markov", true },
-		{ ckpt, "use_sliding_window", true },
+		{ ckpt, "use_sliding_window", true }
 	};
 	SparkStatus s = DsparkCheckU64Table(doc, "ergo dspark", exp, 12u);
-	if (s == SPARK_STATUS_OK) {
+	if ( s == SPARK_STATUS_OK )
 		s = DsparkCheckBoolTable(doc, "ergo dspark", flags, 3u);
-	}
-	if (s == SPARK_STATUS_OK) {
+	if ( s == SPARK_STATUS_OK )
 		s = DsparkCheckStrArray(doc, ltypes, ERGO_D_LAYERS, "sliding_attention");
-	}
-	return s == SPARK_STATUS_OK ? ErgoCheckFields(state, doc, ckpt, dflash) : s;
+	if ( s != SPARK_STATUS_OK )
+		return s;
+	if ( !ErgoMatchStr(doc, dflash, "projector_type", "dspark") ||
+	     !ErgoMatchStr(doc, dflash, "attention_mode", "gqa") )
+		SPARK_FAIL(SPARK_STATUS_SCHEMA_ERROR);
+	const SdmVanillaReq vr = {
+		ckpt, "markov_head_type", DsparkMember(doc, dflash, "target_layer_ids"), ERGO_D_TAPS,
+		dflash, "mask_token_id", ERGO_D_VOCAB, ckpt, true,
+		DsparkMember(doc, rope, "rope_theta") >= 0 ? rope : ckpt, ERGO_D_HEAD_DIM
+	};
+	return SdmFinishVanilla(state, doc, &vr);
 }
 
 static const DsparkStandardConfig ergo_dspark_config = {

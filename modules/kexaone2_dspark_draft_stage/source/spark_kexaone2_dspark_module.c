@@ -1,4 +1,5 @@
 #include "inference/kernels/dspark_standard_transformer.h"
+#include "sparkpipe/spark_draft_slab_ext.h"
 
 #define KX2_HIDDEN 6144u
 #define KX2_TAPS 5u
@@ -24,43 +25,24 @@ static SparkStatus KexaCheckShape(DsparkStandardState *state, const SparkJsonDoc
 		{ ckpt, "dspark_num_target_layers", KX2_TARGET_LAYERS }, { ckpt, "dspark_markov_rank", KX2_MARKOV },
 		{ ckpt, "hidden_size", KX2_HIDDEN }, { ckpt, "intermediate_size", KX2_MLP },
 		{ ckpt, "num_attention_heads", KX2_HEADS }, { ckpt, "num_key_value_heads", KX2_KV_HEADS },
-		{ ckpt, "head_dim", KX2_HEAD_DIM }, { ckpt, "vocab_size", KX2_VOCAB },
+		{ ckpt, "head_dim", KX2_HEAD_DIM }, { ckpt, "vocab_size", KX2_VOCAB }
 	};
 	const DsparkExpectedBool flags[] = {
 		{ ckpt, "dspark_enable_confidence_head", true },
-		{ ckpt, "dspark_confidence_head_with_markov", true },
+		{ ckpt, "dspark_confidence_head_with_markov", true }
 	};
-	float theta = 0.0f;
 	SparkStatus s = DsparkCheckU64Table(doc, "kexaone2 dspark", exp, 10u);
-	if (s == SPARK_STATUS_OK) {
+	if ( s == SPARK_STATUS_OK )
 		s = DsparkCheckBoolTable(doc, "kexaone2 dspark", flags, 2u);
-	}
-	if (s == SPARK_STATUS_OK) {
+	if ( s == SPARK_STATUS_OK )
 		s = DsparkCheckStrArray(doc, ltypes, KX2_LAYERS, "full_attention");
-	}
-	if (s != SPARK_STATUS_OK) {
+	if ( s != SPARK_STATUS_OK )
 		return s;
-	}
-	const int32_t mht = DsparkMember(doc, ckpt, "dspark_markov_head_type");
-	if (mht < 0 || !SparkJsonStringEquals(doc, mht, "vanilla") ||
-			taps < 0 || SparkJsonGetArrayElementCount(doc, taps) != KX2_TAPS) {
-		SPARK_FAIL(SPARK_STATUS_SCHEMA_ERROR);
-	}
-	s = DsparkGetU32Bound(doc, ckpt, "dspark_noise_token_id", KX2_VOCAB, &state->mask_token);
-	if (s == SPARK_STATUS_OK) {
-		s = DsparkGetFloatReq(doc, ckpt, "rms_norm_eps", &state->epsilon, false);
-	}
-	if (s == SPARK_STATUS_OK) {
-		s = DsparkGetFloatReq(doc, rope, "rope_theta", &theta, true);
-	}
-	if (s != SPARK_STATUS_OK) {
-		return s;
-	}
-	state->softmax_scale = (float)(1.0 / sqrt((double)KX2_HEAD_DIM));
-	if (!DSPARK_DEVICE(state->rope_inverse, KX2_HEAD_DIM / 2u)) {
-		SPARK_FAIL(SPARK_STATUS_CAPACITY_EXCEEDED);
-	}
-	return DsparkUploadRopeTable(state->rope_inverse, KX2_HEAD_DIM / 2u, KX2_HEAD_DIM, theta, state->stream);
+	const SdmVanillaReq vr = {
+		ckpt, "dspark_markov_head_type", taps, KX2_TAPS,
+		ckpt, "dspark_noise_token_id", KX2_VOCAB, ckpt, false, rope, KX2_HEAD_DIM
+	};
+	return SdmFinishVanilla(state, doc, &vr);
 }
 
 static const DsparkStandardConfig kx2_config = {
