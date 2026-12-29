@@ -1,5 +1,5 @@
-#pragma once
-#define SPARKPIPE_DSV41_FLASH_ATTEND_H 1
+#ifndef SPARKPIPE_DSV41_FLASH_ATTEND_H
+#define SPARKPIPE_DSV41_FLASH_ATTEND_H
 
 #include "inference/kernels/attn_shard_prefill.h"
 #include "dsv41_flash_stage_kernels.h"
@@ -15,108 +15,144 @@
 #define D41A_WINDOW_TILES (D41A_WINDOW / D41A_TILE)
 #define D41A_FIXED_BYTES 77632u
 
-static inline uint64_t D41AttendSharedBytesC(uint32_t listed)
+typedef struct D41AttendReq {
+	uint32_t page_slots, slot_bytes, dim, qtiles, use_rope_table, compressed, topk, ring_rows;
+	uint32_t rope_offset, group_heads, rows, live, row_base, passes;
+	uint64_t ring_slot_stride, query_part_stride, output_part_stride, codes_part_stride;
+	float qk_scale;
+	LmKvShardView cache;
+	const uint16_t *query, *wave_kv, *ring;
+	const uint32_t *sequence_of_row, *length, *bound, *selected, *positions, *row_lane;
+	const uint32_t *sequence_row_begin, *sequence_row_indices, *recurrent_slot;
+	const uint32_t *fork_positions, *slot_offsets, *parent_rows;
+	const float *sink, *frequency;
+	const D41Float2 *rope_sc;
+	uint16_t *output;
+	uint8_t *codes;
+} D41AttendReq;
+
+typedef struct D41SplitDecodeReq {
+	uint32_t page_slots, slot_bytes, dim, mode, compressed, topk, ring_rows;
+	uint32_t group_heads, rows, splits, commit, row_base, out_rows;
+	uint64_t ring_slot_stride;
+	float qk_scale;
+	LmKvShardView cache;
+	const uint16_t *query, *wave_kv;
+	uint16_t *ring, *group_input;
+	const uint32_t *sequence_of_row, *length, *bound, *selected, *positions, *row_lane, *row_ordinal;
+	const uint32_t *sequence_row_begin, *sequence_row_indices, *recurrent_slot;
+	const uint32_t *fork_positions, *slot_offsets, *parent_rows;
+	const float *sink;
+	const D41Float2 *rope_sc;
+	uint8_t *codes;
+	float *partials;
+	uint32_t *counters;
+} D41SplitDecodeReq;
+
+static inline uint32_t DfAttendPtrsOk(const D41AttendReq *a)
 {
-	return (uint64_t)D41A_FIXED_BYTES + (uint64_t)listed * sizeof(uint32_t);
+	if (!a->query || !a->wave_kv || !a->ring || !a->positions)
+		return 0u;
+	if (!a->row_lane || !a->sequence_row_begin || !a->sequence_row_indices)
+		return 0u;
+	return a->recurrent_slot && a->sink && a->ring_rows;
 }
 
-static inline SparkGpuError D41AttendLaunchC(uint32_t page_slots, uint32_t slot_bytes, uint32_t dim, uint32_t qtiles, uint32_t use_rope_table,
-	LmKvShardView cache, uint32_t compressed, const uint16_t *query, const uint32_t *sequence_of_row,
-	const uint32_t *length, const uint32_t *bound, const uint32_t *selected, uint32_t topk, const uint16_t *wave_kv, const uint16_t *ring,
-	uint64_t ring_slot_stride, uint32_t ring_rows, const uint32_t *positions, const uint32_t *row_lane, const uint32_t *sequence_row_begin,
-	const uint32_t *sequence_row_indices, const uint32_t *recurrent_slot, const float *sink, float qk_scale, uint16_t *output, const float *frequency,
-	uint32_t rope_offset, uint32_t group_heads, uint8_t *codes, uint32_t rows, uint32_t live, uint32_t row_base, SparkGpuStream stream,
-	uint64_t query_part_stride, uint64_t output_part_stride, uint64_t codes_part_stride,
-	const uint32_t *fork_positions, const uint32_t *slot_offsets, const uint32_t *parent_rows,
-	const D41Float2 *rope_sc, uint32_t passes)
+static inline uint32_t DfAttendCodesOk(const D41AttendReq *a)
 {
-	if ( dim != 512u || (qtiles != 1u && qtiles != 2u) )
+	if (!a->codes)
+		return 1u;
+	uint32_t rp_ok = a->use_rope_table ? (a->rope_sc != 0) : (a->frequency != 0);
+	if (!rp_ok || !a->group_heads || D41A_QUERIES % a->group_heads != 0u)
+		return 0u;
+	if (a->rope_offset % (a->dim / D41A_WARPS) != 0u || a->rope_offset >= a->dim)
+		return 0u;
+	return (a->dim - a->rope_offset) / 2u <= D41K_ROPE_PAIRS;
+}
+
+static inline uint32_t DfAttendStridesOk(const D41AttendReq *a, uint32_t tree)
+{
+	uint32_t multi = a->qtiles > 1u || a->passes > 1u;
+	uint64_t out_s = a->output ? a->output_part_stride : a->codes_part_stride;
+	if (multi && (!a->query_part_stride || !out_s))
+		return 0u;
+	if ((!a->fork_positions) != (!a->slot_offsets))
+		return 0u;
+	return !tree || (!a->codes && a->passes == 1u);
+}
+
+static inline uint32_t DfAttendValid(const D41AttendReq *a, uint64_t shared, uint32_t tree)
+{
+	if (!a->rows || a->live > a->rows || !a->passes || (!a->output) == (!a->codes))
+		return 0u;
+	if (!DfAttendPtrsOk(a) || !DfAttendCodesOk(a) || shared > LM_PREFILL_ATTN_SHARED_LIMIT)
+		return 0u;
+	if (!DfAttendStridesOk(a, tree))
+		return 0u;
+	if (!a->compressed)
+		return 1u;
+	if (!a->length || !a->bound || !a->sequence_of_row)
+		return 0u;
+	return SparkKvShardValid(a->cache.shard, a->page_slots) != 0u;
+}
+
+static inline SparkGpuError DfAttendTree(const D41AttendReq *a, uint32_t res, size_t shared, SparkGpuStream st)
+{
+	if (a->qtiles != 1u)
 		return SPARK_GPU_ERROR_INVALID_VALUE;
-	const uint64_t shared = D41AttendSharedBytesC(compressed != 0u && selected != 0 ? topk : 0u);
-	const uint32_t tree = (fork_positions != 0 || parent_rows != 0) ? 1u : 0u;
-	if ( live == 0u )
+	uint32_t gx = a->live < res ? a->live : res;
+	return D41Skl2_d41_attend_tree_qt1_256(gx, 1u, 1u, shared, 1u, st,
+		&a->cache, a->compressed, a->query, a->query_part_stride, a->sequence_of_row,
+		a->length, a->bound, a->selected, a->topk, a->wave_kv, a->ring, a->ring_slot_stride,
+		a->ring_rows, a->positions, a->row_lane, a->sequence_row_begin, a->sequence_row_indices,
+		a->recurrent_slot, a->sink, a->qk_scale, a->output, a->output_part_stride, 0, 0,
+		0u, 0u, 0, 0u, a->rows, a->live, a->row_base, a->fork_positions, a->slot_offsets,
+		a->parent_rows, a->page_slots, a->slot_bytes);
+}
+
+static inline SparkGpuError DfAttendLaunch(const D41AttendReq *a, SparkGpuStream st)
+{
+	if (a->dim != 512u || (a->qtiles != 1u && a->qtiles != 2u))
+		return SPARK_GPU_ERROR_INVALID_VALUE;
+	if (!a->live)
 		return SPARK_GPU_SUCCESS;
-	if ( rows == 0u || live > rows || passes == 0u || query == 0 || (output == 0) == (codes == 0) ||
-		((qtiles > 1u || passes > 1u) && query_part_stride == 0u) ||
-		((qtiles > 1u || passes > 1u) && (output != 0 ? output_part_stride : codes_part_stride) == 0u) || (fork_positions == 0) != (slot_offsets == 0) ||
-		(tree != 0u && (codes != 0 || passes != 1u)) ||
-		(codes != 0 && ((use_rope_table != 0u ? rope_sc == 0 : frequency == 0) || group_heads == 0u || D41A_QUERIES % group_heads != 0u ||
-		rope_offset % (dim / D41A_WARPS) != 0u || rope_offset >= dim || (dim - rope_offset) / 2u > D41K_ROPE_PAIRS)) || wave_kv == 0 || ring == 0 ||
-		positions == 0 || row_lane == 0 || sequence_row_begin == 0 || sequence_row_indices == 0 || recurrent_slot == 0 || sink == 0 || ring_rows == 0u ||
-		shared > LM_PREFILL_ATTN_SHARED_LIMIT ||
-		(compressed != 0u && (length == 0 || bound == 0 || sequence_of_row == 0 || SparkKvShardValid(cache.shard, page_slots) == 0u)) )
+	uint32_t listed = (a->compressed && a->selected) ? a->topk : 0u;
+	uint64_t shared = (uint64_t)D41A_FIXED_BYTES + (uint64_t)listed * 4u;
+	uint32_t tree = a->fork_positions || a->parent_rows;
+	if (!DfAttendValid(a, shared, tree))
 		return SPARK_GPU_ERROR_INVALID_VALUE;
-	const uint32_t resident = LmLatentShardPrefillMultiprocessors();
-	if ( tree != 0u )
-	{
-		if ( qtiles == 1u )
-		{
-			const uint32_t grid = live < resident ? live : resident;
-			return D41Skl2_d41_attend_tree_qt1_256(grid, 1u, 1u, (size_t)shared, 1u, stream,
-				&cache, compressed, query, query_part_stride, sequence_of_row, length, bound, selected, topk,
-				wave_kv, ring, ring_slot_stride, ring_rows, positions, row_lane, sequence_row_begin, sequence_row_indices,
-				recurrent_slot, sink, qk_scale, output, output_part_stride, (const float *)0, (const D41Float2 *)0,
-				0u, 0u, (uint8_t *)0, (uint64_t)0u, rows, live, row_base, fork_positions, slot_offsets, parent_rows,
-				page_slots, slot_bytes);
-		}
-		return SPARK_GPU_ERROR_INVALID_VALUE;
-	}
-	const uint32_t per_pass = resident / passes > 0u ? resident / passes : 1u;
-	const uint32_t gx = live < per_pass ? live : per_pass;
-	if ( qtiles == 1u )
-	{
-		if ( use_rope_table != 0u )
-			return D41Skl2_d41_attend_qt1_table_256(gx, passes, 1u, (size_t)shared, 1u, stream,
-				&cache, compressed, query, query_part_stride, sequence_of_row, length, bound, selected, topk,
-				wave_kv, ring, ring_slot_stride, ring_rows, positions, row_lane, sequence_row_begin, sequence_row_indices,
-				recurrent_slot, sink, qk_scale, output, output_part_stride, frequency, rope_sc,
-				rope_offset, group_heads, codes, codes_part_stride, rows, live, row_base,
-				(const uint32_t *)0, (const uint32_t *)0, (const uint32_t *)0, page_slots, slot_bytes);
-		return D41Skl2_d41_attend_qt1_freq_256(gx, passes, 1u, (size_t)shared, 1u, stream,
-			&cache, compressed, query, query_part_stride, sequence_of_row, length, bound, selected, topk,
-			wave_kv, ring, ring_slot_stride, ring_rows, positions, row_lane, sequence_row_begin, sequence_row_indices,
-			recurrent_slot, sink, qk_scale, output, output_part_stride, frequency, rope_sc,
-			rope_offset, group_heads, codes, codes_part_stride, rows, live, row_base,
-			(const uint32_t *)0, (const uint32_t *)0, (const uint32_t *)0, page_slots, slot_bytes);
-	}
-	if ( use_rope_table != 0u )
-		return D41Skl2_d41_attend_qt2_table_256(gx, passes, 1u, (size_t)shared, 1u, stream,
-			&cache, compressed, query, query_part_stride, sequence_of_row, length, bound, selected, topk,
-			wave_kv, ring, ring_slot_stride, ring_rows, positions, row_lane, sequence_row_begin, sequence_row_indices,
-			recurrent_slot, sink, qk_scale, output, output_part_stride, frequency, rope_sc,
-			rope_offset, group_heads, codes, codes_part_stride, rows, live, row_base,
-			(const uint32_t *)0, (const uint32_t *)0, (const uint32_t *)0, page_slots, slot_bytes);
-	return D41Skl2_d41_attend_qt2_freq_256(gx, passes, 1u, (size_t)shared, 1u, stream,
-		&cache, compressed, query, query_part_stride, sequence_of_row, length, bound, selected, topk,
-		wave_kv, ring, ring_slot_stride, ring_rows, positions, row_lane, sequence_row_begin, sequence_row_indices,
-		recurrent_slot, sink, qk_scale, output, output_part_stride, frequency, rope_sc,
-		rope_offset, group_heads, codes, codes_part_stride, rows, live, row_base,
-		(const uint32_t *)0, (const uint32_t *)0, (const uint32_t *)0, page_slots, slot_bytes);
+	uint32_t res = LmLatentShardPrefillMultiprocessors();
+	if (tree)
+		return DfAttendTree(a, res, (size_t)shared, st);
+	uint32_t pp = res / a->passes ? res / a->passes : 1u;
+	uint32_t gx = a->live < pp ? a->live : pp;
+	uint32_t idx = (a->qtiles == 2u ? 2u : 0u) | (a->use_rope_table ? 1u : 0u);
+	__typeof__(D41Skl2_d41_attend_qt1_freq_256) * const fns[4] = {
+		D41Skl2_d41_attend_qt1_freq_256, D41Skl2_d41_attend_qt1_table_256,
+		D41Skl2_d41_attend_qt2_freq_256, D41Skl2_d41_attend_qt2_table_256
+	};
+	return fns[idx](gx, a->passes, 1u, (size_t)shared, 1u, st,
+		&a->cache, a->compressed, a->query, a->query_part_stride, a->sequence_of_row,
+		a->length, a->bound, a->selected, a->topk, a->wave_kv, a->ring, a->ring_slot_stride,
+		a->ring_rows, a->positions, a->row_lane, a->sequence_row_begin, a->sequence_row_indices,
+		a->recurrent_slot, a->sink, a->qk_scale, a->output, a->output_part_stride, a->frequency,
+		a->rope_sc, a->rope_offset, a->group_heads, a->codes, a->codes_part_stride,
+		a->rows, a->live, a->row_base, 0, 0, 0, a->page_slots, a->slot_bytes);
 }
 
-static inline SparkGpuError D41AttendSplitDecodeLaunchC(uint32_t page_slots, uint32_t slot_bytes, uint32_t dim, uint32_t mode,
-	LmKvShardView cache, uint32_t compressed, const uint16_t *query, const uint32_t *sequence_of_row,
-	const uint32_t *length, const uint32_t *bound, const uint32_t *selected, uint32_t topk,
-	const uint16_t *wave_kv, uint16_t *ring, uint64_t ring_slot_stride, uint32_t ring_rows,
-	const uint32_t *positions, const uint32_t *row_lane, const uint32_t *row_ordinal,
-	const uint32_t *sequence_row_begin, const uint32_t *sequence_row_indices,
-	const uint32_t *recurrent_slot, const float *sink, float qk_scale,
-	const D41Float2 *rope_sc, uint32_t group_heads, uint16_t *group_input, uint8_t *codes,
-	float *partials, uint32_t *counters, uint32_t rows, uint32_t splits, uint32_t commit, SparkGpuStream stream,
-	uint32_t row_base, const uint32_t *fork_positions, const uint32_t *slot_offsets, const uint32_t *parent_rows,
-	uint32_t out_rows)
+static inline SparkGpuError DfSplitDecode(const D41SplitDecodeReq *a, SparkGpuStream st)
 {
-	if ( dim != 512u || (mode != 0u && mode != 1u) )
+	if (a->dim != 512u || a->mode > 1u)
 		return SPARK_GPU_ERROR_INVALID_VALUE;
-	if ( mode == 0u )
-		return D41Skl2_d41_attend_split_decode_m0_128(rows * splits, 1u, 1u, 0u, 1u, stream,
-			&cache, compressed, query, sequence_of_row, length, bound, selected, topk, wave_kv, ring, ring_slot_stride, ring_rows,
-			positions, row_lane, row_ordinal, sequence_row_begin, sequence_row_indices, recurrent_slot, sink, qk_scale, rope_sc,
-			group_heads, group_input, codes, partials, counters, rows, splits, commit, row_base, fork_positions, slot_offsets, parent_rows, out_rows,
-			page_slots, slot_bytes);
-	return D41Skl2_d41_attend_split_decode_m1_128(rows * splits, 1u, 1u, 0u, 1u, stream,
-		&cache, compressed, query, sequence_of_row, length, bound, selected, topk, wave_kv, ring, ring_slot_stride, ring_rows,
-		positions, row_lane, row_ordinal, sequence_row_begin, sequence_row_indices, recurrent_slot, sink, qk_scale, rope_sc,
-		group_heads, group_input, codes, partials, counters, rows, splits, commit, row_base, fork_positions, slot_offsets, parent_rows, out_rows,
-		page_slots, slot_bytes);
+	__typeof__(D41Skl2_d41_attend_split_decode_m0_128) *fn = a->mode ?
+		D41Skl2_d41_attend_split_decode_m1_128 : D41Skl2_d41_attend_split_decode_m0_128;
+	return fn(a->rows * a->splits, 1u, 1u, 0u, 1u, st,
+		&a->cache, a->compressed, a->query, a->sequence_of_row, a->length, a->bound,
+		a->selected, a->topk, a->wave_kv, a->ring, a->ring_slot_stride, a->ring_rows,
+		a->positions, a->row_lane, a->row_ordinal, a->sequence_row_begin, a->sequence_row_indices,
+		a->recurrent_slot, a->sink, a->qk_scale, a->rope_sc, a->group_heads, a->group_input,
+		a->codes, a->partials, a->counters, a->rows, a->splits, a->commit, a->row_base,
+		a->fork_positions, a->slot_offsets, a->parent_rows, a->out_rows, a->page_slots, a->slot_bytes);
 }
+
+#endif
