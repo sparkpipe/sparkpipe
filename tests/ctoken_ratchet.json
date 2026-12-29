@@ -126,15 +126,6 @@
       "max_line_chars": 116,
       "packed_lines": 0
     },
-    "model-families/glm52/source/glm52_stage.h": {
-      "tokens": 27826,
-      "lines": 1476,
-      "max_func_tokens": 1991,
-      "max_func_lines": 92,
-      "long_lines": 400,
-      "max_line_chars": 711,
-      "packed_lines": 133
-    },
     "model-families/glm5_next/device/glm5_next_device_stage.c": {
       "tokens": 4998,
       "lines": 340,
@@ -143,15 +134,6 @@
       "long_lines": 0,
       "max_line_chars": 116,
       "packed_lines": 0
-    },
-    "model-families/glm5_next/source/glm5_next_stage.h": {
-      "tokens": 20794,
-      "lines": 1171,
-      "max_func_tokens": 2030,
-      "max_func_lines": 88,
-      "long_lines": 322,
-      "max_line_chars": 702,
-      "packed_lines": 148
     },
     "model-families/hy4/source/hy4_stage.h": {
       "tokens": 15907,

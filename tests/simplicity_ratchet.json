@@ -126,15 +126,6 @@
       "assign_in_cond": 0,
       "goto_count": 0
     },
-    "model-families/glm52/source/glm52_stage.h": {
-      "max_nesting": 4,
-      "max_cognitive": 107,
-      "max_params": 16,
-      "max_bool_ops": 17,
-      "max_ternary_depth": 2,
-      "assign_in_cond": 20,
-      "goto_count": 0
-    },
     "model-families/glm5_next/device/glm5_next_device_stage.c": {
       "max_nesting": 2,
       "max_cognitive": 18,
@@ -142,15 +133,6 @@
       "max_bool_ops": 2,
       "max_ternary_depth": 1,
       "assign_in_cond": 0,
-      "goto_count": 0
-    },
-    "model-families/glm5_next/source/glm5_next_stage.h": {
-      "max_nesting": 5,
-      "max_cognitive": 75,
-      "max_params": 10,
-      "max_bool_ops": 19,
-      "max_ternary_depth": 2,
-      "assign_in_cond": 8,
       "goto_count": 0
     },
     "model-families/hy4/source/hy4_stage.h": {

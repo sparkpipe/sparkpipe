@@ -103,32 +103,11 @@
       "max_func_name_words": 8,
       "sibling_collisions": 0
     },
-    "model-families/glm52/source/glm52_stage.h": {
-      "long_func_names": 0,
-      "max_func_name_chars": 24,
-      "wordy_func_names": 3,
-      "max_func_name_words": 8,
-      "sibling_collisions": 0
-    },
     "model-families/glm5_next/device/glm5_next_device_stage.c": {
       "long_func_names": 0,
       "max_func_name_chars": 24,
       "wordy_func_names": 1,
       "max_func_name_words": 6,
-      "sibling_collisions": 0
-    },
-    "model-families/glm5_next/include/sparkpipe/spark_glm5_next_stagepack.h": {
-      "long_func_names": 0,
-      "max_func_name_chars": 23,
-      "wordy_func_names": 7,
-      "max_func_name_words": 7,
-      "sibling_collisions": 0
-    },
-    "model-families/glm5_next/source/glm5_next_stage.h": {
-      "long_func_names": 0,
-      "max_func_name_chars": 29,
-      "wordy_func_names": 11,
-      "max_func_name_words": 9,
       "sibling_collisions": 0
     },
     "model-families/k3/source/k3_fast.h": {
