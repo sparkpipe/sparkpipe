@@ -270,15 +270,6 @@
       "assign_in_cond": 4,
       "goto_count": 3
     },
-    "runtime/device/host/device_host.c": {
-      "max_nesting": 3,
-      "max_cognitive": 17,
-      "max_params": 7,
-      "max_bool_ops": 6,
-      "max_ternary_depth": 1,
-      "assign_in_cond": 0,
-      "goto_count": 0
-    },
     "runtime/device/nvrm/device_nvrm.c": {
       "max_nesting": 3,
       "max_cognitive": 46,
