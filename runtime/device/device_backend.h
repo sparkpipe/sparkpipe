@@ -145,6 +145,24 @@ struct SparkDeviceKernel {
 	char name[SPARK_DEVICE_KERNEL_NAME_LIMIT + 1u];
 };
 
+#define SparkDeviceBackendMemoryCreateHost SparkBackendMemCreateHost
+#define SparkDeviceBackendQueueNeedsDrain SparkBackendQueueDrain
+#define SparkDeviceBackendQueueHostCallback SparkBackendQueueCallback
+#define SparkDeviceBackendQueueWaitEvent SparkBackendQueueWaitEvt
+#define SparkDeviceBackendKernelShortName SparkBackendKernelShort
+#define SparkDeviceBackendProgramLowersCopies SparkBackendProgCopies
+#define SparkDeviceBackendTensorMapOnDevice SparkBackendTmapOnDev
+#define SparkDeviceBackendTensorMapEncode SparkBackendTmapEncode
+
+typedef struct SparkBackendCopySpec {
+	SparkDeviceDirection direction;
+	const SparkDeviceAllocation *destination;
+	uint64_t destination_offset;
+	const SparkDeviceAllocation *source;
+	uint64_t source_offset;
+	uint64_t bytes;
+} SparkBackendCopySpec;
+
 SparkStatus SparkDeviceRecordError(SparkStatus status, const char *operation, const char *owner,
 	int32_t backend_code, const char *text);
 
@@ -177,13 +195,21 @@ SparkStatus SparkDeviceBackendMemoryMap(SparkDeviceAddress address, uint64_t byt
 SparkStatus SparkDeviceBackendMemoryUnmap(SparkDeviceAddress address, uint64_t bytes);
 uint32_t SparkDeviceBackendAddressMapped(SparkDeviceAddress address, uint64_t bytes, uint32_t write);
 uint32_t SparkDeviceBackendAddressOwned(SparkDeviceAddress address, uint64_t bytes);
+#if __has_include("nvrm_release.h")
 SparkStatus SparkDeviceBackendCopyMapped(SparkDeviceQueue *queue,
 	const SparkDeviceAllocation *destination, uint64_t destination_at,
 	const SparkDeviceAllocation *source, uint64_t source_at, uint64_t bytes);
-
 SparkStatus SparkDeviceBackendCopy(SparkDeviceQueue *queue, SparkDeviceDirection direction,
 	const SparkDeviceAllocation *destination, uint64_t destination_offset,
 	const SparkDeviceAllocation *source, uint64_t source_offset, uint64_t bytes);
+#else
+SparkStatus SparkBackendCopyMap(SparkDeviceQueue *queue, const SparkBackendCopySpec *spec);
+SparkStatus SparkBackendCopy(SparkDeviceQueue *queue, const SparkBackendCopySpec *spec);
+#define SparkDeviceBackendCopyMapped(q, d, da, s, sa, n) \
+	SparkBackendCopyMap((q), &(const SparkBackendCopySpec){SPARK_DEVICE_DEVICE_TO_DEVICE, (d), (da), (s), (sa), (n)})
+#define SparkDeviceBackendCopy(q, dir, d, doff, s, soff, n) \
+	SparkBackendCopy((q), &(const SparkBackendCopySpec){(dir), (d), (doff), (s), (soff), (n)})
+#endif
 SparkStatus SparkDeviceBackendFill(SparkDeviceQueue *queue, const SparkDeviceAllocation *destination,
 	uint64_t offset, uint8_t value, uint64_t bytes);
 

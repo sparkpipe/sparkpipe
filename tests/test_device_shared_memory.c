@@ -1,3 +1,5 @@
+#include <fcntl.h>
+#include <stdatomic.h>
 #include <pthread.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -7,7 +9,7 @@
 
 #include "sparkpipe/spark_device.h"
 
-static int failures;
+static _Atomic int failures;
 
 #define CHECK(condition, what) do { if ( !(condition) ) { const SparkDeviceError *error = SparkDeviceLastError(); \
 	printf("FAIL %s:%d %s (last error %s: %s)\n", __FILE__, __LINE__, what, error->operation, error->text); failures++; } } while ( 0 )
@@ -153,6 +155,61 @@ static void TestArgumentRefusals(uint64_t granularity)
 		"a mapping takes device access only; shared memory has no host view");
 	CHECK(SparkDeviceMemoryUnmap(0u,granularity) == SPARK_STATUS_INVALID_ARGUMENT,"unmap needs a range");
 	CHECK(SparkDeviceAddressRelease(0u,granularity) == SPARK_STATUS_INVALID_ARGUMENT,"release of a range needs the range");
+}
+
+static void TestHandleIntegrity(uint64_t granularity)
+{
+	SparkDeviceMemoryHandle first = 0u, second = 0u, forged_raw = 0u, forged_gen = 0u, forged_oob = 0u;
+	SparkDeviceAddress reserved = 0u;
+	char tmp_path[] = "/tmp/spk_rt07_XXXXXX";
+	int witness_fd = mkstemp(tmp_path), exported = -1, pfd[2] = {-1, -1}, dir_fd = -1;
+	uint8_t byte = 0x5au;
+	CHECK(witness_fd >= 0 && unlink(tmp_path) == 0 && ftruncate(witness_fd, (off_t)granularity) == 0 &&
+		write(witness_fd, &byte, 1u) == 1, "prepare an open regular-file witness descriptor");
+	forged_raw = (SparkDeviceMemoryHandle)witness_fd + 1u;
+	forged_gen = ((uint64_t)0xdeadbeefu << 32u) | 1u;
+	forged_oob = ((uint64_t)1u << 32u) | 65535u;
+	CHECK(SparkDeviceAddressReserve(&reserved, granularity, "rt07") == SPARK_STATUS_OK, "reserve one granule");
+	CHECK(SparkDeviceMemoryExport(forged_raw, &exported) == SPARK_STATUS_INVALID_ARGUMENT && exported == -1 &&
+		SparkDeviceMemoryExport(forged_gen, &exported) == SPARK_STATUS_INVALID_ARGUMENT &&
+		SparkDeviceMemoryExport(forged_oob, &exported) == SPARK_STATUS_INVALID_ARGUMENT,
+		"export refuses raw-fd, forged-gen, and out-of-range handles");
+	CHECK(SparkDeviceMemoryMap(reserved, granularity, forged_raw, 0u, SPARK_DEVICE_ACCESS_DEVICE_READ) == SPARK_STATUS_INVALID_ARGUMENT &&
+		SparkDeviceMemoryMap(reserved, granularity, forged_gen, 0u, SPARK_DEVICE_ACCESS_DEVICE_READ) == SPARK_STATUS_INVALID_ARGUMENT,
+		"map refuses forged handles");
+	CHECK(SparkDeviceMemoryRelease(forged_raw) == SPARK_STATUS_INVALID_ARGUMENT &&
+		SparkDeviceMemoryRelease(forged_gen) == SPARK_STATUS_INVALID_ARGUMENT &&
+		SparkDeviceMemoryRelease(forged_oob) == SPARK_STATUS_INVALID_ARGUMENT,
+		"release refuses forged handles without closing witness fd");
+	CHECK(pread(witness_fd, &byte, 1u, 0) == 1 && byte == 0x5au, "witness descriptor remains open and intact");
+	if (pipe(pfd) == 0) {
+		CHECK(SparkDeviceMemoryImport(&first, pfd[0], "pipe") == SPARK_STATUS_INVALID_ARGUMENT, "import refuses pipe fd");
+		(void)close(pfd[0]);
+		(void)close(pfd[1]);
+	}
+	dir_fd = open("/tmp", O_RDONLY);
+	if (dir_fd >= 0) {
+		CHECK(SparkDeviceMemoryImport(&first, dir_fd, "dir") == SPARK_STATUS_INVALID_ARGUMENT, "import refuses dir fd");
+		(void)close(dir_fd);
+	}
+	CHECK(SparkDeviceMemoryCreate(&first, granularity, "rt07 first") == SPARK_STATUS_OK && first != 0u,
+		"create first generation-tagged handle");
+	CHECK(SparkDeviceMemoryExport(first, &exported) == SPARK_STATUS_OK && exported >= 0 &&
+		(fcntl(exported, F_GETFD) & FD_CLOEXEC) != 0, "exported fd carries FD_CLOEXEC");
+	if (exported >= 0)
+		(void)close(exported);
+	CHECK(SparkDeviceMemoryRelease(first) == SPARK_STATUS_OK, "first release succeeds");
+	CHECK(SparkDeviceMemoryRelease(first) == SPARK_STATUS_INVALID_ARGUMENT, "double release fails closed");
+	CHECK(SparkDeviceMemoryCreate(&second, granularity, "rt07 second") == SPARK_STATUS_OK && second != 0u && second != first,
+		"reallocated handle carries a distinct generation tag");
+	CHECK(SparkDeviceMemoryExport(first, &exported) == SPARK_STATUS_INVALID_ARGUMENT &&
+		SparkDeviceMemoryMap(reserved, granularity, first, 0u, SPARK_DEVICE_ACCESS_DEVICE_READ) == SPARK_STATUS_INVALID_ARGUMENT &&
+		SparkDeviceMemoryRelease(first) == SPARK_STATUS_INVALID_ARGUMENT,
+		"stale generation handle cannot export, map, or release the new allocation");
+	CHECK(SparkDeviceMemoryRelease(second) == SPARK_STATUS_OK &&
+		SparkDeviceAddressRelease(reserved, granularity) == SPARK_STATUS_OK, "clean up rt07 resources");
+	if (witness_fd >= 0)
+		(void)close(witness_fd);
 }
 
 static void TestExportImport(const char *self, uint64_t bytes)
@@ -326,6 +383,96 @@ static void TestCopyAddresses(uint64_t granularity)
 		"release both reservations and the memory; nothing holds the range any more");
 }
 
+typedef struct RaceCtx {
+	SparkDeviceInstance instance;
+	uint64_t gran;
+} RaceCtx;
+
+static void *RaceWorker(void *arg)
+{
+	const RaceCtx *ctx = (const RaceCtx *)arg;
+	CHECK(SparkDeviceThreadBind(ctx->instance) == SPARK_STATUS_OK, "bind race worker");
+	for (uint32_t r = 0u; r < 12u; r++) {
+		SparkDeviceMemoryHandle h1 = 0u, h2 = 0u;
+		SparkDeviceAddress addr = 0u;
+		SparkDeviceQueue *q = 0;
+		SparkDeviceEvent *ev0 = 0, *ev1 = 0;
+		uint64_t ns = 0u;
+		int fd = -1;
+		CHECK(SparkDeviceMemoryCreate(&h1, ctx->gran, "race") == SPARK_STATUS_OK && h1 != 0u, "race create");
+		CHECK(SparkDeviceMemoryExport(h1, &fd) == SPARK_STATUS_OK && fd >= 0, "race export");
+		CHECK(SparkDeviceMemoryImport(&h2, fd, "race imp") == SPARK_STATUS_OK && h2 != 0u && h2 != h1, "race import");
+		(void)close(fd);
+		CHECK(SparkDeviceAddressReserve(&addr, ctx->gran, "race va") == SPARK_STATUS_OK, "race reserve");
+		CHECK(SparkDeviceMemoryMap(addr, ctx->gran, h2, 0u,
+			SPARK_DEVICE_ACCESS_DEVICE_READ | SPARK_DEVICE_ACCESS_DEVICE_WRITE) == SPARK_STATUS_OK, "race map");
+		CHECK(SparkDeviceQueueCreate(&q, "race q") == SPARK_STATUS_OK &&
+			SparkDeviceEventCreate(&ev0) == SPARK_STATUS_OK &&
+			SparkDeviceEventCreate(&ev1) == SPARK_STATUS_OK, "race queue+events");
+		CHECK(SparkDeviceEventRecord(ev0, q) == SPARK_STATUS_OK &&
+			SparkDeviceEventRecord(ev1, q) == SPARK_STATUS_OK &&
+			SparkDeviceQueueWait(q, 5000000000ull) == SPARK_STATUS_OK &&
+			SparkDeviceEventWait(ev0, 0u) == SPARK_STATUS_OK &&
+			SparkDeviceEventWait(ev1, 0u) == SPARK_STATUS_OK &&
+			SparkDeviceEventElapsed(ev0, ev1, &ns) == SPARK_STATUS_OK, "race monotonic event+queue wait");
+		CHECK(SparkDeviceEventDestroy(ev1) == SPARK_STATUS_OK &&
+			SparkDeviceEventDestroy(ev0) == SPARK_STATUS_OK &&
+			SparkDeviceQueueDestroy(q) == SPARK_STATUS_OK, "race destroy q+ev");
+		CHECK(SparkDeviceMemoryUnmap(addr, ctx->gran) == SPARK_STATUS_OK &&
+			SparkDeviceAddressRelease(addr, ctx->gran) == SPARK_STATUS_OK &&
+			SparkDeviceMemoryRelease(h1) == SPARK_STATUS_OK &&
+			SparkDeviceMemoryRelease(h2) == SPARK_STATUS_OK &&
+			SparkDeviceMemoryRelease(h1) == SPARK_STATUS_INVALID_ARGUMENT, "race cleanup & double-release refusal");
+	}
+	return 0;
+}
+
+static void HoldCb(void *arg)
+{
+	_Atomic uint32_t *gate = (_Atomic uint32_t *)arg;
+	while (atomic_load_explicit(gate, memory_order_acquire) == 0u)
+		usleep(500);
+}
+
+static void TestConcurrentHandlesAndQueues(uint64_t gran)
+{
+	RaceCtx ctx = {0u, gran};
+	pthread_t th[4];
+	SparkDeviceQueue *q = 0;
+	SparkDeviceEvent *ev = 0;
+	_Atomic uint32_t gate = 0u;
+	CHECK(SparkDeviceThreadInstance(&ctx.instance) == SPARK_STATUS_OK, "race instance");
+	for (uint32_t i = 0u; i < 4u; i++)
+		CHECK(pthread_create(&th[i], 0, RaceWorker, &ctx) == 0, "spawn race worker");
+	for (uint32_t i = 0u; i < 4u; i++)
+		CHECK(pthread_join(th[i], 0) == 0, "join race worker");
+	CHECK(SparkDeviceQueueCreate(&q, "timeout q") == SPARK_STATUS_OK &&
+		SparkDeviceEventCreate(&ev) == SPARK_STATUS_OK, "timeout q+ev");
+	CHECK(SparkDeviceQueueHostCallback(q, HoldCb, &gate) == SPARK_STATUS_OK &&
+		SparkDeviceEventRecord(ev, q) == SPARK_STATUS_OK, "enqueue hold+record");
+	CHECK(SparkDeviceEventWait(ev, 1000000ull) == SPARK_STATUS_PENDING &&
+		SparkDeviceQueueWait(q, 1000000ull) == SPARK_STATUS_PENDING, "monotonic timed waits return PENDING");
+	atomic_store_explicit(&gate, 1u, memory_order_release);
+	CHECK(SparkDeviceEventWait(ev, 5000000000ull) == SPARK_STATUS_OK &&
+		SparkDeviceQueueWait(q, 5000000000ull) == SPARK_STATUS_OK &&
+		SparkDeviceEventDestroy(ev) == SPARK_STATUS_OK, "monotonic waits complete after gate release");
+	for (uint32_t i = 0u; i < 64u; i++) {
+		SparkDeviceEvent *e0 = 0, *e1 = 0;
+		uint64_t ns = 0u;
+		CHECK(SparkDeviceEventCreate(&e0) == SPARK_STATUS_OK &&
+			SparkDeviceEventCreate(&e1) == SPARK_STATUS_OK &&
+			SparkDeviceEventRecord(e0, q) == SPARK_STATUS_OK &&
+			SparkDeviceEventRecord(e1, q) == SPARK_STATUS_OK &&
+			SparkDeviceQueueWait(q, 5000000000ull) == SPARK_STATUS_OK &&
+			SparkDeviceEventWait(e0, 0u) == SPARK_STATUS_OK &&
+			SparkDeviceEventWait(e1, 0u) == SPARK_STATUS_OK &&
+			SparkDeviceEventElapsed(e0, e1, &ns) == SPARK_STATUS_OK &&
+			SparkDeviceEventDestroy(e0) == SPARK_STATUS_OK &&
+			SparkDeviceEventDestroy(e1) == SPARK_STATUS_OK, "QueueWait orders EventWait(0)+Elapsed+Destroy");
+	}
+	CHECK(SparkDeviceQueueDestroy(q) == SPARK_STATUS_OK, "destroy timeout q");
+}
+
 int main(int argc, char **argv)
 {
 	uint64_t minimum = 0u, recommended = 0u;
@@ -340,6 +487,8 @@ int main(int argc, char **argv)
 	if ( minimum != 0u && recommended >= minimum )
 	{
 		TestArgumentRefusals(minimum);
+		TestHandleIntegrity(minimum);
+		TestConcurrentHandlesAndQueues(minimum);
 		TestExportImport(argv[0],4u * recommended);
 		TestChunkedMapping(recommended);
 		TestPartlyMappedReservation(recommended);
