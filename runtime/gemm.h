@@ -30,6 +30,7 @@ static inline int32_t LmGemmCheckScale(uint32_t sg, const LmScaleTensor *sc, uin
 		return LM_LAUNCH_ERR_SHAPE;
 	return (sc->input_dimension == k && sc->k_group_size == sg) ? LM_LAUNCH_OK : LM_LAUNCH_ERR_SHAPE;
 }
+#define LmGemmValidateScaleTensorC LmGemmCheckScale
 static inline int32_t LmGemmCheckDims(const LmGemmReq *r, uint32_t k_tail)
 {
 	const bool bad0 = (!r->args || !r->act || !r->weight || !r->packed_rows);
@@ -64,8 +65,8 @@ static inline int32_t LmGemmCheckGroup(const LmGemmReq *r)
 }
 static inline int32_t LmGemmCheckOut(const LmGemmReq *r, LmFormatMeta ma, LmFormatMeta mb)
 {
-	LmGemmArguments *a = r->args;
-	if ( (!a->output_bf16) == (!a->output_f32) || (a->output_f32 && a->accumulate_bf16) )
+	LmGemmArguments *args = r->args, *a = args;
+	if ( (args->output_bf16 == 0) == (args->output_f32 == 0) || (a->output_f32 && a->accumulate_bf16) )
 		return LM_LAUNCH_ERR_OUTPUT;
 	if ( !a->output_row_stride )
 		a->output_row_stride = r->out_dim;
@@ -73,10 +74,17 @@ static inline int32_t LmGemmCheckOut(const LmGemmReq *r, LmFormatMeta ma, LmForm
 		r->out_dim > a->output_row_stride - a->output_column_offset )
 		return LM_LAUNCH_ERR_OUTPUT;
 	const uint32_t rows_a = r->indirect_a != 0u ? r->tokens : r->packed_rows;
-	const int32_t st = LmGemmCheckScale(ma.scale_group, &a->scale_a, 1u, rows_a, r->in_dim);
+	const int32_t st = LmGemmValidateScaleTensorC(ma.scale_group, &a->scale_a, 1u, rows_a, r->in_dim);
 	if ( st != LM_LAUNCH_OK || r->inter_b )
 		return st;
-	return LmGemmCheckScale(mb.scale_group, &a->scale_b, r->groups, r->out_dim, r->in_dim);
+	return LmGemmValidateScaleTensorC(mb.scale_group, &a->scale_b, r->groups, r->out_dim, r->in_dim);
+}
+static inline int32_t LmGemmCheckShape(const LmGemmReq *r, uint32_t kt)
+{
+	int32_t st = LmGemmCheckDims(r, kt);
+	if ( st == LM_LAUNCH_OK )
+		st = LmGemmCheckGroup(r);
+	return st == LM_LAUNCH_OK ? LmGemmCheckOut(r, LmFormatInfo(r->fmt_a), LmFormatInfo(r->fmt_b)) : st;
 }
 static inline LmGemmGridC LmGemmGrid(const LmGemmReq *r)
 {
@@ -194,8 +202,10 @@ static inline int32_t LmGemmCellMma(const LmGemmReq *r, LmGemmGridC g, const uin
 }
 static inline int32_t LmGemmDispatch(const LmGemmReq *r, LmFormatMeta mb, LmGemmGridC g)
 {
-	const LmGemmArguments *a = r->args;
-	const uint32_t *sm = r->indirect_a != 0u ? a->source_row_map : (const uint32_t *)0;
+	const LmGemmArguments *args = r->args, *a = args;
+	const uint32_t indirect_a = r->indirect_a;
+	const uint32_t *src_map = indirect_a != 0u ? args->source_row_map : (const uint32_t *)0;
+	const uint32_t *sm = src_map;
 	const uint32_t sc = r->indirect_a != 0u ? a->source_row_count : 0u;
 	if ( r->inter_b )
 		return LmGemmCellMma(r, g, sm, sc);
@@ -230,11 +240,7 @@ static inline int32_t LmGemmRun(const LmGemmReq *r)
 	const bool no_sc = (!ma.scale_group && !mb.scale_group);
 	const uint32_t kt = (!r->indirect_a && r->act_codec == SPARK_ACTIVATION_CODEC_NONE &&
 		!r->inter_b && no_sc) ? 1u : 0u;
-	int32_t st = LmGemmCheckDims(r, kt);
-	if ( st == LM_LAUNCH_OK )
-		st = LmGemmCheckGroup(r);
-	if ( st == LM_LAUNCH_OK )
-		st = LmGemmCheckOut(r, ma, mb);
+	int32_t st = LmGemmCheckShape(r, kt);
 	if ( st != LM_LAUNCH_OK )
 		return st;
 	LmLaunchShape sh = {

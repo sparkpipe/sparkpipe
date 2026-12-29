@@ -34,7 +34,7 @@ SITES = {
     "model-families/motif/source/motif_stage.h": 1,
     "model-families/muse_spark/source/muse_spark_stage.h": 2,
     "model-families/qwen38/source/qwen38_hybrid_stage.h": 4,
-    "modules/dsv41_dspark_draft_stage/source/spark_dsv41_dspark_module.c": 2,
+    "modules/dsv41_dspark_draft_stage/source/dsv41_dspark_pack.h": 2,
     "modules/k31_dspark_draft_stage/source/spark_k31_dspark_module.c": 2,
     "ring/transport/tp_device_collective.c": 15,
     "ring/transport/tp_device_collective_internal.h": 1,

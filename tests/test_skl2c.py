@@ -4837,10 +4837,12 @@ kernel[32, 32] k_spec_ballot(u32 active, u32 x, global u32* out) {
             '    uint32_t dummy_toks[4] = {1, 2, 3, 4}; SparkTapStreamReaderFrame fr; memset(&fr, 0, sizeof(fr));\n'
             '    fr.header.first_position = UINT64_MAX - 1u; fr.header.row_count = 4u; fr.tokens = dummy_toks;\n'
             '    assert(NsigIngest(&ns2, &fr) == SPARK_STATUS_CAPACITY_EXCEEDED);\n'
-            '    Ds41State ds; Ds41Draft dsd; DsparkRingSequence rseq; SparkRowSampling smp;\n'
-            '    memset(&ds, 0, sizeof(ds)); memset(&dsd, 0, sizeof(dsd)); memset(&rseq, 0, sizeof(rseq)); memset(&smp, 0, sizeof(smp));\n'
-            '    ds.forward.host_draft = &dsd;\n'
-            '    assert(Ds41FillDraft(&ds, &rseq, 0u, UINT64_MAX - 1u, 0u, 4u, &smp) == SPARK_STATUS_INVALID_ARGUMENT);\n'
+            '    Ds41State ds; Ds41Host dsh; DsparkRingSequence rseq; SparkRowSampling smp;\n'
+            '    memset(&ds, 0, sizeof(ds)); memset(&dsh, 0, sizeof(dsh)); memset(&rseq, 0, sizeof(rseq)); memset(&smp, 0, sizeof(smp));\n'
+            '    Ds41DraftReq dr = { &rseq, UINT64_MAX - 1u, 0u, 0u, 4u, &smp };\n'
+            '    assert(Ds41FillDraft(&ds, &dr) == SPARK_STATUS_INVALID_ARGUMENT);\n'
+            '    ds.host = &dsh;\n'
+            '    assert(Ds41FillDraft(&ds, &dr) == SPARK_STATUS_INVALID_ARGUMENT);\n'
             '    MsDsState ms; MsDsDraft msd; memset(&ms, 0, sizeof(ms)); memset(&msd, 0, sizeof(msd)); ms.forward.host_draft = &msd;\n'
             '    assert(MsDsPrepare(&ms, &rseq, 0u, UINT64_MAX - 1u, 0u, &smp, 4u, 0) == SPARK_STATUS_INVALID_ARGUMENT);\n'
             '    Mm3DState mm; Mm3DDraft mmd; memset(&mm, 0, sizeof(mm)); memset(&mmd, 0, sizeof(mmd)); mm.forward.host_draft = &mmd;\n'
@@ -5691,40 +5693,40 @@ def test_wave2_nan_cvt_u64_strides_and_alignment_regressions():
             "    return SPARK_GPU_SUCCESS;\n"
             "}\n"
             "void *SparkGpuContextZeroBuffer(const void *k, size_t b) { (void)k; (void)b; return 0; }\n"
-            "int main(void) {\n"
+            "static int32_t ProbeCheck(uint32_t tn, uint32_t tk, uint32_t ia, uint32_t ac, uint32_t ib, uint32_t kt, LmGemmArguments *ar, const void *act, const void *wgt, uint32_t pr, uint32_t t, uint32_t tk2, uint32_t g, uint32_t k, uint32_t n, uint32_t sms, uint32_t gr) { const LmGemmReq r = { LM_FMT_BF16, LM_FMT_BF16, tn, tk, 3u, ia, ac, ib, ar, act, wgt, pr, t, tk2, g, k, n, sms, gr, 0 }; return LmGemmCheckShape(&r, kt); }\nstatic LmGemmGridC ProbeGrid(uint32_t pr, uint32_t g, uint32_t n, uint32_t gr) { const LmGemmReq r = { .packed_rows = pr, .groups = g, .out_dim = n, .grouped = gr }; return LmGemmGrid(&r); }\nstatic int32_t ProbeDisp(LmWeightFormat fb, LmFormatMeta mb, uint32_t tk, uint32_t ia, uint32_t ib, LmGemmArguments *ar, const void *act, const void *wgt, uint32_t k, uint32_t n, LmGemmGridC gd, SparkGpuStream s) { const LmGemmReq r = { LM_FMT_BF16, fb, 128u, tk, 3u, ia, 0u, ib, ar, act, wgt, gd.rows_or_groups, gd.rows_or_groups, 1u, 1u, k, n, 1u, gd.mode_flags & 1u, s }; return LmGemmDispatch(&r, mb, gd); }\nint main(void) {\n"
             "    _Alignas(16) uint8_t act[64], wgt[64], sc[64];\n"
             "    _Alignas(16) uint32_t out_buf[32], gro_buf[4] = { 2u, 130u, 0u, 0u }, pfx_buf[4] = { 0u };\n"
             "    LmGemmArguments a;\n"
             "    memset(&a, 0, sizeof(a));\n"
             "    a.scale_a = LmScaleTensorNone(); a.scale_b = LmScaleTensorNone();\n"
             "    a.output_bf16 = (uint16_t *)out_buf;\n"
-            "    assert(LmGemmValidateShapeC(128u, 64u, 0u, SPARK_ACTIVATION_CODEC_NONE, 0u, 1u, &a, act, wgt, 128u, 128u, 1u, 1u, 128u, 128u, 1u, 0u) == LM_LAUNCH_OK);\n"
+            "    assert(ProbeCheck(128u, 64u, 0u, SPARK_ACTIVATION_CODEC_NONE, 0u, 1u, &a, act, wgt, 128u, 128u, 1u, 1u, 128u, 128u, 1u, 0u) == LM_LAUNCH_OK);\n"
             "    a.group_tile_prefix = pfx_buf;\n"
-            "    assert(LmGemmValidateShapeC(128u, 64u, 0u, SPARK_ACTIVATION_CODEC_NONE, 0u, 1u, &a, act, wgt, 128u, 128u, 1u, 2u, 128u, 128u, 1u, 1u) == LM_LAUNCH_ERR_SHAPE);\n"
+            "    assert(ProbeCheck(128u, 64u, 0u, SPARK_ACTIVATION_CODEC_NONE, 0u, 1u, &a, act, wgt, 128u, 128u, 1u, 2u, 128u, 128u, 1u, 1u) == LM_LAUNCH_ERR_SHAPE);\n"
             "    a.group_tile_prefix = 0; a.output_row_stride = 4096u;\n"
-            "    LmGemmGridC g128 = LmGemmComputeGridC(128u, 1u, 4096u, 0u);\n"
-            "    assert(LmGemmDispatchC(LM_FMT_BF16, LmFormatInfo(LM_FMT_BF16), 64u, 0u, 0u, &a, act, wgt, 128u, 4096u, g128, 0) == LM_LAUNCH_OK);\n"
+            "    LmGemmGridC g128 = ProbeGrid(128u, 1u, 4096u, 0u);\n"
+            "    assert(ProbeDisp(LM_FMT_BF16, LmFormatInfo(LM_FMT_BF16), 64u, 0u, 0u, &a, act, wgt, 128u, 4096u, g128, 0) == LM_LAUNCH_OK);\n"
             "    assert(g_last_id == LINEARSKL2_std_gemm_bf16_128x128 && g_last_n == 6u);\n"
             "    a.group_row_offset = gro_buf;\n"
-            "    assert(LmGemmDispatchC(LM_FMT_BF16, LmFormatInfo(LM_FMT_BF16), 64u, 0u, 0u, &a, act, wgt, 128u, 4096u, g128, 0) == LM_LAUNCH_OK);\n"
+            "    assert(ProbeDisp(LM_FMT_BF16, LmFormatInfo(LM_FMT_BF16), 64u, 0u, 0u, &a, act, wgt, 128u, 4096u, g128, 0) == LM_LAUNCH_OK);\n"
             "    assert(g_last_id == LINEARSKL2_std_gemm_mma_bf16_128 && g_last_n == 21u && g_last_gro == gro_buf);\n"
             "    a.scale_b.encoding = LM_SCALE_ENCODING_F32; a.scale_b.data = sc; a.scale_b.row_group_stride_entries = 1u;\n"
-            "    assert(LmGemmDispatchC(LM_FMT_FP8, LmFormatInfo(LM_FMT_FP8), 64u, 0u, 0u, &a, act, wgt, 128u, 4096u, g128, 0) == LM_LAUNCH_OK);\n"
+            "    assert(ProbeDisp(LM_FMT_FP8, LmFormatInfo(LM_FMT_FP8), 64u, 0u, 0u, &a, act, wgt, 128u, 4096u, g128, 0) == LM_LAUNCH_OK);\n"
             "    assert(g_last_id == LINEARSKL2_std_gemm_fp8_128x128 && g_last_n == 15u && g_last_gro == gro_buf);\n"
             "    a.output_bf16 = 0; a.output_f32 = (float *)((uint8_t *)out_buf + 4);\n"
-            "    assert(LmGemmDispatchC(LM_FMT_FP8, LmFormatInfo(LM_FMT_FP8), 64u, 0u, 0u, &a, act, wgt, 128u, 4096u, g128, 0) == LM_LAUNCH_OK);\n"
+            "    assert(ProbeDisp(LM_FMT_FP8, LmFormatInfo(LM_FMT_FP8), 64u, 0u, 0u, &a, act, wgt, 128u, 4096u, g128, 0) == LM_LAUNCH_OK);\n"
             "    assert(g_last_id == LINEARSKL2_std_gemm_mma_fp8_128 && g_last_n == 21u);\n"
             "    a.output_f32 = (float *)out_buf; a.output_column_offset = 1u; a.output_row_stride = 4098u;\n"
-            "    assert(LmGemmDispatchC(LM_FMT_FP8, LmFormatInfo(LM_FMT_FP8), 64u, 0u, 0u, &a, act, wgt, 128u, 4096u, g128, 0) == LM_LAUNCH_OK);\n"
+            "    assert(ProbeDisp(LM_FMT_FP8, LmFormatInfo(LM_FMT_FP8), 64u, 0u, 0u, &a, act, wgt, 128u, 4096u, g128, 0) == LM_LAUNCH_OK);\n"
             "    assert(g_last_id == LINEARSKL2_std_gemm_mma_fp8_128 && g_last_n == 21u);\n"
-            "    LmGemmGridC g16 = LmGemmComputeGridC(16u, 1u, 4096u, 0u);\n"
+            "    LmGemmGridC g16 = ProbeGrid(16u, 1u, 4096u, 0u);\n"
             "    a.output_column_offset = 0u; a.output_row_stride = 4096u;\n"
-            "    assert(LmGemmDispatchC(LM_FMT_BF16, LmFormatInfo(LM_FMT_BF16), 64u, 0u, 0u, &a, act, wgt, 128u, 4096u, g16, 0) == LM_LAUNCH_OK);\n"
+            "    assert(ProbeDisp(LM_FMT_BF16, LmFormatInfo(LM_FMT_BF16), 64u, 0u, 0u, &a, act, wgt, 128u, 4096u, g16, 0) == LM_LAUNCH_OK);\n"
             "    assert(g_last_id == LINEARSKL2_std_gemm_b32_bf16_128 && g_last_n == 15u && g_last_gro == gro_buf);\n"
             "    a.group_row_offset = 0; a.output_f32 = 0; a.output_bf16 = (uint16_t *)out_buf;\n"
-            "    LmGemmGridC ghuge = LmGemmComputeGridC(10000000u, 1u, 10000000u, 0u);\n"
+            "    LmGemmGridC ghuge = ProbeGrid(10000000u, 1u, 10000000u, 0u);\n"
             "    a.output_row_stride = 10000000u;\n"
-            "    assert(LmGemmDispatchC(LM_FMT_BF16, LmFormatInfo(LM_FMT_BF16), 64u, 0u, 0u, &a, act, wgt, 64u, 10000000u, ghuge, 0) == LM_LAUNCH_OK);\n"
+            "    assert(ProbeDisp(LM_FMT_BF16, LmFormatInfo(LM_FMT_BF16), 64u, 0u, 0u, &a, act, wgt, 64u, 10000000u, ghuge, 0) == LM_LAUNCH_OK);\n"
             "    assert(g_last_id == LINEARSKL2_std_gemm_mma_bf16_128);\n"
             "    LmStreamGemmArguments sa;\n"
             "    memset(&sa, 0, sizeof(sa));\n"
@@ -6172,7 +6174,7 @@ def test_wave5_wide_sass_and_issue_regressions():
     g5n_txt = (ROOT / "model-families" / "glm5_next" / "source" / "glm5_next_stage.h").read_text(encoding="utf-8")
     motif_txt = (ROOT / "model-families" / "motif" / "source" / "motif_stage.h").read_text(encoding="utf-8")
     q38_txt = (ROOT / "modules" / "qwen38_dspine_draft_stage" / "source" / "spark_qwen38_dspine_module.c").read_text(encoding="utf-8")
-    ds41_txt = (ROOT / "modules" / "dsv41_dspark_draft_stage" / "source" / "spark_dsv41_dspark_module.c").read_text(encoding="utf-8")
+    ds41_txt = (ROOT / "modules" / "dsv41_dspark_draft_stage" / "source" / "spark_dsv41_dspark_module.c").read_text(encoding="utf-8") + "\n" + (ROOT / "modules" / "dsv41_dspark_draft_stage" / "source" / "dsv41_dspark_pack.h").read_text(encoding="utf-8")
     msds_txt = (ROOT / "modules" / "muse_spark_dspark_draft_stage" / "source" / "spark_muse_spark_dspark_module.c").read_text(encoding="utf-8")
     mm3d_txt = (ROOT / "modules" / "minimax_m31_flash_dflash2_draft_stage" / "source" / "spark_minimax_m31_flash_dflash2_module.c").read_text(encoding="utf-8")
     dfl_txt = (ROOT / "inference" / "kernels" / "dflash2_stage_common.h").read_text(encoding="utf-8")

@@ -323,9 +323,11 @@ typedef struct Ds41DraftReq {
 } Ds41DraftReq;
 static SparkStatus Ds41FillDraft(Ds41State *st, const Ds41DraftReq *r)
 {
-	Ds41Draft *d = (&st->host->draft);
-	if ( r->anchor >= DS41_VOCAB || r->pos > UINT32_MAX - DS41_BLOCK )
+	if ( !st || !r || r->anchor >= DS41_VOCAB || r->pos > UINT32_MAX - DS41_BLOCK )
 		return SPARK_STATUS_INVALID_ARGUMENT;
+	if ( !st->host )
+		return SPARK_STATUS_INVALID_ARGUMENT;
+	Ds41Draft *d = &st->host->draft;
 	memset(d, 0, sizeof(*d));
 	d->ring = r->seq->cache;
 	for ( uint32_t i = 0u; i < DS41_BLOCK; i++ )
