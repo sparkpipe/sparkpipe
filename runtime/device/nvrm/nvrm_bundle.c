@@ -90,7 +90,7 @@ static SparkStatus bundle_alloc_names(
 	uint32_t index;
 	*out_names = NULL;
 	*out_count = 0u;
-	if (count == 0u) {
+	if (!count) {
 		return SPARK_STATUS_OK;
 	}
 	if (src == NULL) {
@@ -131,8 +131,8 @@ SparkStatus SparkNvrmRegisterImage(
 	if (image == NULL || out_library == NULL) {
 		return SPARK_STATUS_INVALID_ARGUMENT;
 	}
-	if (image->cubin == NULL || image->cubin_bytes == 0u ||
-		image->manifest == NULL || image->manifest_bytes == 0u) {
+	if (image->cubin == NULL || !image->cubin_bytes ||
+		image->manifest == NULL || !image->manifest_bytes) {
 		return SPARK_STATUS_INVALID_ARGUMENT;
 	}
 	*out_library = NULL;
@@ -187,7 +187,7 @@ SparkStatus SparkNvrmBundleLoad(const char *path, SparkNvrmBundle *out)
 SparkStatus SparkNvrmBundleLoadMemory(const uint8_t *data, size_t data_bytes, SparkNvrmBundle *out)
 {
 	SparkStatus status;
-	if (data == NULL || data_bytes == 0u || out == NULL) {
+	if (data == NULL || !data_bytes || out == NULL) {
 		return SPARK_STATUS_INVALID_ARGUMENT;
 	}
 	memset(out, 0, sizeof(*out));
@@ -232,7 +232,7 @@ void SparkNvrmBundleUnload(SparkNvrmBundle *bundle)
 		busy = NvrmBundleUnloadKernels(bundle, sync_all);
 		bundle_free_ptr(bundle->kernels);
 	}
-	if (bundle->library != NULL && busy == 0u) {
+	if (bundle->library != NULL && !busy) {
 		SparkStatus st = SparkDeviceLibraryUnload(bundle->library);
 		if (st == SPARK_STATUS_BUSY && sync_all != NULL &&
 			sync_all(SPARK_DEVICE_WAIT_FOREVER) == SPARK_STATUS_OK) {
@@ -458,11 +458,11 @@ SparkStatus SparkNvrmBundleOverrideDir(const char *dir)
 	return SPARK_STATUS_OK;
 }
 
-size_t SparkNvrmBundleOverrideDirCopy(char *out, size_t out_cap)
+size_t SparkNvrmOverrideCopy(char *out, size_t out_cap)
 {
 	size_t len = 0u;
 	const char *dir;
-	if (out == NULL || out_cap == 0u) {
+	if (out == NULL || !out_cap) {
 		return 0u;
 	}
 	out[0] = '\0';
@@ -471,7 +471,7 @@ size_t SparkNvrmBundleOverrideDirCopy(char *out, size_t out_cap)
 	if (dir != NULL && dir[0] != '\0') {
 		int32_t written = (int32_t)snprintf(out, out_cap, "%s", dir);
 		len = (written > 0 && (size_t)written < out_cap) ? (size_t)written : 0u;
-		if (len == 0u) {
+		if (!len) {
 			out[0] = '\0';
 		}
 	}
@@ -479,10 +479,10 @@ size_t SparkNvrmBundleOverrideDirCopy(char *out, size_t out_cap)
 	return len;
 }
 
-const char *SparkNvrmBundleOverrideDirGet(void)
+const char *SparkNvrmOverrideGet(void)
 {
-	const size_t len = SparkNvrmBundleOverrideDirCopy(nvrm_bundle_tls_dir, sizeof(nvrm_bundle_tls_dir));
-	return len != 0u ? nvrm_bundle_tls_dir : NULL;
+	const size_t len = SparkNvrmOverrideCopy(nvrm_bundle_tls_dir, sizeof(nvrm_bundle_tls_dir));
+	return len ? nvrm_bundle_tls_dir : NULL;
 }
 
 static SparkStatus NvrmBundleEnsureEntryLocked(
@@ -514,7 +514,7 @@ static SparkStatus NvrmBundleEnsureEntryLocked(
 		}
 		entry->next = nvrm_bundle_reg_head;
 		nvrm_bundle_reg_head = entry;
-	} else if (entry->required_count == 0u && kernel_count > 0u) {
+	} else if (!entry->required_count && kernel_count > 0u) {
 		status = bundle_alloc_names(names, kernel_count, &entry->required_names, &entry->required_count);
 		if (status != SPARK_STATUS_OK) {
 			return status;
@@ -570,7 +570,7 @@ SparkStatus SparkNvrmBundleRegisterPrefix(
 		}
 	}
 	pthread_mutex_unlock(&nvrm_bundle_reg_lock);
-	if (try_load != 0) {
+	if (try_load) {
 		BundleSwapSpec spec = {
 			path, arch_copy[0] != '\0' ? arch_copy : NULL,
 			(const char *const *)req_copy, req_count
@@ -644,7 +644,7 @@ SparkNvrmBundle *SparkNvrmBundleAcquireEmbedded(
 	return active;
 }
 
-SparkNvrmBundle *SparkNvrmBundleAcquireByKey(const void *key)
+SparkNvrmBundle *SparkNvrmAcquireKey(const void *key)
 {
 	SparkNvrmBundle *found = NULL;
 	SparkNvrmBundle *node;
@@ -654,7 +654,7 @@ SparkNvrmBundle *SparkNvrmBundleAcquireByKey(const void *key)
 	pthread_mutex_lock(&nvrm_bundle_live_lock);
 	for (node = nvrm_bundle_live_head; node != NULL && found == NULL; node = node->live_next) {
 		uint32_t rc = __atomic_load_n(&node->refcount, __ATOMIC_RELAXED);
-		while (node->container.cubin == key && rc != 0u) {
+		while (node->container.cubin == key && rc) {
 			if (__atomic_compare_exchange_n(
 					&node->refcount, &rc, rc + 1u, 1, __ATOMIC_ACQ_REL, __ATOMIC_RELAXED)) {
 				found = node;
@@ -666,7 +666,7 @@ SparkNvrmBundle *SparkNvrmBundleAcquireByKey(const void *key)
 	return found;
 }
 
-SparkNvrmBundle *SparkNvrmBundleAcquireForKernel(const char *kernel_name)
+SparkNvrmBundle *SparkNvrmAcquireKernel(const char *kernel_name)
 {
 	SparkNvrmBundle *found = NULL;
 	BundleRegistryEntry *entry;
@@ -707,7 +707,7 @@ static SparkStatus NvrmBundleSnapshotLocked(
 	for (entry = nvrm_bundle_reg_head; entry != NULL; entry = entry->next) {
 		count++;
 	}
-	if (count == 0u) {
+	if (!count) {
 		return SPARK_STATUS_OK;
 	}
 	items = bundle_alloc_reload_items(count);
@@ -748,7 +748,7 @@ SparkStatus SparkNvrmBundleReloadAll(SparkGpuStream stream)
 	pthread_mutex_lock(&nvrm_bundle_reg_lock);
 	status = NvrmBundleSnapshotLocked(dir_copy, sizeof(dir_copy), &items, &count);
 	pthread_mutex_unlock(&nvrm_bundle_reg_lock);
-	if (status != SPARK_STATUS_OK || count == 0u) {
+	if (status != SPARK_STATUS_OK || !count) {
 		return status;
 	}
 	for (index = 0u; index < count; ++index) {
@@ -781,7 +781,7 @@ SparkDeviceLibrary *SparkNvrmBundleAcquireLibrary(const char *kernel_name, Spark
 	if (out_bundle == NULL) {
 		return NULL;
 	}
-	*out_bundle = SparkNvrmBundleAcquireForKernel(kernel_name);
+	*out_bundle = SparkNvrmAcquireKernel(kernel_name);
 	return *out_bundle != NULL ? (*out_bundle)->library : NULL;
 }
 
