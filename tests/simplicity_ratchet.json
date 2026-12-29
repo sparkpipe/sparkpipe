@@ -72,15 +72,6 @@
       "assign_in_cond": 0,
       "goto_count": 0
     },
-    "model-families/common/validation/spark_gdn_reference.c": {
-      "max_nesting": 2,
-      "max_cognitive": 21,
-      "max_params": 10,
-      "max_bool_ops": 0,
-      "max_ternary_depth": 1,
-      "assign_in_cond": 0,
-      "goto_count": 0
-    },
     "model-families/hy4/source/hy4_stage.h": {
       "max_nesting": 3,
       "max_cognitive": 64,
@@ -90,30 +81,12 @@
       "assign_in_cond": 0,
       "goto_count": 0
     },
-    "model-families/inkling2/source/inkling2_stage.h": {
-      "max_nesting": 3,
-      "max_cognitive": 100,
-      "max_params": 18,
-      "max_bool_ops": 7,
-      "max_ternary_depth": 2,
-      "assign_in_cond": 29,
-      "goto_count": 0
-    },
     "model-families/k3/source/bind.c": {
       "max_nesting": 0,
       "max_cognitive": 0,
       "max_params": 12,
       "max_bool_ops": 0,
       "max_ternary_depth": 0,
-      "assign_in_cond": 0,
-      "goto_count": 0
-    },
-    "model-families/k3/source/k3_fast.h": {
-      "max_nesting": 1,
-      "max_cognitive": 22,
-      "max_params": 17,
-      "max_bool_ops": 23,
-      "max_ternary_depth": 1,
       "assign_in_cond": 0,
       "goto_count": 0
     },
@@ -169,24 +142,6 @@
       "max_bool_ops": 33,
       "max_ternary_depth": 2,
       "assign_in_cond": 7,
-      "goto_count": 0
-    },
-    "model-families/motif/source/motif_stage.h": {
-      "max_nesting": 3,
-      "max_cognitive": 73,
-      "max_params": 9,
-      "max_bool_ops": 6,
-      "max_ternary_depth": 1,
-      "assign_in_cond": 4,
-      "goto_count": 0
-    },
-    "model-families/raon1/source/raon1_stage.h": {
-      "max_nesting": 2,
-      "max_cognitive": 20,
-      "max_params": 8,
-      "max_bool_ops": 13,
-      "max_ternary_depth": 1,
-      "assign_in_cond": 0,
       "goto_count": 0
     },
     "node/draftd.c": {

@@ -54,13 +54,6 @@
       "max_func_name_words": 7,
       "sibling_collisions": 0
     },
-    "model-families/common/validation/spark_gdn_reference.c": {
-      "long_func_names": 0,
-      "max_func_name_chars": 37,
-      "wordy_func_names": 5,
-      "max_func_name_words": 7,
-      "sibling_collisions": 0
-    },
     "model-families/dsv41_flash/include/sparkpipe/spark_dsv41_flash_stagepack.h": {
       "long_func_names": 5,
       "max_func_name_chars": 49,

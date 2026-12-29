@@ -153,3 +153,36 @@ static inline SparkStatus Ink2MoeSmall(
 		SPARK_FAIL(SPARK_STATUS_INTERNAL_ERROR);
 	return SPARK_STATUS_OK;
 }
+
+static inline SparkStatus Ink2MoeMma(
+	Inkling2State *s, const Inkling2Layer *L, uint32_t r, uint32_t u, SparkGpuStream sm)
+{
+	static const uint8_t kId[12] = {
+		INKLING2SKL2_ink2_moe_nvfp4_mma_w1w3_m16, INKLING2SKL2_ink2_moe_nvfp4_mma_w1w3_m32,
+		INKLING2SKL2_ink2_moe_nvfp4_mma_w1w3_m64, INKLING2SKL2_ink2_moe_nvfp4_mma_w2_m16,
+		INKLING2SKL2_ink2_moe_nvfp4_mma_w2_m32, INKLING2SKL2_ink2_moe_nvfp4_mma_w2_m64,
+		INKLING2SKL2_ink2_moe_mxfp8_mma_w1w3_m16, INKLING2SKL2_ink2_moe_mxfp8_mma_w1w3_m32,
+		INKLING2SKL2_ink2_moe_mxfp8_mma_w1w3_m64, INKLING2SKL2_ink2_moe_mxfp8_mma_w2_m16,
+		INKLING2SKL2_ink2_moe_mxfp8_mma_w2_m32, INKLING2SKL2_ink2_moe_mxfp8_mma_w2_m64
+	};
+	const uint32_t le = INK2_LOCAL_EXPERTS;
+	uint32_t ti = r >= 128u ? 1u : 0u;
+	if ( r >= 512u ) ti = 2u;
+	const void *w1s[2] = { L->moe_w2, L->moe_w1 }, *s1s[2] = { L->moe_w2_scale, L->moe_w1_scale };
+	const void *w3s[2] = { L->moe_w2, L->moe_w3 }, *s3s[2] = { L->moe_w2_scale, L->moe_w3_scale };
+	const void *ins[2] = { s->moe_inter_bf16, s->q_in_bf16 };
+	const void *ous[2] = { s->moe_packed_out, s->moe_inter_bf16 };
+	const uint32_t ks[2] = { INK2_INTER, INK2_HIDDEN }, ns[2] = { INK2_HIDDEN, INK2_INTER };
+	const uint32_t gxs[2] = { le * ((INK2_HIDDEN + 127u) / 128u), le * ((INK2_INTER + 63u) / 64u) };
+	const float gcs[2] = { 0.0f, INK2_GATE_CAP }, ucs[2] = { 0.0f, INK2_UP_CAP };
+	const void *ptrs[8] = { w1s[u], s1s[u], w3s[u], s3s[u], ins[u], ous[u], s->group_row_offset, s->route_source_token };
+	const uint32_t u32s[3] = { le, ks[u], ns[u] };
+	SparkGpuArg a[13];
+	StagePackPtrs(a, ptrs, 8u);
+	StagePackU32s(a + 8, u32s, 3u);
+	a[11] = SGF(gcs[u]);
+	a[12] = SGF(ucs[u]);
+	const uint32_t idx = (L->is_mxfp8 ? 6u : 0u) + (u ? 0u : 3u) + ti;
+	STG_GPU(Inkling2Skl2LaunchArgs(kId[idx], gxs[u], 1u, 1u, 256u, 1u, 0u, sm, a, 13u));
+	return SPARK_STATUS_OK;
+}

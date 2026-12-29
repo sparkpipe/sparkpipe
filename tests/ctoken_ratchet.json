@@ -63,15 +63,6 @@
       "max_line_chars": 199,
       "packed_lines": 24
     },
-    "model-families/common/validation/spark_gdn_reference.c": {
-      "tokens": 5304,
-      "lines": 507,
-      "max_func_tokens": 442,
-      "max_func_lines": 35,
-      "long_lines": 15,
-      "max_line_chars": 227,
-      "packed_lines": 0
-    },
     "model-families/hy4/source/hy4_stage.h": {
       "tokens": 15907,
       "lines": 971,
@@ -80,15 +71,6 @@
       "long_lines": 224,
       "max_line_chars": 459,
       "packed_lines": 22
-    },
-    "model-families/inkling2/source/inkling2_stage.h": {
-      "tokens": 10995,
-      "lines": 677,
-      "max_func_tokens": 2602,
-      "max_func_lines": 132,
-      "long_lines": 141,
-      "max_line_chars": 346,
-      "packed_lines": 15
     },
     "model-families/k3/source/k3_resident_decode_stage_cuda.c": {
       "tokens": 10324,
@@ -143,24 +125,6 @@
       "long_lines": 147,
       "max_line_chars": 279,
       "packed_lines": 18
-    },
-    "model-families/motif/source/motif_stage.h": {
-      "tokens": 7953,
-      "lines": 513,
-      "max_func_tokens": 1864,
-      "max_func_lines": 93,
-      "long_lines": 105,
-      "max_line_chars": 520,
-      "packed_lines": 4
-    },
-    "model-families/raon1/source/raon1_stage.h": {
-      "tokens": 10422,
-      "lines": 693,
-      "max_func_tokens": 1300,
-      "max_func_lines": 47,
-      "long_lines": 94,
-      "max_line_chars": 279,
-      "packed_lines": 6
     },
     "node/draftd.c": {
       "tokens": 9147,
