@@ -51,6 +51,7 @@ typedef enum HostOperationKind {
 
 typedef struct HostEvent {
 	_Atomic uint32_t used;
+	_Atomic uint32_t inflight;
 	_Atomic uint32_t wake_seq;
 	_Atomic uint64_t recorded;
 	_Atomic uint64_t completed;

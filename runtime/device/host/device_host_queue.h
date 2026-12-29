@@ -46,6 +46,7 @@ static HostEvent *HostEventTake(void)
 	if (idx < 0)
 		return 0;
 	HostEvent *ev = &host_event_pool[idx];
+	atomic_store_explicit(&ev->inflight, 0u, memory_order_relaxed);
 	atomic_store_explicit(&ev->wake_seq, 0u, memory_order_relaxed);
 	atomic_store_explicit(&ev->recorded, 0u, memory_order_relaxed);
 	atomic_store_explicit(&ev->completed, 0u, memory_order_relaxed);
@@ -104,9 +105,10 @@ static void HostPublishQueueDone(HostQueue *q, uint64_t seq)
 	HostFutexWake(&q->done_seq);
 }
 
-static void HostCompleteRecord(const HostOperation *op)
+static void HostCompleteRecord(HostQueue *q, const HostOperation *op)
 {
 	HostEvent *ev = op->event;
+	atomic_fetch_add_explicit(&ev->inflight, 1u, memory_order_acq_rel);
 	if (atomic_load_explicit(&ev->completed, memory_order_acquire) < op->generation) {
 		const uint64_t now = SparkMonotonicNs();
 		uint64_t ts = atomic_load_explicit(&ev->timestamp_ns, memory_order_relaxed);
@@ -118,8 +120,10 @@ static void HostCompleteRecord(const HostOperation *op)
 				&ev->completed, &cur, op->generation, memory_order_release, memory_order_acquire)) {
 		}
 	}
+	HostPublishQueueDone(q, op->sequence);
 	atomic_fetch_add_explicit(&ev->wake_seq, 1u, memory_order_release);
 	HostFutexWake(&ev->wake_seq);
+	atomic_fetch_sub_explicit(&ev->inflight, 1u, memory_order_release);
 }
 
 static void HostRelaxedCopy(uint8_t *dst, const uint8_t *src, uint64_t bytes)
@@ -147,7 +151,7 @@ static void HostRelaxedFill(uint8_t *dst, uint8_t value, uint64_t bytes)
 		__atomic_store_n(&dst[i], value, __ATOMIC_RELAXED);
 }
 
-static void HostRun(const HostOperation *op)
+static void HostRun(HostQueue *q, const HostOperation *op)
 {
 	if (op->kind == HOST_OP_COPY) {
 		HostRelaxedCopy(op->destination, op->source, op->bytes);
@@ -156,7 +160,7 @@ static void HostRun(const HostOperation *op)
 	} else if (op->kind == HOST_OP_CALLBACK) {
 		op->function(op->context);
 	} else if (op->kind == HOST_OP_RECORD) {
-		HostCompleteRecord(op);
+		HostCompleteRecord(q, op);
 	} else if (op->kind == HOST_OP_WAIT) {
 		_Atomic uint64_t goal = op->generation;
 		(void)HostWaitCounter(&op->event->completed, &op->event->wake_seq, &goal, SPARK_DEVICE_WAIT_FOREVER);
@@ -171,7 +175,7 @@ static void *HostWorker(void *argument)
 		HostOperation *op = HostQueuePop(q);
 		if (op != 0) {
 			const uint64_t done = op->sequence;
-			HostRun(op);
+			HostRun(q, op);
 			atomic_store_explicit(&op->used, 0u, memory_order_release);
 			HostPublishQueueDone(q, done);
 			continue;
@@ -181,7 +185,7 @@ static void *HostWorker(void *argument)
 			if (op == 0)
 				break;
 			const uint64_t done = op->sequence;
-			HostRun(op);
+			HostRun(q, op);
 			atomic_store_explicit(&op->used, 0u, memory_order_release);
 			HostPublishQueueDone(q, done);
 			continue;
@@ -332,6 +336,8 @@ void SparkDeviceBackendEventDestroy(SparkDeviceEvent *event)
 	HostEvent *host = (HostEvent *)event->backend;
 	if (host == 0)
 		return;
+	while (atomic_load_explicit(&host->inflight, memory_order_acquire) != 0u)
+		sched_yield();
 	atomic_store_explicit(&host->used, 0u, memory_order_release);
 	event->backend = 0;
 }
@@ -365,7 +371,12 @@ SparkStatus SparkBackendQueueWaitEvt(SparkDeviceQueue *queue, SparkDeviceEvent *
 SparkStatus SparkDeviceBackendEventWait(SparkDeviceEvent *event, uint64_t timeout_ns)
 {
 	HostEvent *host = (HostEvent *)event->backend;
-	return HostWaitCounter(&host->completed, &host->wake_seq, &host->recorded, timeout_ns);
+	const SparkStatus st = HostWaitCounter(&host->completed, &host->wake_seq, &host->recorded, timeout_ns);
+	if (st == SPARK_STATUS_OK) {
+		while (atomic_load_explicit(&host->inflight, memory_order_acquire) != 0u)
+			sched_yield();
+	}
+	return st;
 }
 
 SparkStatus SparkDeviceBackendEventElapsed(
