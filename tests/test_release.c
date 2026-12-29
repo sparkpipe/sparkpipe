@@ -292,11 +292,14 @@ static void SparkTestReleaseMd08TemplateConfinement(void)
         SPARK_STATUS_SCHEMA_ERROR);
 }
 
+#include "test_release_md04_07_10.h"
+
 int main(void)
 {
     SparkTestReleaseParseResolveAndSync();
     SparkTestReleaseExampleResidentDeployment();
     SparkTestReleaseRejectsSymlinkDirectories();
     SparkTestReleaseMd08TemplateConfinement();
+    SparkTestReleaseMd04Md07Md10();
     return 0;
 }
