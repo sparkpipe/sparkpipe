@@ -59,70 +59,43 @@ uint64_t SparkIndexerCacheBytes(const SparkIndexerShape *shape, uint32_t pool_pa
 uint32_t SparkIndexerScoreStride(uint32_t positions);
 uint64_t SparkIndexerScoreBytes(uint32_t rows, uint32_t score_stride);
 uint64_t SparkIndexerSelectedBytes(uint32_t rows, uint32_t topk);
-uint64_t SparkIndexerAttentionScratchBytes(uint32_t rows, uint32_t heads, uint32_t value_dimension, uint32_t topk);
 uint32_t SparkIndexerVisibleKeys(const SparkIndexerShape *shape, uint32_t position);
-
-SparkStatus SparkIndexerStoreKeys(SparkDeviceOps *ops, SparkDeviceQueue *queue, const SparkIndexerCache *cache,
-	SparkTensor keys,
-	const SparkTensor *norm_weight, const SparkTensor *norm_bias, const SparkHeadRopeParams *rope,
-		SparkTensor sequence_of_row,
-	SparkTensor rope_positions, SparkTensor store_positions, const SparkIndexerShape *shape, uint32_t rows);
-SparkStatus SparkIndexerScore(SparkDeviceOps *ops, SparkDeviceQueue *queue, const SparkIndexerCache *cache,
-	SparkTensor query,
-	SparkTensor head_weight, SparkTensor sequence_of_row, SparkTensor row_positions, SparkTensor scores,
-		const SparkIndexerShape *shape,
-	uint32_t rows, uint32_t score_stride);
-SparkStatus SparkIndexerTopk(SparkDeviceOps *ops, SparkDeviceQueue *queue, SparkTensor scores, SparkTensor selected,
-	uint32_t rows,
-	uint32_t score_stride, uint32_t topk);
-SparkStatus SparkIndexerSelect(SparkDeviceOps *ops, SparkDeviceQueue *queue, const SparkIndexerCache *cache,
-	SparkTensor query,
-	SparkTensor head_weight, SparkTensor sequence_of_row, SparkTensor row_positions, SparkTensor scores,
-		SparkTensor selected,
-	const SparkIndexerShape *shape, uint32_t rows, uint32_t score_stride);
-SparkStatus SparkIndexerAttention(SparkDeviceOps *ops, SparkDeviceQueue *queue, const SparkOpsPaged *paged,
-	SparkTensor query, SparkTensor gate,
-	const SparkTensor *sinks, SparkTensor selected, uint32_t topk, uint32_t key_ratio, SparkTensor partial,
-		SparkTensor output,
-	const SparkAttentionParams *params);
-SparkStatus SparkIndexerStoreGatedKeys(SparkDeviceOps *ops, SparkDeviceQueue *queue, const SparkIndexerCache *cache,
-	SparkTensor keys,
-	SparkTensor gates, const SparkTensor *norm_weight, const SparkTensor *norm_bias, const SparkHeadRopeParams *rope,
-		SparkTensor sequence_of_row,
-	SparkTensor rope_positions, SparkTensor store_positions, const SparkIndexerShape *shape, uint32_t rows);
-SparkStatus SparkIndexerScorePooled(SparkDeviceOps *ops, SparkDeviceQueue *queue, const SparkIndexerCache *cache,
-	SparkTensor query,
-	SparkTensor head_weight, SparkTensor ape, SparkTensor sequence_of_row, SparkTensor row_positions, SparkTensor scores,
-	const SparkIndexerShape *shape, uint32_t rows, uint32_t score_stride);
-SparkStatus SparkIndexerScorePooledNorm(SparkDeviceOps *ops, SparkDeviceQueue *queue,
-	const SparkIndexerCache *cache, SparkTensor query, SparkTensor head_weight, SparkTensor ape,
-	const SparkIndexerPooledNorm *norm, SparkTensor sequence_of_row, SparkTensor row_positions,
-	SparkTensor scores, const SparkIndexerShape *shape, uint32_t rows, uint32_t score_stride);
-SparkStatus SparkIndexerExpandPools(SparkDeviceOps *ops, SparkDeviceQueue *queue, SparkTensor selected_pools,
-	SparkTensor row_positions,
-	SparkTensor selected, const SparkIndexerShape *shape, uint32_t rows, uint32_t width);
 uint32_t SparkIndexerExpandWidth(const SparkIndexerShape *shape);
 uint32_t SparkIndexerSlotPitch(const SparkIndexerShape *shape, uint32_t gated);
 uint64_t SparkIndexerPoolWindowBytes(const SparkIndexerShape *shape);
-uint64_t SparkIndexerAttentionExtraScratchBytes(uint32_t rows, uint32_t heads, uint32_t positions, uint32_t window,
-	uint32_t topk);
-SparkStatus SparkIndexerAttentionExtra(SparkDeviceOps *ops, SparkDeviceQueue *queue, const SparkOpsPaged *paged,
-	const SparkOpsPaged *extra,
-	SparkTensor query, const SparkTensor *sinks, SparkTensor selected, uint32_t topk, SparkTensor partial,
-		SparkTensor output,
-	const SparkAttentionParams *params, const uint32_t *host_positions);
-SparkStatus SparkIndexerPoolKeys(SparkDeviceOps *ops, SparkDeviceQueue *queue, SparkTensor window,
-	const SparkOpsSequences *sequences, SparkTensor keys,
-	SparkTensor pooled, const SparkIndexerShape *shape, uint32_t rows);
 uint32_t SparkIndexerBlockStride(uint32_t score_stride, uint32_t block_size);
-SparkStatus SparkIndexerCandidateBlocks(SparkDeviceOps *ops, SparkDeviceQueue *queue, SparkTensor scores,
-	SparkTensor row_positions, SparkTensor blocks,
-	SparkTensor candidates, const SparkIndexerShape *shape, uint32_t rows, uint32_t score_stride, uint32_t block_size,
-		uint32_t block_stride,
-	uint32_t candidate_blocks);
-SparkStatus SparkIndexerApplyCandidates(SparkDeviceOps *ops, SparkDeviceQueue *queue, SparkTensor scores,
-	SparkTensor row_positions, SparkTensor candidates,
-	const SparkIndexerShape *shape, uint32_t rows, uint32_t score_stride, uint32_t block_size, uint32_t candidate_blocks);
+
+#define SparkIndexerAttentionScratchBytes(r, h, vd, tk) SparkOpsAttentionGatherScratchBytes(r, h, vd, tk)
+#define SparkIndexerAttentionExtraScratchBytes(r, h, p, w, tk) SparkOpsExtraGatherBytes(r, h, p, w, tk)
+#define SPARK_IX(o, q, id, ...) SparkIndexerDispatch(o, q, id, &(const SparkOpsCall){__VA_ARGS__})
+
+#define SparkIndexerStoreKeys(o, q, ca, k, nw, nb, rp, sr, rpos, spos, sh, r) \
+	SPARK_IX(o, q, 4u, .ish = sh, .ica = ca, .irope = rp, .opt = {0, nw, nb}, .t = {k, sr, rpos, spos}, .u = {r, 0u})
+#define SparkIndexerStoreGatedKeys(o, q, ca, k, g, nw, nb, rp, sr, rpos, spos, sh, r) \
+	SPARK_IX(o, q, 4u, .ish = sh, .ica = ca, .irope = rp, .opt = {0, nw, nb}, .t = {k, sr, rpos, spos, g}, .u = {r, 1u})
+#define SparkIndexerScore(o, q, ca, qr, hw, sr, rpos, sc, sh, r, ss) \
+	SPARK_IX(o, q, 5u, .ish = sh, .ica = ca, .t = {qr, hw, sr, rpos, sc}, .u = {r, ss})
+#define SparkIndexerTopk(o, q, sc, sel, r, ss, tk) SPARK_IX(o, q, 6u, .t = {sc, sel}, .u = {r, ss, tk})
+#define SparkIndexerSelect(o, q, ca, qr, hw, sr, rpos, sc, sel, sh, r, ss) \
+	SPARK_IX(o, q, 7u, .ish = sh, .ica = ca, .t = {qr, hw, sr, rpos, sc, sel}, .u = {r, ss})
+#define SparkIndexerAttention(o, q, pgd, qr, g, sk, sel, tk, kr, pt, out, pv) \
+	SPARK_IX(o, q, 8u, .p = (const SparkAttentionParams *)(pv), .pg = pgd, .opt = {sk}, \
+		.t = {qr, g, sel, pt, out}, .u = {tk, kr})
+#define SparkIndexerScorePooledNorm(o, q, ca, qr, hw, ap, nm, sr, rpos, sc, sh, r, ss) \
+	SPARK_IX(o, q, 9u, .ish = sh, .ica = ca, .pnorm = nm, .t = {qr, hw, ap, sr, rpos, sc}, .u = {r, ss, 0u})
+#define SparkIndexerScorePooled(o, q, ca, qr, hw, ap, sr, rpos, sc, sh, r, ss) \
+	SPARK_IX(o, q, 9u, .ish = sh, .ica = ca, .t = {qr, hw, ap, sr, rpos, sc}, .u = {r, ss, 1u})
+#define SparkIndexerExpandPools(o, q, sp, rpos, sel, sh, r, w) \
+	SPARK_IX(o, q, 10u, .ish = sh, .t = {sp, rpos, sel}, .u = {r, w})
+#define SparkIndexerAttentionExtra(o, q, pgd, ex, qr, sk, sel, tk, pt, out, pv, hp) \
+	SPARK_IX(o, q, 11u, .p = (const SparkAttentionParams *)(pv), .pg = pgd, .pg2 = ex, \
+		.opt = {sk}, .host = {hp}, .t = {qr, sel, pt, out}, .u = {tk})
+#define SparkIndexerPoolKeys(o, q, wn, sq, k, pl, sh, r) \
+	SPARK_IX(o, q, 12u, .ish = sh, .seq = sq, .t = {wn, k, pl}, .u = {r})
+#define SparkIndexerCandidateBlocks(o, q, sc, rpos, bk, cd, sh, r, ss, bs, bstr, cb) \
+	SPARK_IX(o, q, 13u, .ish = sh, .t = {sc, rpos, bk, cd}, .u = {r, ss, bs, bstr, cb})
+#define SparkIndexerApplyCandidates(o, q, sc, rpos, cd, sh, r, ss, bs, cb) \
+	SPARK_IX(o, q, 14u, .ish = sh, .t = {sc, rpos, cd}, .u = {r, ss, bs, cb})
 
 #ifdef __cplusplus
 }

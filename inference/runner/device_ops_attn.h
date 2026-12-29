@@ -468,9 +468,7 @@ static uint64_t OpsIdxWeightBytes(const SparkIndexerParams *p)
 
 static uint64_t OpsIdxTableNeed(const SparkIndexerParams *p, uint64_t pt1)
 {
-	const uint32_t psq = (p->pool_pages + p->pages_per_sequence - 1u) / p->pages_per_sequence;
-	const uint32_t sq = p->sequences ? p->sequences : psq;
-	return (sq ? sq : 1ULL) * pt1;
+	return (p->sequences ? (uint64_t)p->sequences : 1ULL) * pt1;
 }
 
 static uint64_t OpsIdxPoolBytes(const SparkIndexerParams *p)

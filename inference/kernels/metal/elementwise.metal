@@ -1323,7 +1323,10 @@ kernel void spark_kv_compress(constant SparkCompressParams &p [[buffer(0)]], dev
 	if ( (positions[row] + 1u) % p.ratio != 0u )
 		return;
 	const uint lane = SparkSequenceOfRow(row_begin, p.sequences, row);
-	device const float *carried = state + (ulong)state_index[lane] * p.state_stride;
+	const uint state_slot = state_index[lane];
+	if ( state_slot >= p.state_slots )
+		return;
+	device const float *carried = state + (ulong)state_slot * p.state_stride;
 	const bool inside = row > row_begin[lane];
 	device const float *first_ptr = inside ? kv + at - p.width : carried + c;
 	device const float *first_score_ptr = inside ? score + at - p.width : carried + p.width + c;
@@ -1353,7 +1356,10 @@ kernel void spark_kv_compress_save(constant SparkCompressParams &p [[buffer(0)]]
 	const uint row = p.mapped != 0u ? row_map[last] : last;
 	if ( (positions[row] + 1u) % p.ratio == 0u )
 		return;
-	device float *carried = state + (ulong)state_index[lane] * p.state_stride;
+	const uint state_slot = state_index[lane];
+	if ( state_slot >= p.state_slots )
+		return;
+	device float *carried = state + (ulong)state_slot * p.state_stride;
 	const ulong at = (ulong)row * p.width + c;
 	if ( c + 4u <= p.width && (((ulong)(carried + c) | (ulong)(carried + p.width + c) | (ulong)(kv + at) | (ulong)(score + at)) & 15ul) == 0ul )
 	{
@@ -1591,7 +1597,9 @@ kernel void spark_kv_compress_window(constant SparkCompressParams &p [[buffer(0)
 	if ( c >= D || lane >= p.sequences ) return;
 	const uint begin = row_begin[lane], end = row_begin[lane + 1u];
 	if ( begin >= end ) return;
-	device float *st = state + (ulong)state_index[lane] * p.state_stride;
+	const uint state_slot = state_index[lane];
+	if ( state_slot >= p.state_slots ) return;
+	device float *st = state + (ulong)state_slot * p.state_stride;
 	if ( p.overlap == 0u )
 	{
 		float m = st[c], l = st[D + c], num = st[2u * D + c];

@@ -165,7 +165,7 @@ static void TestIndexerAndPagedKv(SparkDeviceOps *ops, SparkDeviceQueue *q)
 	Expect(SparkIndexerPoolKeys(ops, q, MakeT(1536u), &sq, MakeT(1024u), MakeT(1024u), &ish, 4u) ==
 		SPARK_STATUS_OK && ((const SparkIndexerParams *)g_last_const)->state_slots == 2u, "pool_keys 2-slot ok");
 
-	SparkIndexerCache ic = {.pool = MakeT(65536u), .page_table = MakeT(8u), .page_slots = 64u,
+	SparkIndexerCache ic = {.pool = MakeT(262144u), .page_table = MakeT(8u), .page_slots = 64u,
 		.pages_per_sequence = 2u, .pool_pages = 4u, .sequences = 2u};
 	Expect(SparkIndexerStoreKeys(ops, q, &ic, MakeT(1024u), 0, 0, 0, MakeT(16u), MakeT(16u), MakeT(16u), &ish, 4u) ==
 		SPARK_STATUS_INVALID_ARGUMENT, "idx_store 1-seq page_table refused");
@@ -173,6 +173,17 @@ static void TestIndexerAndPagedKv(SparkDeviceOps *ops, SparkDeviceQueue *q)
 		4u, 256u) == SPARK_STATUS_INVALID_ARGUMENT, "idx_score 1-seq page_table refused");
 	Expect(SparkIndexerScorePooled(ops, q, &ic, MakeT(16384u), MakeT(128u), MakeT(2048u), MakeT(16u), MakeT(16u),
 		MakeT(4096u), &ish, 4u, 256u) == SPARK_STATUS_INVALID_ARGUMENT, "idx_pooled 1-seq page_table refused");
+	ic.pool_pages = 2u;
+	Expect(SparkIndexerStoreKeys(ops, q, &ic, MakeT(1024u), 0, 0, 0, MakeT(16u), MakeT(16u), MakeT(16u), &ish, 4u) ==
+		SPARK_STATUS_INVALID_ARGUMENT && SparkIndexerScore(ops, q, &ic, MakeT(16384u), MakeT(128u), MakeT(16u),
+		MakeT(16u), MakeT(4096u), &ish, 4u, 256u) == SPARK_STATUS_INVALID_ARGUMENT, "idx pool=2 1-seq refused");
+	ic.pool_pages = 16u;
+	ic.page_table = MakeT(16u);
+	Expect(SparkIndexerStoreKeys(ops, q, &ic, MakeT(1024u), 0, 0, 0, MakeT(16u), MakeT(16u), MakeT(16u), &ish, 4u) ==
+		SPARK_STATUS_OK && SparkIndexerScore(ops, q, &ic, MakeT(16384u), MakeT(128u), MakeT(16u), MakeT(16u),
+		MakeT(4096u), &ish, 4u, 256u) == SPARK_STATUS_OK && ((const SparkIndexerParams *)g_last_const)->table_sequences
+		== 2u, "idx pool=16 2-seq ok");
+	ic.pool_pages = 4u;
 	ic.page_table = MakeT(24u);
 	Expect(SparkIndexerScore(ops, q, &ic, MakeT(16384u), MakeT(128u), MakeT(16u), MakeT(16u), MakeT(4096u), &ish,
 		4u, 256u) == SPARK_STATUS_OK && ((const SparkIndexerParams *)g_last_const)->table_sequences == 3u, "idx ok");

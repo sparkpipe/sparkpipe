@@ -133,6 +133,9 @@ typedef struct SparkIndexerPooledNorm
 	const SparkHeadRopeParams *rope;
 } SparkIndexerPooledNorm;
 
+struct SparkIndexerShape;
+struct SparkIndexerCache;
+
 typedef struct SparkOpsCall
 {
 	const void *p;
@@ -146,6 +149,9 @@ typedef struct SparkOpsCall
 	uint64_t u64;
 	uint32_t u[7];
 	float f[2];
+	const struct SparkIndexerShape *ish;
+	const struct SparkIndexerCache *ica;
+	const SparkHeadRopeParams *irope;
 } SparkOpsCall;
 
 SparkStatus SparkDeviceOpsOpen(SparkDeviceOps *ops, const char *library_path);
@@ -158,15 +164,15 @@ SparkTensor SparkTensorAt(const SparkDeviceBuffer *buffer, uint64_t offset, uint
 SparkTensor SparkTensorSlice(SparkTensor tensor, uint64_t offset, uint64_t bytes);
 SparkStatus SparkOpsDispatch(SparkDeviceOps *o, SparkDeviceQueue *q, uint32_t id, const SparkOpsCall *c);
 
-SparkStatus SparkOpsHeadScale(SparkDeviceOps *ops, SparkDeviceQueue *queue, SparkTensor values,
-	SparkTensor scale, const SparkTensor *bias, SparkTensor positions, const SparkPosHeadScaleParams *params);
-SparkStatus SparkOpsLayerNorm(SparkDeviceOps *ops, SparkDeviceQueue *queue, SparkTensor input,
-	SparkTensor weight, const SparkTensor *bias, SparkTensor output, const SparkNormParams *params);
-SparkStatus SparkOpsAffineNorm(SparkDeviceOps *ops, SparkDeviceQueue *queue, SparkTensor input,
-	const SparkTensor *weight, const SparkTensor *res_ab, SparkTensor output, const SparkAffineNormParams *params);
-SparkStatus SparkOpsKvCompressWindow(SparkDeviceOps *ops, SparkDeviceQueue *queue, SparkTensor kv,
-	SparkTensor score, SparkTensor ape, SparkTensor state, const SparkOpsSequences *sequences,
-	SparkTensor positions, const SparkTensor *row_map, SparkTensor pooled, const SparkCompressParams *params);
+SparkStatus SparkIndexerDispatch(SparkDeviceOps *o, SparkDeviceQueue *q, uint32_t id, const SparkOpsCall *c);
+#define SparkOpsHeadScale(o, q, v, sc, b, ps, pv) \
+	SparkIndexerDispatch(o, q, 0u, &(const SparkOpsCall){.p = pv, .opt = {b}, .t = {v, sc, ps}})
+#define SparkOpsLayerNorm(o, q, in, w, b, out, pv) \
+	SparkIndexerDispatch(o, q, 1u, &(const SparkOpsCall){.p = pv, .opt = {b}, .t = {in, w, out}})
+#define SparkOpsAffineNorm(o, q, in, w, ra, out, pv) \
+	SparkIndexerDispatch(o, q, 2u, &(const SparkOpsCall){.p = pv, .opt = {w, ra}, .t = {in, out}})
+#define SparkOpsKvCompressWindow(o, q, kv, sc, ap, st, sq, ps, rm, pl, pv) \
+	SparkIndexerDispatch(o, q, 3u, &(const SparkOpsCall){.p = pv, .seq = sq, .opt = {rm}, .t = {kv, sc, ap, st, ps, pl}})
 SparkStatus SparkOpsHadamard128(SparkDeviceOps *ops, SparkDeviceQueue *queue, SparkTensor data, uint64_t rows);
 
 uint64_t SparkOpsExtraGatherBytes(uint32_t rows, uint32_t heads, uint32_t positions, uint32_t window,

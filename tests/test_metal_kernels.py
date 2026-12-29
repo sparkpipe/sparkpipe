@@ -17,6 +17,7 @@ def check_it03_bounds() -> int:
         ("inference/kernels/metal/indexer.metal", "state_slot >= p.state_slots", 1),
         ("inference/kernels/metal/attention.metal", "sequence < table_sequences", 1),
         ("inference/kernels/metal/ngram.metal", "state_slot >= p.state_slots", 2),
+        ("inference/kernels/metal/elementwise.metal", "state_slot >= p.state_slots", 3),
     ]:
         if (ROOT / rel).read_text(encoding="utf-8").count(token) < count:
             print(f"FAIL IT-03 guard missing in {rel}: {token}")
