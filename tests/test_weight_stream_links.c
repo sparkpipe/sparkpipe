@@ -1,3 +1,5 @@
+#include <arpa/inet.h>
+#include <assert.h>
 #include <fcntl.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -122,8 +124,102 @@ static uint32_t LinksAimed(const SparkWeightStream *stream, uint32_t peer, uint3
 		spark_stub_ibv_qp_remote_qpn(qp->qp_num) == (int)((link == WEIGHT_STREAM_PAIR ? 0x8000u : 0x7000u) + peer) ? 1u : 0u;
 }
 
+static uint8_t g_ws_region[1u << 18];
+
+static SparkStatus ws_test_gather(void *ctx, const void *mine, void *all, uint64_t bpr)
+{
+	const uint32_t rank = *(const uint32_t *)ctx;
+	SparkWeightStreamEndpoint (*tbl)[WEIGHT_STREAM_ROW] = (SparkWeightStreamEndpoint (*)[WEIGHT_STREAM_ROW])all;
+	memset(all, 0, (size_t)bpr * 4u);
+	memcpy(tbl[rank], mine, (size_t)bpr);
+	for (uint32_t p = 0u; p < 4u; p++) {
+		if (p != rank) {
+			tbl[p][rank].qpn = 0x7000u + p;
+			tbl[p][rank].rkey = 0x51u;
+			tbl[p][rank].address = 0x1000u;
+			tbl[p][rank].gid[10] = 0xffu;
+			tbl[p][rank].gid[11] = 0xffu;
+			tbl[p][rank].gid[12] = 10u;
+			tbl[p][rank].gid[15] = (uint8_t)(1u + p);
+		}
+	}
+	return SPARK_STATUS_OK;
+}
+
+static void test_sd08_weight_stream(void)
+{
+	uint32_t rank = 0u;
+	SparkWeightStream *stream = 0;
+	SparkWeightStreamConfig cfg;
+	WeightStreamCall call;
+	WeightStreamArrival a1, a2, a3, unsched, r1, r2;
+
+	spark_stub_ibv_reset();
+	memset(&cfg, 0, sizeof(cfg));
+	cfg.rank = 0u;
+	cfg.ranks = 4u;
+	cfg.chunk_bytes = 4096u;
+	cfg.depth = 8u;
+	cfg.fabric_gid_index = 3u;
+	cfg.pair_gid_index = 3u;
+	cfg.traffic_class = 106u;
+	cfg.fabric_device = "rocep1s0f1";
+	cfg.region = g_ws_region;
+	cfg.region_bytes = sizeof(g_ws_region);
+	cfg.gather = ws_test_gather;
+	cfg.gather_context = &rank;
+	assert(SparkWeightStreamOpen(&cfg, &stream) == SPARK_STATUS_OK);
+
+	stream->call_epoch = 10u;
+	a1 = (WeightStreamArrival){10u, 5u, 0u, 1u, 0u, 0u};
+	a2 = (WeightStreamArrival){10u, 261u, 0u, 2u, 0u, 0u};
+	a3 = (WeightStreamArrival){10u, 0x3a000005u, 0u, 2u, 0u, 0u};
+	unsched = (WeightStreamArrival){10u, 5u, 0u, 3u, 0u, 0u};
+	r1 = (WeightStreamArrival){10u, 5u, 0u, 1u, 1u, 0u};
+	r2 = (WeightStreamArrival){10u, 5u, 0u, 1u, 1u, 0u};
+	assert(ws_stash_early(stream, &a1) == SPARK_STATUS_OK);
+	assert(ws_stash_early(stream, &a2) == SPARK_STATUS_OK);
+	assert(ws_stash_early(stream, &a3) == SPARK_STATUS_OK);
+	assert(ws_stash_early(stream, &unsched) == SPARK_STATUS_OK);
+	assert(ws_stash_early(stream, &r1) == SPARK_STATUS_OK);
+	assert(ws_stash_early(stream, &r2) == SPARK_STATUS_OK);
+
+	memset(&call, 0, sizeof(call));
+	call.tag = 5u;
+	call.peer_exp[0][1] = 1u;
+	call.peer_exp[0][2] = 1u;
+	assert(ws_drain_early(stream, &call) == SPARK_STATUS_OK);
+	assert(call.got[0] == 1u);
+	assert(call.peer_got[0][1] == 1u);
+	assert(call.peer_got[0][2] == 0u);
+	assert(call.ready[0] == (1u << 1));
+	assert(stream->early_count == 4u);
+
+	{
+		uint32_t repost[SPARK_WEIGHT_STREAM_MAX_RANKS] = {0};
+		struct ibv_wc wc;
+		SparkStatus st;
+		memset(&wc, 0, sizeof(wc));
+		wc.status = IBV_WC_SUCCESS;
+		wc.opcode = IBV_WC_RECV_RDMA_WITH_IMM;
+		wc.imm_data = htonl(777u);
+		wc.qp_num = stream->links[0].qps[1]->qp_num;
+		stream->early_count = WEIGHT_STREAM_EARLY_CAP;
+		memset(&call, 0, sizeof(call));
+		call.tag = 999u;
+		st = ws_handle_wc(stream, &call, 0u, &wc, repost);
+		assert(st == SPARK_STATUS_CAPACITY_EXCEEDED);
+		assert(repost[1] == 1u);
+		assert(ws_repost_link_qps(&stream->links[0], stream->config.ranks, repost) == SPARK_STATUS_OK);
+	}
+
+	SparkWeightStreamClose(stream);
+}
+
+
 int main(void)
 {
+	test_sd08_weight_stream();
 	char log_path[] = "/tmp/weight-stream-links-XXXXXX";
 	SparkWeightStream *stream = 0;
 	int fd = mkstemp(log_path);
@@ -195,7 +291,7 @@ int main(void)
 				uint32_t seen_dst = 0u;
 				for (r=0u; r<n; r++)
 				{
-					uint32_t dst = WeightStreamSchedulePeer(r,n,step);
+					uint32_t dst = ws_schedule_peer(r,n,step);
 					if ( dst >= n || dst == r || (seen_dst & (1u << dst)) != 0u )
 						ok = 0u;
 					seen_dst |= 1u << dst;
@@ -207,7 +303,7 @@ int main(void)
 			{
 				uint32_t seen_peer = 0u;
 				for (step=1u; step<n; step++)
-					seen_peer |= 1u << WeightStreamSchedulePeer(r,n,step);
+					seen_peer |= 1u << ws_schedule_peer(r,n,step);
 				if ( seen_peer != (((1u << n) - 1u) & ~(1u << r)) )
 					ok = 0u;
 			}
@@ -216,9 +312,9 @@ int main(void)
 	}
 
 	{
-		CHECK(WeightStreamSignalStride(1u) == 1u && WeightStreamSignalStride(2u) == 1u &&
-			WeightStreamSignalStride(8u) == 4u && WeightStreamSignalStride(16u) == 8u &&
-			WeightStreamSignalStride(64u) == WEIGHT_STREAM_SIGNAL_STRIDE,
+		CHECK(ws_signal_stride(1u) == 1u && ws_signal_stride(2u) == 1u &&
+			ws_signal_stride(8u) == 4u && ws_signal_stride(16u) == 8u &&
+			ws_signal_stride(64u) == WEIGHT_STREAM_SIGNAL_STRIDE,
 			"signal stride respects queue depth bounds and caps at stride limit");
 		CHECK(LinksOpen(LINKS_PAIR,3u,&stream,log_path) == SPARK_STATUS_OK && stream != 0,"e14 verbs test opens stream");
 		if ( stream != 0 )
@@ -245,7 +341,7 @@ int main(void)
 				"e14: large WR uses DMA, sets signaled, and carries batched retire count");
 			CHECK(stream->links[WEIGHT_STREAM_PAIR].outstanding[1] == 3u,
 				"e14: outstanding tracks all 3 posted WRs");
-			CHECK(WeightStreamPostReceives(stream->links[WEIGHT_STREAM_PAIR].qps[1],128u) == SPARK_STATUS_OK,
+			CHECK(ws_post_receives(stream->links[WEIGHT_STREAM_PAIR].qps[1],128u) == SPARK_STATUS_OK,
 				"e14: batched chained ibv_post_recv succeeds across multiple batches");
 			SparkWeightStreamClose(stream);
 			stream = 0;

@@ -5991,10 +5991,10 @@ def test_wave4_sass_peepholes_and_issue_regressions():
 
     m_rope_e = re.search(r"typedef enum LmRopePairing.*?\n\} LmRopeRounding;", attn_txt, re.S)
     m_rope = re.search(r"typedef struct LmRopeLaunchReq\b.*?#define LmRopeLaunchC\(.*?\(sm\)\)", attn_txt, re.S)
-    m_proj = re.search(r"static inline SparkGpuError LmRopePerHeadDispatchC\(.*?\nstatic inline SparkGpuError LmExtractRopePerHeadLaunchC\(.*?\n\}", proj_txt, re.S)
-    m_lin = re.search(r"static inline SparkGpuError LmDeltaRuleChunkDispatchC\(.*?\nstatic inline SparkGpuError LmDeltaRuleLaunchC\(.*?\n\}", lin_txt, re.S)
-    m_yarn = re.search(r"static inline void DsparkFillYarnHost\(.*?\nstatic inline SparkStatus DsparkUploadYarnTable\(.*?\n\}", dsp_txt, re.S)
-    m_split = re.search(r"static inline void DsparkPagedComputeSplits\(.*?\n\}", dsp_txt, re.S)
+    m_proj = re.search(r"#define LM_RHD_P\b.*?#define LmExtractRopePerHeadLaunchC lm_extract_rope_head", proj_txt, re.S)
+    m_lin = re.search(r"#define LM_DCD_P\b.*?#define LmDeltaRuleLaunchC lm_delta_run", lin_txt, re.S)
+    m_yarn = re.search(r"static inline uint32_t dspark_pos_double\(.*?\nstatic inline SparkStatus DsparkUploadYarnTable\(.*?\n\}", dsp_txt, re.S)
+    m_split = re.search(r"#define DSPARK_SPLIT_CALC_PARAMS.*?\nstatic inline void DsparkPagedComputeSplits\(.*?\n\}", dsp_txt, re.S)
     m_glm = re.search(r"typedef struct GlmRowShare.*?\nstatic inline GlmRowShare GlmRowShareOf\(.*?\n\}", glm_txt, re.S)
     m_gc4_cp = re.search(r"static SparkStatus Gc4mCopySlots\(.*?\n\}", gc4m_txt, re.S)
     assert m_rope_e and m_rope and m_proj and m_lin and m_yarn and m_split and m_glm and m_gc4_cp
@@ -6188,7 +6188,7 @@ def test_wave5_wide_sass_and_issue_regressions():
     assert "!isfinite(prf) || prf <= 0.0f || prf > 1.0f" in mm3d_txt and 'DsparkGetFloatReq(doc, ckpt, "rms_norm_eps", &st->epsilon, true)' in mm3d_txt
     assert "!isfinite(1.0f / st->softcap)" in dfl_txt and 'DsparkGetFloatReq(doc, ckpt, "rms_norm_eps", &st->epsilon, true)' in dfl_txt
     gc4p_txt = (ROOT / "tools" / "sparkpipe_pack_gigachat4.h").read_text(encoding="utf-8")
-    assert "(uint64_t)c->heads * qk <= UINT32_MAX" in gc4p_txt and "(uint64_t)nr > UINT32_MAX / 2u" in gc4p_txt
+    assert "(uint64_t)c->heads * qk > UINT32_MAX" in gc4p_txt and "(uint64_t)sp->nr > UINT32_MAX / 2u" in gc4p_txt
 
     m_msds = re.search(r"static float MsDsBf16ToF32\(.*?\nstatic SparkStatus MsDsPrecomputeGate\(.*?\n\}", msds_txt, re.S)
     m_span = re.search(r"static inline uint32_t DsparkPagedSpanHeld\(.*?\n\}", dsp_txt, re.S)
@@ -6200,6 +6200,7 @@ def test_wave5_wide_sass_and_issue_regressions():
         c_src = td / "wave5_probe.c"
         c_bin = td / "wave5_probe"
         c_src.write_text(
+            "#define _DEFAULT_SOURCE\n"
             "#include <assert.h>\n"
             "#include <math.h>\n"
             "#include <pthread.h>\n"

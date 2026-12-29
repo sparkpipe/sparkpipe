@@ -540,8 +540,156 @@ static void test_fm07_alloc_verify_and_cfg(const char *pack_path)
 	free(ns);
 }
 
+static SparkStatus fm09_copy_paged_rows(
+	DsparkPagedSequence *dst, const DsparkPagedSequence *src, uint64_t at, uint64_t stop, void *ctx)
+{
+	uint32_t *calls = (uint32_t *)ctx;
+	(void)dst;
+	(void)src;
+	assert(stop > at);
+	(*calls)++;
+	return SPARK_STATUS_OK;
+}
+
+static SparkStatus fm09_copy_ring_slots(
+	DsparkRingSequence *dst, const DsparkRingSequence *src, uint32_t slot, uint32_t count, void *ctx)
+{
+	uint32_t *calls = (uint32_t *)ctx;
+	(void)dst;
+	(void)src;
+	(void)slot;
+	assert(count > 0u);
+	(*calls)++;
+	return SPARK_STATUS_OK;
+}
+
+static void test_fm09_ring_first_gt_zero(DsparkRingPool *rpool)
+{
+	uint32_t long_comm[20];
+	SparkDraftServerRequest req;
+	uint32_t copy_calls = 0u;
+	for (uint32_t i = 0u; i < 20u; i++) {
+		long_comm[i] = 100u + i;
+	}
+	DsparkRingReset(16u, &rpool->sequences[0]);
+	rpool->sequences[0].live = 1u;
+	rpool->sequences[0].id = 10u;
+	rpool->sequences[0].last_used = 99u;
+	for (uint32_t p = 4u; p < 20u; p++) {
+		rpool->sequences[0].positions[p % 16u] = (int64_t)p;
+		rpool->sequences[0].tokens[p % 16u] = (p == 5u) ? 9999u : long_comm[p];
+	}
+	DsparkRingReset(16u, &rpool->sequences[2]);
+	rpool->sequences[2].live = 1u;
+	rpool->sequences[2].id = 20u;
+	memset(&req, 0, sizeof(req));
+	req.sequence_id = 20u;
+	req.position = 20u;
+	req.committed_token_ids = long_comm;
+	req.committed_token_count = 20u;
+	assert(DsparkRingFillFromDonors(rpool, &rpool->sequences[2], &req, 4u, fm09_copy_ring_slots, &copy_calls) == SPARK_STATUS_OK);
+	assert(copy_calls == 0u);
+	assert(rpool->sequences[2].positions[4u % 16u] == -1);
+	assert(rpool->sequences[2].positions[7u % 16u] == -1);
+}
+
+static void test_fm09_donor_fill(void)
+{
+	DsparkPagedPool *pool = (DsparkPagedPool *)calloc(1u, sizeof(DsparkPagedPool));
+	DsparkPagedSequence *donor_ret, *donor_gap, *dst;
+	uint32_t committed[12] = {10u, 11u, 12u, 13u, 14u, 15u, 16u, 17u, 18u, 19u, 20u, 21u};
+	SparkDraftServerRequest req;
+	uint32_t copy_calls = 0u;
+	DsparkRingPool rpool = {0};
+	uint16_t *rcaches = 0;
+
+	assert(pool != 0);
+	DsparkPagedPoolConfig(pool, 4u, 8u, 64u, 80u, 8u, 8192u);
+	assert(pool->sequences_max == DSPARK_PAGED_MAX_SEQ);
+	assert(pool->slab_base != 0);
+
+	donor_ret = DsparkPagedFind(pool, 1001u, 1u);
+	assert(DsparkPagedEnsurePages(pool, donor_ret, 8u, 0) == SPARK_STATUS_OK);
+	for (uint32_t i = 0u; i < 8u; i++) {
+		donor_ret->held[i] = 1u;
+		donor_ret->tokens[i] = committed[i];
+	}
+	donor_ret->held_end = 8u;
+	donor_ret->retired = 1u;
+
+	donor_gap = DsparkPagedFind(pool, 1002u, 1u);
+	assert(DsparkPagedEnsurePages(pool, donor_gap, 8u, 0) == SPARK_STATUS_OK);
+	for (uint32_t i = 0u; i < 8u; i++) {
+		donor_gap->tokens[i] = committed[i];
+		donor_gap->held[i] = (i == 5u) ? 0u : 1u;
+	}
+	donor_gap->held_end = 8u;
+
+	dst = DsparkPagedFind(pool, 2001u, 1u);
+	assert(DsparkPagedEnsurePages(pool, dst, 2u, 0) == SPARK_STATUS_OK);
+	dst->held[0] = 1u;
+	dst->tokens[0] = committed[0];
+	dst->held_end = 1u;
+
+	memset(&req, 0, sizeof(req));
+	req.sequence_id = 2001u;
+	req.position = 8u;
+	req.committed_token_ids = committed;
+	req.committed_token_count = 8u;
+
+	assert(DsparkPagedTokensMatch(pool, dst, &req) == 0u);
+	assert(dst->verified == 0u);
+
+	assert(DsparkPagedFillFromDonors(pool, dst, &req, fm09_copy_paged_rows, &copy_calls) == SPARK_STATUS_OK);
+	assert(copy_calls == 1u);
+	assert(dst->held_end == 5u);
+	assert(DsparkPagedSpanHeld(pool, dst, 0u, 5u) == 1u);
+	assert(DsparkPagedSpanHeld(pool, dst, 0u, 6u) == 0u);
+	assert(dst->held[5] == 0u && dst->held[6] == 0u);
+	assert(DsparkPagedTokensMatch(pool, dst, &req) == 0u);
+
+	for (uint32_t k = 5u; k < 8u; k++) {
+		dst->held[k] = 1u;
+		dst->tokens[k] = committed[k];
+	}
+	dst->held_end = 8u;
+	assert(DsparkPagedTokensMatch(pool, dst, &req) == 1u);
+	assert(dst->verified == 8u);
+
+	dst->verified = 0u;
+	dst->tokens[3] = 999u;
+	assert(DsparkPagedTokensMatch(pool, dst, &req) == 0u);
+	DsparkPagedFreeAll(pool);
+	free(pool);
+
+	assert(DsparkRingPoolInit(&rpool, 16u, 8u, 4096u, 32u, &rcaches));
+	DsparkRingReset(16u, &rpool.sequences[0]);
+	rpool.sequences[0].live = 1u;
+	rpool.sequences[0].id = 1u;
+	for (uint32_t i = 0u; i < 6u; i++) {
+		if (i != 4u) {
+			rpool.sequences[0].positions[i] = (int64_t)i;
+			rpool.sequences[0].tokens[i] = committed[i];
+		}
+	}
+	DsparkRingReset(16u, &rpool.sequences[1]);
+	rpool.sequences[1].live = 1u;
+	rpool.sequences[1].id = 2u;
+	copy_calls = 0u;
+	req.position = 6u;
+	assert(DsparkRingFillFromDonors(&rpool, &rpool.sequences[1], &req, 0u, fm09_copy_ring_slots, &copy_calls) == SPARK_STATUS_OK);
+	assert(rpool.sequences[1].positions[3] == 3);
+	assert(rpool.sequences[1].positions[4] == -1);
+	assert(rpool.sequences[1].positions[5] == -1);
+	test_fm09_ring_first_gt_zero(&rpool);
+	(void)SparkGpuFree(rcaches);
+	DsparkRingPoolDestroy(&rpool);
+}
+
+
 int main(int argc, char **argv)
 {
+	test_fm09_donor_fill();
 	const char *pack_path = argc > 1 ? argv[1] : "/tmp/nem_w10b_fm_probe.pack";
 	test_fm01_regressions();
 	test_fm02_regressions();

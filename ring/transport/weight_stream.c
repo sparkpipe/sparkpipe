@@ -251,42 +251,54 @@ static SparkStatus ws_send_ready(
 }
 
 static SparkStatus ws_stash_early(
-	SparkWeightStream *stream, uint32_t immediate, uint32_t link)
+	SparkWeightStream *stream, const WeightStreamArrival *item)
 {
 	if (stream->early_count >= WEIGHT_STREAM_EARLY_CAP) {
 		SPARK_FAIL(SPARK_STATUS_CAPACITY_EXCEEDED);
 	}
-	stream->early[stream->early_count].immediate = immediate;
-	stream->early[stream->early_count].link = link;
-	stream->early_count++;
+	stream->early[stream->early_count++] = *item;
 	return SPARK_STATUS_OK;
 }
 
-static SparkStatus ws_record_arrival(
-	WeightStreamCall *call, uint32_t immediate, uint32_t link)
+static uint32_t ws_arrival_matches(
+	const WeightStreamCall *call, const WeightStreamArrival *item)
 {
-	if (ws_imm_chunk(immediate) == WEIGHT_STREAM_READY_CHUNK) {
-		call->ready[link] |= 1u << ws_imm_source(immediate);
-		return SPARK_STATUS_OK;
+	if (item->imm_tag != (call->tag & WEIGHT_STREAM_IMM_TAG_MASK)) {
+		return 0u;
 	}
-	call->got[link]++;
-	return SPARK_STATUS_OK;
+	if (item->is_ready != 0u) {
+		return ((call->ready[item->link] >> item->peer) & 1u) == 0u ? 1u : 0u;
+	}
+	return call->peer_got[item->link][item->peer] < call->peer_exp[item->link][item->peer] ? 1u : 0u;
+}
+
+static void ws_record_arrival(WeightStreamCall *call, const WeightStreamArrival *item)
+{
+	if (item->is_ready != 0u) {
+		call->ready[item->link] |= 1u << item->peer;
+		return;
+	}
+	call->peer_got[item->link][item->peer]++;
+	call->got[item->link]++;
 }
 
 static SparkStatus ws_drain_early(SparkWeightStream *stream, WeightStreamCall *call)
 {
 	uint32_t idx, kept = 0u;
-	SparkStatus st = SPARK_STATUS_OK;
 	for (idx = 0u; idx < stream->early_count; idx++) {
 		WeightStreamArrival item = stream->early[idx];
-		if (st == SPARK_STATUS_OK && ws_imm_tag(item.immediate) == (call->tag & 0xffu)) {
-			st = ws_record_arrival(call, item.immediate, item.link);
+		if (stream->call_epoch > WEIGHT_STREAM_EARLY_CAP &&
+				item.epoch < stream->call_epoch - WEIGHT_STREAM_EARLY_CAP) {
+			SPARK_FAIL(SPARK_STATUS_IO_ERROR);
+		}
+		if (ws_arrival_matches(call, &item) != 0u) {
+			ws_record_arrival(call, &item);
 		} else {
 			stream->early[kept++] = item;
 		}
 	}
 	stream->early_count = kept;
-	return st;
+	return SPARK_STATUS_OK;
 }
 
 static SparkStatus ws_handle_wc(
@@ -297,6 +309,7 @@ static SparkStatus ws_handle_wc(
 	uint32_t repost[SPARK_WEIGHT_STREAM_MAX_RANKS])
 {
 	WeightStreamLink *link = &stream->links[link_idx];
+	WeightStreamArrival item;
 	uint32_t peer, imm;
 	if (wc->status != IBV_WC_SUCCESS) {
 		const char *lname = link_idx == WEIGHT_STREAM_PAIR ? "pair" : "fabric";
@@ -314,15 +327,37 @@ static SparkStatus ws_handle_wc(
 		return SPARK_STATUS_OK;
 	}
 	peer = ws_find_peer(link, wc->qp_num, stream->config.ranks);
-	if (peer == stream->config.ranks) {
+	if (peer >= stream->config.ranks) {
 		SPARK_FAIL(SPARK_STATUS_IO_ERROR);
 	}
 	repost[peer]++;
 	imm = ntohl(wc->imm_data);
-	if (ws_imm_tag(imm) == (call->tag & 0xffu)) {
-		return ws_record_arrival(call, imm, link_idx);
+	item.epoch = stream->call_epoch;
+	item.imm_tag = ws_imm_tag(imm);
+	item.link = (uint8_t)link_idx;
+	item.peer = (uint8_t)peer;
+	item.is_ready = (uint8_t)ws_imm_is_ready(imm);
+	item.reserved = 0u;
+	if (ws_arrival_matches(call, &item) != 0u) {
+		ws_record_arrival(call, &item);
+		return SPARK_STATUS_OK;
 	}
-	return ws_stash_early(stream, imm, link_idx);
+	return ws_stash_early(stream, &item);
+}
+
+static SparkStatus ws_repost_link_qps(
+	WeightStreamLink *link, uint32_t ranks, const uint32_t repost[SPARK_WEIGHT_STREAM_MAX_RANKS])
+{
+	SparkStatus first_err = SPARK_STATUS_OK;
+	for (uint32_t peer = 0u; peer < ranks; peer++) {
+		if (repost[peer] != 0u) {
+			SparkStatus st = ws_post_receives(link->qps[peer], repost[peer]);
+			if (st != SPARK_STATUS_OK && first_err == SPARK_STATUS_OK) {
+				first_err = st;
+			}
+		}
+	}
+	return first_err;
 }
 
 static SparkStatus ws_poll_link(
@@ -331,9 +366,8 @@ static SparkStatus ws_poll_link(
 	WeightStreamLink *link = &stream->links[link_idx];
 	struct ibv_wc done[WEIGHT_STREAM_POLL];
 	uint32_t repost[SPARK_WEIGHT_STREAM_MAX_RANKS];
-	int32_t count, item;
-	uint32_t peer;
-	count = ibv_poll_cq(link->cq, WEIGHT_STREAM_POLL, done);
+	SparkStatus first_err = SPARK_STATUS_OK, post_err;
+	int32_t count = ibv_poll_cq(link->cq, WEIGHT_STREAM_POLL, done);
 	if (count < 0) {
 		SPARK_FAIL(SPARK_STATUS_IO_ERROR);
 	}
@@ -341,30 +375,23 @@ static SparkStatus ws_poll_link(
 		return SPARK_STATUS_OK;
 	}
 	memset(repost, 0, sizeof(repost));
-	for (item = 0; item < count; item++) {
+	for (int32_t item = 0; item < count; item++) {
 		SparkStatus st = ws_handle_wc(stream, call, link_idx, &done[item], repost);
-		if (st != SPARK_STATUS_OK) {
-			return st;
+		if (st != SPARK_STATUS_OK && first_err == SPARK_STATUS_OK) {
+			first_err = st;
 		}
 	}
-	for (peer = 0u; peer < stream->config.ranks; peer++) {
-		if (repost[peer] != 0u) {
-			SparkStatus st = ws_post_receives(link->qps[peer], repost[peer]);
-			if (st != SPARK_STATUS_OK) {
-				return st;
-			}
-		}
-	}
-	return SPARK_STATUS_OK;
+	post_err = ws_repost_link_qps(link, stream->config.ranks, repost);
+	return first_err != SPARK_STATUS_OK ? first_err : post_err;
 }
 
 static SparkStatus ws_call_begin(
 	SparkWeightStream *stream, WeightStreamCall *call, uint32_t tag)
 {
-	memset(call, 0, sizeof(*call));
 	if (stream->broken != 0u) {
 		SPARK_FAIL(SPARK_STATUS_IO_ERROR);
 	}
+	stream->call_epoch++;
 	call->tag = tag;
 	return ws_drain_early(stream, call);
 }
@@ -459,7 +486,9 @@ static SparkStatus ws_init_peer_transfer(
 	ps->stride = ws_signal_stride(cfg->depth);
 	for (peer = 0u; peer < cfg->ranks; peer++) {
 		if (peer != cfg->rank) {
-			ps->expected[ws_link_of(stream, peer)] += ps->chunks;
+			uint32_t link = ws_link_of(stream, peer);
+			ps->expected[link] += ps->chunks;
+			ps->call.peer_exp[link][peer] = ps->chunks;
 		}
 	}
 	st = ws_call_begin(stream, &ps->call, req->tag);
@@ -656,7 +685,10 @@ static void ws_fill_rotate_peers(
 		p->expect_done[ws_link_of(stream, p->targets[idx])] += p->per_half;
 	}
 	for (idx = 0u; idx < p->writer_count; idx++) {
-		p->expect_got[ws_link_of(stream, p->writers[idx])] += p->per_half;
+		uint32_t wpeer = p->writers[idx];
+		uint32_t wlink = ws_link_of(stream, wpeer);
+		p->expect_got[wlink] += p->per_half;
+		p->call.peer_exp[wlink][wpeer] += p->per_half;
 	}
 }
 

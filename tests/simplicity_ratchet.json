@@ -9,33 +9,6 @@
     "goto_count": 0
   },
   "files": {
-    "inference/kernels/dspark_draft_stage_common.h": {
-      "max_nesting": 3,
-      "max_cognitive": 38,
-      "max_params": 21,
-      "max_bool_ops": 14,
-      "max_ternary_depth": 2,
-      "assign_in_cond": 0,
-      "goto_count": 0
-    },
-    "inference/kernels/linear_attn.h": {
-      "max_nesting": 1,
-      "max_cognitive": 11,
-      "max_params": 22,
-      "max_bool_ops": 10,
-      "max_ternary_depth": 1,
-      "assign_in_cond": 0,
-      "goto_count": 0
-    },
-    "inference/kernels/project.h": {
-      "max_nesting": 0,
-      "max_cognitive": 9,
-      "max_params": 16,
-      "max_bool_ops": 9,
-      "max_ternary_depth": 1,
-      "assign_in_cond": 0,
-      "goto_count": 0
-    },
     "inference/runner/device_collective_tb5.c": {
       "max_nesting": 3,
       "max_cognitive": 44,
