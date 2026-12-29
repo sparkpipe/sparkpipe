@@ -211,5 +211,17 @@ class SparkpipeOps03Tests(unittest.TestCase):
             sp.clock = old_clock
 
 
+    def test_python311_no_pep701_nested_fstring_quotes(self):
+        import io, tokenize
+        src = Path("tools/agy-plugin-sparkpipe/bin/sparkpipe_omni_bridge.py").read_text(encoding="utf-8")
+        stack = []
+        for tok in tokenize.generate_tokens(io.StringIO(src).readline):
+            if hasattr(tokenize, "FSTRING_START") and tok.type == tokenize.FSTRING_START:
+                stack.append(tok.string[-1])
+            elif hasattr(tokenize, "FSTRING_END") and tok.type == tokenize.FSTRING_END:
+                stack.pop()
+            elif stack and tok.type == tokenize.STRING and stack[-1] in tok.string:
+                self.fail(f"PEP-701 nested quote {tok.string} inside f-string at line {tok.start[0]}")
+
 if __name__ == "__main__":
     unittest.main()

@@ -81,15 +81,6 @@
       "max_line_chars": 153,
       "packed_lines": 0
     },
-    "node/model_residentd.c": {
-      "tokens": 24981,
-      "lines": 2349,
-      "max_func_tokens": 779,
-      "max_func_lines": 71,
-      "long_lines": 422,
-      "max_line_chars": 682,
-      "packed_lines": 240
-    },
     "node/weightd_mesh.c": {
       "tokens": 38315,
       "lines": 3194,

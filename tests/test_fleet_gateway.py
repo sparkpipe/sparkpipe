@@ -179,7 +179,7 @@ async def run(tmp):
             assert (await call("POST", "/v1/run", headers=auth, json={"host": "spark1", "command": "uptime"}))[0] == 400
             before = log.read_text()
             for host, command in (("spark1", "sync"), ("spark1", "pkill -f sf17_arm"), ("hub0", "cat ~/.env"), ("hub0", "cat /srv/workspace/sparkpipe/swap-controller/token"),
-                                  ("spark2", "sudo poweroff"), ("spark1", "crontab -l"), ("spark1", "rm -rf ~"),
+                                  ("spark2", "sudo poweroff"), ("spark1", "cat /etc/fstab"), ("spark1", "rm -rf ~"),
                                   ("spark1", "/bin/sync"), ("spark1", "env sync"), ("hub0", "nice sync"), ("spark2", "bash -c 'sync'"), ("spark2", "echo / | xargs sync"),
                                   ("spark1", "sudo -u root sync"), ("spark1", "nice -n 10 sync"), ("spark1", "ls; /usr/bin/sync"),
                                   ("hub0", "ssh spark2 sync"), ("hub0", "ssh spark2 'sync'"), ("hub0", "for h in spark1 spark2; do ssh $h sync; done"), ("hub0", "pdsh -w spark[0-3] sync"),
@@ -201,12 +201,12 @@ async def run(tmp):
             for rest in ("rsync -a /tmp/a /tmp/b", "ls sync_dir", "python3 -m fsync_tool", "grep '[s]ync' log", "journalctl | grep -i '[s]ync'"):
                 assert not any(pattern.search(rest) for pattern, _ in fleet_gateway.Gateway(config).refuse), rest
 
-            status, body = await call("POST", "/v1/run", headers=auth, json={"host": "hub0", "command": "crontab -l >/dev/null 2>&1; echo hub-ok", "approved_by": "admin@x"})
+            status, body = await call("POST", "/v1/run", headers=auth, json={"host": "hub0", "command": "cat /etc/fstab >/dev/null 2>&1; echo hub-ok", "approved_by": "admin@x"})
             assert status == 200 and "hub-ok" in body["output"] and body["as"] == "spec", body
             status, body = await call("POST", "/v1/run", headers=auth, json={"host": "spark2", "command": "echo hello; echo GITHUB_TOKEN=abc123xyz", "approved_by": "admin@x"})
             assert status == 200 and body["exit"] == 0 and "hello" in body["output"] and "abc123xyz" not in body["output"], body
             assert log.read_text().splitlines()[-1].startswith("ssh\tspark2\texec timeout -k 5 30 bash -lc "), log.read_text()[-200:]
-            status, body = await call("POST", "/v1/run", headers=auth, json={"host": "spark1", "command": "python3 -c \"print('x' * 5000)\"", "approved_by": "admin@x"})
+            status, body = await call("POST", "/v1/run", headers=auth, json={"host": "spark1", "command": "printf '%05000d' 0", "approved_by": "admin@x"})
             assert status == 200 and len(body["output"]) < 500 and "characters cut" in body["output"], len(body["output"])
 
             for host in ("hub0", "spark2"):

@@ -291,6 +291,7 @@ static void TestApiStopResidents(pid_t children[TEST_RANK_COUNT],char paths[][10
 			(uint32_t)WEXITSTATUS(child_status) == 1u);
 		unlink(paths[rank]);
 	}
+	{ char d[64]; assert(snprintf(d,sizeof(d),"/tmp/sp-api-text-%ld",(long)getpid()) > 0); (void)rmdir(d); }
 }
 
 
@@ -478,8 +479,7 @@ static void TestApiWriteStack(TestApiStack *stack,const char *tokenizer_asset_pa
 	memset(endpoints,0,sizeof(endpoints));
 	for (rank=0u; rank<TEST_RANK_COUNT; rank++)
 	{
-		assert(snprintf(stack->paths[rank],sizeof(stack->paths[rank]),
-			"/tmp/sparkpipe-api-text-%ld-%u.sock",(long)getpid(),rank) > 0);
+		{ char d[64]; assert(snprintf(d,sizeof(d),"/tmp/sp-api-text-%ld",(long)getpid()) > 0); (void)mkdir(d,0700); assert(chmod(d,0700) == 0); assert(snprintf(stack->paths[rank],sizeof(stack->paths[rank]),"%s/r%u.sock",d,rank) > 0); }
 		unlink(stack->paths[rank]);
 		endpoints[rank].abi_version = SPARK_MODEL_RESIDENT_ENDPOINT_ABI_VERSION;
 		endpoints[rank].descriptor_bytes = SPARK_MODEL_RESIDENT_ENDPOINT_BYTES;

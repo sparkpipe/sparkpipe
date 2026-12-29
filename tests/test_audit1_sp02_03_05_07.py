@@ -127,10 +127,10 @@ async def test_sp03_fleet_gateway():
                 async with s.post(base + "/v1/run", headers=sb_hdr, json={"host": "hub0", "command": "echo sb-default", "chat_id": chat_id}) as r:
                     body = await r.json()
                     assert r.status == 200 and body["as"] == "sandbox" and "sb-default" in body["output"], body
-                for bad_cmd in ("nc -l 9999", "perl -e 'print 1'", "echo $(whoami)"):
+                for bad_cmd in ("nc -l 9999", "perl -e 'print 1'", "echo $(whoami)", "echo ok\nid", "echo ok\rid", "python3 -c 'print(1)'", "awk 'BEGIN{print 1}'", "find .", "git status", "tar -cf - .", "crontab -l", "sed s/a/b/", "systemctl status", "bash -c 'echo 1'"):
                     async with s.post(base + "/v1/run", headers=pr_hdr, json={"host": "hub0", "command": bad_cmd, "approved_by": "adm"}) as r:
                         assert r.status == 403 and (await r.json())["error"].startswith("refused:"), bad_cmd
-                async with s.post(base + "/v1/run", headers=pr_hdr, json={"host": "hub0", "command": "python3 -c \"print('A' * 50000 + ' GITHUB_TOKEN=sec999')\"", "approved_by": "adm"}) as r:
+                async with s.post(base + "/v1/run", headers=pr_hdr, json={"host": "hub0", "command": "printf '%050000d GITHUB_TOKEN=sec999' 0", "approved_by": "adm"}) as r:
                     body = await r.json()
                     assert r.status == 200 and "sec999" not in body["output"] and len(body["output"]) <= 300, body
         finally:

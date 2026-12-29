@@ -89,16 +89,36 @@ static int32_t SparkWeightdResolveDigest(const char *root,char digest[65])
 	SPARK_RETURN(status);
 }
 
-static int32_t SparkWeightdConnect(int32_t fd,const struct sockaddr_un *address)
+static int32_t SparkWeightdSockErr(int32_t fd)
 {
-	struct pollfd waiter = { fd,POLLOUT,0 };
+	int32_t err = 0;
+	socklen_t len = (socklen_t)sizeof(err);
+	return getsockopt(fd, SOL_SOCKET, SO_ERROR, &err, &len) == 0 ? err : -1;
+}
+
+static int32_t SparkWeightdTransient(int32_t err)
+{
+	if (err == EAGAIN || err == EINPROGRESS)
+		return 1;
+	return err == EALREADY || err == EINTR;
+}
+
+static int32_t SparkWeightdConnect(int32_t fd, const struct sockaddr_un *address)
+{
 	uint32_t tries;
-	for (tries=0u; tries<200u; tries++) {
-		if ( connect(fd,(const struct sockaddr *)address,sizeof(*address)) == 0 || errno == EISCONN ) return(0);
-		if ( errno != EAGAIN && errno != EINPROGRESS && errno != EINTR ) break;
-		(void)poll(&waiter,errno == EINPROGRESS ? 1u : 0u,10);
+	for (tries = 0u; tries < 200u; tries++) {
+		struct pollfd waiter = { fd, POLLOUT, 0 };
+		if (connect(fd, (const struct sockaddr *)address, sizeof(*address)) == 0 || errno == EISCONN)
+			return SparkWeightdSockErr(fd) == 0 ? 0 : -16;
+		if (!SparkWeightdTransient(errno))
+			break;
+		if (poll(&waiter, 1u, 10) > 0) {
+			int32_t err = SparkWeightdSockErr(fd);
+			if (err != 0 && !SparkWeightdTransient(err))
+				break;
+		}
 	}
-	return(-16);
+	return -16;
 }
 
 int32_t SparkModelResidentdPrepareWeightd(const char *root,const char *socket_path)

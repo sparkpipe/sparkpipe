@@ -28,7 +28,7 @@ STORE_ERRORS = (sqlite3.Error, OSError)
 
 SCHEMA = (
     "CREATE TABLE IF NOT EXISTS turns (id TEXT PRIMARY KEY, model TEXT NOT NULL, member TEXT NOT NULL, context BLOB NOT NULL, view BLOB NOT NULL, "
-    "tokens BLOB NOT NULL, bytes INTEGER NOT NULL, used REAL NOT NULL)",
+    "tokens BLOB NOT NULL, bytes INTEGER NOT NULL, used REAL NOT NULL, plain_view BLOB)",
     "CREATE INDEX IF NOT EXISTS turns_used ON turns (used)",
     "CREATE INDEX IF NOT EXISTS turns_view ON turns (model, member, context, view)",
     "CREATE TABLE IF NOT EXISTS handles (handle TEXT PRIMARY KEY, turn TEXT NOT NULL)",
@@ -41,7 +41,7 @@ SCHEMA = (
 PREFILL_SCHEMA = ("CREATE TABLE IF NOT EXISTS prefill (model TEXT NOT NULL, bucket INTEGER NOT NULL, ms_per_token REAL NOT NULL, "
                   "samples INTEGER NOT NULL, PRIMARY KEY (model, bucket))",)
 TABLES = ("turns", "responses", "aliases")
-ADDED_COLUMNS = (("responses", "body", "TEXT"),)
+ADDED_COLUMNS = (("responses", "body", "TEXT"), ("turns", "plain_view", "BLOB"))
 
 
 def canonical(value):
@@ -73,9 +73,22 @@ def message_view(message):
     return [message.get("role"), message.get("content") if message.get("content") is not None else "", message.get("tool_call_id"), message.get("name")]
 
 
+class ViewDigest(bytes):
+    def __new__(cls, digest, plain, has_reasoning):
+        obj = super().__new__(cls, digest)
+        obj.plain = plain
+        obj.has_reasoning = has_reasoning
+        return obj
+
+
 def view_digest(model_id, message):
-    view = [VERSION, model_id, assistant_text(message.get("content")), [call_view(call) for call in message.get("tool_calls") or []]]
-    return hashlib.sha256(canonical(view).encode()).digest()
+    text = assistant_text(message.get("content"))
+    calls = [call_view(call) for call in message.get("tool_calls") or []]
+    plain = hashlib.sha256(canonical([VERSION, model_id, text, "", calls]).encode()).digest()
+    has_r = message.get("reasoning_content") is not None
+    reason = assistant_text(message.get("reasoning_content")) if has_r else ""
+    digest = plain if not reason else hashlib.sha256(canonical([VERSION, model_id, text, reason, calls]).encode()).digest()
+    return ViewDigest(digest, plain, has_r)
 
 
 def context_digests(model_id, tools, kwargs, messages):
@@ -205,15 +218,18 @@ class ScopeStore:
             pass
 
     def find(self, model_id, member, handles, view, context, now):
+        vb = bytes(view)
+        vc = "turns.view = ?" if getattr(view, "has_reasoning", True) else "(turns.view = ? OR turns.plain_view = ?)"
+        vp = (vb,) if getattr(view, "has_reasoning", True) else (vb, vb)
         for handle in handles:
             row = self.db.execute("SELECT turns.id, turns.tokens FROM handles JOIN turns ON turns.id = handles.turn "
-                                  "WHERE handles.handle = ? AND turns.model = ? AND turns.member = ? AND turns.context = ? AND turns.view = ?",
-                                  (handle, model_id, member, context, view)).fetchone()
+                                  f"WHERE handles.handle = ? AND turns.model = ? AND turns.member = ? AND turns.context = ? AND {vc}",
+                                  (handle, model_id, member, context, *vp)).fetchone()
             if row is not None:
                 self.touch("turns", "id", row[0], now)
                 return row[1]
-        row = self.db.execute("SELECT id, tokens FROM turns WHERE model = ? AND member = ? AND context = ? AND view = ? ORDER BY used DESC LIMIT 1",
-                              (model_id, member, context, view)).fetchone()
+        row = self.db.execute(f"SELECT id, tokens FROM turns WHERE model = ? AND member = ? AND context = ? AND {vc} ORDER BY used DESC LIMIT 1",
+                              (model_id, member, context, *vp)).fetchone()
         if row is None:
             return None
         self.touch("turns", "id", row[0], now)
@@ -224,8 +240,9 @@ class ScopeStore:
         old = self.db.execute("SELECT bytes FROM turns WHERE id = ?", (turn,)).fetchone()
         self.db.execute("BEGIN")
         try:
-            self.db.execute("INSERT OR REPLACE INTO turns (id, model, member, context, view, tokens, bytes, used) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
-                            (turn, model_id, member, context, view, blob, size, now))
+            pv = getattr(view, "plain", bytes(view))
+            self.db.execute("INSERT OR REPLACE INTO turns (id, model, member, context, view, tokens, bytes, used, plain_view) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                            (turn, model_id, member, context, bytes(view), blob, size, now, pv))
             self.db.executemany("INSERT OR REPLACE INTO handles (handle, turn) VALUES (?, ?)", [(handle, turn) for handle in handles])
             self.db.execute("COMMIT")
         except BaseException:

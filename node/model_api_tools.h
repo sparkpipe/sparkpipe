@@ -5,15 +5,19 @@
 #include "model_api_tok_cache.h"
 
 #define API_MAX_PARSED_CALLS 32u
-#define API_JSON_ARENA_SLOTS 8u
+#define API_JSON_ARENA_SLOTS API_POOL_SLOTS
 #define API_JSON_ARENA_TOKS (API_MAX_PROMPT_TOKENS + 4096u)
-#define API_TOOL_ARGS_SLOTS 4u
+#define API_TOOL_ARGS_SLOTS API_POOL_SLOTS
 #define API_TOOL_ARGS_CAP 524288u
 
-static SparkJsonToken ApiJsonTokPool[API_JSON_ARENA_SLOTS][API_JSON_ARENA_TOKS];
-static uint32_t ApiJsonTokBusy;
-static char ApiToolArgsPool[API_TOOL_ARGS_SLOTS][API_TOOL_ARGS_CAP];
-static uint32_t ApiToolArgsBusy;
+#define API_JSON_ARENA_BYTES (API_JSON_ARENA_TOKS * sizeof(SparkJsonToken))
+static ApiSlabPool ApiJsonTokPool = {0, API_JSON_ARENA_BYTES, API_JSON_ARENA_SLOTS, {0}};
+static ApiSlabPool ApiToolArgsPool = {0, API_TOOL_ARGS_CAP, API_TOOL_ARGS_SLOTS, {0}};
+__attribute__((constructor)) static void api_tool_pools_init(void)
+{
+	api_slab_pool_init(&ApiJsonTokPool);
+	api_slab_pool_init(&ApiToolArgsPool);
+}
 
 static inline int32_t api_json_parse_doc(
 	const char *s, size_t n, SparkJsonToken *inline_buf, uint32_t inline_cap, SparkJsonDocument *doc)
@@ -21,27 +25,23 @@ static inline int32_t api_json_parse_doc(
 	SparkStatus st = SparkJsonParseInArena(s, n, inline_buf, inline_cap, doc);
 	int32_t slot;
 	if (st != SPARK_STATUS_CAPACITY_EXCEEDED)
-		return st == SPARK_STATUS_OK ? 1 : 0;
-	slot = api_pool_slot_claim(&ApiJsonTokBusy, API_JSON_ARENA_SLOTS);
+		return !st ? 1 : 0;
+	slot = api_pool_slot_claim(&ApiJsonTokPool);
 	if (slot < 0)
 		return 0;
-	if (SparkJsonParseInArena(s, n, ApiJsonTokPool[slot], API_JSON_ARENA_TOKS, doc) == SPARK_STATUS_OK)
+	if (SparkJsonParseInArena(s, n, api_pool_slot_ptr(&ApiJsonTokPool, slot),
+			API_JSON_ARENA_TOKS, doc) == SPARK_STATUS_OK)
 		return 1;
-	api_pool_slot_release(&ApiJsonTokBusy, slot);
+	api_pool_slot_release(&ApiJsonTokPool, slot);
 	SparkJsonDocumentReset(doc);
 	return 0;
 }
 
 static inline void api_json_doc_close(SparkJsonDocument *doc)
 {
-	uintptr_t p, base;
 	if (!doc)
 		return;
-	p = (uintptr_t)doc->tokens;
-	base = (uintptr_t)&ApiJsonTokPool[0][0];
-	if (doc->tokens && p >= base && p < base + sizeof(ApiJsonTokPool))
-		api_pool_slot_release(&ApiJsonTokBusy,
-			(int32_t)((p - base) / sizeof(ApiJsonTokPool[0])));
+	api_pool_ptr_release(&ApiJsonTokPool, doc->tokens);
 	SparkJsonDocumentReset(doc);
 }
 #define API_DSML_OPEN "<\xef\xbd\x9c" "DSML\xef\xbd\x9c"
@@ -49,35 +49,35 @@ static inline void api_json_doc_close(SparkJsonDocument *doc)
 
 typedef SparkDynText ApiDynBuf;
 
-typedef struct ApiSlice {
+typedef struct {
 	const char *ptr;
 	size_t len;
 } ApiSlice;
 
-typedef struct ApiParsedCall {
+typedef struct {
 	char name[256];
 	char *args_json;
 } ApiParsedCall;
 
-typedef struct ApiParsedTools {
+typedef struct {
 	uint32_t call_count, prefix_bytes, arena_used, heap_mask;
 	ApiParsedCall calls[API_MAX_PARSED_CALLS];
 	char arena[16384];
 } ApiParsedTools;
 
-typedef struct ApiLocalBuf {
+typedef struct {
 	size_t len;
 	char buf[16384];
 } ApiLocalBuf;
 
-typedef struct ApiParamBuildCtx {
+typedef struct {
 	ApiLocalBuf args;
 	uint32_t count;
 	const ApiToolSchema *schema;
 	const char *fname;
 } ApiParamBuildCtx;
 
-typedef struct ApiToolSseState {
+typedef struct {
 	int32_t fd;
 	ApiRequest *req;
 	ApiStream stream;
@@ -140,7 +140,7 @@ static char *api_pt_dup_arena_alloc(ApiParsedTools *pt, uint32_t idx, const char
 	char *dst;
 	if (n + 1u <= sizeof(pt->arena) - pt->arena_used) {
 		dst = pt->arena + pt->arena_used;
-		pt->arena_used += (uint32_t)(n + 1u);
+		pt->arena_used += (n + 1u);
 		if (n )
 			memcpy(dst, s, n);
 		dst[n] = '\0';
@@ -159,10 +159,9 @@ static char *api_pt_dup_arena_alloc(ApiParsedTools *pt, uint32_t idx, const char
 static uint32_t api_type_name_mask(const SparkJsonDocument *doc, int32_t tok)
 {
 	static const char *const names[6] = {"string", "integer", "number", "boolean", "array", "object"};
-	uint32_t i;
 	if (!SparkJsonTokenIsType(doc, tok, SPARK_JSON_TOKEN_STRING))
 		return 0u;
-	for (i = 0u; i < 6u; ++i) {
+	for (uint32_t i = 0u; i < 6u; ++i) {
 		if (SparkJsonStringEquals(doc, tok, names[i]))
 			return 1u << i;
 	}
@@ -194,7 +193,7 @@ static int32_t api_copy_ident_trunc_alloc(
 		return 0;
 	if (SparkJsonDecodeToBuffer(doc, tok, tmp, sizeof(tmp), &len) == SPARK_STATUS_OK) {
 		if (len >= cap)
-			len = (uint32_t)(cap - 1u);
+			len = (cap - 1u);
 		memcpy(dst, tmp, len);
 		dst[len] = '\0';
 		return 1;
@@ -284,10 +283,9 @@ static ApiToolSchema *api_tool_schema_parse_alloc(const SparkJsonDocument *doc, 
 
 static const ApiToolFuncSpec *api_find_tool_func(const ApiToolSchema *schema, const char *name)
 {
-	uint32_t i;
 	if (!schema || !name)
 		return 0;
-	for (i = 0u; i < schema->func_count; i++) {
+	for (uint32_t i = 0u; i < schema->func_count; i++) {
 		if (!strcmp(schema->funcs[i].name, name))
 			return &schema->funcs[i];
 	}
@@ -298,10 +296,9 @@ static uint32_t api_lookup_param_mask(
 	const ApiToolSchema *schema, const char *func_name, ApiSlice param_key)
 {
 	const ApiToolFuncSpec *fn = api_find_tool_func(schema, func_name);
-	uint32_t i;
 	if (!fn || !param_key.len)
 		return 0u;
-	for (i = 0u; i < fn->param_count; i++) {
+	for (uint32_t i = 0u; i < fn->param_count; i++) {
 		if (strlen(fn->params[i].name) == param_key.len &&
 			!memcmp(fn->params[i].name, param_key.ptr, param_key.len))
 			return fn->params[i].type_mask;
@@ -437,8 +434,7 @@ static int32_t api_push_typed_val_alloc(ApiLocalBuf *out, uint32_t mask, ApiSlic
 
 static const char *api_mem_find(const char *hay, size_t hay_len, const char *needle)
 {
-	size_t nlen = strlen(needle);
-	size_t i;
+	size_t nlen = strlen(needle), i;
 	if (!nlen || hay_len < nlen)
 		return 0;
 	for (i = 0u; i + nlen <= hay_len; i++) {
@@ -525,15 +521,15 @@ static int32_t api_parse_func_block_alloc(
 		char fname[256];
 		if (!fs)
 			break;
-		gt = memchr(fs + 10, '>', (size_t)(blk.ptr + blk.len - (fs + 10)));
-		fe = gt ? api_mem_find(gt + 1, (size_t)(blk.ptr + blk.len - (gt + 1)), "</function>") : 0;
+		gt = memchr(fs + 10, '>', (blk.ptr + blk.len - (fs + 10)));
+		fe = gt ? api_mem_find(gt + 1, (blk.ptr + blk.len - (gt + 1)), "</function>") : 0;
 		if (!gt || !fe)
 			break;
-		if (api_normalize_func_name(schema, (ApiSlice){fs + 10, (size_t)(gt - (fs + 10))},
+		if (api_normalize_func_name(schema, (ApiSlice){fs + 10, (gt - (fs + 10))},
 				fname, sizeof(fname)))
 			added += api_parse_tagged_params_alloc(
-				schema, fname, (ApiSlice){gt + 1, (size_t)(fe - (gt + 1))}, 0, pt);
-		pos = (size_t)((fe + 11) - blk.ptr);
+				schema, fname, (ApiSlice){gt + 1, (fe - (gt + 1))}, 0, pt);
+		pos = ((fe + 11) - blk.ptr);
 	}
 	return added > 0;
 }
@@ -549,21 +545,22 @@ static int32_t api_record_json_args_arena(
 		char sbuf[8192];
 		SparkStatus st = SparkJsonDecodeToBuffer(doc, args, sbuf, sizeof(sbuf), &alen);
 		int32_t slot, ok = 0;
-		if (st == SPARK_STATUS_OK)
+		if (!st)
 			return api_record_call_arena(pt, fname, sbuf, alen);
 		if (st != SPARK_STATUS_CAPACITY_EXCEEDED)
 			return 0;
-		slot = api_pool_slot_claim(&ApiToolArgsBusy, API_TOOL_ARGS_SLOTS);
+		slot = api_pool_slot_claim(&ApiToolArgsPool);
 		if (slot < 0)
 			return 0;
-		if (SparkJsonDecodeToBuffer(doc, args, ApiToolArgsPool[slot], API_TOOL_ARGS_CAP, &alen) == SPARK_STATUS_OK)
-			ok = api_record_call_arena(pt, fname, ApiToolArgsPool[slot], alen);
-		api_pool_slot_release(&ApiToolArgsBusy, slot);
+		if (SparkJsonDecodeToBuffer(doc, args, api_pool_slot_ptr(&ApiToolArgsPool, slot),
+				API_TOOL_ARGS_CAP, &alen) == SPARK_STATUS_OK)
+			ok = api_record_call_arena(pt, fname, api_pool_slot_ptr(&ApiToolArgsPool, slot), alen);
+		api_pool_slot_release(&ApiToolArgsPool, slot);
 		return ok;
 	}
 	if (api_jobj(doc, args)) {
 		const SparkJsonToken *tk = &doc->tokens[args];
-		return api_record_call_arena(pt, fname, doc->text + tk->start, (size_t)(tk->end - tk->start));
+		return api_record_call_arena(pt, fname, doc->text + tk->start, (tk->end - tk->start));
 	}
 	return api_record_call_arena(pt, fname, "{}", 2u);
 }
@@ -574,8 +571,7 @@ static int32_t api_parse_json_call_alloc(
 	SparkJsonToken tok_buf[512];
 	SparkJsonDocument doc;
 	int32_t root, fn_obj, nm;
-	char raw_name[256];
-	char fname[256];
+	char raw_name[256], fname[256];
 	uint32_t nlen = 0u;
 	int32_t ok = 0;
 	api_trim_slice(&blk);
@@ -607,19 +603,18 @@ static int32_t api_extract_quoted_name(ApiSlice tag, ApiSlice *out)
 	if (q != '"' && q != '\'')
 		return 0;
 	nm++;
-	end = memchr(nm, q, (size_t)(tag.ptr + tag.len - nm));
+	end = memchr(nm, q, (tag.ptr + tag.len - nm));
 	if (!end)
 		return 0;
 	out->ptr = nm;
-	out->len = (size_t)(end - nm);
+	out->len = (end - nm);
 	return 1;
 }
 
 static const char *api_find_dsml_tag(
 	ApiSlice s, const char *pfx, const char *kw, const char **after)
 {
-	size_t pl = strlen(pfx);
-	size_t kl = strlen(kw);
+	size_t pl = strlen(pfx), kl = strlen(kw);
 	size_t pos = 0u;
 	while (pos < s.len) {
 		const char *h = api_mem_find(s.ptr + pos, s.len - pos, pfx);
@@ -633,7 +628,7 @@ static const char *api_find_dsml_tag(
 			*after = p + kl;
 			return h;
 		}
-		pos = (size_t)((h + pl) - s.ptr);
+		pos = ((h + pl) - s.ptr);
 	}
 	return 0;
 }
@@ -662,24 +657,24 @@ static int32_t api_next_param_kv(
 		return 0;
 	if (!dsml)
 		pa = ps + 11;
-	gt = memchr(pa, '>', (size_t)(body.ptr + body.len - pa));
+	gt = memchr(pa, '>', (body.ptr + body.len - pa));
 	if (!gt)
 		return -1;
 	pe = dsml
-		? api_find_dsml_close((ApiSlice){gt + 1, (size_t)(body.ptr + body.len - (gt + 1))},
+		? api_find_dsml_close((ApiSlice){gt + 1, (body.ptr + body.len - (gt + 1))},
 			"parameter>", "</parameter>", &ea)
-		: api_mem_find(gt + 1, (size_t)(body.ptr + body.len - (gt + 1)), "</parameter>");
+		: api_mem_find(gt + 1, (body.ptr + body.len - (gt + 1)), "</parameter>");
 	if (!pe)
 		return -1;
 	if (!dsml) {
-		*key = (ApiSlice){pa, (size_t)(gt - pa)};
+		*key = (ApiSlice){pa, (gt - pa)};
 		ea = pe + 12;
-	} else if (!api_extract_quoted_name((ApiSlice){pa, (size_t)(gt - pa)}, key)) {
+	} else if (!api_extract_quoted_name((ApiSlice){pa, (gt - pa)}, key)) {
 		return -1;
 	}
-	*val = (ApiSlice){gt + 1, (size_t)(pe - (gt + 1))};
+	*val = (ApiSlice){gt + 1, (pe - (gt + 1))};
 	api_strip_param_newlines(val);
-	*pos = (size_t)(ea - body.ptr);
+	*pos = (ea - body.ptr);
 	return 1;
 }
 
@@ -735,22 +730,21 @@ static int32_t api_parse_dsml_calls_alloc(
 			break;
 		if (!pt->call_count)
 			*first_off = (blk && blk < is) ? (size_t)(blk - text.ptr) : (size_t)(is - text.ptr);
-		gt = memchr(ia, '>', (size_t)(text.ptr + text.len - ia));
-		ie = gt ? api_find_dsml_close((ApiSlice){gt + 1, (size_t)(text.ptr + text.len - (gt + 1))},
+		gt = memchr(ia, '>', (text.ptr + text.len - ia));
+		ie = gt ? api_find_dsml_close((ApiSlice){gt + 1, (text.ptr + text.len - (gt + 1))},
 			"invoke>", "</invoke>", &ea) : 0;
 		if (!gt || !ie)
 			break;
-		api_parse_one_dsml_alloc(schema, (ApiSlice){ia, (size_t)(gt - ia)},
-			(ApiSlice){gt + 1, (size_t)(ie - (gt + 1))}, pt);
-		pos = (size_t)(ea - text.ptr);
+		api_parse_one_dsml_alloc(schema, (ApiSlice){ia, (gt - ia)},
+			(ApiSlice){gt + 1, (ie - (gt + 1))}, pt);
+		pos = (ea - text.ptr);
 	}
 	return pt->call_count > 0u;
 }
 
 static void api_parsed_tools_free(ApiParsedTools *pt)
 {
-	uint32_t i;
-	for (i = 0u; i < pt->call_count; i++) {
+	for (uint32_t i = 0u; i < pt->call_count; i++) {
 		if ((pt->heap_mask & (1u << i)) != 0u)
 			free(pt->calls[i].args_json);
 	}
@@ -766,7 +760,7 @@ static uint32_t api_trimmed_prefix_len(const char *text, size_t first_off)
 		return 0u;
 	while (n > 0u && api_is_ws(text[n - 1u]))
 		n--;
-	return (uint32_t)n;
+	return n;
 }
 
 static void api_scan_tagged_calls_alloc(
@@ -779,15 +773,15 @@ static void api_scan_tagged_calls_alloc(
 		ApiSlice inner;
 		if (!ts)
 			break;
-		te = api_mem_find(ts + 11, (size_t)(text.ptr + text.len - (ts + 11)), "</tool_call>");
+		te = api_mem_find(ts + 11, (text.ptr + text.len - (ts + 11)), "</tool_call>");
 		if (!te)
 			break;
 		if (!pt->call_count)
-			*first_off = (size_t)(ts - text.ptr);
-		inner = (ApiSlice){ts + 11, (size_t)(te - (ts + 11))};
+			*first_off = (ts - text.ptr);
+		inner = (ApiSlice){ts + 11, (te - (ts + 11))};
 		if (!api_parse_func_block_alloc(schema, inner, pt))
 			api_parse_json_call_alloc(schema, inner, pt);
-		pos = (size_t)((te + 12) - text.ptr);
+		pos = ((te + 12) - text.ptr);
 	}
 }
 
@@ -802,7 +796,7 @@ static int32_t api_tool_parse_alloc(
 	api_scan_tagged_calls_alloc(schema, (ApiSlice){text, text_bytes}, pt, &first_off);
 	fs = !pt->call_count ? api_mem_find(text, text_bytes, "<function=") : 0;
 	if (fs ) {
-		first_off = (size_t)(fs - text);
+		first_off = (fs - text);
 		api_parse_func_block_alloc(schema, (ApiSlice){fs, text_bytes - first_off}, pt);
 	}
 	if (!pt->call_count)
@@ -819,8 +813,8 @@ static int32_t api_append_one_tool_call(
 	if (!with_index && idx && !api_dyn_push_cstr(out, ","))
 		return 0;
 	if (with_index)
-		snprintf(ipfx, sizeof(ipfx), "\"index\":%u,", idx);
-	snprintf(hdr, sizeof(hdr), "{%s\"id\":\"call_%" PRIu64 "_%u\",\"type\":\"function\","
+		snprintf(ipfx, sizeof ipfx, "\"index\":%u,", idx);
+	snprintf(hdr, sizeof hdr, "{%s\"id\":\"call_%" PRIu64 "_%u\",\"type\":\"function\","
 		"\"function\":{\"name\":\"", ipfx, req_id, idx);
 	return api_dyn_push_cstr(out, hdr) &&
 		api_dyn_push_escaped(out, c->name, strlen(c->name)) &&
@@ -833,7 +827,6 @@ static int32_t api_build_tool_msg_alloc(
 	uint64_t req_id, const char *text, const ApiParsedTools *pt, char **msg_out)
 {
 	ApiDynBuf out = {0, 0u, 0u};
-	uint32_t i;
 	int32_t ok = api_dyn_push_cstr(&out, "{\"role\":\"assistant\",\"content\":");
 	if (ok && !pt->prefix_bytes)
 		ok = api_dyn_push_cstr(&out, "null");
@@ -842,7 +835,7 @@ static int32_t api_build_tool_msg_alloc(
 			api_dyn_push_escaped(&out, text, pt->prefix_bytes) &&
 			api_dyn_push_cstr(&out, "\"");
 	ok = ok && api_dyn_push_cstr(&out, ",\"tool_calls\":[");
-	for (i = 0u; ok && i < pt->call_count; i++)
+	for (uint32_t i = 0u; ok && i < pt->call_count; i++)
 		ok = api_append_one_tool_call(&out, req_id, i, &pt->calls[i], 0);
 	ok = ok && api_dyn_push_cstr(&out, "]}");
 	if (!ok) {

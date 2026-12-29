@@ -183,7 +183,8 @@ class OmniBridgeClient:
                         return (200, url, evs[-1] if evs else None)
                     return (resp.status, url, _jl(body))
             except urllib.error.HTTPError as exc:
-                last_err = f'HTTP {exc.code} on {url}: {exc.read().decode('utf-8', 'replace')[:400]}'
+                err_snip = exc.read().decode('utf-8', 'replace')[:400]
+                last_err = f'HTTP {exc.code} on {url}: {err_snip}'
                 if exc.code in {401, 403, 404, 502, 503, 504} and len(self.urls) > 1:
                     continue
             except Exception as exc:

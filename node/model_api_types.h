@@ -15,6 +15,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/mman.h>
 #include <sys/random.h>
 #include <sys/resource.h>
 #include <sys/socket.h>
@@ -65,7 +66,7 @@
 #define API_PROBE_ABANDONED 4u
 #define API_CACHE_JSON_BYTES 320u
 #define API_USAGE_JSON_BYTES (160u + API_CACHE_JSON_BYTES)
-#define API_WORKSPACE_POOL_SIZE 4u
+#define API_WORKSPACE_POOL_SIZE API_MAX_CONNECTIONS
 #define API_WORKSPACE_POOL_MAX_SYMBOLS (1024u * 1024u)
 #define API_ACCEPT_BACKOFF_MS 50u
 #define API_MAX_TOOLS 64u
@@ -96,56 +97,36 @@ typedef struct ApiToolSchema {
 } ApiToolSchema;
 
 typedef struct ApiOptions {
-	uint32_t stream;
-	uint32_t priority;
-	uint32_t deadline_ms;
-	uint32_t seeded;
-	uint32_t top_k;
-	uint32_t logprobs;
-	uint32_t drafts_disabled;
-	uint32_t explicit_cache_points;
-	uint32_t cache_point_count;
-	uint32_t cache_points[SPARK_MODEL_BATCH_ENGINE_MAX_CACHE_POINTS];
+	uint32_t stream, priority;
+	uint32_t deadline_ms, seeded;
+	uint32_t top_k, logprobs;
+	uint32_t drafts_disabled, explicit_cache_points;
+	uint32_t cache_point_count, cache_points[SPARK_MODEL_BATCH_ENGINE_MAX_CACHE_POINTS];
 	uint32_t cache_point_min_advance;
-	float temperature;
-	float top_p;
+	float temperature, top_p;
 	uint64_t seed;
 } ApiOptions;
 
 typedef struct ApiRequest {
-	uint64_t id;
-	uint64_t started_ms;
+	uint64_t id, started_ms;
 	uint64_t *token_ready_ns;
-	uint64_t accepted_ns;
-	uint64_t first_dispatch_ns;
-	uint64_t restore_wait_ns;
-	uint64_t background_wait_ns;
-	uint64_t deadline_ms;
-	uint64_t seed;
+	uint64_t accepted_ns, first_dispatch_ns;
+	uint64_t restore_wait_ns, background_wait_ns;
+	uint64_t deadline_ms, seed;
 	uint32_t *prompt_tokens;
-	uint32_t prompt_count;
-	uint32_t max_tokens;
+	uint32_t prompt_count, max_tokens;
 	uint32_t *output_token_ids;
 	uint32_t cancel_pending;
 	uint32_t *stop_tokens;
-	uint32_t stale_prefix_recompute_count;
-	uint32_t cached_prompt_token_count;
-	uint32_t matched_prompt_token_count;
-	uint32_t engine_completed;
-	uint32_t served_counted;
-	uint32_t stop_token_count;
-	uint32_t priority;
-	uint32_t stream;
-	uint32_t deadline_expired;
-	uint32_t engine_latched;
-	uint32_t top_k;
-	uint32_t logprob_count;
-	uint32_t drafts_disabled;
-	uint32_t cache_point_count;
-	uint32_t cache_points[SPARK_MODEL_BATCH_ENGINE_MAX_CACHE_POINTS];
-	uint32_t cache_point_min_advance;
-	uint32_t tool_parse_enabled;
-	uint32_t tool_called;
+	uint32_t stale_prefix_recompute_count, cached_prompt_token_count;
+	uint32_t matched_prompt_token_count, engine_completed;
+	uint32_t served_counted, stop_token_count;
+	uint32_t priority, stream;
+	uint32_t deadline_expired, engine_latched;
+	uint32_t top_k, logprob_count;
+	uint32_t drafts_disabled, cache_point_count;
+	uint32_t cache_points[SPARK_MODEL_BATCH_ENGINE_MAX_CACHE_POINTS], cache_point_min_advance;
+	uint32_t tool_parse_enabled, tool_called;
 	ApiToolSchema *tool_schema;
 	char *tokens_json;
 	size_t tokens_json_capacity;
@@ -157,8 +138,7 @@ typedef struct ApiRequest {
 	volatile int32_t submitted;
 	volatile int32_t inflight;
 	volatile int32_t orphaned;
-	float temperature;
-	float top_p;
+	float temperature, top_p;
 	SparkModelBatchRequestHandle handle;
 	SparkSamplingLogprob *logprobs;
 	pthread_mutex_t mutex;
@@ -174,26 +154,18 @@ typedef struct ApiState {
 	ApiRequest *queue_tail;
 	volatile int32_t running;
 	volatile int32_t ready;
-	uint64_t next_id;
-	uint64_t served;
+	uint64_t next_id, served;
 	uint64_t seq_saved_ms;
 	const char *runtime_root;
 	const char *prefix_index_path;
-	uint32_t context_limit;
-	uint32_t health_rank_count;
-	uint32_t health_connected_rank_count;
-	uint32_t health_missing_rank;
-	uint32_t health_degraded_rank;
-	uint32_t health_write_alert_rank;
+	uint32_t context_limit, health_rank_count;
+	uint32_t health_connected_rank_count, health_missing_rank;
+	uint32_t health_degraded_rank, health_write_alert_rank;
 	volatile uint32_t bringup_status;
-	uint64_t health_kv_capacity_tokens;
-	uint64_t health_kv_capacity_max_tokens;
-	uint64_t last_activity_ms;
-	uint64_t bringup_started_ms;
-	uint32_t health_failed_status;
-	uint32_t health_live_requests;
-	uint32_t prefix_checkpoint_interval;
-	uint32_t batching_events;
+	uint64_t health_kv_capacity_tokens, health_kv_capacity_max_tokens;
+	uint64_t last_activity_ms, bringup_started_ms;
+	uint32_t health_failed_status, health_live_requests;
+	uint32_t prefix_checkpoint_interval, batching_events;
 	volatile uint32_t bringup_attempts;
 	const char *volatile bringup_phase;
 } ApiState;
@@ -216,11 +188,9 @@ static char ApiBinarySha256[SPARK_SHA256_HEX_BYTES];
 typedef struct ApiCacheProbe {
 	pthread_mutex_t mutex;
 	pthread_cond_t cond;
-	uint32_t stage;
-	uint32_t status;
+	uint32_t stage, status;
 	uint32_t *tokens;
-	uint32_t token_count;
-	uint32_t by_identity;
+	uint32_t token_count, by_identity;
 	uint64_t deadline_ms;
 	SparkModelServingCacheIdentity identity;
 	SparkModelBatchCacheState state;
@@ -235,25 +205,83 @@ static uint32_t ApiActiveConnections;
 static volatile sig_atomic_t api_stop_requested;
 static volatile sig_atomic_t api_worker_started;
 
-static inline int32_t api_pool_slot_claim(uint32_t *mask, uint32_t count)
+#define API_POOL_SLOTS API_MAX_CONNECTIONS
+
+typedef struct ApiSlabPool {
+	uint8_t *base;
+	size_t stride;
+	uint32_t slots;
+	uint64_t busy[4];
+} ApiSlabPool;
+_Static_assert(API_POOL_SLOTS <= 256u, "ApiSlabPool busy[4] capacity");
+
+static inline int32_t api_slab_pool_init(ApiSlabPool *pool)
 {
-	uint32_t cur = __atomic_load_n(mask, __ATOMIC_RELAXED);
-	uint32_t full = count >= 32u ? UINT32_MAX : ((1u << count) - 1u);
-	while (cur != full) {
-		uint32_t bit = (uint32_t)__builtin_ctz(~cur);
-		if (bit >= count)
+	int32_t flags = MAP_PRIVATE | MAP_ANONYMOUS;
+	void *mem;
+	if (pool->base)
+		return 1;
+#ifdef MAP_NORESERVE
+	flags |= MAP_NORESERVE;
+#endif
+	pool->stride = (pool->stride + 63u) & ~(size_t)63u;
+	mem = mmap(0, pool->stride * pool->slots, PROT_READ | PROT_WRITE, flags, -1, 0);
+	if (mem == MAP_FAILED)
+		return 0;
+	pool->base = mem;
+	return 1;
+}
+
+static inline void *api_pool_slot_ptr(const ApiSlabPool *pool, int32_t slot)
+{
+	return pool->base + slot * pool->stride;
+}
+
+static inline int32_t api_slab_word_claim(uint64_t *word, uint32_t limit)
+{
+	uint64_t cur = __atomic_load_n(word, __ATOMIC_RELAXED);
+	uint64_t full = limit >= 64u ? UINT64_MAX : ((UINT64_C(1) << limit) - 1u);
+	while ((cur & full) != full) {
+		uint32_t bit = __builtin_ctzll(~cur);
+		if (bit >= limit)
 			break;
-		if (__atomic_compare_exchange_n(mask, &cur, cur | (1u << bit),
+		if (__atomic_compare_exchange_n(word, &cur, cur | (UINT64_C(1) << bit),
 				0, __ATOMIC_ACQ_REL, __ATOMIC_RELAXED))
-			return (int32_t)bit;
+			return bit;
 	}
 	return -1;
 }
 
-static inline void api_pool_slot_release(uint32_t *mask, int32_t slot)
+static inline int32_t api_pool_slot_claim(ApiSlabPool *pool)
 {
-	if (slot >= 0)
-		__atomic_fetch_and(mask, ~(1u << (uint32_t)slot), __ATOMIC_RELEASE);
+	uint32_t w, words = (pool->slots + 63u) / 64u;
+	if (!pool->base)
+		return -1;
+	for (w = 0u; w < words; ++w) {
+		uint32_t rem = pool->slots - w * 64u;
+		int32_t bit = api_slab_word_claim(&pool->busy[w], rem > 64u ? 64u : rem);
+		if (bit >= 0)
+			return (w * 64u) + bit;
+	}
+	return -1;
+}
+
+static inline void api_pool_slot_release(ApiSlabPool *pool, int32_t slot)
+{
+	uint32_t u = slot;
+	if (slot >= 0 && u < pool->slots)
+		__atomic_fetch_and(&pool->busy[u / 64u], ~(UINT64_C(1) << (u % 64u)), __ATOMIC_RELEASE);
+}
+
+static inline int32_t api_pool_ptr_release(ApiSlabPool *pool, const void *ptr)
+{
+	uintptr_t base = (uintptr_t)pool->base, p = (uintptr_t)ptr;
+	if (!ptr || !base)
+		return 0;
+	if (p < base || p - base >= pool->stride * pool->slots)
+		return 0;
+	api_pool_slot_release(pool, ((p - base) / pool->stride));
+	return 1;
 }
 
 #endif
