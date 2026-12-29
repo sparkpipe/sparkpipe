@@ -18,24 +18,6 @@
       "max_line_chars": 493,
       "packed_lines": 121
     },
-    "inference/kernels/linear_attn.h": {
-      "tokens": 1961,
-      "lines": 78,
-      "max_func_tokens": 309,
-      "max_func_lines": 12,
-      "long_lines": 26,
-      "max_line_chars": 416,
-      "packed_lines": 2
-    },
-    "inference/kernels/project.h": {
-      "tokens": 936,
-      "lines": 84,
-      "max_func_tokens": 280,
-      "max_func_lines": 18,
-      "long_lines": 12,
-      "max_line_chars": 335,
-      "packed_lines": 0
-    },
     "inference/runner/device_collective_tb5.c": {
       "tokens": 11788,
       "lines": 759,
@@ -53,15 +35,6 @@
       "long_lines": 10,
       "max_line_chars": 150,
       "packed_lines": 0
-    },
-    "inference/runner/device_stage_model.c": {
-      "tokens": 8143,
-      "lines": 662,
-      "max_func_tokens": 885,
-      "max_func_lines": 50,
-      "long_lines": 125,
-      "max_line_chars": 199,
-      "packed_lines": 24
     },
     "model-families/hy4/source/hy4_stage.h": {
       "tokens": 15907,
@@ -161,24 +134,6 @@
       "long_lines": 128,
       "max_line_chars": 219,
       "packed_lines": 11
-    },
-    "runtime/device/nvrm/nvrm_register.c": {
-      "tokens": 9695,
-      "lines": 1047,
-      "max_func_tokens": 682,
-      "max_func_lines": 61,
-      "long_lines": 73,
-      "max_line_chars": 175,
-      "packed_lines": 30
-    },
-    "runtime/device/nvrm/spark_gpu_nvrm.c": {
-      "tokens": 10231,
-      "lines": 1344,
-      "max_func_tokens": 445,
-      "max_func_lines": 52,
-      "long_lines": 54,
-      "max_line_chars": 162,
-      "packed_lines": 12
     },
     "runtime/stage_kv_binding.c": {
       "tokens": 35528,
