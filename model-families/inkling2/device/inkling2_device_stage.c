@@ -1,6 +1,6 @@
 #include <math.h>
 #include "inference/runner/device_stage_c.h"
-#include "sparkpipe/spark_device_stage_common.h"
+#include "sparkpipe/spark_device_stage_ext.h"
 #include "sparkpipe/spark_inkling2_device_stage.h"
 
 #define INK2_ALIGN 128u
@@ -32,13 +32,13 @@ typedef struct Ink2State
 	uint64_t mxfp8_mask;
 	SparkDeviceAttentionShape sliding, full;
 	SparkDeviceAttentionRope rope;
-	SparkTensor embed_norm, q_normed, k_normed, v_normed, partial, q_buf, k_buf, v_buf, g_buf, attn_out, records,
-		router_logits;
+	SparkTensor embed_norm, q_normed, k_normed, v_normed, partial, q_buf, k_buf, v_buf, g_buf, attn_out, records;
+	SparkTensor router_logits;
 	Ink2Layer layers[INK2_MAX_LAYERS];
 	SparkDeviceExpertsScratch experts;
 } Ink2State;
 
-static void Ink2PreInit(void *raw, const void *variant) { ((Ink2State *)raw)->v = (const Ink2Variant *)variant; }
+SDS_PRE_INIT_PTR(Ink2PreInit, Ink2State, Ink2Variant, v)
 
 static void Ink2Shapes(void *raw)
 {
@@ -48,15 +48,16 @@ static void Ink2Shapes(void *raw)
 	s->local_heads = v->heads / tp;
 	s->local_kv = tp >= v->kv_heads ? 1u : (v->kv_heads / tp);
 	s->local_experts = v->experts / tp;
-	s->base.shape = (SparkDeviceStageShape){ .tag = v->tag, .hidden = v->hidden, .vocab = INK2_VOCAB,
-		.layers = v->layers,
+	s->base.shape = (SparkDeviceStageShape){
+		.tag = v->tag, .hidden = v->hidden, .vocab = INK2_VOCAB, .layers = v->layers,
 		.kv_layers = v->layers, .kv_heads = s->local_kv, .kv_head_dimension = INK2_HEAD_DIM,
-			.pack_alignment = INK2_ALIGN,
-		.epsilon = 1.0e-6f, .projection = SPARK_PROJECTION_GEMV };
-	s->sliding = (SparkDeviceAttentionShape){ .heads = s->local_heads, .kv_heads = s->local_kv,
-		.head_dimension = INK2_HEAD_DIM,
-		.rope_dimension = 0u, .rope_theta = 10000.0, .epsilon = 1.0e-6f, .scale = 1.0f / sqrtf((float)INK2_HEAD_DIM),
-		.qk_plain = 1u, .window = INK2_WINDOW };
+		.pack_alignment = INK2_ALIGN, .epsilon = 1.0e-6f, .projection = SPARK_PROJECTION_GEMV
+	};
+	s->sliding = (SparkDeviceAttentionShape){
+		.heads = s->local_heads, .kv_heads = s->local_kv, .head_dimension = INK2_HEAD_DIM,
+		.rope_theta = 10000.0, .epsilon = 1.0e-6f, .scale = 1.0f / sqrtf((float)INK2_HEAD_DIM),
+		.qk_plain = 1u, .window = INK2_WINDOW
+	};
 	s->full = s->sliding;
 	s->full.window = 0u;
 }
@@ -74,10 +75,11 @@ static SparkStatus Ink2Configure(void *raw, const SparkStageRunnerModelOpen *req
 	const Ink2Variant *v = state->v;
 	SparkDeviceStage *s = &state->base.stage;
 	(void)request;
-	const SparkDeviceStageConfigValue cfg[] = { { "hidden", v->hidden }, { "layers", v->layers }, { "vocab",
-		INK2_VOCAB },
-		{ "heads", v->heads }, { "kv_heads", v->kv_heads }, { "experts", v->experts }, { "top_k", v->top_k },
-			{ "intermediate", v->inter } };
+	const SparkDeviceStageConfigValue cfg[] = {
+		{ "hidden", v->hidden }, { "layers", v->layers }, { "vocab", INK2_VOCAB },
+		{ "heads", v->heads }, { "kv_heads", v->kv_heads }, { "experts", v->experts },
+		{ "top_k", v->top_k }, { "intermediate", v->inter }
+	};
 	uint32_t lo = 0u, hi = 0u;
 	SparkStatus st = SparkDeviceStageExpectConfig(s, cfg, sizeof(cfg) / sizeof(cfg[0]));
 	(void)SparkNamedPackConfigU32(&s->pack, "mxfp8_layer_mask", &lo);
@@ -91,13 +93,13 @@ static uint32_t Ink2ScratchSlices(void *raw, SparkDeviceStageSlice *slices)
 	Ink2State *state = (Ink2State *)raw;
 	const Ink2Variant *v = state->v;
 	SparkDeviceStage *s = &state->base.stage;
-	const uint64_t rows = s->max_rows, qw = (uint64_t)state->local_heads * INK2_HEAD_DIM,
-		kvw = (uint64_t)state->local_kv * INK2_HEAD_DIM;
+	const uint64_t rows = s->max_rows;
+	const uint64_t qw = (uint64_t)state->local_heads * INK2_HEAD_DIM;
+	const uint64_t kvw = (uint64_t)state->local_kv * INK2_HEAD_DIM;
 	const SparkDeviceStageSlice plan[] = {
-		{ rows * v->hidden * 2u, &state->q_normed }, { rows * v->hidden * 2u, &state->k_normed }, { rows * v->hidden * 2u,
-			&state->v_normed },
-		{ rows * v->hidden * 2u, &state->partial }, { rows * qw * 2u, &state->q_buf }, { rows * kvw * 2u,
-			&state->k_buf },
+		{ rows * v->hidden * 2u, &state->q_normed }, { rows * v->hidden * 2u, &state->k_normed },
+		{ rows * v->hidden * 2u, &state->v_normed }, { rows * v->hidden * 2u, &state->partial },
+		{ rows * qw * 2u, &state->q_buf }, { rows * kvw * 2u, &state->k_buf },
 		{ rows * kvw * 2u, &state->v_buf }, { rows * qw * 2u, &state->g_buf }, { rows * qw * 2u, &state->attn_out },
 		{ SparkOpsAttentionScratchBytes(s->max_rows, state->local_heads, INK2_HEAD_DIM, s->max_positions),
 			&state->records },
@@ -107,71 +109,35 @@ static uint32_t Ink2ScratchSlices(void *raw, SparkDeviceStageSlice *slices)
 		SPARK_DEVICE_STAGE_APPEND_SLICES(slices, 0u, plan));
 }
 
-static SparkStatus Ink2AfterReserve(void *raw, const SparkStageRunnerModelOpen *request)
-{
-	Ink2State *s = (Ink2State *)raw;
-	(void)request;
-	SparkDeviceAttentionRopePrepare(&s->sliding, &s->rope);
-	return SPARK_STATUS_OK;
-}
-
-static SparkStatus Ink2BindExpert(Ink2State *state, const SparkStageRunnerDeviceWeights *w, uint32_t i,
-	const char *name, SparkDeviceExpertMatrix *m)
-{
-	SparkDeviceStage *s = &state->base.stage;
-	const bool down = m == &state->layers[i].w2;
-	const uint64_t rows = down ? state->v->hidden : state->v->inter;
-	const uint64_t cols = down ? state->v->inter : state->v->hidden;
-	const uint32_t le = state->local_experts, top_k = state->v->top_k;
-	char sc_name[64];
-	snprintf(sc_name, sizeof(sc_name), "%s_scale", name);
-	if ( ((state->mxfp8_mask >> i) & 1ull) != 0ull )
-	{
-		SparkStatus st = SparkDeviceStageLayerTensor(s, w, i, name, "u8",
-			(uint64_t)le * rows * cols, &m->values);
-		SPARK_TRY(st, SparkDeviceStageLayerTensor(s, w, i, sc_name, "u8",
-			(uint64_t)le * rows * (cols / SPARK_MXFP8_GROUP), &m->scale));
-		m->codec = SPARK_WEIGHT_CODEC_FP8_E4M3;
-		m->scale_group = SPARK_MXFP8_GROUP;
-		if ( st == SPARK_STATUS_OK )
-			SparkDeviceStageNoteRouted(s, m->values.bytes + m->scale.bytes, le, top_k);
-		return st;
-	}
-	SparkStatus st = SparkDeviceStageLayerTensor(s, w, i, name, "u8",
-		(uint64_t)le * rows * (cols / 2u), &m->values);
-	SPARK_TRY(st, SparkDeviceStageLayerTensor(s, w, i, sc_name, "u8",
-		(uint64_t)le * (sizeof(float) + rows * (cols / 16u)), &m->scale));
-	if ( st == SPARK_STATUS_OK )
-	{
-		m->codec = SPARK_WEIGHT_CODEC_NVFP4_E2M1;
-		m->scale_group = 16u;
-		m->global = SparkTensorSlice(m->scale, 0u, (uint64_t)le * sizeof(float));
-		m->scale = SparkTensorSlice(m->scale, (uint64_t)le * sizeof(float), (uint64_t)le * rows * (cols / 16u));
-		SparkDeviceStageNoteRouted(s, m->values.bytes + m->scale.bytes + m->global.bytes, le, top_k);
-	}
-	return st;
-}
+SDS_AFTER_RESERVE_ATTN1(Ink2AfterReserve, Ink2State, sliding, rope)
 
 static SparkStatus Ink2BindAttnNorms(SparkDeviceStage *s, const SparkStageRunnerDeviceWeights *w,
 	uint32_t i, uint64_t hb, Ink2Layer *l)
 {
-	SparkStatus st = SPARK_STATUS_OK;
 	l->is_full = ((i % INK2_BLOCK) == INK2_BLOCK - 1u) ? 1u : 0u;
 	if ( l->is_full == 0u )
+	{
 		return SparkDeviceStageLayerTensor(s, w, i, "attn_norm", "f32", hb, &l->attn_norm);
-	SPARK_TRY(st, SparkDeviceStageLayerTensor(s, w, i, "q_input_norm", "f32", hb, &l->q_in_norm));
-	SPARK_TRY(st, SparkDeviceStageLayerTensor(s, w, i, "k_input_norm", "f32", hb, &l->k_in_norm));
-	SPARK_TRY(st, SparkDeviceStageLayerTensor(s, w, i, "v_input_norm", "f32", hb, &l->v_in_norm));
-	return st;
+	}
+	const SdsTensorSpec ns[] = {
+		{ "q_input_norm", "f32", hb, &l->q_in_norm },
+		{ "k_input_norm", "f32", hb, &l->k_in_norm },
+		{ "v_input_norm", "f32", hb, &l->v_in_norm }
+	};
+	return SdsBindLayerTensors(s, w, i, ns, 3u);
 }
 
-static SparkStatus Ink2BindLayer(Ink2State *state, const SparkStageRunnerDeviceWeights *w, uint32_t i)
+static SparkStatus Ink2BindLayer(void *raw, const SparkStageRunnerDeviceWeights *w, uint32_t i, SdsLayerSlots *slots)
 {
+	Ink2State *state = (Ink2State *)raw;
 	const Ink2Variant *v = state->v;
 	SparkDeviceStage *s = &state->base.stage;
 	Ink2Layer *l = &state->layers[i];
 	const uint64_t hb = (uint64_t)v->hidden * sizeof(float);
-	const uint64_t qw = (uint64_t)state->local_heads * INK2_HEAD_DIM, kvw = (uint64_t)state->local_kv * INK2_HEAD_DIM;
+	const uint64_t qw = (uint64_t)state->local_heads * INK2_HEAD_DIM;
+	const uint64_t kvw = (uint64_t)state->local_kv * INK2_HEAD_DIM;
+	const uint32_t fmt = ((state->mxfp8_mask >> i) & 1ull) != 0ull ? SDS_EXP_MXFP8_UNDER_U8 : SDS_EXP_NVFP4_UNDER_U8;
+	(void)slots;
 	SparkStatus st = Ink2BindAttnNorms(s, w, i, hb, l);
 	const SdsTensorSpec ts[] = {
 		{ "mlp_norm", "f32", hb, &l->mlp_norm },
@@ -183,30 +149,32 @@ static SparkStatus Ink2BindLayer(Ink2State *state, const SparkStageRunnerDeviceW
 		{ "mlp.gate.weight", "bf16", (uint64_t)v->experts * v->hidden * 2u, &l->router_w },
 		{ "mlp.gate.bias", "f32", (uint64_t)v->experts * sizeof(float), &l->router_b }
 	};
+	const SdsTripletReq er = {
+		s, w, i, state->local_experts, v->top_k, v->hidden, v->inter, SPARK_MXFP8_GROUP, fmt,
+		"mlp.w1", "mlp.w3", "mlp.w2", 0, 0, 0, &l->w1, &l->w3, &l->w2
+	};
 	SPARK_TRY(st, SdsBindLayerTensors(s, w, i, ts, 8u));
-	SPARK_TRY(st, Ink2BindExpert(state, w, i, "mlp.w1", &l->w1));
-	SPARK_TRY(st, Ink2BindExpert(state, w, i, "mlp.w3", &l->w3));
-	SPARK_TRY(st, Ink2BindExpert(state, w, i, "mlp.w2", &l->w2));
+	SPARK_TRY(st, SdsBindTriplet(&er));
 	return st;
 }
 
 static SparkStatus Ink2BindWeights(void *raw, const SparkStageRunnerDeviceWeights *w)
 {
 	Ink2State *state = (Ink2State *)raw;
-	const Ink2Variant *v = state->v;
-	SparkDeviceStage *s = &state->base.stage;
-	SparkStatus st = SparkDeviceStageTensor(s, w, "embed_norm", "f32",
-		(uint64_t)v->hidden * sizeof(float), &state->embed_norm);
-	for ( uint32_t i = 0u; i < v->layers && st == SPARK_STATUS_OK; i++ )
-		st = Ink2BindLayer(state, w, i);
-	return st;
+	const SdsBindPlan plan = {
+		&state->base.stage, w, "embed_norm", "f32",
+		(uint64_t)state->v->hidden * sizeof(float), &state->embed_norm,
+		state->v->layers, state, Ink2BindLayer
+	};
+	return SdsBindModelLayers(&plan);
 }
 
 static SparkStatus Ink2AttnProj(Ink2State *state, const SparkDeviceFrame *frame, const Ink2Layer *l)
 {
 	SparkDeviceStage *s = &state->base.stage;
 	const Ink2Variant *v = state->v;
-	const uint32_t rows = frame->t.rows, qw = state->local_heads * INK2_HEAD_DIM;
+	const uint32_t rows = frame->t.rows;
+	const uint32_t qw = state->local_heads * INK2_HEAD_DIM;
 	const uint32_t kvw = state->local_kv * INK2_HEAD_DIM;
 	SparkStatus st = SPARK_STATUS_OK;
 	if ( l->is_full != 0u )
@@ -235,24 +203,16 @@ static SparkStatus Ink2Attn(Ink2State *state, const SparkDeviceFrame *frame, con
 {
 	SparkDeviceStage *s = &state->base.stage;
 	const Ink2Variant *v = state->v;
-	const uint32_t rows = frame->t.rows, qw = state->local_heads * INK2_HEAD_DIM;
-	const uint32_t kvw = state->local_kv * INK2_HEAD_DIM;
-	SparkOpsPaged paged = SparkDeviceStagePaged(s, &frame->t, i);
-	const SparkKvParams kvp = SdsMakePagedKvParams(rows, state->local_kv, INK2_HEAD_DIM, kvw, &paged);
-	const SparkAttentionParams ap = {
-		.rows = rows, .heads = state->local_heads, .kv_heads = state->local_kv, .head_dimension = INK2_HEAD_DIM,
-		.page_slots = paged.page_slots, .pages_per_sequence = paged.pages_per_sequence, .pool_pages = paged.pool_pages,
-		.query_stride = qw, .output_stride = qw, .gate_stride = qw, .scale = 1.0f / sqrtf((float)INK2_HEAD_DIM),
-		.output_gate = SPARK_ATTENTION_GATE_SIGMOID_BF16, .row_exact = s->step_exact,
-		.window = l->is_full != 0u ? 0u : INK2_WINDOW
+	const uint32_t qw = state->local_heads * INK2_HEAD_DIM;
+	const SdsPagedGqaReq req = {
+		s, frame, i, state->local_heads, state->local_kv, INK2_HEAD_DIM, 0u,
+		l->is_full != 0u ? 0u : INK2_WINDOW, 1.0f / sqrtf((float)INK2_HEAD_DIM),
+		state->q_buf, state->k_buf, state->v_buf, &state->g_buf, state->records, state->attn_out
 	};
 	SparkStatus st = Ink2AttnProj(state, frame, l);
-	paged.kv_heads = state->local_kv;
-	SPARK_TRY(st, SparkOpsKvStore(s->ops, frame->queue, &paged, state->k_buf, state->v_buf, &kvp));
-	SPARK_TRY(st, SparkOpsAttention(s->ops, frame->queue, &paged, state->q_buf, state->g_buf, 0, state->records,
-		state->attn_out, &ap, frame->t.host_positions, frame->t.host_sequence_of_row));
-	SPARK_TRY(st, SparkDeviceLinear(s, frame->queue, state->attn_out, qw, l->o_proj, state->partial, v->hidden, rows,
-		qw, v->hidden));
+	SPARK_TRY(st, SdsPagedGqaAttend(&req));
+	SPARK_TRY(st, SparkDeviceLinear(s, frame->queue, state->attn_out, qw, l->o_proj, state->partial, v->hidden,
+		frame->t.rows, qw, v->hidden));
 	return st;
 }
 
@@ -288,37 +248,24 @@ static SparkStatus Ink2Step(void *model, const SparkStageRunnerStep *step, Spark
 		SPARK_TRY(st, SparkDeviceStageAllReduce(s, frame.queue, state->partial, frame.t.rows));
 		SPARK_TRY(st, SparkDeviceStageAddRmsNorm(s, &frame, state->partial, l->mlp_norm, state->q_normed));
 		SPARK_TRY(st, Ink2Moe(state, &frame, l));
-		SPARK_TRY(st, SparkDeviceStageAllReduce(s, frame.queue, state->partial, frame.t.rows));
-		SPARK_TRY(st, SparkDeviceStageAddRows(s, &frame, state->partial));
-		SPARK_TRY(st, SparkDeviceStageLayerDoneDump(s, &frame, i));
+		st = SdsReduceAddDump(s, &frame, state->partial, i, st);
 	}
 	return st;
 }
 
-static const SparkDeviceAttentionShape *Ink2KeepShape(const void *raw, uint32_t i)
-{ const Ink2State *s = (const Ink2State *)raw;
-	return s->layers[i].is_full != 0u ? &s->full : &s->sliding;
-}
-static SparkStatus Ink2KeepRows(void *model, const SparkStageRunnerStep *step, const uint32_t *kept,
-	SparkDeviceQueue *queue)
-{ Ink2State *s = (Ink2State *)model;
-	return SparkDeviceStageKeepAttentionKv(&s->base.stage, queue, step, kept, s->v->layers, Ink2KeepShape, s);
-}
-
-static const SparkDeviceStageSpec ink2_device_spec = { sizeof(Ink2State), 1u, Ink2PreInit, Ink2Shapes,
-	Ink2Configure,
-	Ink2RecurrentPools, Ink2ScratchSlices, Ink2AfterReserve, Ink2BindWeights, 0, 0 };
-static SparkStatus Ink2BindDevice(void *m, const SparkStageRunnerDeviceWeights *w,
-	SparkStageRunnerModelGeometry *g)
-{ return SparkDeviceStageModelBindDevice(&ink2_device_spec, m, w, g); }
+SDS_KEEP_ATTN_FNS(Ink2KeepRows, Ink2KeepShape, Ink2State, s->v->layers, s->layers[i].is_full != 0u, full, sliding)
+SDS_SPEC_AND_BIND(ink2_device_spec, Ink2BindDevice, Ink2State, 1u, Ink2PreInit, Ink2Shapes, Ink2Configure,
+	Ink2RecurrentPools, Ink2ScratchSlices, Ink2AfterReserve, Ink2BindWeights)
 
 #define INK2_SMALL_V(tp) { "sparkpipe_inkling2_small_device", (tp), 4608u, 48u, 48u, 8u, 384u, 8u, 2304u, 1u }
 #define INK2_MINI_V(tp) { "sparkpipe_inkling2_mini_device", (tp), 2304u, 24u, 24u, 8u, 128u, 8u, 1152u, 2u }
 
-static const Ink2Variant ink2_small_variants[4] = { INK2_SMALL_V(1u), INK2_SMALL_V(2u), INK2_SMALL_V(4u),
-	INK2_SMALL_V(8u) };
-static const Ink2Variant ink2_mini_variants[4] = { INK2_MINI_V(1u), INK2_MINI_V(2u), INK2_MINI_V(4u),
-	INK2_MINI_V(8u) };
+static const Ink2Variant ink2_small_variants[4] = {
+	INK2_SMALL_V(1u), INK2_SMALL_V(2u), INK2_SMALL_V(4u), INK2_SMALL_V(8u)
+};
+static const Ink2Variant ink2_mini_variants[4] = {
+	INK2_MINI_V(1u), INK2_MINI_V(2u), INK2_MINI_V(4u), INK2_MINI_V(8u)
+};
 
 SPARK_DEVICE_STAGE_DEFINE_TP4(SparkInkling2SmallDeviceStageModelAt, Ink2, inkling2_small,
 	"sparkpipe_inkling2_small_device", "inkling-2-small",

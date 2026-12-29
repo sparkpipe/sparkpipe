@@ -1,6 +1,6 @@
 #include <math.h>
 #include "inference/runner/device_stage_c.h"
-#include "sparkpipe/spark_device_stage_common.h"
+#include "sparkpipe/spark_device_stage_ext.h"
 #include "sparkpipe/spark_beam_device_stage.h"
 #include "sparkpipe/spark_beam_model.h"
 
@@ -9,11 +9,10 @@
 #define BM_FP8_BLOCK 128u
 
 static const uint32_t kHidden = SPARK_BEAM_MODEL_HIDDEN, kVocab = SPARK_BEAM_MODEL_VOCAB;
-static const uint32_t kHeads = SPARK_BEAM_MODEL_HEADS, kKvHeads = SPARK_BEAM_MODEL_KV_HEADS,
-	kHeadDim = SPARK_BEAM_MODEL_HEAD_DIM;
-static const uint32_t kWindow = SPARK_BEAM_MODEL_WINDOW, kDenseLayers = SPARK_BEAM_MODEL_DENSE_LAYERS;
-static const uint32_t kMoeInter = SPARK_BEAM_MODEL_MOE_INTER, kExperts = SPARK_BEAM_MODEL_EXPERTS,
-	kTopK = SPARK_BEAM_MODEL_TOP_K;
+static const uint32_t kHeads = SPARK_BEAM_MODEL_HEADS, kKvHeads = SPARK_BEAM_MODEL_KV_HEADS;
+static const uint32_t kHeadDim = SPARK_BEAM_MODEL_HEAD_DIM, kWindow = SPARK_BEAM_MODEL_WINDOW;
+static const uint32_t kDenseLayers = SPARK_BEAM_MODEL_DENSE_LAYERS, kMoeInter = SPARK_BEAM_MODEL_MOE_INTER;
+static const uint32_t kExperts = SPARK_BEAM_MODEL_EXPERTS, kTopK = SPARK_BEAM_MODEL_TOP_K;
 static const float kEps = SPARK_BEAM_MODEL_RMS_EPS;
 
 typedef struct BeamLayer
@@ -38,22 +37,23 @@ typedef struct BeamState
 	SparkDeviceExpertsScratch experts;
 } BeamState;
 
-static void BeamPreInit(void *raw,
-	const void *variant) { ((BeamState *)raw)->tp_degree = *(const uint32_t *)variant; }
+SDS_PRE_INIT_U32(BeamPreInit, BeamState, tp_degree)
 
 static void BeamShapes(void *raw)
 {
 	BeamState *s = (BeamState *)raw;
-	s->base.shape = (SparkDeviceStageShape){ .tag = "sparkpipe_beam_device", .hidden = kHidden, .vocab = kVocab,
-		.layers = BM_LAYERS,
+	s->base.shape = (SparkDeviceStageShape){
+		.tag = "sparkpipe_beam_device", .hidden = kHidden, .vocab = kVocab, .layers = BM_LAYERS,
 		.kv_layers = BM_LAYERS, .kv_heads = kKvHeads, .kv_head_dimension = kHeadDim, .pack_alignment = BM_ALIGN,
-			.epsilon = kEps,
-		.post_epsilon = kEps, .logit_softcap = SPARK_BEAM_MODEL_LOGIT_SOFTCAP, .projection = SPARK_PROJECTION_GEMV };
-	s->sliding = (SparkDeviceAttentionShape){ .heads = kHeads, .kv_heads = kKvHeads, .head_dimension = kHeadDim,
-		.rope_dimension = kHeadDim,
+		.epsilon = kEps, .post_epsilon = kEps, .logit_softcap = SPARK_BEAM_MODEL_LOGIT_SOFTCAP,
+		.projection = SPARK_PROJECTION_GEMV
+	};
+	s->sliding = (SparkDeviceAttentionShape){
+		.heads = kHeads, .kv_heads = kKvHeads, .head_dimension = kHeadDim, .rope_dimension = kHeadDim,
 		.rope_theta = SPARK_BEAM_MODEL_ROPE_THETA, .epsilon = kEps, .scale = SPARK_BEAM_MODEL_ATTN_SCALE,
 		.output_gate = SPARK_ATTENTION_GATE_SIGMOID_BF16, .gate_projection = 1u, .window = kWindow,
-			.rope_rounding = SPARK_ROPE_ROUNDING_TERMS };
+		.rope_rounding = SPARK_ROPE_ROUNDING_TERMS
+	};
 	s->full = s->sliding;
 	s->full.rope_dimension = 0u;
 	s->full.window = 0u;
@@ -64,10 +64,9 @@ static SparkStatus BeamConfigure(void *raw, const SparkStageRunnerModelOpen *req
 	BeamState *state = (BeamState *)raw;
 	(void)request;
 	const SparkDeviceStageConfigValue cfg[] = {
-		{ "hidden", kHidden }, { "layers", BM_LAYERS },
-		{ "full_layers", SPARK_BEAM_MODEL_FULL_LAYERS }, { "dense_layers", kDenseLayers },
-		{ "vocab_rows", SparkCeilDivU32(kVocab, state->tp_degree) }, { "sliding_window", kWindow },
-		{ "experts", kExperts }, { "top_k", kTopK }, { "moe_intermediate", kMoeInter }
+		{ "hidden", kHidden }, { "layers", BM_LAYERS }, { "full_layers", SPARK_BEAM_MODEL_FULL_LAYERS },
+		{ "dense_layers", kDenseLayers }, { "vocab_rows", SparkCeilDivU32(kVocab, state->tp_degree) },
+		{ "sliding_window", kWindow }, { "experts", kExperts }, { "top_k", kTopK }, { "moe_intermediate", kMoeInter }
 	};
 	const SdsMoePackCfg pack_cfg = {
 		&state->base.stage, cfg, (uint32_t)(sizeof(cfg) / sizeof(cfg[0])),
@@ -81,12 +80,11 @@ static uint32_t BeamScratchSlices(void *raw, SparkDeviceStageSlice *slices)
 {
 	BeamState *state = (BeamState *)raw;
 	SparkDeviceStage *s = &state->base.stage;
-	const uint64_t rows = s->max_rows, hidden = kHidden, routes = rows * kTopK;
-	const uint64_t fused = SparkDeviceAttentionFusedWidth(&state->sliding);
-	const uint64_t query = SparkDeviceAttentionQueryWidth(&state->sliding),
-		kv = SparkDeviceAttentionKvWidth(&state->sliding);
+	const uint64_t rows = s->max_rows, fused = SparkDeviceAttentionFusedWidth(&state->sliding);
+	const uint64_t query = SparkDeviceAttentionQueryWidth(&state->sliding);
+	const uint64_t kv = SparkDeviceAttentionKvWidth(&state->sliding);
 	const SparkDeviceStageSlice plan[] = {
-		{ rows * hidden * 2u, &state->normed }, { rows * hidden * 2u, &state->partial },
+		{ rows * kHidden * 2u, &state->normed }, { rows * kHidden * 2u, &state->partial },
 		{ rows * kExperts * sizeof(float), &state->router_logits }, { rows * fused * 2u, &state->attention.qkv },
 		{ state->tp_degree > 1u ? rows * fused / state->tp_degree * 2u : 0u, &state->attention.qkv_local },
 		{ state->tp_degree > 1u ? rows * fused * 2u : 0u, &state->attention.qkv_gathered },
@@ -94,74 +92,56 @@ static uint32_t BeamScratchSlices(void *raw, SparkDeviceStageSlice *slices)
 		{ rows * kv * 2u, &state->attention.value }, { rows * query * 2u, &state->attention.gate },
 		{ rows * query * 2u, &state->attention.gated },
 		{ SparkOpsAttentionScratchBytes(s->max_rows, kHeads, kHeadDim, s->max_positions), &state->attention.records },
-		{ rows * 2u * state->dense_rows * 2u, &state->ffn_scratch.gate_up }, { rows * state->dense_rows * 2u,
-			&state->ffn_scratch.act },
-		{ SparkDeviceStageMax(fused, 2u * (uint64_t)state->dense_rows) * hidden * 2u, &s->dequant }
+		{ rows * 2u * state->dense_rows * 2u, &state->ffn_scratch.gate_up },
+		{ rows * state->dense_rows * 2u, &state->ffn_scratch.act },
+		{ SparkDeviceStageMax(fused, 2u * (uint64_t)state->dense_rows) * kHidden * 2u, &s->dequant }
 	};
-	return SparkDeviceStageAppendRoutedScratch(&state->experts, routes, kMoeInter, hidden, slices,
+	return SparkDeviceStageAppendRoutedScratch(&state->experts, rows * kTopK, kMoeInter, kHidden, slices,
 		SPARK_DEVICE_STAGE_APPEND_SLICES(slices, 0u, plan));
 }
 
-static SparkStatus BeamAfterReserve(void *raw, const SparkStageRunnerModelOpen *request)
-{
-	BeamState *s = (BeamState *)raw;
-	(void)request;
-	SparkDeviceAttentionRopePrepare(&s->sliding, &s->sliding_rope);
-	SparkDeviceAttentionRopePrepare(&s->full, &s->full_rope);
-	return SPARK_STATUS_OK;
-}
-
-static SparkStatus BeamBindExpert(BeamState *state, const SparkStageRunnerDeviceWeights *weights, uint32_t i,
-	const char *name, SparkDeviceExpertMatrix *matrix)
-{
-	const bool down = matrix == &state->layers[i].down;
-	const SdsExpertReq req = {
-		&state->base.stage, weights, i, name, down ? kHidden : kMoeInter,
-		down ? kMoeInter : kHidden, state->local_experts, kTopK, BM_FP8_BLOCK, state->is_fp8
-	};
-	return SdsBindRoutedExpert(&req, matrix);
-}
-
-static SparkStatus BeamBindLayer(BeamState *state, const SparkStageRunnerDeviceWeights *weights, uint32_t i)
-{
-	SparkDeviceStage *s = &state->base.stage;
-	BeamLayer *l = &state->layers[i];
-	const uint32_t lh = kHeads / state->tp_degree;
-	const uint64_t hb = (uint64_t)kHidden * sizeof(float);
-	const SparkDeviceAttentionShape *attn = SparkBeamIsFullAttn(i) != 0u ? &state->full : &state->sliding;
-	const SdsTensorSpec norms[] = {
-		{ "input_norm", "f32", hb, &l->input_norm },
-		{ "post_attn_norm", "f32", hb, &l->post_attn_norm },
-		{ "pre_ffn_norm", "f32", hb, &l->pre_ffn_norm },
-		{ "post_ffn_norm", "f32", hb, &l->post_ffn_norm },
-		{ "attn_gate_bias", "f32", (uint64_t)lh * 4u, &l->attention.gate_bias }
-	};
-	SparkStatus status = SdsBindLayerTensors(s, weights, i, norms, 5u);
-	SPARK_TRY(status, SparkDeviceAttentionBind(s, weights, i, attn, &l->attention));
-	if ( i < kDenseLayers )
-		return status == SPARK_STATUS_OK ? SparkDeviceFfnBind(s, weights, i, state->dense_rows, &l->ffn) : status;
-	if ( status == SPARK_STATUS_OK &&
-	     SparkDeviceStageLayerTensor(s, weights, i, "router", "bf16",
-		(uint64_t)kExperts * kHidden * 2u, &l->router) != SPARK_STATUS_OK )
-	{
-		l->router_f32 = 1u;
-		status = SparkDeviceStageLayerTensor(s, weights, i, "router", "f32",
-			(uint64_t)kExperts * kHidden * sizeof(float), &l->router);
-	}
-	SPARK_TRY(status, SparkDeviceStageLayerTensor(s, weights, i, "router_bias", "f32",
-		(uint64_t)kExperts * sizeof(float), &l->router_bias));
-	SPARK_TRY(status, BeamBindExpert(state, weights, i, "moe_w1", &l->gate));
-	SPARK_TRY(status, BeamBindExpert(state, weights, i, "moe_w3", &l->up));
-	SPARK_TRY(status, BeamBindExpert(state, weights, i, "moe_w2", &l->down));
-	return status;
-}
+SDS_AFTER_RESERVE_ATTN2(BeamAfterReserve, BeamState, sliding, sliding_rope, full, full_rope)
 
 static SparkStatus BeamBindWeights(void *raw, const SparkStageRunnerDeviceWeights *weights)
 {
 	BeamState *state = (BeamState *)raw;
+	SparkDeviceStage *s = &state->base.stage;
+	const uint32_t lh = kHeads / state->tp_degree;
+	const uint64_t hb = (uint64_t)kHidden * sizeof(float);
 	SparkStatus status = SPARK_STATUS_OK;
 	for ( uint32_t i = 0u; i < BM_LAYERS && status == SPARK_STATUS_OK; i++ )
-		status = BeamBindLayer(state, weights, i);
+	{
+		BeamLayer *l = &state->layers[i];
+		const SdsTensorSpec norms[] = {
+			{ "input_norm", "f32", hb, &l->input_norm }, { "post_attn_norm", "f32", hb, &l->post_attn_norm },
+			{ "pre_ffn_norm", "f32", hb, &l->pre_ffn_norm }, { "post_ffn_norm", "f32", hb, &l->post_ffn_norm },
+			{ "attn_gate_bias", "f32", (uint64_t)lh * 4u, &l->attention.gate_bias }
+		};
+		status = SdsBindLayerTensors(s, weights, i, norms, 5u);
+		SPARK_TRY(status, SparkDeviceAttentionBind(s, weights, i,
+			SparkBeamIsFullAttn(i) != 0u ? &state->full : &state->sliding, &l->attention));
+		if ( i < kDenseLayers )
+		{
+			SPARK_TRY(status, SparkDeviceFfnBind(s, weights, i, state->dense_rows, &l->ffn));
+			continue;
+		}
+		if ( status == SPARK_STATUS_OK &&
+		     SparkDeviceStageLayerTensor(s, weights, i, "router", "bf16",
+			(uint64_t)kExperts * kHidden * 2u, &l->router) != SPARK_STATUS_OK )
+		{
+			l->router_f32 = 1u;
+			status = SparkDeviceStageLayerTensor(s, weights, i, "router", "f32",
+				(uint64_t)kExperts * kHidden * sizeof(float), &l->router);
+		}
+		const SdsTripletReq er = {
+			s, weights, i, state->local_experts, kTopK, kHidden, kMoeInter, BM_FP8_BLOCK,
+			state->is_fp8 != 0u ? SDS_EXP_FP8_DOT : SDS_EXP_BF16,
+			"moe_w1", "moe_w3", "moe_w2", 0, 0, 0, &l->gate, &l->up, &l->down
+		};
+		SPARK_TRY(status, SparkDeviceStageLayerTensor(s, weights, i, "router_bias", "f32",
+			(uint64_t)kExperts * sizeof(float), &l->router_bias));
+		SPARK_TRY(status, SdsBindTriplet(&er));
+	}
 	return status;
 }
 
@@ -169,14 +149,12 @@ static SparkStatus BeamRoutedMlp(BeamState *state, const SparkDeviceFrame *frame
 {
 	SparkDeviceStage *s = &state->base.stage;
 	const uint32_t rows = frame->t.rows;
-	const SparkDeviceRoutedFfnShape ffn = SdsSiluRoutedFfn(
-		state->local_experts, kTopK, kMoeInter);
+	const SparkDeviceRoutedFfnShape ffn = SdsSiluRoutedFfn(state->local_experts, kTopK, kMoeInter);
 	SparkRouteParams route;
 	SparkStatus status = SparkDeviceStageRouteSigmoid(s, frame->queue, state->normed, l->router, l->router_bias,
-		state->router_logits,
-		&state->experts, rows, kHidden, kExperts, state->local_experts, kTopK, state->tp_degree,
-			SPARK_BEAM_MODEL_ROUTED_SCALE,
-		1u, SPARK_BEAM_MODEL_N_GROUP, SPARK_BEAM_MODEL_TOPK_GROUP, 0u, kHidden, &route);
+		state->router_logits, &state->experts, rows, kHidden, kExperts, state->local_experts, kTopK,
+		state->tp_degree, SPARK_BEAM_MODEL_ROUTED_SCALE, 1u, SPARK_BEAM_MODEL_N_GROUP, SPARK_BEAM_MODEL_TOPK_GROUP,
+		0u, kHidden, &route);
 	SPARK_TRY(status, SparkDeviceRoutedFfn(s, frame->queue, &ffn, rows, &l->gate, &l->up, &l->down, &state->experts,
 		state->normed));
 	SPARK_TRY(status, SparkOpsRouteCombineWeighted(s->ops, frame->queue, state->experts.out, state->experts.weights,
@@ -184,16 +162,18 @@ static SparkStatus BeamRoutedMlp(BeamState *state, const SparkDeviceFrame *frame
 	return status;
 }
 
-static SparkStatus BeamDepth(SparkDeviceStage *s, const SparkDeviceFrame *f, SparkTensor br, SparkTensor w,
-	uint32_t n)
+static SparkStatus BeamDepth(SparkDeviceStage *s, const SparkDeviceFrame *f, SparkTensor br, SparkTensor w, uint32_t n)
 {
 	const float hs = (float)(1.0 / sqrt((double)n)), rs = (float)sqrt(((double)n - 1.0) / (double)n);
-	const SparkBranchNormParams p = { .rows = f->t.rows, .dimension = kHidden, .branch_stride = kHidden,
-		.hidden_stride = kHidden, .branches = 1u, .epsilon = kEps, .output_scale = hs };
+	const SparkBranchNormParams p = {
+		.rows = f->t.rows, .dimension = kHidden, .branch_stride = kHidden, .hidden_stride = kHidden,
+		.branches = 1u, .epsilon = kEps, .output_scale = hs
+	};
 	SparkStatus st = SparkOpsScaleRows(s->ops, f->queue, f->t.hidden, (uint64_t)f->t.rows * kHidden, rs);
 	SPARK_TRY(st, SparkOpsRmsNormBranches(s->ops, f->queue, f->t.hidden, br, 0, 0, 0, w, 0, &p));
 	return st;
 }
+
 static SparkStatus BeamStep(void *model, const SparkStageRunnerStep *step, SparkDeviceQueue *queue)
 {
 	BeamState *state = (BeamState *)model;
@@ -206,8 +186,8 @@ static SparkStatus BeamStep(void *model, const SparkStageRunnerStep *step, Spark
 		const bool full = SparkBeamIsFullAttn(i) != 0u;
 		status = SparkDeviceStageRmsNorm(s, &frame, l->input_norm, state->normed);
 		SPARK_TRY(status, SparkDeviceAttention(s, frame.queue, full ? &state->full : &state->sliding,
-			full ? &state->full_rope : &state->sliding_rope, &frame.t, &l->attention, i, &state->attention, state->normed,
-				state->partial));
+			full ? &state->full_rope : &state->sliding_rope, &frame.t, &l->attention, i, &state->attention,
+			state->normed, state->partial));
 		SPARK_TRY(status, SparkDeviceStageAllReduce(s, frame.queue, state->partial, frame.t.rows));
 		SPARK_TRY(status, BeamDepth(s, &frame, state->partial, l->post_attn_norm, 2u * (i + 1u)));
 		SPARK_TRY(status, SparkDeviceStageRmsNorm(s, &frame, l->pre_ffn_norm, state->normed));
@@ -222,24 +202,8 @@ static SparkStatus BeamStep(void *model, const SparkStageRunnerStep *step, Spark
 	return status;
 }
 
-static const SparkDeviceAttentionShape *BeamKeepShape(const void *raw, uint32_t i)
-{ const BeamState *s = (const BeamState *)raw;
-	return SparkBeamIsFullAttn(i) != 0u ? &s->full : &s->sliding;
-}
-static SparkStatus BeamKeepRows(void *model, const SparkStageRunnerStep *step, const uint32_t *kept,
-	SparkDeviceQueue *queue)
-{ BeamState *s = (BeamState *)model;
-	return SparkDeviceStageKeepAttentionKv(&s->base.stage, queue, step, kept, BM_LAYERS, BeamKeepShape, s);
-}
-
-static const SparkDeviceStageSpec beam_device_spec = { sizeof(BeamState), 1u, BeamPreInit, BeamShapes,
-	BeamConfigure, 0,
-	BeamScratchSlices, BeamAfterReserve, BeamBindWeights, 0, 0 };
-static SparkStatus BeamBindDevice(void *m, const SparkStageRunnerDeviceWeights *w,
-	SparkStageRunnerModelGeometry *g)
-{ return SparkDeviceStageModelBindDevice(&beam_device_spec, m, w, g); }
-
-static const uint32_t beam_tp_degrees[4] = { 1u, 2u, 4u, 8u };
-SPARK_DEVICE_STAGE_DEFINE_TP4(SparkBeamDeviceStageModelAt, Beam, beam_501b, "sparkpipe_beam_device",
-	"beam-1.0-501b",
-	&beam_device_spec, beam_tp_degrees, SparkDeviceStageClose, BeamStep, BeamKeepRows, BeamBindDevice)
+SDS_KEEP_ATTN_FNS(BeamKeepRows, BeamKeepShape, BeamState, BM_LAYERS, SparkBeamIsFullAttn(i) != 0u, full, sliding)
+SDS_SPEC_AND_BIND(beam_device_spec, BeamBindDevice, BeamState, 1u, BeamPreInit, BeamShapes, BeamConfigure, 0,
+	BeamScratchSlices, BeamAfterReserve, BeamBindWeights)
+SDS_DEFINE_TP4_U32(SparkBeamDeviceStageModelAt, Beam, beam_501b, "sparkpipe_beam_device", "beam-1.0-501b",
+	beam_device_spec, BeamStep, BeamKeepRows, BeamBindDevice)

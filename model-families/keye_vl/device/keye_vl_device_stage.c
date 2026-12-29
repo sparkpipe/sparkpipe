@@ -1,5 +1,5 @@
 #include "inference/runner/device_stage_c.h"
-#include "sparkpipe/spark_device_stage_common.h"
+#include "sparkpipe/spark_device_stage_ext.h"
 #include "inference/runner/device_stage_runner.h"
 #include "sparkpipe/spark_keye_vl_device_stage.h"
 #include "sparkpipe/spark_keye_vl_model.h"
@@ -8,14 +8,12 @@
 #define KV_LAYERS SPARK_KEYE_VL_MODEL_LAYERS
 #define KV_FP8_BLOCK 128u
 
-static const uint32_t kHidden = SPARK_KEYE_VL_MODEL_HIDDEN, kVocab = SPARK_KEYE_VL_MODEL_VOCAB,
-	kHeads = SPARK_KEYE_VL_MODEL_HEADS;
-static const uint32_t kQueryLora = SPARK_KEYE_VL_MODEL_Q_LORA, kLatent = SPARK_KEYE_VL_MODEL_KV_LORA,
-	kNope = SPARK_KEYE_VL_MODEL_QK_NOPE;
-static const uint32_t kRope = SPARK_KEYE_VL_MODEL_QK_ROPE, kQkDim = SPARK_KEYE_VL_MODEL_QK_DIM,
-	kValueDim = SPARK_KEYE_VL_MODEL_V_DIM;
-static const uint32_t kSlot = SPARK_KEYE_VL_MODEL_SLOT, kDenseLayers = SPARK_KEYE_VL_MODEL_DENSE_LAYERS,
-	kMoeInter = SPARK_KEYE_VL_MODEL_MOE_INTER;
+static const uint32_t kHidden = SPARK_KEYE_VL_MODEL_HIDDEN, kVocab = SPARK_KEYE_VL_MODEL_VOCAB;
+static const uint32_t kHeads = SPARK_KEYE_VL_MODEL_HEADS, kQueryLora = SPARK_KEYE_VL_MODEL_Q_LORA;
+static const uint32_t kLatent = SPARK_KEYE_VL_MODEL_KV_LORA, kNope = SPARK_KEYE_VL_MODEL_QK_NOPE;
+static const uint32_t kRope = SPARK_KEYE_VL_MODEL_QK_ROPE, kQkDim = SPARK_KEYE_VL_MODEL_QK_DIM;
+static const uint32_t kValueDim = SPARK_KEYE_VL_MODEL_V_DIM, kSlot = SPARK_KEYE_VL_MODEL_SLOT;
+static const uint32_t kDenseLayers = SPARK_KEYE_VL_MODEL_DENSE_LAYERS, kMoeInter = SPARK_KEYE_VL_MODEL_MOE_INTER;
 static const uint32_t kExperts = SPARK_KEYE_VL_MODEL_EXPERTS, kTopK = SPARK_KEYE_VL_MODEL_TOP_K;
 static const float kEpsilon = SPARK_KEYE_VL_MODEL_RMS_EPS;
 
@@ -40,27 +38,26 @@ typedef struct KeyeVlState
 	SparkDeviceExpertsScratch experts;
 } KeyeVlState;
 
-static void KeyeVlPreInit(void *raw,
-	const void *variant) { ((KeyeVlState *)raw)->tp_degree = *(const uint32_t *)variant; }
+SDS_PRE_INIT_U32(KeyeVlPreInit, KeyeVlState, tp_degree)
 static uint32_t KeyeVlLocalHeads(const KeyeVlState *s) { return kHeads / s->tp_degree; }
 
 static void KeyeVlShapes(void *raw)
 {
 	KeyeVlState *state = (KeyeVlState *)raw;
-	state->base.shape = (SparkDeviceStageShape){ .tag = "sparkpipe_keye_vl_device", .hidden = kHidden,
-		.vocab = kVocab,
-		.layers = KV_LAYERS, .kv_layers = KV_LAYERS, .kv_heads = 1u, .kv_head_dimension = (kSlot + kLatent) / 2u,
-			.pack_alignment = KV_ALIGNMENT,
-		.epsilon = kEpsilon, .projection = SPARK_PROJECTION_GEMV, .prenormed_head = 1u };
-	state->attention_shape = (SparkDeviceLatentAttentionShape){ .heads = kHeads, .nope = kNope, .rope = kRope,
-		.latent = kLatent,
-		.value_dimension = kValueDim, .rope_theta = SPARK_KEYE_VL_MODEL_ROPE_THETA, .epsilon = kEpsilon,
-			.scale = SPARK_KEYE_VL_MODEL_MLA_QK_SCALE,
+	state->base.shape = (SparkDeviceStageShape){
+		.tag = "sparkpipe_keye_vl_device", .hidden = kHidden, .vocab = kVocab, .layers = KV_LAYERS,
+		.kv_layers = KV_LAYERS, .kv_heads = 1u, .kv_head_dimension = (kSlot + kLatent) / 2u,
+		.pack_alignment = KV_ALIGNMENT, .epsilon = kEpsilon, .projection = SPARK_PROJECTION_GEMV, .prenormed_head = 1u
+	};
+	state->attention_shape = (SparkDeviceLatentAttentionShape){
+		.heads = kHeads, .nope = kNope, .rope = kRope, .latent = kLatent, .value_dimension = kValueDim,
+		.rope_theta = SPARK_KEYE_VL_MODEL_ROPE_THETA, .epsilon = kEpsilon, .scale = SPARK_KEYE_VL_MODEL_MLA_QK_SCALE,
 		.query_lora = kQueryLora, .norm_bf16 = 1u, .tensor_prefix = "attn_",
-			.rope_factor = (float)SPARK_KEYE_VL_MODEL_YARN_FACTOR,
+		.rope_factor = (float)SPARK_KEYE_VL_MODEL_YARN_FACTOR,
 		.rope_beta_fast = (float)SPARK_KEYE_VL_MODEL_YARN_BETA_FAST,
-			.rope_beta_slow = (float)SPARK_KEYE_VL_MODEL_YARN_BETA_SLOW,
-		.rope_original = (uint32_t)SPARK_KEYE_VL_MODEL_YARN_ORIG, .norm_a_name = 1u };
+		.rope_beta_slow = (float)SPARK_KEYE_VL_MODEL_YARN_BETA_SLOW,
+		.rope_original = (uint32_t)SPARK_KEYE_VL_MODEL_YARN_ORIG, .norm_a_name = 1u
+	};
 }
 
 static SparkStatus KeyeVlConfigure(void *raw, const SparkStageRunnerModelOpen *request)
@@ -68,9 +65,9 @@ static SparkStatus KeyeVlConfigure(void *raw, const SparkStageRunnerModelOpen *r
 	KeyeVlState *state = (KeyeVlState *)raw;
 	(void)request;
 	const SparkDeviceStageConfigValue cfg[] = {
-		{ "hidden", kHidden }, { "layers", KV_LAYERS }, { "dense_layers", kDenseLayers },
-		{ "heads", kHeads }, { "vocab_rows", SparkCeilDivU32(kVocab, state->tp_degree) },
-		{ "experts", kExperts }, { "top_k", kTopK }, { "moe_intermediate", kMoeInter }
+		{ "hidden", kHidden }, { "layers", KV_LAYERS }, { "dense_layers", kDenseLayers }, { "heads", kHeads },
+		{ "vocab_rows", SparkCeilDivU32(kVocab, state->tp_degree) }, { "experts", kExperts },
+		{ "top_k", kTopK }, { "moe_intermediate", kMoeInter }
 	};
 	const SdsMoePackCfg pack_cfg = {
 		&state->base.stage, cfg, (uint32_t)(sizeof(cfg) / sizeof(cfg[0])),
@@ -85,83 +82,67 @@ static uint32_t KeyeVlScratchSlices(void *raw, SparkDeviceStageSlice *slices)
 	KeyeVlState *state = (KeyeVlState *)raw;
 	SparkDeviceStage *s = &state->base.stage;
 	const uint32_t local_heads = KeyeVlLocalHeads(state);
-	const uint64_t rows = s->max_rows, hidden = kHidden, routes = rows * kTopK, heads = local_heads;
-	const uint64_t ffn = SparkDeviceStageMax(state->dense_rows, state->shared_rows);
-	const SparkDeviceStageSlice plan[] = {
-		{ rows * hidden * 2u, &state->normed }, { rows * hidden * 2u, &state->partial }, { rows * hidden * 2u,
-			&state->shared_out },
-		{ rows * kExperts * sizeof(float), &state->router_logits }, { rows * kQueryLora * 2u,
-			&state->attention.query_lora },
-		{ rows * heads * kQkDim * 2u, &state->attention.query }, { rows * kSlot * 2u, &state->attention.kv },
-		{ rows * heads * kSlot * 2u, &state->attention.packed },
-		{ SparkOpsAttentionScratchBytes(s->max_rows, local_heads, kLatent, s->max_positions),
-			&state->attention.records },
-		{ rows * heads * kLatent * 2u, &state->attention.latent }, { rows * heads * kValueDim * 2u,
-			&state->attention.value },
-		{ rows * 2u * ffn * 2u, &state->ffn_scratch.gate_up }, { rows * ffn * 2u, &state->ffn_scratch.act },
-		{ SparkDeviceStageMax(2u * ffn, SparkDeviceStageMax((uint64_t)kQueryLora, SparkDeviceStageMax(heads * kQkDim,
-			hidden))) *
-			SparkDeviceStageMax(hidden, (uint64_t)kQueryLora) * 2u, &s->dequant }
+	const uint64_t rows = s->max_rows, ffn = SparkDeviceStageMax(state->dense_rows, state->shared_rows);
+	const uint64_t dq = SparkDeviceStageMax(2u * ffn,
+		SparkDeviceStageMax((uint64_t)kQueryLora, SparkDeviceStageMax((uint64_t)local_heads * kQkDim, kHidden)));
+	const SparkDeviceStageSlice pre[] = {
+		{ rows * kHidden * 2u, &state->normed }, { rows * kHidden * 2u, &state->partial },
+		{ rows * kHidden * 2u, &state->shared_out }, { rows * kExperts * sizeof(float), &state->router_logits }
 	};
-	const uint32_t count = SPARK_DEVICE_STAGE_APPEND_SLICES(slices, 0u, plan);
-	return SparkDeviceStageAppendRoutedScratch(&state->experts, routes, kMoeInter, hidden, slices, count);
+	const SdsLatentScratchReq lr = {
+		s, local_heads, kQueryLora, kQkDim, kLatent, kValueDim, kSlot, 0u, 0u, &state->attention
+	};
+	const SparkDeviceStageSlice post[] = {
+		{ rows * 2u * ffn * 2u, &state->ffn_scratch.gate_up }, { rows * ffn * 2u, &state->ffn_scratch.act },
+		{ dq * SparkDeviceStageMax((uint64_t)kHidden, (uint64_t)kQueryLora) * 2u, &s->dequant }
+	};
+	uint32_t count = SdsAppendLatentScratch(&lr, slices, SPARK_DEVICE_STAGE_APPEND_SLICES(slices, 0u, pre));
+	count = SPARK_DEVICE_STAGE_APPEND_SLICES(slices, count, post);
+	return SparkDeviceStageAppendRoutedScratch(&state->experts, rows * kTopK, kMoeInter, kHidden, slices, count);
 }
 
-static SparkStatus KeyeVlAfterReserve(void *raw, const SparkStageRunnerModelOpen *request)
+SDS_AFTER_RESERVE_LATENT1(KeyeVlAfterReserve, KeyeVlState, attention_shape, KeyeVlLocalHeads(s), rope)
+
+static SparkStatus KeyeVlBindLayer(void *raw, const SparkStageRunnerDeviceWeights *weights, uint32_t i,
+    SdsLayerSlots *sl)
 {
 	KeyeVlState *state = (KeyeVlState *)raw;
-	(void)request;
-	SparkDeviceLatentAttentionRopePrepare(&state->attention_shape, KeyeVlLocalHeads(state), &state->rope);
-	return SPARK_STATUS_OK;
-}
-
-typedef struct KeyeVlBindCtx {
-	KeyeVlState *state;
-	const SparkStageRunnerDeviceWeights *weights;
-	uint32_t index;
-} KeyeVlBindCtx;
-
-static SparkStatus KeyeVlBindExpert(const KeyeVlBindCtx *ctx, const char *name,
-	uint64_t rows, uint64_t columns, SparkDeviceExpertMatrix *matrix)
-{
-	const SdsExpertReq req = {
-		&ctx->state->base.stage, ctx->weights, ctx->index, name, rows, columns,
-		ctx->state->local_experts, kTopK, KV_FP8_BLOCK, ctx->state->is_fp8
+	SparkDeviceStage *s = &state->base.stage;
+	KeyeVlLayer *l = &state->layers[i];
+	(void)sl;
+	const SdsTensorSpec norms[] = {
+		{ "input_norm", "bf16", (uint64_t)kHidden * 2u, &l->input_norm },
+		{ "post_norm", "bf16", (uint64_t)kHidden * 2u, &l->post_norm }
 	};
-	return SdsBindRoutedExpert(&req, matrix);
+	SparkStatus status = SdsBindLayerTensors(s, weights, i, norms, 2u);
+	SPARK_TRY(status, SparkDeviceLatentAttentionBind(s, weights, i, &state->attention_shape, &l->attention));
+	if ( i < kDenseLayers )
+		return status == SPARK_STATUS_OK ? SparkDeviceFfnBind(s, weights, i, state->dense_rows, &l->ffn) : status;
+	const SdsTensorSpec rt[] = {
+		{ "router", "bf16", (uint64_t)kExperts * kHidden * 2u, &l->router },
+		{ "router_bias", "f32", (uint64_t)kExperts * sizeof(float), &l->router_bias }
+	};
+	const SdsTripletReq er = {
+		s, weights, i, state->local_experts, kTopK, kHidden, kMoeInter, KV_FP8_BLOCK,
+		state->is_fp8 != 0u ? SDS_EXP_FP8_DOT : SDS_EXP_BF16,
+		"moe_w1", "moe_w3", "moe_w2", 0, 0, 0, &l->gate, &l->up, &l->down
+	};
+	SPARK_TRY(status, SdsBindLayerTensors(s, weights, i, rt, 2u));
+	SPARK_TRY(status, SdsBindTriplet(&er));
+	SPARK_TRY(status, SparkDeviceFfnBindNamed(s, weights, i, "shared_gate_up", "shared_down", state->shared_rows,
+		&l->shared));
+	return status;
 }
 
 static SparkStatus KeyeVlBindWeights(void *raw, const SparkStageRunnerDeviceWeights *weights)
 {
 	KeyeVlState *state = (KeyeVlState *)raw;
-	SparkDeviceStage *s = &state->base.stage;
-	SparkStatus status = SparkDeviceStageTensor(s, weights, "final_norm", "bf16", (uint64_t)kHidden * 2u,
-		&state->final_norm);
-	for ( uint32_t i = 0u; i < KV_LAYERS && status == SPARK_STATUS_OK; i++ )
-	{
-		KeyeVlLayer *l = &state->layers[i];
-		status = SparkDeviceStageLayerTensor(s, weights, i, "input_norm", "bf16", (uint64_t)kHidden * 2u,
-			&l->input_norm);
-		SPARK_TRY(status, SparkDeviceStageLayerTensor(s, weights, i, "post_norm", "bf16", (uint64_t)kHidden * 2u,
-			&l->post_norm));
-		SPARK_TRY(status, SparkDeviceLatentAttentionBind(s, weights, i, &state->attention_shape, &l->attention));
-		if ( i < kDenseLayers )
-		{
-			SPARK_TRY(status, SparkDeviceFfnBind(s, weights, i, state->dense_rows, &l->ffn));
-			continue;
-		}
-		SPARK_TRY(status, SparkDeviceStageLayerTensor(s, weights, i, "router", "bf16", (uint64_t)kExperts * kHidden * 2u,
-			&l->router));
-		SPARK_TRY(status, SparkDeviceStageLayerTensor(s, weights, i, "router_bias", "f32",
-			(uint64_t)kExperts * sizeof(float), &l->router_bias));
-		const KeyeVlBindCtx bctx = { state, weights, i };
-		SPARK_TRY(status, KeyeVlBindExpert(&bctx, "moe_w1", kMoeInter, kHidden, &l->gate));
-		SPARK_TRY(status, KeyeVlBindExpert(&bctx, "moe_w3", kMoeInter, kHidden, &l->up));
-		SPARK_TRY(status, KeyeVlBindExpert(&bctx, "moe_w2", kHidden, kMoeInter, &l->down));
-		SPARK_TRY(status, SparkDeviceFfnBindNamed(s, weights, i, "shared_gate_up", "shared_down", state->shared_rows,
-			&l->shared));
-	}
-	return status;
+	const SdsBindPlan plan = {
+		&state->base.stage, weights, "final_norm", "bf16",
+		(uint64_t)kHidden * 2u, &state->final_norm,
+		KV_LAYERS, state, KeyeVlBindLayer
+	};
+	return SdsBindModelLayers(&plan);
 }
 
 static SparkStatus KeyeVlRoutedMlp(KeyeVlState *state, const SparkDeviceFrame *frame, const KeyeVlLayer *l)
@@ -169,13 +150,11 @@ static SparkStatus KeyeVlRoutedMlp(KeyeVlState *state, const SparkDeviceFrame *f
 	SparkDeviceStage *s = &state->base.stage;
 	SparkDeviceQueue *q = frame->queue;
 	const uint32_t rows = frame->t.rows;
-	const SparkDeviceRoutedFfnShape ffn = SdsSiluRoutedFfn(
-		state->local_experts, kTopK, kMoeInter);
+	const SparkDeviceRoutedFfnShape ffn = SdsSiluRoutedFfn(state->local_experts, kTopK, kMoeInter);
 	SparkRouteParams route;
 	SparkStatus status = SparkDeviceStageRouteSigmoid(s, q, state->normed, l->router, l->router_bias,
-		state->router_logits, &state->experts, rows, kHidden,
-		kExperts, state->local_experts, kTopK, state->tp_degree, SPARK_KEYE_VL_MODEL_ROUTED_SCALE, 1u,
-			SPARK_KEYE_VL_MODEL_N_GROUP,
+		state->router_logits, &state->experts, rows, kHidden, kExperts, state->local_experts, kTopK,
+		state->tp_degree, SPARK_KEYE_VL_MODEL_ROUTED_SCALE, 1u, SPARK_KEYE_VL_MODEL_N_GROUP,
 		SPARK_KEYE_VL_MODEL_TOPK_GROUP, 0u, kHidden, &route);
 	SPARK_TRY(status, SparkDeviceRoutedFfn(s, q, &ffn, rows, &l->gate, &l->up, &l->down, &state->experts,
 		state->normed));
@@ -214,17 +193,9 @@ static SparkStatus KeyeVlStep(void *model, const SparkStageRunnerStep *step, Spa
 	return status;
 }
 
-static const SparkDeviceStageSpec keye_vl_device_spec = { sizeof(KeyeVlState), 1u, KeyeVlPreInit, KeyeVlShapes,
-	KeyeVlConfigure,
-	0, KeyeVlScratchSlices, KeyeVlAfterReserve, KeyeVlBindWeights, 0, 0 };
-static SparkStatus KeyeVlBindDevice(void *m, const SparkStageRunnerDeviceWeights *w,
-	SparkStageRunnerModelGeometry *g)
-{ return SparkDeviceStageModelBindDevice(&keye_vl_device_spec, m, w, g); }
-
-static const uint32_t keye_vl_tp_degrees[4] = { 1u, 2u, 4u, 8u  };
-SPARK_DEVICE_STAGE_DEFINE_TP4(SparkKeyeVl671bDeviceStageModelAt, KeyeVl, keye_vl_671b, "sparkpipe_keye_vl_device",
-	"keye-vl-671b", &keye_vl_device_spec, keye_vl_tp_degrees, SparkDeviceStageClose, KeyeVlStep,
-	SparkDeviceStageKeepRelocateOnly, KeyeVlBindDevice)
-SPARK_DEVICE_STAGE_DEFINE_TP4(SparkDeepSeekProverV2_671bDeviceStageModelAt, KeyeVl, dsv2_prover_671b,
-	"sparkpipe_keye_vl_device", "deepseek-prover-v2-671b", &keye_vl_device_spec, keye_vl_tp_degrees,
-	SparkDeviceStageClose, KeyeVlStep, SparkDeviceStageKeepRelocateOnly, KeyeVlBindDevice)
+SDS_SPEC_AND_BIND(keye_vl_device_spec, KeyeVlBindDevice, KeyeVlState, 1u, KeyeVlPreInit, KeyeVlShapes,
+	KeyeVlConfigure, 0, KeyeVlScratchSlices, KeyeVlAfterReserve, KeyeVlBindWeights)
+SDS_DEFINE_TP4_U32(SparkKeyeVl671bDeviceStageModelAt, KeyeVl, keye_vl_671b, "sparkpipe_keye_vl_device",
+	"keye-vl-671b", keye_vl_device_spec, KeyeVlStep, SparkDeviceStageKeepRelocateOnly, KeyeVlBindDevice)
+SDS_DEFINE_TP4_U32(SparkDeepSeekProverV2_671bDeviceStageModelAt, KeyeVl, dsv2_prover_671b, "sparkpipe_keye_vl_device",
+	"deepseek-prover-v2-671b", keye_vl_device_spec, KeyeVlStep, SparkDeviceStageKeepRelocateOnly, KeyeVlBindDevice)
