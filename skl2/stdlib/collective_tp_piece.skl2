@@ -1,0 +1,381 @@
+import "stdlib/collective_tp_ring.skl2";
+
+import "stdlib/collective_tp_hw.skl2";
+
+macro tp_peer_half_commit(bnd, entry, ctrl, rinfo, rd_flag) {
+    reg u64 ps_;
+    mesh_ctrl_read_one(ctrl, 152, ps_);
+    reg u64 pe_ = globaltimer_u64();
+    if (pe_ > ps_) {
+        mesh_ctrl_add_ns(ctrl, 96, pe_ - ps_);
+    }
+    if (rd_flag) {
+        mesh_ring_half_commit(bnd, entry, ctrl, rinfo, 0);
+    }
+}
+
+macro tp_peer_stage_commit(MODE, bnd, entry, ctrl_, rinfo) {
+    reg u32 fflags = u64_lo(rinfo[5]);
+    mesh_st_sys(ctrl_, 144, 0);
+    rinfo[2] = (ldg64_sys(ptr_add(ctrl_, 56, 1)) << 32) | rinfo[1];
+    if constexpr (MODE == 3) {
+        if ((fflags & 1)) {
+            mesh_ctrl_set_ovf(ctrl_);
+        }
+        if ((fflags & 1) == 0 && ldg64_sys(ptr_add(ctrl_, 64, 1)) == 0) {
+            tp_peer_half_commit(bnd, entry, ctrl_, rinfo, fflags & 4);
+        }
+        mesh_st_sys(ctrl_, 152, 0);
+    } else {
+        if ((fflags & 2)) {
+            mesh_ctrl_set_ovf(ctrl_);
+        }
+        if ((fflags & 1) == 0) {
+            mesh_ctrl_read_one(ctrl_, 152, bnd[2]);
+            rinfo[5] = 0;
+            mesh_ring_full_commit(bnd, entry, ctrl_, rinfo, 1);
+        }
+        mesh_st_dual_sys(ctrl_, 152, 0, 112, globaltimer_u64());
+    }
+}
+
+@concept(allreduce) @pdl template kernel[BLK, REGS] tp_peer_stage_t<MODE, BLK, REGS>(
+    global u8* band, u64 slot_bytes, u64 slots_per_rank, global u64* entry, global u8* ctrl, global u16* staging,
+    if (MODE != 3) u64 stg_elems, global u16* local, if (MODE != 3) u32 rank0, u64 p0, u64 p1,
+    if (MODE != 3) u64 p2, if (MODE == 3) u64 route3, u64 db_bytes, if (MODE != 3) u64 route0,
+    if (MODE == 3) u32 rank3, if (MODE == 3) u32 publish, if (MODE == 3) u32 ring_direct
+) {
+    shared u32 s_last[1];
+    acqbulk();
+    reg u32 tid = tid_x();
+    reg u32 peer = ctaid_y();
+    reg u32 rank = 0;
+    if constexpr (MODE == 3) {
+        rank = rank3;
+    } else {
+        rank = rank0;
+    }
+    reg u64 bnd[3];
+    mesh_triple_zero(bnd, band, slot_bytes, slots_per_rank);
+    if constexpr (MODE == 0) {
+        mesh_abort_preexit(ctrl);
+        reg u64 dst = ptr_add(staging, (u32_to_u64(peer) * stg_elems) << 1, 1);
+        if (peer == rank) {
+            mesh_peer_slot(bnd, rank, ldg64_sys(ptr_add(ctrl, 48, 1)) & (slots_per_rank - 1), 0, dst);
+        }
+        mesh_copy_halves_run(dst, (ptr_add(local, (u32_to_u64(peer) * p0 + p1) << 1, 1)), p2,
+            u64_pack(ctaid_x() * 256 + tid, grid_x() * 256), 0);
+        membar_sys();
+        preexit();
+        return;
+    }
+    if constexpr (MODE == 3) {
+        mesh_abort_preexit(ctrl);
+    }
+    if (tid == 0) {
+        reg u64 ts = globaltimer_u64();
+        if constexpr (MODE == 3) {
+            ts |= 1;
+        }
+        atomg_cas_u64(ptr_add(ctrl, 152, 1), 0, ts);
+    }
+    reg u64 seq0 = ldg64_sys(ptr_add(ctrl, 48, 1));
+    reg u32 failed = (ldg64_sys(ptr_add(ctrl, 64, 1)) || seq0 > 0xFFFFFFFE);
+    reg u64 seq = seq0 + 1;
+    reg u64 slot;
+    mesh_ring_slot_calc(rank, slots_per_rank, seq, slot);
+    if (failed == 0) {
+        if constexpr (MODE == 3) {
+            reg u64 lpk_ = u64_pack(ctaid_x() * 128 + tid, grid_x() * 128);
+            reg u64 own_;
+            mesh_own_slot(band, slot, slot_bytes, (1 + (((u64_lo(seq) - 1) >> 2) & 1)) == 2 ? MESH_HALF_BYTES : 0,
+                own_);
+            if (publish == 1) {
+                mesh_copy_halves_run(own_, local, p1, lpk_, 0);
+            } else {
+                mesh_copy_halves_run(peer == rank ? own_ : ptr_add(staging, mul_wide_u32(peer, MESH_STG_SLOT_BYTES)
+                    + (((u64_lo(seq) - 1) & 1) != 0 ? MESH_HALF_BYTES : 0), 1), ptr_add(local, (u32_to_u64(peer)
+                        * p0) << 1, 1), p1, lpk_, 0);
+            }
+        } else {
+            reg u64 wctx[7];
+            mesh_put_lo(wctx, staging, local, stg_elems, slot);
+            mesh_set_triple(wctx, 4, seq, p0, p1);
+            reg u32 peer_13 = ctaid_y();
+            reg u64 first_13 = u32_to_u64(peer_13) * wctx[5];
+            reg u64 len_13 = wctx[6];
+            if constexpr (MODE == 1) {
+            mesh_slice_bounds(peer_13, wctx[6], wctx[5], first_13, len_13);
+            }
+            reg u64 dst_13 = ptr_add(wctx[0], (u32_to_u64(peer_13) * wctx[2]) << 1, 1);
+            if (peer_13 == rank) {
+            mesh_own_slot(band, wctx[3], slot_bytes, 0, dst_13);
+            }
+            if (len_13) {
+            mesh_copy_halves_run(dst_13, ptr_add(wctx[1], first_13, 2), len_13, u64_pack(ctaid_x() * 256 + tid_x(),
+            grid_x() * 256), 0);
+            }
+        }
+        membar_sys();
+    }
+    barrier();
+    mesh_last_cta(ctrl, 144, mul_wide_u32(grid_x(), grid_y()), s_last, 0);
+    barrier();
+    if (lds32(s_last, 0) && tid == 0) {
+        reg u64 rinfo[6];
+        reg u64 rt = 0;
+        reg u32 rd = 0;
+        if constexpr (MODE == 3) {
+            rt = route3;
+            rd = ring_direct;
+        } else {
+            rt = route0;
+        }
+        mesh_put_lo(rinfo, slot, seq, 0, db_bytes);
+        mesh_set_pair(rinfo, 4, rt, u32_to_u64(failed | (seq0 > 0xFFFFFFFE ? 2 : 0) | (rd ? 4 : 0)));
+        tp_peer_stage_commit(MODE, bnd, entry, ctrl, rinfo);
+    }
+    preexit();
+}
+@concept(allreduce) @pdl template kernel[512, 72] tp_rsag_stage_publish_tpl<M>(
+    global u8* band, u64 slot_bytes, u64 slots_per_rank, global u64* entry, global u8* gate, global u8* ctrl,
+    global u16* staging, u64 stg_elems, global u16* local, u32 rank, u32 degree, u64 count, u64 slice,
+    u64 db_bytes, u64 route, u64 timeout_ns
+) {
+    acqbulk();
+    reg u32 tid = tid_x();
+    reg u64 started = tid == 0 ? globaltimer_u64() : 0;
+    if (tid == 0) { tp_ship_gate(gate, ctrl, 5, timeout_ns); }
+    barrier();
+    reg u64 seq0 = ldg64_sys(ptr_add(ctrl, 48, 1));
+    reg u32 failed = (ldg64_sys(ptr_add(ctrl, 64, 1)) || seq0 > 0xFFFFFFFE);
+    reg u64 seq = seq0 + 1;
+    reg u64 slot;
+    mesh_ring_slot_calc(rank, slots_per_rank, seq, slot);
+    reg u32 peer = tid >> 5;
+    if (failed == 0 && peer < degree) {
+        reg u64 first = 0;
+        reg u64 len;
+        mesh_slice_bounds(peer, slice, count, first, len);
+        reg u64 dst = ptr_add(staging, (u32_to_u64(peer) * stg_elems) << 1, 1);
+        if (peer == rank) { mesh_own_slot(band, slot, slot_bytes, 0, dst); }
+        if (len) { mesh_copy_halves_run(dst, ptr_add(local, first, 2), len, u64_pack(tid & 31, 32), 0); }
+    }
+    membar_sys();
+    barrier();
+    if (tid == 0) {
+        if (seq0 > 0xFFFFFFFE) { mesh_ctrl_set_ovf(ctrl); }
+        if (failed == 0) {
+            reg u64 bnd[3];
+            mesh_triple_zero(bnd, band, slot_bytes, started);
+            reg u64 rinfo[6];
+            mesh_put_lo(rinfo, slot, seq, (ldg64_sys(ptr_add(ctrl, 56, 1)) << 32) | seq, db_bytes);
+            mesh_set_pair(rinfo, 4, route, 0);
+            mesh_ring_full_commit(bnd, entry, ctrl, rinfo, 0);
+        }
+        mesh_st_sys(ctrl, 112, globaltimer_u64());
+        membar_gpu();
+    }
+    preexit();
+}
+
+@concept(allreduce) @pdl template kernel[32, 64] tp_piece_arrive_ring_tpl<M>(
+    global u8* band, u64 slot_bytes, u64 slots_per_rank, global u64* entry, global u8* ctrl, u32 rank,
+    u32 degree, u64 timeout_ns, u32 arrive_lag, u32 ring_publish, u64 db_bytes, u64 route
+) {
+    acqbulk();
+    reg u32 ln = tid_x();
+    if (ctaid_x() || ldg64_sys(ptr_add(ctrl, 64, 1))) {
+        preexit();
+        return;
+    }
+    reg u64 tag = ldg64_sys(ptr_add(ctrl, 24, 1)) - u32_to_u64(arrive_lag);
+    reg u64 ring = (tag - 1) & (slots_per_rank - 1);
+    reg u64 st = shfl_idx_u64(globaltimer_u64(), 0);
+    reg u64 bnd[3];
+    mesh_triple_zero(bnd, band, slot_bytes, slots_per_rank);
+    reg u64 tp;
+    mesh_peer_slot(bnd, ln, ring, (1 + (((u64_lo(tag) - 1) >> 2) & 1)) == 1 ? (slot_bytes - 16) : (slot_bytes - 8), tp);
+    reg u32 miss = ln < degree && ln != rank;
+    reg u64 pout[3];
+    mesh_pair_zero(pout, u32_to_u64(miss), st);
+    tp_arrival_poll_warp(ctrl, tp, timeout_ns, tag, pout);
+    if (pout[1] == 0) {
+        mesh_arrival_record(ctrl, ln, st, globaltimer_u64(), pout[0]);
+    }
+    if (ln == 0 && pout[1] == 0) {
+        if (ring_publish) {
+            reg u64 s0 = ldg64_sys(ptr_add(ctrl, 48, 1));
+            if (s0 > 0xFFFFFFFE) {
+                mesh_st_sys(ctrl, 64, MESH_U64_MAX);
+            } else {
+                reg u64 sq = s0 + 1;
+                reg u64 sl;
+                mesh_ring_slot_calc(rank, slots_per_rank, sq, sl);
+                reg u64 rinfo[5];
+                mesh_triple_zero(rinfo, sl, sq, (ldg64_sys(ptr_add(ctrl, 56, 1)) << 32) | sq);
+                mesh_set_pair(rinfo, 3, db_bytes, route);
+                mesh_ring_half_commit(bnd, entry, ctrl, rinfo, 0);
+            }
+        }
+        mesh_ctrl_zero_math(ctrl);
+        membar_gpu();
+    }
+    preexit();
+}
+@concept(allreduce) @pdl template kernel[128, 56] tp_piece_combine_tpl<M>(
+    global u8* band, u64 slot_bytes, u64 slots_per_rank, global u8* ctrl, global u16* output,
+    u64 output_stride, u64 begin, u64 count, u32 degree, u32 combine, u32 lag, u32 last
+) {
+    acqbulk();
+    mesh_abort_preexit(ctrl);
+    reg u64 started = globaltimer_u64();
+    reg u64 tag = ldg64_sys(ptr_add(ctrl, 24, 1)) - u32_to_u64(lag);
+    reg u64 ring = (tag - 1) & (slots_per_rank - 1);
+    reg u64 halves = ptr_add(band, (1 + (((u64_lo(tag) - 1) >> 2) & 1)) == 2 ? MESH_HALF_BYTES : 0, 1);
+    reg u64 bnd[3];
+    mesh_triple_zero(bnd, halves, slot_bytes, slots_per_rank);
+    reg u64 ln;
+    reg u64 lns;
+    mesh_grid_span_u64(128, ln, lns);
+    if (combine == 1) {
+        reg u64 sp;
+        mesh_peer_slot(bnd, ctaid_y(), ring, 0, sp);
+        mesh_copy_halves_run(ptr_add(output, (u32_to_u64(ctaid_y()) * output_stride + begin) << 1, 1), sp, count,
+            u64_pack(u64_lo(ln), u64_lo(lns)), 1);
+    } else {
+        reg u64 dctx[11];
+        mesh_put_lo(dctx, ring, output, 0, begin);
+        mesh_set_pair(dctx, 4, count, 1);
+        mesh_set_triple(dctx, 6, 0, count, 0);
+        mesh_set_pair(dctx, 9, 0, 0);
+        tp_direct_reduce_body(bnd, dctx, degree, ln, lns);
+    }
+    mesh_combine_settle(ctrl, last, started);
+    preexit();
+}
+
+macro tp_piece_self_poll(bnd, pcfg, ucfg) {
+    reg u32 tid_ = tid_x();
+    if (tid_ < 32) {
+        reg u64 ctrl_ = pcfg[0];
+        reg u64 st_ = shfl_idx_u64(globaltimer_u64(), 0);
+        reg u64 tp_;
+        mesh_peer_slot(bnd, tid_, pcfg[1], pcfg[3], tp_);
+        reg u32 miss_ = tid_ < ucfg.y && tid_ != ucfg.x;
+        reg u64 pout_[3];
+        mesh_pair_zero(pout_, u32_to_u64(miss_), st_);
+        tp_arrival_poll_warp(ctrl_, tp_, pcfg[4], pcfg[2], pout_);
+        if (pout_[1] == 0) {
+            reg u64 aend_ = globaltimer_u64();
+            mesh_arrival_record(ctrl_, tid_, st_, aend_, pout_[0]);
+            if (tid_ == 0) {
+                mesh_st_sys(ctrl_, 120, aend_);
+                membar_gpu();
+            }
+        }
+    }
+}
+
+@concept(allreduce) template kernel[256, 80] tp_piece_stream_gather_tpl<M>(
+    global u8* band, u64 slot_bytes, u64 slots_per_rank, global u8* ctrl, global u16* output,
+    u64 output_stride, u64 begin, u64 count, u64 timeout_ns, u32 rank, u32 degree, u32 lag, u32 last
+) {
+    shared u32 s_go[2];
+    reg u32 peer = ctaid_y();
+    reg u32 tid = tid_x();
+    if (tid == 0) {
+        sts32(s_go, 1, ldg64_sys(ptr_add(ctrl, 64, 1)) == 0);
+    }
+    barrier();
+    if (lds32(s_go, 1)) {
+        reg u32 ln = ctaid_x() * 256 + tid;
+        reg u32 lns = grid_x() * 256;
+        reg u64 tag = ldg64_sys(ptr_add(ctrl, 24, 1)) - u32_to_u64(lag);
+        reg u64 ring = (tag - 1) & (slots_per_rank - 1);
+        reg u32 half = 1 + (((u64_lo(tag) - 1) >> 2) & 1);
+        reg u64 toff = half == 1 ? (slot_bytes - 16) : (slot_bytes - 8);
+        reg u64 dst = ptr_add(output, (u32_to_u64(peer) * output_stride + begin) << 1, 1);
+        reg u64 bnd[3];
+        mesh_triple_zero(bnd, band, slot_bytes, slots_per_rank);
+        reg u64 src;
+        mesh_peer_slot(bnd, peer, ring, half == 2 ? MESH_HALF_BYTES : 0, src);
+        if (peer == rank) {
+            mesh_copy_halves_run(dst, src, count, u64_pack(ln, lns), 1);
+            if (ctaid_x() == 0) {
+                barrier();
+                reg u64 pcfg[5];
+                mesh_triple_zero(pcfg, ctrl, ring, tag);
+                mesh_set_pair(pcfg, 3, toff, timeout_ns);
+                tp_piece_self_poll(bnd, pcfg, pack_u32x2(rank, degree));
+            }
+        } else {
+            if (tid == 0) {
+                reg u64 tp;
+                mesh_peer_slot(bnd, peer, ring, toff, tp);
+                reg u32 gv = 0;
+                mesh_peer_tail_spin(tp, tag, ctrl, timeout_ns, gv);
+                sts32(s_go, 0, gv);
+            }
+            barrier();
+            if (lds32(s_go, 0)) {
+                mesh_copy_halves_run(dst, src, count, u64_pack(ln, lns), 1);
+            }
+        }
+    }
+    mesh_mbox_finish(ctrl, 0, mul_wide_u32(grid_x(), grid_y()), last ? 2 : 0);
+}
+
+@concept(allreduce) template kernel[256, 48] tp_hw_alltoall_tpl<M>(
+    global u8* band, u64 slot_bytes, u64 slots_per_rank, global u8* ctrl, u32 rank,
+    global u16* output, u64 per_peer, u64 begin, u64 count, u64 slice_elems, u32 last
+) {
+    mesh_abort_ret(ctrl);
+    reg u64 started = globaltimer_u64();
+    reg u64 ring = (ldg64_sys(ptr_add(ctrl, 24, 1)) - 1) & (slots_per_rank - 1);
+    reg u64 dst = ptr_add(output, (u32_to_u64(ctaid_y()) * per_peer + begin) << 1, 1);
+    reg u64 bnd[3];
+    mesh_triple_zero(bnd, band, slot_bytes, slots_per_rank);
+    reg u64 src;
+    mesh_peer_slot(bnd, ctaid_y(), ring, (u32_to_u64(rank) * slice_elems) << 1, src);
+    mesh_copy_halves_run(dst, src, count, u64_pack(ctaid_x() * 256 + tid_x(), grid_x() * 256), 1);
+    mesh_combine_settle(ctrl, last, started);
+}
+
+@concept(allreduce) template kernel[256, 56] tp_hw_tree_phase_tpl<M>(
+    u32 phase_op, global u8* band, u64 slot_bytes, u64 slots_per_rank, global u8* ctrl,
+    global u8* scratch, global u8* io_buf, u64 per_rank, u64 begin, u64 count, u32 operation, u32 p0, u32 p1, u32 p2
+) {
+    shared u64 s_st[1];
+    if (tid_x() == 0) {
+        sts64(s_st, 0, globaltimer_u64());
+        if (phase_op == 0 && ldg64_sys(ptr_add(ctrl, 48, 1)) > u32_to_u64(0xFFFFFFFF - p1)) {
+            mesh_st_sys(ctrl, 64, MESH_U64_MAX);
+        }
+    }
+    barrier();
+    mesh_abort_ret(ctrl);
+    if (phase_op == 0) {
+        reg u64 bcfg[3];
+        mesh_triple_zero(bcfg, per_rank, begin, count);
+        tp_tree_seed(scratch, io_buf, bcfg, operation, p0);
+    } else if (phase_op == 1) {
+        reg u64 ring = (ldg64_sys(ptr_add(ctrl, 48, 1)) + u32_to_u64(p1)) & (slots_per_rank - 1);
+        reg u64 bnd[3];
+        mesh_triple_zero(bnd, band, slot_bytes, slots_per_rank);
+        reg u64 sp;
+        mesh_peer_slot(bnd, p0, ring, 0, sp);
+        tp_tree_fold(scratch, sp, count, operation, (p1 < p2));
+    } else {
+        tp_tree_finish(io_buf, scratch, begin, count, operation);
+    }
+    barrier();
+    if (tid_x() == 0) {
+        mesh_ctrl_add_ns(ctrl, 104, globaltimer_u64() - lds64(s_st, 0));
+        if (phase_op == 2) {
+            reg u64 ns = ldg64_sys(ptr_add(ctrl, 48, 1)) + u32_to_u64(p0);
+            mesh_st_sys(ctrl, 48, ns);
+            mesh_ctrl_end_round(ctrl, ns, p1 ? 2 : 0);
+        }
+    }
+}
