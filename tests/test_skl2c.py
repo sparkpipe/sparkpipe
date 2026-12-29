@@ -4741,7 +4741,7 @@ kernel[32, 32] k_spec_ballot(u32 active, u32 x, global u32* out) {
             "build/skl2_route_embedded.h", "build/skl2_nemotron_sigma_embedded.h", "build/skl2_minimax_m31_embedded.h",
         ], cwd=str(ROOT), check=True)
         tel_bin = td_p / "tel_san"
-        subprocess.run(["cc", "-std=c11", "-O1", "-g", "-fsanitize=address,undefined", "-fno-sanitize-recover=all", "-I.", "-Iinclude", "tools/sparkpipe_telemetryd.c", "-lm", "-o", str(tel_bin)], cwd=str(ROOT), check=True)
+        subprocess.run(["cc", "-std=c11", "-D_POSIX_C_SOURCE=200809L", "-O1", "-g", "-fsanitize=address,undefined", "-fno-sanitize-recover=all", "-I.", "-Iinclude", "tools/sparkpipe_telemetryd.c", "-lm", "-o", str(tel_bin)], cwd=str(ROOT), check=True)
         for bad_args in (["--interval", "nan"], ["--interval", "inf"], ["--interval", "-0.5"], ["--duration", "nan"], ["--duration", "-inf"], ["--duration", "-1"]):
             tr = subprocess.run([str(tel_bin), "--out", str(td_p / "t.jsonl"), *bad_args], capture_output=True, text=True)
             assert tr.returncode == 2, (bad_args, tr.returncode, tr.stderr)
@@ -4774,7 +4774,7 @@ kernel[32, 32] k_spec_ballot(u32 active, u32 x, global u32* out) {
         )
         fam_incs = [f"-I{p}" for p in sorted((ROOT / "model-families").glob("*/include"))] + [f"-I{p}" for p in sorted((ROOT / "modules").glob("*/include"))]
         subprocess.run([
-            "cc", "-std=c11", "-O1", "-g", "-fsanitize=address,undefined", "-fno-sanitize-recover=all",
+            "cc", "-std=c11", "-D_POSIX_C_SOURCE=200809L", "-O1", "-g", "-fsanitize=address,undefined", "-fno-sanitize-recover=all",
             f"-I{ROOT}", f"-I{ROOT / 'include'}", f"-I{ROOT / 'src'}", f"-I{ROOT / 'tools'}", *fam_incs,
             str(pack_probe), str(ROOT / "build" / "libsparkpipe_runtime.a"), str(ROOT / "build" / "libsparkpipe_core.a"),
             "-lm", "-lpthread", "-o", str(pack_bin),
@@ -4852,7 +4852,7 @@ kernel[32, 32] k_spec_ballot(u32 active, u32 x, global u32* out) {
             encoding="utf-8",
         )
         subprocess.run([
-            "cc", "-std=c11", "-O1", "-g", "-fsanitize=address,undefined", "-fno-sanitize-recover=all",
+            "cc", "-std=c11", "-D_POSIX_C_SOURCE=200809L", "-O1", "-g", "-fsanitize=address,undefined", "-fno-sanitize-recover=all",
             "-DSPARKPIPE_SKL2_HOST_LAUNCH",
             f"-I{ROOT}", f"-I{ROOT / 'include'}", f"-I{ROOT / 'src'}", f"-I{ROOT / 'runtime'}", f"-I{ROOT / 'build'}", f"-I{ROOT / 'tests' / 'cuda_stub'}", *fam_incs,
             str(rt_probe),
@@ -5693,8 +5693,8 @@ def test_wave2_nan_cvt_u64_strides_and_alignment_regressions():
             "    return SPARK_GPU_SUCCESS;\n"
             "}\n"
             "void *SparkGpuContextZeroBuffer(const void *k, size_t b) { (void)k; (void)b; return 0; }\n"
-            "static int32_t ProbeCheck(uint32_t tn, uint32_t tk, uint32_t ia, uint32_t ac, uint32_t ib, uint32_t kt, LmGemmArguments *ar, const void *act, const void *wgt, uint32_t pr, uint32_t t, uint32_t tk2, uint32_t g, uint32_t k, uint32_t n, uint32_t sms, uint32_t gr) { const LmGemmReq r = { LM_FMT_BF16, LM_FMT_BF16, tn, tk, 3u, ia, ac, ib, ar, act, wgt, pr, t, tk2, g, k, n, sms, gr, 0 }; return LmGemmCheckShape(&r, kt); }\nstatic LmGemmGridC ProbeGrid(uint32_t pr, uint32_t g, uint32_t n, uint32_t gr) { const LmGemmReq r = { .packed_rows = pr, .groups = g, .out_dim = n, .grouped = gr }; return LmGemmGrid(&r); }\nstatic int32_t ProbeDisp(LmWeightFormat fb, LmFormatMeta mb, uint32_t tk, uint32_t ia, uint32_t ib, LmGemmArguments *ar, const void *act, const void *wgt, uint32_t k, uint32_t n, LmGemmGridC gd, SparkGpuStream s) { const LmGemmReq r = { LM_FMT_BF16, fb, 128u, tk, 3u, ia, 0u, ib, ar, act, wgt, gd.rows_or_groups, gd.rows_or_groups, 1u, 1u, k, n, 1u, gd.mode_flags & 1u, s }; return LmGemmDispatch(&r, mb, gd); }\nint main(void) {\n"
-            "    _Alignas(16) uint8_t act[64], wgt[64], sc[64];\n"
+            "static inline int32_t ProbeCheck(uint32_t tn, uint32_t tk, uint32_t ia, uint32_t ac, uint32_t ib, uint32_t kt, LmGemmArguments *ar, const void *act, const void *wgt, uint32_t pr, uint32_t t, uint32_t tk2, uint32_t g, uint32_t k, uint32_t n, uint32_t sms, uint32_t gr) { const LmGemmReq r = { LM_FMT_BF16, LM_FMT_BF16, tn, tk, 3u, ia, ac, ib, ar, act, wgt, pr, t, tk2, g, k, n, sms, gr, 0 }; return LmGemmCheckShape(&r, kt); }\nstatic inline LmGemmGridC ProbeGrid(uint32_t pr, uint32_t g, uint32_t n, uint32_t gr) { const LmGemmReq r = { .packed_rows = pr, .groups = g, .out_dim = n, .grouped = gr }; return LmGemmGrid(&r); }\nstatic inline int32_t ProbeDisp(LmWeightFormat fb, LmFormatMeta mb, uint32_t tk, uint32_t ia, uint32_t ib, LmGemmArguments *ar, const void *act, const void *wgt, uint32_t k, uint32_t n, LmGemmGridC gd, SparkGpuStream s) { const LmGemmReq r = { LM_FMT_BF16, fb, 128u, tk, 3u, ia, 0u, ib, ar, act, wgt, gd.rows_or_groups, gd.rows_or_groups, 1u, 1u, k, n, 1u, gd.mode_flags & 1u, s }; return LmGemmDispatch(&r, mb, gd); }\nint main(void) {\n"
+            "    _Alignas(16) uint8_t act[64] = {0}, wgt[64] = {0}, sc[64] = {0};\n"
             "    _Alignas(16) uint32_t out_buf[32], gro_buf[4] = { 2u, 130u, 0u, 0u }, pfx_buf[4] = { 0u };\n"
             "    LmGemmArguments a;\n"
             "    memset(&a, 0, sizeof(a));\n"

@@ -202,33 +202,31 @@ static inline int32_t LmGemmCellMma(const LmGemmReq *r, LmGemmGridC g, const uin
 }
 static inline int32_t LmGemmDispatch(const LmGemmReq *r, LmFormatMeta mb, LmGemmGridC g)
 {
-	const LmGemmArguments *args = r->args, *a = args;
-	const uint32_t indirect_a = r->indirect_a;
+	const LmGemmArguments *args = r->args;
+	const uint32_t indirect_a = r->indirect_a, sc = indirect_a ? args->source_row_count : 0u;
 	const uint32_t *src_map = indirect_a != 0u ? args->source_row_map : (const uint32_t *)0;
-	const uint32_t *sm = src_map;
-	const uint32_t sc = r->indirect_a != 0u ? a->source_row_count : 0u;
 	if ( r->inter_b )
-		return LmGemmCellMma(r, g, sm, sc);
+		return LmGemmCellMma(r, g, src_map, sc);
 	const uint64_t elems = (uint64_t)r->out_dim * r->in_dim;
-	const uint32_t rg = a->scale_b.row_group_size != 0u ? a->scale_b.row_group_size : 1u;
-	if ( (g.mode_flags & 1u) == 0u && mb.stored_bits )
+	const uint32_t rg = args->scale_b.row_group_size ? args->scale_b.row_group_size : 1u;
+	if ( !(g.mode_flags & 1u) && mb.stored_bits )
 		LmWeightPrefetchNote(r->stream, r->weight, (elems * mb.stored_bits) / 8u);
 	if ( (mb.stored_bits && elems > ((uint64_t)UINT32_MAX * 128u + 127u) / mb.stored_bits) ||
-		a->scale_b.group_stride_entries > UINT32_MAX || a->scale_b.row_group_stride_entries > UINT32_MAX )
+		args->scale_b.group_stride_entries > UINT32_MAX || args->scale_b.row_group_stride_entries > UINT32_MAX )
 		return LM_LAUNCH_ERR_SHAPE;
 	const int32_t fr = LmGemmFast(r, g, rg);
 	if ( fr != LM_LAUNCH_ERR_SHAPE )
 		return fr;
 	const uint32_t wc = (uint32_t)((elems * mb.stored_bits / 8u) >> 4u);
 	const SparkGpuArg ga[21] = {
-		SparkGpuArgP(r->weight), SparkGpuArgP(r->act), SparkGpuArgP(a->output_bf16),
-		SparkGpuArgP(a->output_f32), SparkGpuArgP(a->accumulate_bf16), SparkGpuArgP(a->scale_b.data),
-		SparkGpuArgP(a->scale_b.global_data), SparkGpuArgP(a->group_row_offset), SparkGpuArgP(sm),
-		SparkGpuArgP(a->frame_error), SparkGpuArgU32(wc), SparkGpuArgU32((uint32_t)a->scale_b.group_stride_entries),
-		SparkGpuArgU32((uint32_t)a->scale_b.row_group_stride_entries), SparkGpuArgU32(rg),
+		SparkGpuArgP(r->weight), SparkGpuArgP(r->act), SparkGpuArgP(args->output_bf16),
+		SparkGpuArgP(args->output_f32), SparkGpuArgP(args->accumulate_bf16), SparkGpuArgP(args->scale_b.data),
+		SparkGpuArgP(args->scale_b.global_data), SparkGpuArgP(args->group_row_offset), SparkGpuArgP(src_map),
+		SparkGpuArgP(args->frame_error), SparkGpuArgU32(wc), SparkGpuArgU32((uint32_t)args->scale_b.group_stride_entries),
+		SparkGpuArgU32((uint32_t)args->scale_b.row_group_stride_entries), SparkGpuArgU32(rg),
 		SparkGpuArgU32(g.mode_flags), SparkGpuArgU32(g.rows_or_groups), SparkGpuArgU32(sc),
-		SparkGpuArgU32(r->in_dim), SparkGpuArgU32(r->out_dim), SparkGpuArgU32(a->output_row_stride),
-		SparkGpuArgU32(a->output_column_offset)
+		SparkGpuArgU32(r->in_dim), SparkGpuArgU32(r->out_dim), SparkGpuArgU32(args->output_row_stride),
+		SparkGpuArgU32(args->output_column_offset)
 	};
 	LmLinearSkl2CheckGemmArgs(ga, 21u);
 	return LinearSkl2LaunchArgs(LmLinearSkl2GemmId(r->fmt_b), g.gx, g.gy, g.gz, 128u, 1u, 0u, r->stream, ga, 21u)
