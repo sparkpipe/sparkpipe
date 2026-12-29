@@ -1,15 +1,13 @@
 #include "inference/runner/device_stage_c.h"
 #include "qwen38_stage_helpers.h"
+#include "sparkpipe/spark_device_stage_ext.h"
 
 _Static_assert(QD_INDEX_WINDOW_POOL == QD_PLE_HISTORY_POOL + 1u,
 	"the index key window follows the n-gram pools");
 _Static_assert(SPARK_DEVICE_RUNNER_PAGE_SLOTS % QD_INDEX_RATIO == 0u,
 	"a KV page holds whole index blocks");
 
-static void QdPreInit(void *raw, const void *variant)
-{
-	((QdState *)raw)->v = (const QdVariant *)variant;
-}
+SDS_PRE_INIT_PTR(QdPreInit, QdState, QdVariant, v)
 
 static uint32_t QdTreeVerify(const void *raw)
 {
@@ -24,13 +22,7 @@ static void QdAfterAllocate(void *raw)
 	s->attention.gated = s->delta.gated;
 }
 
-static SparkStatus QdAfterReserve(void *raw, const SparkStageRunnerModelOpen *r)
-{
-	QdState *s = (QdState *)raw;
-	(void)r;
-	SparkDeviceAttentionRopePrepare(&s->attention_shape, &s->rope);
-	return SPARK_STATUS_OK;
-}
+SDS_AFTER_RESERVE_ATTN1(QdAfterReserve, QdState, attention_shape, rope)
 
 static SparkTensor QdIndexKeep(const QdState *s, uint32_t kv)
 {
@@ -175,18 +167,12 @@ static SparkStatus QdConfigure(void *raw, const SparkStageRunnerModelOpen *reque
 		}
 	}
 	if ( QdIsHyper(v) )
-	{
 		SPARK_TRY(status, SparkDeviceStageExpectConfig(s, hyper, QD_COUNT(hyper)));
-	}
 	if ( v->rank_heads != 0u && v->tp_degree > 1u )
-	{
 		SPARK_TRY(status, SparkDeviceStageExpectConfig(s, windows, QD_COUNT(windows)));
-	}
 	SPARK_TRY(status, SparkDeviceStageExpectConfig(s, config, QD_COUNT(config)));
 	if ( v->indexer != 0u && status == SPARK_STATUS_OK )
-	{
 		state->index_score_stride = SparkIndexerScoreStride(s->max_positions / QD_INDEX_RATIO);
-	}
 	return status;
 }
 
@@ -415,52 +401,46 @@ static SparkStatus QdPle(QdState *state, const QdFrame *frame)
 	return status;
 }
 
+static SparkStatus QdSharedMlp(QdState *st, SparkDeviceQueue *q, const QdLayer *l, SparkRouteParams *rt)
+{
+	SparkDeviceStage *s = &st->base.stage;
+	const uint32_t r = rt->rows, H = st->v->hidden, sh = st->shared_rows;
+	const SparkSiluMulParams act = { .rows = r, .dimension = sh, .input_stride = 2u * sh, .output_stride = sh };
+	SparkStatus stt = SparkDeviceLinear(s, q, st->normed, H, l->shared_gate_up, st->shared_gate_up, 2u * sh, r,
+		H, 2u * sh);
+	SPARK_TRY(stt, SparkOpsGatedMul(s->ops, q, st->shared_gate_up, st->shared_act, &act, SPARK_GATED_SILU));
+	SPARK_TRY(stt, SparkDeviceLinear(s, q, st->shared_act, sh, l->shared_down, st->shared_out, H, r, sh, H));
+	SPARK_TRY(stt, SparkDeviceLinear(s, q, st->normed, H, l->shared_gate, st->shared_logit, 1u, r, H, 1u));
+	rt->logit_stride = 1u;
+	SPARK_TRY(stt, SparkOpsSigmoidGateRows(s->ops, q, st->shared_out, st->shared_logit, rt));
+	SPARK_TRY(stt, SparkOpsRouteCombineShared(s->ops, q, st->experts.out, st->shared_out, st->partial, rt));
+	return stt;
+}
+
 static SparkStatus QdMoe(QdState *state, const QdFrame *frame, const QdLayer *layer)
 {
 	SparkDeviceStage *s = &state->base.stage;
-	SparkDeviceOps *ops = s->ops;
 	SparkDeviceQueue *q = frame->base.queue;
 	const QdVariant *v = state->v;
-	const uint32_t rows = frame->base.t.rows;
-	const uint32_t hidden = v->hidden;
-	const uint32_t shared = state->shared_rows;
-	const SparkDeviceRoutedFfnShape ffn = {
-		v->local_experts, v->top_k, v->moe_inter, SPARK_GATED_SILU, 1u, 0.0f, 0.0f, 0u
-	};
-	SparkRouteParams route = {
-		.rows = rows, .experts = v->experts, .top_k = v->top_k,
-		.width = hidden, .logit_stride = v->experts
-	};
-	const SparkSiluMulParams act = {
-		.rows = rows, .dimension = shared, .input_stride = 2u * shared, .output_stride = shared
-	};
-	SparkStatus status = SparkDeviceLinear(
-		s, q, state->normed, hidden, layer->router, state->router_logits, v->experts, rows, hidden, v->experts);
-	SPARK_TRY(status, SparkOpsRouteTopk(
-		ops, q, state->router_logits, SparkDeviceStageUnitScale(s), 0,
+	const uint32_t rows = frame->base.t.rows, H = v->hidden;
+	const SparkDeviceRoutedFfnShape ffn = { v->local_experts, v->top_k, v->moe_inter, SPARK_GATED_SILU, 1u, 0.0f,
+		0.0f, 0u };
+	SparkRouteParams route = { .rows = rows, .experts = v->experts, .top_k = v->top_k, .width = H,
+		.logit_stride = v->experts };
+	SparkStatus st = SparkDeviceLinear(s, q, state->normed, H, layer->router, state->router_logits, v->experts,
+		rows, H, v->experts);
+	SPARK_TRY(st, SparkOpsRouteTopk(s->ops, q, state->router_logits, SparkDeviceStageUnitScale(s), 0,
 		state->experts.experts, state->experts.weights, &route));
-	if ( v->tp_degree > 1u )
-	{
+	if ( v->tp_degree > 1u ) {
 		route.local_experts = v->local_experts;
 		route.first_expert = s->tp_rank * v->local_experts;
-		SPARK_TRY(status, SparkOpsRouteLocal(ops, q, state->experts.experts, &route));
+		SPARK_TRY(st, SparkOpsRouteLocal(s->ops, q, state->experts.experts, &route));
 	}
-	SPARK_TRY(status, SparkDeviceRoutedFfn(
-		s, q, &ffn, rows, &layer->gate, &layer->up, &layer->down, &state->experts, state->normed));
-	SPARK_TRY(status, SparkDeviceLinear(
-		s, q, state->normed, hidden, layer->shared_gate_up, state->shared_gate_up,
-		2u * shared, rows, hidden, 2u * shared));
-	SPARK_TRY(status, SparkOpsGatedMul(ops, q, state->shared_gate_up, state->shared_act, &act, SPARK_GATED_SILU));
-	SPARK_TRY(status, SparkDeviceLinear(
-		s, q, state->shared_act, shared, layer->shared_down, state->shared_out, hidden, rows, shared, hidden));
-	SPARK_TRY(status, SparkDeviceLinear(
-		s, q, state->normed, hidden, layer->shared_gate, state->shared_logit, 1u, rows, hidden, 1u));
-	route.logit_stride = 1u;
-	SPARK_TRY(status, SparkOpsSigmoidGateRows(ops, q, state->shared_out, state->shared_logit, &route));
-	SPARK_TRY(status, SparkOpsRouteCombineShared(ops, q, state->experts.out, state->shared_out, state->partial, &route));
-	return status;
+	SPARK_TRY(st, SparkDeviceRoutedFfn(s, q, &ffn, rows, &layer->gate, &layer->up, &layer->down, &state->experts,
+		state->normed));
+	SPARK_TRY(st, QdSharedMlp(state, q, layer, &route));
+	return st;
 }
-
 static SparkStatus QdFfn(QdState *s, const QdFrame *f, const QdLayer *l)
 {
 	if ( s->v->moe != 0u )
@@ -591,60 +571,48 @@ static SparkStatus QdKeepRows(
 {
 	QdState *state = (QdState *)model;
 	SparkDeviceStage *s = &state->base.stage;
-	SparkDeviceQueue *q = (SparkDeviceQueue *)queue;
+	SparkDeviceOps *ops = s->ops;
 	const QdVariant *v = state->v;
 	SparkDeviceKeepTensors keep;
 	SparkDeviceStepTensors frame;
 	SparkStatus status = v->ple != 0u ? SparkDeviceStageStepTables(s, step, &frame) : SPARK_STATUS_OK;
 	SPARK_TRY(status, SparkDeviceStageKeepTables(s, step, kept, &keep));
 	for ( uint32_t i = 0u; i < v->layers && status == SPARK_STATUS_OK; i++ )
-	{
 		if ( !QdIsAttn(i) )
-		{
-			status = SparkDeviceGatedDeltaKeep(
-				s, q, &state->delta_shape, &keep,
+			status = SparkDeviceGatedDeltaKeep(s, queue, &state->delta_shape, &keep,
 				&state->layers[i].delta, state->layers[i].recurrent_index, &state->delta);
-		}
-	}
 	if ( v->ple != 0u && keep.rows != 0u && status == SPARK_STATUS_OK )
 	{
 		const SparkNgramParams ngram = QdNgramShape(state, keep.rows, &keep.sequences);
 		const SparkConvParams conv = QdPleConvShape(v, &keep.sequences);
 		status = SparkOpsGather(
-			s->ops, q, state->ple_keep, keep.kept_rows,
+			ops, queue, state->ple_keep, keep.kept_rows,
 			state->ple_conv_in, keep.rows, QdResidual(v), keep.frame_rows);
 		SPARK_TRY(status, SparkOpsCausalConv(
-			s->ops, q, SparkDeviceStageRecurrent(s, QD_PLE_WINDOW_POOL, 0u),
+			ops, queue, SparkDeviceStageRecurrent(s, QD_PLE_WINDOW_POOL, 0u),
 			&keep.sequences, state->ple_conv_in, state->ple.conv, state->ple_conv_out, &conv));
 		SPARK_TRY(status, SparkOpsNgramHistory(
-			s->ops, q, frame.token_ids, &keep.kept_rows, &keep.sequences,
+			ops, queue, frame.token_ids, &keep.kept_rows, &keep.sequences,
 			SparkDeviceStageRecurrent(s, QD_PLE_HISTORY_POOL, 0u), &ngram));
 	}
-	for ( uint32_t
-		kv = 0u; v->indexer != 0u && kv < QdAttnLayers(v) && status == SPARK_STATUS_OK && keep.rows != 0u; kv++ )
+	if ( v->indexer != 0u && keep.rows != 0u )
+		for ( uint32_t kv = 0u; kv < QdAttnLayers(v) && status == SPARK_STATUS_OK; kv++ )
 	{
 		status = SparkOpsGather(
-			s->ops, q, QdIndexKeep(state, kv), keep.kept_rows,
+			ops, queue, QdIndexKeep(state, kv), keep.kept_rows,
 			state->index_qk, keep.rows, QD_INDEX_WIDTH, keep.frame_rows);
-		SPARK_TRY(status, QdIndexPool(state, q, &keep.sequences, kv, keep.rows));
+		SPARK_TRY(status, QdIndexPool(state, queue, &keep.sequences, kv, keep.rows));
 	}
 	if ( step->tree != 0u )
-	{
-		SPARK_TRY(status, SparkDeviceStageKeepRelocate(s, q, step, &keep));
-	}
+		SPARK_TRY(status, SparkDeviceStageKeepRelocate(s, queue, step, &keep));
 	return status;
 }
 
 static const SparkDeviceStageSpec qd_spec = {
 	sizeof(QdState), 0u, QdPreInit, QdShapes, QdConfigure,
-	QdRecurrentPools, QdScratchSlices, QdAfterReserve,
-	QdBindWeights, QdAfterAllocate, QdTreeVerify
+	QdRecurrentPools, QdScratchSlices, QdAfterReserve, QdBindWeights, QdAfterAllocate, QdTreeVerify
 };
-
-static SparkStatus QdBindDevice(
-	void *m,
-	const SparkStageRunnerDeviceWeights *w,
-	SparkStageRunnerModelGeometry *g)
+static SparkStatus QdBindDevice(void *m, const SparkStageRunnerDeviceWeights *w, SparkStageRunnerModelGeometry *g)
 {
 	return SparkDeviceStageModelBindDevice(&qd_spec, m, w, g);
 }
@@ -702,81 +670,37 @@ static SparkStatus QdBindDevice(
 		return Qd_##id##_tp1_Interface(); \
 	}
 
-static const QdVariant qd_27b[4] = QD_DENSE_TP4(
-	"sparkpipe_qwen38_27b_device", SPARK_QWEN38_27B_STAGE_HIDDEN,
-	64u, 48u, 24u, SPARK_QWEN38_27B_STAGE_KV_HEADS, 0u);
-static const QdVariant qd_daisyrose[4] = QD_DENSE_TP4(
-	"sparkpipe_daisyrose_27b_device", SPARK_QWEN38_27B_STAGE_HIDDEN,
-	64u, 48u, 24u, SPARK_QWEN38_27B_STAGE_KV_HEADS, 0u);
-static const QdVariant qd_distill_9b[4] = QD_DENSE_TP4(
-	"sparkpipe_mimo26_distill_qwen_9b_device", 4096u, 32u, 32u, 16u, 4u, 0u);
-static const QdVariant qd_flash[4] = {
-	QD_FLASH_VARIANT(1u), QD_FLASH_VARIANT(2u), QD_FLASH_VARIANT(4u), QD_FLASH_VARIANT(8u)
-};
-static const QdVariant qd_qwen4_35b[4] = {
-	QD_QWEN4_35B_VARIANT(1u), QD_QWEN4_35B_VARIANT(2u),
-	QD_QWEN4_35B_VARIANT(4u), QD_QWEN4_35B_VARIANT(8u)
-};
-static const QdVariant qd_max[4] = {
-	QD_MAX_VARIANT(1u), QD_MAX_VARIANT(2u), QD_MAX_VARIANT(4u), QD_MAX_VARIANT(8u)
-};
-static const QdVariant qd_intern_s2[4] = {
-	QD_INTERN_S2_VARIANT(1u), QD_INTERN_S2_VARIANT(2u),
-	QD_INTERN_S2_VARIANT(4u), QD_INTERN_S2_VARIANT(8u)
-};
 static const QdVariant qd_4b = QD_DENSE_VARIANT(
 	"sparkpipe_qwen35_4b_device", 1u, 2560u, 32u, 32u, 16u, 4u, 1u);
 static const QdVariant qd_2b = QD_DENSE_VARIANT(
 	"sparkpipe_qwen35_2b_device", 1u, 2048u, 24u, 16u, 8u, 2u, 1u);
 
-SPARK_DEVICE_STAGE_DEFINE_TP4(
-	SparkQwen38_27bDeviceStageModelAt, Qd, 27b,
-	"sparkpipe_qwen38_27b_device", "qwen3.8-27b", &qd_spec, qd_27b,
-	SparkDeviceStageClose, QdStep, QdKeepRows, QdBindDevice)
-SPARK_DEVICE_STAGE_DEFINE_TP4(
-	SparkDaisyrose27bDeviceStageModelAt, Qd, daisyrose,
-	"sparkpipe_daisyrose_27b_device", "daisyrose-27b", &qd_spec, qd_daisyrose,
-	SparkDeviceStageClose, QdStep, QdKeepRows, QdBindDevice)
-SPARK_DEVICE_STAGE_DEFINE_TP4(
-	SparkMimo26DistillQwen9bDeviceStageModelAt, Qd, distill9b,
-	"sparkpipe_mimo26_distill_qwen_9b_device", "mimo-v2.6-distill-qwen-9b",
-	&qd_spec, qd_distill_9b, SparkDeviceStageClose, QdStep, QdKeepRows, QdBindDevice)
-SPARK_DEVICE_STAGE_DEFINE_TP4(
-	SparkQwen38FlashDeviceStageModelAt, Qd, flash,
-	"sparkpipe_qwen38_flash_device", "qwen3.8-flash", &qd_spec, qd_flash,
-	SparkDeviceStageClose, QdStep, QdKeepRows, QdBindDevice)
-SPARK_DEVICE_STAGE_DEFINE_TP4(
-	SparkQwen4_35bDeviceStageModelAt, Qd, qwen4_35b,
-	"sparkpipe_qwen4_35b_device", "qwen4-35b-a3b", &qd_spec, qd_qwen4_35b,
-	SparkDeviceStageClose, QdStep, QdKeepRows, QdBindDevice)
-SPARK_DEVICE_STAGE_DEFINE_TP4(
-	SparkQwen38MaxDeviceStageModelAt, Qd, max,
-	"sparkpipe_qwen38_max_device", "qwen3.8-max", &qd_spec, qd_max,
-	SparkDeviceStageClose, QdStep, QdKeepRows, QdBindDevice)
-SPARK_DEVICE_STAGE_DEFINE_TP4(
-	SparkInternS2_397bDeviceStageModelAt, Qd, intern_s2,
-	"sparkpipe_intern_s2_397b_device", "intern-s2-397b", &qd_spec, qd_intern_s2,
-	SparkDeviceStageClose, QdStep, QdKeepRows, QdBindDevice)
-
-const SparkStageRunnerModelInterface *SparkQwen38_27bDeviceStageModel(void)
-{
-	return SparkQwen38_27bDeviceStageModelAt(1u);
-}
-
-const SparkStageRunnerModelInterface *SparkDaisyrose27bDeviceStageModel(void)
-{
-	return SparkDaisyrose27bDeviceStageModelAt(1u);
-}
-
-const SparkStageRunnerModelInterface *SparkMimo26DistillQwen9bDeviceStageModel(void)
-{
-	return SparkMimo26DistillQwen9bDeviceStageModelAt(1u);
-}
-
-const SparkStageRunnerModelInterface *SparkQwen38FlashDeviceStageModel(void)
-{
-	return SparkQwen38FlashDeviceStageModelAt(1u);
-}
+#define QD_DENSE_MODEL(fn, id, tag_s, name_s, h, l, gv, hd, kv, t) \
+	static const QdVariant qd_##id[4] = QD_DENSE_TP4(tag_s, h, l, gv, hd, kv, t); \
+	SPARK_DEVICE_STAGE_DEFINE_TP4(fn, Qd, id, tag_s, name_s, &qd_spec, qd_##id, \
+		SparkDeviceStageClose, QdStep, QdKeepRows, QdBindDevice)
+QD_DENSE_MODEL(SparkQwen38_27bDeviceStageModelAt, 27b, "sparkpipe_qwen38_27b_device", "qwen3.8-27b",
+	SPARK_QWEN38_27B_STAGE_HIDDEN, 64u, 48u, 24u, SPARK_QWEN38_27B_STAGE_KV_HEADS, 0u)
+QD_DENSE_MODEL(SparkDaisyrose27bDeviceStageModelAt, daisyrose, "sparkpipe_daisyrose_27b_device", "daisyrose-27b",
+	SPARK_QWEN38_27B_STAGE_HIDDEN, 64u, 48u, 24u, SPARK_QWEN38_27B_STAGE_KV_HEADS, 0u)
+QD_DENSE_MODEL(SparkMimo26DistillQwen9bDeviceStageModelAt, distill9b, "sparkpipe_mimo26_distill_qwen_9b_device",
+	"mimo-v2.6-distill-qwen-9b", 4096u, 32u, 32u, 16u, 4u, 0u)
+SDS_DEFINE_TP4_VAR(SparkQwen38FlashDeviceStageModelAt, Qd, flash,
+	"sparkpipe_qwen38_flash_device", "qwen3.8-flash", qd_spec, QdVariant, QD_FLASH_VARIANT,
+	QdStep, QdKeepRows, QdBindDevice)
+SDS_DEFINE_TP4_VAR(SparkQwen4_35bDeviceStageModelAt, Qd, qwen4_35b,
+	"sparkpipe_qwen4_35b_device", "qwen4-35b-a3b", qd_spec, QdVariant, QD_QWEN4_35B_VARIANT,
+	QdStep, QdKeepRows, QdBindDevice)
+SDS_DEFINE_TP4_VAR(SparkQwen38MaxDeviceStageModelAt, Qd, max,
+	"sparkpipe_qwen38_max_device", "qwen3.8-max", qd_spec, QdVariant, QD_MAX_VARIANT,
+	QdStep, QdKeepRows, QdBindDevice)
+SDS_DEFINE_TP4_VAR(SparkInternS2_397bDeviceStageModelAt, Qd, intern_s2,
+	"sparkpipe_intern_s2_397b_device", "intern-s2-397b", qd_spec, QdVariant, QD_INTERN_S2_VARIANT,
+	QdStep, QdKeepRows, QdBindDevice)
+SDS_DEFINE_TP1_ALIAS(SparkQwen38_27bDeviceStageModel, SparkQwen38_27bDeviceStageModelAt)
+SDS_DEFINE_TP1_ALIAS(SparkDaisyrose27bDeviceStageModel, SparkDaisyrose27bDeviceStageModelAt)
+SDS_DEFINE_TP1_ALIAS(SparkMimo26DistillQwen9bDeviceStageModel, SparkMimo26DistillQwen9bDeviceStageModelAt)
+SDS_DEFINE_TP1_ALIAS(SparkQwen38FlashDeviceStageModel, SparkQwen38FlashDeviceStageModelAt)
 
 QD_EXPORT(SparkQwen35_4bDeviceStageModel, 4b, "sparkpipe_qwen35_4b_device", "qwen3.5-4b", &qd_4b)
 QD_EXPORT(SparkQwen35_2bDeviceStageModel, 2b, "sparkpipe_qwen35_2b_device", "qwen3.5-2b", &qd_2b)

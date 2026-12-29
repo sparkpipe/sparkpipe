@@ -1,6 +1,6 @@
 #include "inference/runner/device_indexer.h"
 #include "inference/runner/device_stage_c.h"
-#include "sparkpipe/spark_device_stage_common.h"
+#include "sparkpipe/spark_device_stage_ext.h"
 #include "inference/runner/device_stage_runner.h"
 #include "sparkpipe/spark_glm5_next_device_stage.h"
 #include "sparkpipe/spark_glm5_next_family.h"
@@ -79,8 +79,7 @@ static uint32_t Glm5NextDenseRows(
 static bool Glm5NextIsKda(uint32_t layer) { return SPARK_GLM5_NEXT_MODEL_LAYER_IS_KDA(layer); }
 static bool Glm5NextIsRouted(uint32_t layer) { return layer >= SPARK_GLM5_NEXT_MODEL_FIRST_ROUTED_LAYER; }
 static bool Glm5NextSparse(uint32_t position) { return position >= kDenseKeys; }
-static void Glm5NextPreInit(void *raw,
-	const void *variant) { ((Glm5NextState *)raw)->tp_degree = *(const uint32_t *)variant; }
+SDS_PRE_INIT_U32(Glm5NextPreInit, Glm5NextState, tp_degree)
 
 static SparkHcParams Glm5NextHcParams(const Glm5NextFrame *f)
 { return (SparkHcParams){ .rows = f->t.rows, .streams = kStreams, .width = kHidden, .mixes = SPARK_HC_COMB_MIXES,
@@ -112,48 +111,54 @@ static void Glm5NextShapes(void *raw)
 	state->attention_shape = (SparkDeviceLatentAttentionShape){ .heads = SPARK_GLM5_NEXT_MODEL_MLA_HEAD_COUNT,
 		.nope = kNope,
 		.rope = SPARK_GLM5_NEXT_MODEL_MLA_QK_ROPE_HEAD_DIMENSION, .latent = kLatent, .value_dimension = kValueDim,
-		.rope_theta = 1.0f, .epsilon = kEpsilon, .scale = SPARK_GLM5_NEXT_MODEL_MLA_QK_SCALE, .query_lora = kQueryLora,
+		.rope_theta = 1.0f, .epsilon = kEpsilon, .scale = SPARK_GLM5_NEXT_MODEL_MLA_QK_SCALE,
+			.query_lora = kQueryLora,
 			.norm_bf16 = 1u };
+}
+
+static uint32_t Glm5NextAppendIdx(Glm5NextState *st, SparkDeviceStageSlice *slices, uint32_t c)
+{
+	SparkDeviceStage *s = &st->base.stage;
+	const uint64_t r = s->max_rows;
+	st->score_stride = SparkIndexerScoreStride(s->max_positions / kPool);
+	const SparkDeviceStageSlice idx[] = {
+		{ r * kIndexQuery * 2u, &st->index.query }, { r * kIndexDim * 2u, &st->index.key },
+		{ r * kIndexDim * 2u, &st->index.gate }, { r * kIndexHeads * 2u, &st->index.head },
+		{ SparkIndexerScoreBytes(s->max_rows, st->score_stride), &st->index.scores },
+		{ SparkIndexerSelectedBytes(s->max_rows, kSelectedPools), &st->index.pools },
+		{ SparkIndexerSelectedBytes(s->max_rows, kExpandedKeys), &st->index.selected },
+		{ SparkIndexerAttentionScratchBytes(s->max_rows, Glm5NextMlaHeads(st), kLatent, kExpandedKeys),
+			&st->index.partial }
+	};
+	return SPARK_DEVICE_STAGE_APPEND_SLICES(slices, c, idx);
 }
 
 static uint32_t Glm5NextScratchSlices(void *raw, SparkDeviceStageSlice *slices)
 {
-	Glm5NextState *state = (Glm5NextState *)raw;
-	SparkDeviceStage *s = &state->base.stage;
-	const uint32_t kda_heads = Glm5NextKdaHeads(state), mla_heads = Glm5NextMlaHeads(state),
-		moe = Glm5NextMoeRows(state);
-	const uint64_t rows = s->max_rows, hidden = kHidden, routes = rows * kTopK, heads = mla_heads;
-	const uint64_t width = (uint64_t)kda_heads * kKdaDim, ffn = SparkDeviceStageMax(Glm5NextDenseRows(state), moe);
-	state->score_stride = SparkIndexerScoreStride(s->max_positions / kPool);
-	const SparkDeviceStageSlice plan[] = {
-		{ rows * kResidual * 2u, &state->streams }, { rows * kStreams * sizeof(float), &state->post },
-			{ rows * kStreams * kStreams * sizeof(float), &state->comb },
-		{ rows * hidden * 2u, &state->mixed }, { rows * hidden * 2u, &state->normed }, { rows * hidden * 2u,
-			&state->partial }, { rows * hidden * 2u, &state->shared_out },
-		{ rows * kExperts * sizeof(float), &state->router_logits }, { rows * kQueryLora * 2u,
-			&state->attention.query_lora },
-		{ rows * heads * kNope * 2u, &state->attention.query }, { rows * kLatent * 2u, &state->attention.kv },
-			{ rows * heads * kLatent * 2u, &state->attention.packed },
-		{ SparkOpsAttentionScratchBytes(s->max_rows, mla_heads, kLatent, s->max_positions), &state->attention.records },
-		{ rows * heads * kLatent * 2u, &state->attention.latent }, { rows * heads * kValueDim * 2u,
-			&state->attention.value },
-		{ rows * kIndexQuery * 2u, &state->index.query }, { rows * kIndexDim * 2u, &state->index.key },
-		{ rows * kIndexDim * 2u, &state->index.gate }, { rows * kIndexHeads * 2u, &state->index.head },
-		{ SparkIndexerScoreBytes(s->max_rows, state->score_stride), &state->index.scores },
-		{ SparkIndexerSelectedBytes(s->max_rows, kSelectedPools), &state->index.pools },
-			{ SparkIndexerSelectedBytes(s->max_rows, kExpandedKeys), &state->index.selected },
-		{ SparkIndexerAttentionScratchBytes(s->max_rows, mla_heads, kLatent, kExpandedKeys), &state->index.partial },
-		{ rows * 2u * ffn * 2u, &state->ffn_scratch.gate_up }, { rows * ffn * 2u, &state->ffn_scratch.act },
-		{ SparkDeviceStageMax(2u * ffn, SparkDeviceStageMax((uint64_t)kQueryLora, SparkDeviceStageMax(heads * kNope,
-			SparkDeviceStageMax(3u * width, hidden)))) *
-			SparkDeviceStageMax(hidden, (uint64_t)kQueryLora) * 2u, &s->dequant }
+	Glm5NextState *st = (Glm5NextState *)raw;
+	SparkDeviceStage *s = &st->base.stage;
+	const uint32_t kh = Glm5NextKdaHeads(st), mh = Glm5NextMlaHeads(st), moe = Glm5NextMoeRows(st);
+	const uint64_t r = s->max_rows, H = kHidden, hb = r * H * 2u,
+		ffn = SparkDeviceStageMax(Glm5NextDenseRows(st), moe);
+	const SparkDeviceStageSlice pre[] = {
+		{ r * kResidual * 2u, &st->streams }, { r * kStreams * sizeof(float), &st->post },
+		{ r * kStreams * kStreams * sizeof(float), &st->comb },
+		{ hb, &st->mixed }, { hb, &st->normed }, { hb, &st->partial }, { hb, &st->shared_out },
+		{ r * kExperts * sizeof(float), &st->router_logits }
 	};
-	uint32_t count = SPARK_DEVICE_STAGE_APPEND_SLICES(slices, 0u, plan);
-	count = SparkDeviceStageAppendChannelDeltaScratch(s, &state->delta_shape, kKdaLayers, SparkDeviceStageMax(kKdaRank,
-		64u), &state->delta, slices, count);
-	return SparkDeviceStageAppendRoutedScratch(&state->experts, routes, moe, hidden, slices, count);
+	const SdsLatentScratchReq lr = { s, mh, kQueryLora, kNope, kLatent, kValueDim, kLatent, 0u, 0u, &st->attention };
+	const uint64_t dq = SparkDeviceStageMax(2u * ffn, SparkDeviceStageMax((uint64_t)kQueryLora,
+		SparkDeviceStageMax((uint64_t)mh * kNope, SparkDeviceStageMax(3u * (uint64_t)kh * kKdaDim, H))));
+	const SparkDeviceStageSlice post[] = {
+		{ r * 4u * ffn, &st->ffn_scratch.gate_up }, { r * 2u * ffn, &st->ffn_scratch.act },
+		{ dq * SparkDeviceStageMax(H, (uint64_t)kQueryLora) * 2u, &s->dequant }
+	};
+	uint32_t c = SdsAppendLatentScratch(&lr, slices, SPARK_DEVICE_STAGE_APPEND_SLICES(slices, 0u, pre));
+	c = SPARK_DEVICE_STAGE_APPEND_SLICES(slices, Glm5NextAppendIdx(st, slices, c), post);
+	c = SparkDeviceStageAppendChannelDeltaScratch(s, &st->delta_shape, kKdaLayers,
+		SparkDeviceStageMax(kKdaRank, 64u), &st->delta, slices, c);
+	return SparkDeviceStageAppendRoutedScratch(&st->experts, r * kTopK, moe, H, slices, c);
 }
-
 static uint32_t Glm5NextRecurrentPools(const void *raw, SparkDeviceStageRecurrentPlan *pools)
 {
 	const Glm5NextState *s = (const Glm5NextState *)raw;
@@ -169,7 +174,8 @@ static SparkStatus Glm5NextConfigure(void *raw, const SparkStageRunnerModelOpen 
 	(void)request;
 	const SparkDeviceStageConfigValue cfg[] = { { "hidden", kHidden }, { "layers", GD_LAYERS }, { "vocab", kVocab },
 		{ "vocab_rows", SparkCeilDivU32(kVocab, s->tp_degree) },
-		{ "experts", kExperts }, { "local_experts", kExperts }, { "top_k", kTopK }, { "ffn_rows", Glm5NextDenseRows(s) },
+		{ "experts", kExperts }, { "local_experts", kExperts }, { "top_k", kTopK }, { "ffn_rows",
+			Glm5NextDenseRows(s) },
 			{ "shared_rows", moe }, { "moe_rows", moe } };
 	return SparkDeviceStageExpectConfig(&s->base.stage, cfg, sizeof(cfg) / sizeof(cfg[0]));
 }
@@ -184,42 +190,62 @@ static SparkStatus Glm5NextAfterReserve(void *raw, const SparkStageRunnerModelOp
 	return SPARK_STATUS_OK;
 }
 
-static SparkStatus Glm5NextBindIndexer(Glm5NextState *state, const SparkStageRunnerDeviceWeights *weights,
-	uint32_t index, Glm5NextIndexer *idx)
+static SparkStatus Glm5NextBindIndexer(
+	Glm5NextState *state, const SparkStageRunnerDeviceWeights *weights, uint32_t index, Glm5NextIndexer *idx)
 {
 	SparkDeviceStage *s = &state->base.stage;
-	SparkStatus status = SparkDeviceStageLayerWeight(s, weights, index, "index_q", kIndexQuery, kQueryLora,
-		&idx->query);
-	SPARK_TRY(status, SparkDeviceStageLayerWeight(s, weights, index, "index_k", kIndexDim, kHidden, &idx->key));
-	SPARK_TRY(status, SparkDeviceStageLayerWeight(s, weights, index, "index_gate", kIndexDim, kHidden, &idx->gate));
-	SPARK_TRY(status, SparkDeviceStageLayerWeight(s, weights, index, "index_head", kIndexHeads, kHidden, &idx->head));
-	SPARK_TRY(status, SparkDeviceStageLayerTensor(s, weights, index, "index_norm", "f32",
-		(uint64_t)kIndexDim * sizeof(float), &idx->norm));
-	SPARK_TRY(status, SparkDeviceStageLayerTensor(s, weights, index, "index_norm_bias", "f32",
-		(uint64_t)kIndexDim * sizeof(float), &idx->norm_bias));
-	SPARK_TRY(status, SparkDeviceStageLayerTensor(s, weights, index, "index_ape", "f32",
-		(uint64_t)kPool * kIndexDim * sizeof(float), &idx->ape));
-	SPARK_TRY(status, SparkDeviceStageNoteKvRead(s, 0u, s->shape->index_page_bytes / SPARK_DEVICE_RUNNER_PAGE_SLOTS));
+	const uint64_t nb = (uint64_t)kIndexDim * sizeof(float);
+	const SdsWeightSpec ws[4] = {
+		{ "index_q", kIndexQuery, kQueryLora, &idx->query }, { "index_k", kIndexDim, kHidden, &idx->key },
+		{ "index_gate", kIndexDim, kHidden, &idx->gate }, { "index_head", kIndexHeads, kHidden, &idx->head }
+	};
+	const SdsTensorSpec ts[3] = {
+		{ "index_norm", "f32", nb, &idx->norm }, { "index_norm_bias", "f32", nb, &idx->norm_bias },
+		{ "index_ape", "f32", (uint64_t)kPool * nb, &idx->ape }
+	};
+	SparkStatus st = SdsBindLayerWeights(s, weights, index, ws, 4u);
+	SPARK_TRY(st, SdsBindLayerTensors(s, weights, index, ts, 3u));
+	SPARK_TRY(st, SparkDeviceStageNoteKvRead(s, 0u, s->shape->index_page_bytes / SPARK_DEVICE_RUNNER_PAGE_SLOTS));
+	return st;
+}
+static SparkStatus Glm5NextBindRouted(
+	Glm5NextState *state, const SparkStageRunnerDeviceWeights *weights, uint32_t index, SparkStatus status)
+{
+	SparkDeviceStage *s = &state->base.stage;
+	Glm5NextLayer *l = &state->layers[index];
+	const uint32_t moe = Glm5NextMoeRows(state);
+	const SdsTensorSpec rs[2] = {
+		{ "router", "bf16", (uint64_t)kExperts * kHidden * 2u, &l->router },
+		{ "router_bias", "f32", (uint64_t)kExperts * sizeof(float), &l->router_bias }
+	};
+	SPARK_TRY(status, SdsBindLayerTensors(s, weights, index, rs, 2u));
+	const SdsTripletReq tr = {
+		s, weights, index, kExperts, kTopK, kHidden, moe, kScaleBlock, SDS_EXP_FP8_UNDER,
+		"moe_w1", "moe_w3", "moe_w2", 0, 0, 0, &l->gate, &l->up, &l->down
+	};
+	SPARK_TRY(status, SdsBindTriplet(&tr));
+	SPARK_TRY(status, SparkDeviceFfnBindNamed(s, weights, index, "shared_gate_up", "shared_down", moe, &l->shared));
 	return status;
 }
 
-static SparkStatus Glm5NextBindLayerWeights(void *raw, const SparkStageRunnerDeviceWeights *weights, uint32_t index,
+
+static SparkStatus Glm5NextBindLayer(void *raw, const SparkStageRunnerDeviceWeights *weights, uint32_t index,
 	SdsLayerSlots *slots)
 {
 	Glm5NextState *state = (Glm5NextState *)raw;
 	uint32_t *recurrent = &slots->first;
 	uint32_t *kv = &slots->second;
-	const uint32_t moe = Glm5NextMoeRows(state);
 	SparkDeviceStage *s = &state->base.stage;
 	Glm5NextLayer *l = &state->layers[index];
 	SparkStatus status = SparkDeviceStageBindLayerHyper(s, weights, index, "attn_hc", "_", SPARK_HC_COMB_MIXES,
 		kResidual, SPARK_GLM5_NEXT_MODEL_HC_SCALE_COUNT, &l->hyper[GLM5_NEXT_ATTENTION_PART]);
 	SPARK_TRY(status, SparkDeviceStageBindLayerHyper(s, weights, index, "ffn_hc", "_", SPARK_HC_COMB_MIXES, kResidual,
 		SPARK_GLM5_NEXT_MODEL_HC_SCALE_COUNT, &l->hyper[GLM5_NEXT_FFN_PART]));
-	SPARK_TRY(status, SparkDeviceStageLayerTensor(s, weights, index, "attn_norm", "bf16", (uint64_t)kHidden * 2u,
-		&l->norm[GLM5_NEXT_ATTENTION_PART]));
-	SPARK_TRY(status, SparkDeviceStageLayerTensor(s, weights, index, "post_norm", "bf16", (uint64_t)kHidden * 2u,
-		&l->norm[GLM5_NEXT_FFN_PART]));
+	const SdsTensorSpec ns[2] = {
+		{ "attn_norm", "bf16", (uint64_t)kHidden * 2u, &l->norm[GLM5_NEXT_ATTENTION_PART] },
+		{ "post_norm", "bf16", (uint64_t)kHidden * 2u, &l->norm[GLM5_NEXT_FFN_PART] }
+	};
+	SPARK_TRY(status, SdsBindLayerTensors(s, weights, index, ns, 2u));
 	if ( status == SPARK_STATUS_OK && Glm5NextIsKda(index) )
 	{
 		l->recurrent_index = (*recurrent)++;
@@ -233,27 +259,15 @@ static SparkStatus Glm5NextBindLayerWeights(void *raw, const SparkStageRunnerDev
 	}
 	if ( status == SPARK_STATUS_OK && !Glm5NextIsRouted(index) ) return SparkDeviceFfnBind(s, weights, index,
 		Glm5NextDenseRows(state), &l->ffn);
-	SPARK_TRY(status, SparkDeviceStageLayerTensor(s, weights, index, "router", "bf16",
-		(uint64_t)kExperts * kHidden * 2u, &l->router));
-	SPARK_TRY(status, SparkDeviceStageLayerTensor(s, weights, index, "router_bias", "f32",
-		(uint64_t)kExperts * sizeof(float), &l->router_bias));
-	SPARK_TRY(status, SparkDeviceStageBindExpertFp8(s, weights, index, "moe_w1", kExperts, kTopK, moe, kHidden,
-		kScaleBlock, &l->gate));
-	SPARK_TRY(status, SparkDeviceStageBindExpertFp8(s, weights, index, "moe_w3", kExperts, kTopK, moe, kHidden,
-		kScaleBlock, &l->up));
-	SPARK_TRY(status, SparkDeviceStageBindExpertFp8(s, weights, index, "moe_w2", kExperts, kTopK, kHidden, moe,
-		kScaleBlock, &l->down));
-	SPARK_TRY(status, SparkDeviceFfnBindNamed(s, weights, index, "shared_gate_up", "shared_down", moe, &l->shared));
-	return status;
+	return Glm5NextBindRouted(state, weights, index, status);
 }
-
 static SparkStatus Glm5NextBindWeights(void *raw, const SparkStageRunnerDeviceWeights *weights)
 {
 	Glm5NextState *state = (Glm5NextState *)raw;
 	const SdsBindPlan plan = {
 		&state->base.stage, weights, "final_norm", "bf16",
 		(uint64_t)kHidden * 2u, &state->final_norm,
-		GD_LAYERS, state, Glm5NextBindLayerWeights
+		GD_LAYERS, state, Glm5NextBindLayer
 	};
 	return SdsBindModelLayers(&plan);
 }
@@ -297,14 +311,16 @@ static SparkStatus Glm5NextIndexSelect(Glm5NextState *state, const Glm5NextFrame
 	const uint32_t rows = frame->t.rows;
 	SparkStatus status = SparkDeviceLinearWeight(s, q, state->attention.query_lora, kQueryLora, &idx->query,
 		state->index.query, kIndexQuery, rows, kQueryLora, kIndexQuery);
-	SPARK_TRY(status, SparkDeviceLinearWeight(s, q, state->normed, kHidden, &idx->head, state->index.head, kIndexHeads,
+	SPARK_TRY(status, SparkDeviceLinearWeight(s, q, state->normed, kHidden, &idx->head,
+		state->index.head, kIndexHeads,
 		rows, kHidden, kIndexHeads));
 	SPARK_TRY(status, SparkIndexerScorePooled(s->ops, q, cache, state->index.query, state->index.head, idx->ape,
 		frame->t.sequence_of_row, frame->t.positions, state->index.scores, &state->index_shape, rows,
 		state->score_stride));
 	SPARK_TRY(status, SparkIndexerTopk(s->ops, q, state->index.scores, state->index.pools, rows, state->score_stride,
 		kSelectedPools));
-	SPARK_TRY(status, SparkIndexerExpandPools(s->ops, q, state->index.pools, frame->t.positions, state->index.selected,
+	SPARK_TRY(status, SparkIndexerExpandPools(s->ops, q, state->index.pools, frame->t.positions,
+		state->index.selected,
 		&state->index_shape, rows, kExpandedKeys));
 	return status;
 }
@@ -319,10 +335,12 @@ static SparkStatus Glm5NextAttend(Glm5NextState *state, const Glm5NextFrame *fra
 	{
 		const bool sparse = Glm5NextSparse(frame->t.host_positions[first]);
 		if ( row < frame->t.rows && Glm5NextSparse(frame->t.host_positions[row]) == sparse ) continue;
-		status = sparse ? SparkDeviceLatentAttentionAttendSelected(s, frame->queue, &state->attention_shape, &frame->t,
+		status = sparse ? SparkDeviceLatentAttentionAttendSelected(s, frame->queue,
+			&state->attention_shape, &frame->t,
 			&frame->layer->attention, frame->layer->kv_index, &state->attention, &sel, state->index.partial, first,
 			row - first) :
-			SparkDeviceLatentAttentionAttend(s, frame->queue, &state->attention_shape, &frame->t, &frame->layer->attention,
+			SparkDeviceLatentAttentionAttend(s, frame->queue, &state->attention_shape, &frame->t,
+				&frame->layer->attention,
 				frame->layer->kv_index, &state->attention, first, row - first);
 		first = row;
 	}
@@ -348,7 +366,8 @@ static SparkStatus Glm5NextAttention(Glm5NextState *state, const Glm5NextFrame *
 		rows));
 	if ( frame->sparse_rows != 0u ) SPARK_TRY(status, Glm5NextIndexSelect(state, frame, &cache));
 	SPARK_TRY(status, frame->sparse_rows == 0u ? SparkDeviceLatentAttentionAttend(s, q, &state->attention_shape,
-		&frame->t, &frame->layer->attention, frame->layer->kv_index, &state->attention, 0u, rows) : Glm5NextAttend(state,
+		&frame->t, &frame->layer->attention, frame->layer->kv_index, &state->attention, 0u,
+			rows) : Glm5NextAttend(state,
 		frame));
 	SPARK_TRY(status, SparkDeviceLatentAttentionOutput(s, q, &state->attention_shape, &frame->t,
 		&frame->layer->attention, &state->attention, state->partial));
@@ -366,25 +385,37 @@ static SparkStatus Glm5NextHyperPost(Glm5NextState *state, const Glm5NextFrame *
 	return SparkDeviceStageDumpRows(&state->base.stage, frame->queue, &frame->t, state->streams, kResidual, layer);
 }
 
-static SparkStatus Glm5NextRoutedMlp(Glm5NextState *state, const Glm5NextFrame *frame)
+static SparkStatus Glm5NextRoutedMlp(Glm5NextState *st, const Glm5NextFrame *f)
 {
-	SparkDeviceStage *s = &state->base.stage;
-	SparkDeviceQueue *q = frame->queue;
-	const Glm5NextLayer *w = frame->layer;
-	const uint32_t rows = frame->t.rows, moe = Glm5NextMoeRows(state);
-	const SparkDeviceRoutedFfnShape ffn = { kExperts, kTopK, moe, SPARK_GATED_SILU_GATE_LIMIT, 0u,
-		SPARK_GLM5_NEXT_MODEL_SWIGLU_LIMIT, 0.0f, 0u };
-	SparkRouteParams route;
-	SparkStatus status = SparkDeviceStageRouteSigmoid(s, q, state->normed, w->router, w->router_bias,
-		state->router_logits, &state->experts, rows, kHidden, kExperts, kExperts, kTopK, state->tp_degree,
-		SPARK_GLM5_NEXT_MODEL_MOE_ROUTED_SCALING_FACTOR, 1u, 0u, 0u, 0u, kHidden, &route);
-	SPARK_TRY(status, SparkDeviceRoutedFfn(s, q, &ffn, rows, &w->gate, &w->up, &w->down, &state->experts,
-		state->normed));
-	SPARK_TRY(status, SparkOpsRouteCombineWeighted(s->ops, q, state->experts.out, state->experts.weights,
-		state->partial, &route));
-	SPARK_TRY(status, SparkDeviceGatedFfn(s, q, moe, SPARK_GATED_SILU_GATE_LIMIT, SPARK_GLM5_NEXT_MODEL_SWIGLU_LIMIT,
-		&frame->t, &w->shared, &state->ffn_scratch, state->normed, state->shared_out));
-	SPARK_TRY(status, SparkOpsAddRows(s->ops, q, state->partial, state->shared_out, rows, kHidden, kHidden, kHidden));
+	const Glm5NextLayer *w = f->layer;
+	const SdsSharedMoeReq req = {
+		&st->base.stage, f->queue, &f->t, st->normed, st->partial, st->shared_out,
+		w->router, w->router_bias, st->router_logits, &st->experts, &st->ffn_scratch,
+		&w->gate, &w->up, &w->down, &w->shared, kHidden, kExperts, kTopK, Glm5NextMoeRows(st),
+		st->tp_degree, SPARK_GATED_SILU_GATE_LIMIT, 0u, 0u,
+		SPARK_GLM5_NEXT_MODEL_MOE_ROUTED_SCALING_FACTOR, SPARK_GLM5_NEXT_MODEL_SWIGLU_LIMIT
+	};
+	return SdsRunSharedMoe(&req);
+}
+
+static SparkStatus Glm5NextPartStep(Glm5NextState *st, const Glm5NextFrame *f, uint32_t i, Glm5NextPart part)
+{
+	SparkDeviceStage *s = &st->base.stage;
+	SparkStatus status = Glm5NextHyperNorm(st, f, part);
+	if ( part == GLM5_NEXT_ATTENTION_PART ) {
+		SPARK_TRY(status, Glm5NextIsKda(i)
+			? SparkDeviceChannelDelta(s, f->queue, &st->delta_shape, &f->t, &f->layer->delta,
+				f->layer->recurrent_index, &st->delta, st->normed, st->partial)
+			: Glm5NextAttention(st, f));
+	} else {
+		SPARK_TRY(status, Glm5NextIsRouted(i)
+			? Glm5NextRoutedMlp(st, f)
+			: SparkDeviceGatedFfn(s, f->queue, Glm5NextDenseRows(st), SPARK_GATED_SILU_GATE_LIMIT,
+				SPARK_GLM5_NEXT_MODEL_SWIGLU_LIMIT, &f->t, &f->layer->ffn, &st->ffn_scratch, st->normed,
+					st->partial));
+	}
+	SPARK_TRY(status, SparkDeviceStageAllReduce(s, f->queue, st->partial, f->t.rows));
+	SPARK_TRY(status, Glm5NextHyperPost(st, f, i, part));
 	return status;
 }
 
@@ -392,41 +423,24 @@ static SparkStatus Glm5NextStep(void *model, const SparkStageRunnerStep *step, S
 {
 	Glm5NextState *state = (Glm5NextState *)model;
 	SparkDeviceStage *s = &state->base.stage;
-	const uint32_t dense = Glm5NextDenseRows(state);
 	Glm5NextFrame frame;
 	SparkStatus status = Glm5NextBegin(state, step, queue, &frame);
-	SPARK_TRY(status, SparkDeviceStageHyperExpand(s, frame.queue, frame.t.hidden, state->streams, frame.t.rows,
-		kStreams, kHidden));
-	for ( uint32_t i = 0u; i < GD_LAYERS && status == SPARK_STATUS_OK; i++ )
-	{
+	SPARK_TRY(status, SparkDeviceStageHyperExpand(
+		s, frame.queue, frame.t.hidden, state->streams, frame.t.rows, kStreams, kHidden));
+	for ( uint32_t i = 0u; i < GD_LAYERS && status == SPARK_STATUS_OK; i++ ) {
 		frame.layer = &state->layers[i];
-		for ( uint32_t p = 0u; p < 2u && status == SPARK_STATUS_OK; p++ )
-		{
-			const Glm5NextPart part = p == 0u ? GLM5_NEXT_ATTENTION_PART : GLM5_NEXT_FFN_PART;
-			status = Glm5NextHyperNorm(state, &frame, part);
-			if ( part == GLM5_NEXT_ATTENTION_PART )
-				SPARK_TRY(status, Glm5NextIsKda(i) ? SparkDeviceChannelDelta(s, frame.queue, &state->delta_shape, &frame.t,
-					&frame.layer->delta, frame.layer->recurrent_index, &state->delta, state->normed,
-					state->partial) : Glm5NextAttention(state, &frame));
-			else
-				SPARK_TRY(status, Glm5NextIsRouted(i) ? Glm5NextRoutedMlp(state, &frame) : SparkDeviceGatedFfn(s, frame.queue,
-					dense, SPARK_GATED_SILU_GATE_LIMIT, SPARK_GLM5_NEXT_MODEL_SWIGLU_LIMIT, &frame.t, &frame.layer->ffn,
-					&state->ffn_scratch, state->normed, state->partial));
-			SPARK_TRY(status, SparkDeviceStageAllReduce(s, frame.queue, state->partial, frame.t.rows));
-			SPARK_TRY(status, Glm5NextHyperPost(state, &frame, i, part));
-		}
+		status = Glm5NextPartStep(state, &frame, i, GLM5_NEXT_ATTENTION_PART);
+		SPARK_TRY(status, Glm5NextPartStep(state, &frame, i, GLM5_NEXT_FFN_PART));
 	}
-	if ( status == SPARK_STATUS_OK )
-	{
+	if ( status == SPARK_STATUS_OK ) {
 		const SparkHcParams params = Glm5NextHcParams(&frame);
 		const SparkNormParams norm = SparkDeviceStageNormParams(frame.t.rows, kHidden, kEpsilon);
 		status = SparkOpsStreamMean(s->ops, frame.queue, state->streams, state->mixed, &params);
-		SPARK_TRY(status, SparkOpsRmsNormBf16(s->ops, frame.queue, state->mixed, state->final_norm, frame.t.hidden,
-			&norm));
+		SPARK_TRY(status, SparkOpsRmsNormBf16(s->ops, frame.queue, state->mixed, state->final_norm,
+			frame.t.hidden, &norm));
 	}
 	return status;
 }
-
 static SparkStatus Glm5NextKeepRows(void *model, const SparkStageRunnerStep *step, const uint32_t *kept,
 	SparkDeviceQueue *queue)
 {
@@ -444,17 +458,10 @@ static SparkStatus Glm5NextKeepRows(void *model, const SparkStageRunnerStep *ste
 	return status;
 }
 
-static const SparkDeviceStageSpec glm5_next_device_spec = { sizeof(Glm5NextState), 0u, Glm5NextPreInit,
-	Glm5NextShapes, Glm5NextConfigure,
-	Glm5NextRecurrentPools, Glm5NextScratchSlices, Glm5NextAfterReserve, Glm5NextBindWeights, 0, 0 };
-static SparkStatus Glm5NextBindDevice(void *m, const SparkStageRunnerDeviceWeights *w,
-	SparkStageRunnerModelGeometry *g)
-{ return SparkDeviceStageModelBindDevice(&glm5_next_device_spec, m, w, g); }
-
-static const uint32_t glm5_next_tp_degrees[4] = { 1u, 2u, 4u, 8u  };
-SPARK_DEVICE_STAGE_DEFINE_TP4(SparkGlm53FlashDeviceStageModelAt, Glm5Next, flash, "sparkpipe_glm53_flash_device",
-	"glm-5.3-flash", &glm5_next_device_spec, glm5_next_tp_degrees, SparkDeviceStageClose, Glm5NextStep,
-	Glm5NextKeepRows, Glm5NextBindDevice)
-SPARK_DEVICE_STAGE_DEFINE_TP4(SparkSage21FlashDeviceStageModelAt, Glm5Next, sage21, "sparkpipe_sage21_flash_device",
-	"sage-s2.1-flash", &glm5_next_device_spec, glm5_next_tp_degrees, SparkDeviceStageClose, Glm5NextStep,
-	Glm5NextKeepRows, Glm5NextBindDevice)
+SDS_SPEC_AND_BIND(glm5_next_device_spec, Glm5NextBindDevice, Glm5NextState, 0u, Glm5NextPreInit,
+	Glm5NextShapes, Glm5NextConfigure, Glm5NextRecurrentPools, Glm5NextScratchSlices,
+	Glm5NextAfterReserve, Glm5NextBindWeights)
+SDS_DEFINE_TP4_U32(SparkGlm53FlashDeviceStageModelAt, Glm5Next, flash, "sparkpipe_glm53_flash_device",
+	"glm-5.3-flash", glm5_next_device_spec, Glm5NextStep, Glm5NextKeepRows, Glm5NextBindDevice)
+SDS_DEFINE_TP4_U32(SparkSage21FlashDeviceStageModelAt, Glm5Next, sage21, "sparkpipe_sage21_flash_device",
+	"sage-s2.1-flash", glm5_next_device_spec, Glm5NextStep, Glm5NextKeepRows, Glm5NextBindDevice)

@@ -53,6 +53,8 @@ BIC = re.compile(r"^[A-Z]{6}[A-Z0-9]{2}([A-Z0-9]{3})?$")
 TOSS_SECONDS = 2700
 TOSS_KEY = re.compile(r"^[!-~]{1,200}$")
 REFUND_CLAUSES = ("3.2", "3.5", "10.4", "16.4", "law")
+MODEL_PATHS = ("/v1/models", "/v1/codex/models")
+CATALOG_PATHS = (*MODEL_PATHS, "/api/hello")
 CASH_METHODS = ("계좌이체", "가상계좌")
 METHOD_EN = {"카드": "card", "가상계좌": "virtual account", "계좌이체": "bank transfer", "간편결제": "easy pay", "휴대폰": "mobile phone"}
 BANKS = {code: name for codes, name in (
@@ -1542,6 +1544,7 @@ class App:
         if not mfleet:
             return 7 * 86400
         known = {f["id"]: f for f in self.market.fleets(self.market.settings())}
+        mfleet = market._resolve_fleet_alias(known, mfleet)
         fleet = known.get(mfleet)
         if not fleet or not fleet["serving"]:
             return 7 * 86400
@@ -3076,36 +3079,43 @@ class Handler(http.server.BaseHTTPRequestHandler):
             fleet = app.market.admit_first(account, record, requested)
             body, named = self.chat_body(self.hub_body(path))
             return fleet or app.market.admit(account, record, named), body
-        return app.market.admit(account, record, requested), self.hub_body(path)
+        ro_cat = method in ("GET", "HEAD") and path in CATALOG_PATHS
+        return app.market.admit(account, record, requested, allow_any_held=ro_cat), self.hub_body(path)
 
     def admitted_internal(self, method, path, scope):
         app = self.server.app
         if scope != "inference" and not (scope == "state" and method in ("GET", "HEAD") and path != "/v1/state/move"):
             raise Refusal("The internal idle-fleet key is limited to inference and read-only state.", 403, "invalid_key")
-        requested = (self.headers.get("X-SparkPipe-Fleet") or "").strip() or None
+        ro_cat = method in ("GET", "HEAD") and path in CATALOG_PATHS
+        ro_mod = method in ("GET", "HEAD") and path in MODEL_PATHS
+        raw_req = (self.headers.get("X-SparkPipe-Fleet") or "").strip()
+        requested = None if raw_req.lower() in ("", "all", "auto") else raw_req
         body = self.hub_body(path)
         if method == "POST" and path == "/v1/chat/completions":
             body, named = self.chat_body(body)
-            requested = requested or named
+            if named and named.strip().lower() not in ("all", "auto"): requested = requested or named.strip()
         if app.cfg.internal_order:
             if requested:
-                target_name = requested if requested in app.cfg.internal_upstreams else next((k for k in app.cfg.internal_order if app.cfg.internal_upstreams[k][1] == requested), None)
-                if not target_name:
+                known = {f["id"]: f for f in app.market.fleets(app.market.settings())}
+                al = market._resolve_fleet_alias(known, requested)
+                tname = requested if requested in app.cfg.internal_upstreams else next((k for k in app.cfg.internal_order if k.lower() == requested.lower() or app.cfg.internal_upstreams[k][1] in (requested, al)), None)
+                if not tname:
                     raise Refusal(f"No internal Fleet {requested}; available: {', '.join(app.cfg.internal_order)}.", 404, "unknown_fleet")
-                hub, mfleet = app.cfg.internal_upstreams[target_name]
-                left = app.internal_slot_left(mfleet)
-                if left is None:
-                    raise Refusal(f"{target_name} ({mfleet}) is currently rented or in maintenance.", 409, "fleet_rented")
-                return target_name, hub, mfleet, body, left
+                hub, mfleet = app.cfg.internal_upstreams[tname]
+                if (left := app.internal_slot_left(mfleet)) is not None: return tname, hub, mfleet, body, left
+                if not ro_cat: raise Refusal(f"{tname} ({mfleet}) is currently rented or in maintenance.", 409, "fleet_rented")
             for name in app.cfg.internal_order:
                 hub, mfleet = app.cfg.internal_upstreams[name]
-                left = app.internal_slot_left(mfleet)
-                if left is not None:
-                    return name, hub, mfleet, body, left
+                if (left := app.internal_slot_left(mfleet)) is not None: return name, hub, mfleet, body, left
+            if ro_mod: return (requested or "catalog"), None, "__catalog__", body, 15
             raise Refusal("Every internal Fleet is rented or in maintenance right now.", 503, "no_idle_fleet")
-        served = app.market.admit_idle(requested)
-        left = app.market.idle_left(served)
-        if left is None:
+        try:
+            served = app.market.admit_idle(requested, fallback_any=ro_cat)
+        except Refusal as err:
+            if ro_mod and err.reason in ("fleet_rented", "no_idle_fleet"): return (requested or "catalog"), None, "__catalog__", body, 15
+            raise
+        if (left := app.market.idle_left(served)) is None:
+            if ro_mod: return served, None, "__catalog__", body, 15
             raise Refusal(f"{app.market.fleet_name(served)} is rented, in maintenance, or unavailable right now.", 409, "fleet_rented")
         return served, app.cfg.upstream(served), served, body, left
 
@@ -3118,6 +3128,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
             return self.api_error(error, shape, path)
         if app.cfg.sandbox:
             return self.sandboxed(method, path, body, served, shape, None)
+        if mfleet == "__catalog__":
+            return self.reply(200, self.models_list(app.cfg.pricing()))
         if not hub:
             return self.api_error(Refusal("The API opens once it is connected to the Fleets.", 503, "closed"), shape, path)
         target = hub[2] + path + ("?" + parts.query if parts.query else "")
@@ -3338,11 +3350,14 @@ class Handler(http.server.BaseHTTPRequestHandler):
                     return
                 (upstream if side is client else client).sendall(data)
 
+    def models_list(self, pricing):
+        return {"object": "list", "data": [{"id": m["id"], "object": "model", "owned_by": "sparkpipe"} for m in pricing["models"]]}
+
     def sandboxed(self, method, path, body, fleet, shape, origin=None):
         app = self.server.app
         pricing = app.cfg.pricing()
         if method == "GET" and path == "/v1/models":
-            return self.reply(200, {"object": "list", "data": [{"id": m["id"], "object": "model", "owned_by": "sparkpipe"} for m in pricing["models"]]})
+            return self.reply(200, self.models_list(pricing))
         if method != "POST" or path != "/v1/chat/completions":
             return self.api_error(Refusal("The sandbox answers /v1/chat/completions and /v1/models; the other paths need a held Fleet on the live service.", 503, "closed"), shape, path)
         try:

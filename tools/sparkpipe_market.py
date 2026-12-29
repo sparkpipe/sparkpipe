@@ -5,10 +5,27 @@ import hashlib
 import ipaddress
 import json
 import math
+import re
 import secrets
 import time
 from datetime import datetime, timedelta, timezone
 from decimal import ROUND_DOWN, Decimal, InvalidOperation
+
+def _resolve_fleet_alias(known, requested, preferred=()):
+    req = str(requested or "").strip()
+    if req.lower() in ("", "all", "auto"): return None
+    if req in known: return req
+    for k in known:
+        if k.lower() == req.lower(): return k
+    if not (m := re.fullmatch(r"fleet([0-9]+)([a-z]?)", req.lower())): return req
+    num, suf = m.group(1), m.group(2).upper()
+    if suf and f"F{num}{suf}" in known: return f"F{num}{suf}"
+    cands = [k for k in known if k == f"F{num}" or (not suf and re.fullmatch(rf"F{num}[A-Z]?", k))]
+    if not cands: return req
+    for pf in preferred:
+        if pf in cands: return pf
+    return sorted([k for k in cands if known[k].get("serving")] or cands)[0]
+
 
 HC_STEP = Decimal("0.000001")
 HOUR = timedelta(hours=1)
@@ -851,9 +868,10 @@ class Market:
             return False
         return self.free_now(fleet_id, now)
 
-    def admit_idle(self, requested):
+    def admit_idle(self, requested, fallback_any=False):
         settings = self.settings()
         known = {f["id"]: f for f in self.fleets(settings)}
+        requested = _resolve_fleet_alias(known, requested)
         if requested and requested not in known:
             raise Refusal(f"No Fleet {requested}.", 404, "unknown_fleet")
         with self.book.lock:
@@ -861,9 +879,10 @@ class Market:
             self.advance(now)
             if requested:
                 fleet = known[requested]
-                if not fleet["serving"] or self.fleet_down(requested) or not self.idle_at(requested, now):
+                if fleet["serving"] and not self.fleet_down(requested) and self.idle_at(requested, now):
+                    return requested
+                if not fallback_any:
                     raise Refusal(f"{self.fleet_name(requested)} is rented, in maintenance, or unavailable right now.", 409, "fleet_rented")
-                return requested
             choices = sorted((f for f in known.values() if f["serving"] and not self.fleet_down(f["id"]) and self.idle_at(f["id"], now)),
                              key=lambda f: (not self.fleet_up(f["id"]), not f["hourFleet"], f["id"]))
             if not choices:
@@ -872,6 +891,7 @@ class Market:
 
     def idle_left(self, fleet_id):
         known = {f["id"]: f for f in self.fleets(self.settings())}
+        fleet_id = _resolve_fleet_alias(known, fleet_id)
         fleet = known.get(fleet_id)
         if not fleet or not fleet["serving"] or self.fleet_down(fleet_id):
             return None
@@ -1320,7 +1340,7 @@ class Market:
         return (end - now).total_seconds() + GRACE_SECONDS
 
     def admit_first(self, account, record, requested):
-        if requested or (record and record["fleet"]):
+        if _resolve_fleet_alias({}, requested) or (record and record["fleet"]):
             return self.admit(account, record, requested)
         with self.book.lock:
             now = self.now()
@@ -1329,13 +1349,16 @@ class Market:
                 raise Refusal("This account holds no Fleet now. Book an Hour or a Week to send requests.", 403, "fleet_not_held")
         return None
 
-    def admit(self, account, record, requested, also=()):
+    def admit(self, account, record, requested, also=(), allow_any_held=False):
         if record and record["fleet"]:
             requested = record["fleet"]
+        known = {f["id"]: f for f in self.fleets(self.settings())}
         with self.book.lock:
             now = self.now()
             self.advance(now)
             held = self.held(account, now)
+        requested = _resolve_fleet_alias(known, requested, preferred=held)
+        also = tuple(_resolve_fleet_alias(known, a, preferred=held) for a in also)
         for fleet in [found for found in (requested, *also) if found]:
             if fleet not in held:
                 raise Refusal(f"This account does not hold {fleet} now" + (f"; it holds {', '.join(held)}." if held else "."), 403, "fleet_not_held")
@@ -1343,7 +1366,7 @@ class Market:
             return requested
         if not held:
             raise Refusal("This account holds no Fleet now. Book an Hour or a Week to send requests.", 403, "fleet_not_held")
-        if len(held) > 1:
+        if len(held) > 1 and not allow_any_held:
             raise Refusal(f"This account holds {', '.join(held)} now: name one in the X-SparkPipe-Fleet header.", 409, "fleet_required")
         return held[0]
 

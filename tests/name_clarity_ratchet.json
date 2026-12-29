@@ -47,24 +47,10 @@
       "max_func_name_words": 7,
       "sibling_collisions": 0
     },
-    "inference/runner/mesh_fast_kernels.h": {
-      "long_func_names": 0,
-      "max_func_name_chars": 34,
-      "wordy_func_names": 31,
-      "max_func_name_words": 8,
-      "sibling_collisions": 0
-    },
     "model-families/common/include/sparkpipe/spark_tp_mesh_hw_routes.h": {
       "long_func_names": 0,
       "max_func_name_chars": 28,
       "wordy_func_names": 3,
-      "max_func_name_words": 7,
-      "sibling_collisions": 0
-    },
-    "model-families/common/validation/spark_gdn_reference.c": {
-      "long_func_names": 0,
-      "max_func_name_chars": 37,
-      "wordy_func_names": 5,
       "max_func_name_words": 7,
       "sibling_collisions": 0
     },
@@ -73,27 +59,6 @@
       "max_func_name_chars": 49,
       "wordy_func_names": 25,
       "max_func_name_words": 11,
-      "sibling_collisions": 0
-    },
-    "model-families/dsv41_flash/source/dsv41_flash_stage_kernels.h": {
-      "long_func_names": 0,
-      "max_func_name_chars": 29,
-      "wordy_func_names": 14,
-      "max_func_name_words": 9,
-      "sibling_collisions": 0
-    },
-    "model-families/gemma4/device/gemma4_device_stage.c": {
-      "long_func_names": 0,
-      "max_func_name_chars": 32,
-      "wordy_func_names": 3,
-      "max_func_name_words": 8,
-      "sibling_collisions": 0
-    },
-    "model-families/glm5_next/device/glm5_next_device_stage.c": {
-      "long_func_names": 0,
-      "max_func_name_chars": 24,
-      "wordy_func_names": 1,
-      "max_func_name_words": 6,
       "sibling_collisions": 0
     },
     "model-families/k3/source/k3_resident_decode_stage_cuda.c": {
@@ -109,13 +74,6 @@
       "wordy_func_names": 54,
       "max_func_name_words": 7,
       "sibling_collisions": 1
-    },
-    "model-families/qwen38/device/qwen38_device_stage.c": {
-      "long_func_names": 0,
-      "max_func_name_chars": 40,
-      "wordy_func_names": 4,
-      "max_func_name_words": 10,
-      "sibling_collisions": 0
     },
     "node/model_batch.c": {
       "long_func_names": 0,
