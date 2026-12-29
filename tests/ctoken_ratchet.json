@@ -423,15 +423,6 @@
       "max_line_chars": 668,
       "packed_lines": 339
     },
-    "skl2/kernels/inkling2.skl2": {
-      "tokens": 18682,
-      "lines": 822,
-      "max_func_tokens": 1016,
-      "max_func_lines": 39,
-      "long_lines": 127,
-      "max_line_chars": 283,
-      "packed_lines": 239
-    },
     "skl2/kernels/linear.skl2": {
       "tokens": 29886,
       "lines": 754,
@@ -477,15 +468,6 @@
       "max_line_chars": 711,
       "packed_lines": 520
     },
-    "skl2/kernels/raon1.skl2": {
-      "tokens": 13195,
-      "lines": 835,
-      "max_func_tokens": 656,
-      "max_func_lines": 47,
-      "long_lines": 28,
-      "max_line_chars": 238,
-      "packed_lines": 99
-    },
     "skl2/kernels/recurrent.skl2": {
       "tokens": 38566,
       "lines": 710,
@@ -503,15 +485,6 @@
       "long_lines": 563,
       "max_line_chars": 818,
       "packed_lines": 567
-    },
-    "skl2/kernels/step5.skl2": {
-      "tokens": 11281,
-      "lines": 744,
-      "max_func_tokens": 655,
-      "max_func_lines": 44,
-      "long_lines": 24,
-      "max_line_chars": 251,
-      "packed_lines": 138
     },
     "skl2/stdlib/codecs.skl2": {
       "tokens": 144,
