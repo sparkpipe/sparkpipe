@@ -90,8 +90,12 @@ async def run(tmp):
     os.utime(engine_root / "logs" / "residentd-r1.log", (1, 1))
     (engine_root / "logs" / "residentd-r2.log").write_text("rank ready\ndecode ok\n")
     (tmp / "homes" / "spark2").mkdir(parents=True)
+    (engine_root / "logs" / "residentd-r2.log").write_text("rank ready sk-secretkey1234567890abcd\ndecode ok\n")
+    (engine_root / "logs" / "residentd-z-link.log").symlink_to(tmp / "chat.log")
     (tmp / "swap.json").write_text(json.dumps({"models": [
         {"id": "kimi-k3", "node_start": "cd $HOME/k3-lanes/lane8/root && mkdir -p logs"},
+        {"id": "bad-inj", "node_start": "cd $HOME/k3$(touch /tmp/pwn)/root && true"},
+        {"id": "bad-trav", "node_start": "cd $HOME/a/../../etc/root && true"},
         {"id": "glm-5.3", "node_start": "$HOME/stage-lanes/glm53_full/lane6/root/lane.sh start {run_id}"}]}))
     os.environ["FAKE_SSH_LOG"] = str(tmp / "ssh.log")
     os.environ["FAKE_HOMES"] = str(tmp / "homes")
@@ -154,9 +158,22 @@ async def run(tmp):
             assert status == 200 and body["text"] == "api one\napi two", body
             for name in ("api:../../etc/passwd", "api:k3/../../x", "secrets", "../chat"):
                 assert (await call("GET", "/v1/logs", headers=auth, params={"name": name}))[0] == 404, name
+            status, body = await call("GET", "/v1/logs", headers=auth, params={"name": "engine", "node": "spark1", "lines": "2"})
+            assert status == 200 and "decode ok" in body["text"] and "sk-secretkey" not in body["text"] and "[redacted]" in body["text"], body
+            assert "bash -lc" not in log.read_text().splitlines()[-1], log.read_text().splitlines()[-1]
             status, body = await call("GET", "/v1/logs", headers=auth, params={"name": "engine", "node": "spark1", "lines": "1"})
             assert status == 200 and body["text"].strip() == "decode ok", body
             assert (await call("GET", "/v1/logs", headers=auth, params={"name": "engine", "node": "hub0"}))[0] == 400
+            gw_check = fleet_gateway.Gateway(config)
+            assert "bad-inj" not in gw_check.engine_logs and "bad-trav" not in gw_check.engine_logs
+            for bad_rel in ("../etc/root/logs", "k3$(id)/root/logs", "k3/root/logs;id"):
+                try:
+                    gw_check.engine_log_argv("spark1", bad_rel, 5)
+                    raise AssertionError(bad_rel)
+                except ValueError:
+                    pass
+            assert (await call("POST", "/v1/run", headers=auth, json={"host": "spark1", "command": "uptime", "approved_by": "   "}))[0] == 400
+            assert (await call("POST", "/v1/run", headers=auth, json={"host": "spark1", "command": "uptime", "approved_by": "admin\nx"}))[0] == 400
 
             assert (await call("POST", "/v1/run", headers=auth, json={"host": "elsewhere", "command": "uptime", "approved_by": "admin@x"}))[0] == 400
             assert (await call("POST", "/v1/run", headers=auth, json={"host": "spark1", "command": "uptime"}))[0] == 400

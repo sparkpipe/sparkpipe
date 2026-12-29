@@ -346,7 +346,7 @@ static SparkStatus kvpc_finish_begin_span(
 		}
 		SPARK_RETURN(status);
 	}
-	sequence->mutable_block_identity_count = lane->block_identity_count;
+	sequence->mutable_block_identity_count = (held << 16u) | (lane->block_identity_count & 0xFFFFu);
 	if (lane->block_identity_count != 0u) {
 		memcpy(
 		    sequence->mutable_block_identities, lane->block_identities,
@@ -455,7 +455,10 @@ SparkStatus SparkPcacheRollbackTx(
 		return kvpc_release_mut(cache, sequence);
 	}
 	if ((mutation_flags & SPARK_KV_PAGE_CACHE_MUTATION_EXTENDED_MUTABLE) != 0u) {
-		return kvpc_trim_mut(cache, sequence, 1u);
+		uint32_t held = sequence->mutable_block_identity_count >> 16u;
+		uint32_t keep = held != 0u ? held : 1u;
+		return keep <= sequence->mutable_page_count
+			? kvpc_trim_mut(cache, sequence, keep) : SPARK_STATUS_INVALID_ARGUMENT;
 	}
 	return SPARK_STATUS_OK;
 }

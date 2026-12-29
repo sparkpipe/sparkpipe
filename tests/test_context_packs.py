@@ -164,6 +164,15 @@ async def repository_rules(harness, work, check):
           and "refs/heads/blob" not in harness.frontend.workspace.refs(bare),
           "pushes over max_push_bytes are refused, with a Content-Length and as a chunked body, and leave the copy unchanged")
     run(work, "checkout", "-q", "main")
+    run(work, "checkout", "-q", "-b", "zbomb")
+    commit(work, {"zbomb.txt": b"0000000000000000\n" * 140000}, "zlib bomb", time.time())
+    zbomb = await push(harness, work, harness.key, branch="zbomb")
+    check(zbomb.returncode != 0 and "unpacked object quota exceeded" in zbomb.stderr.decode() and "refs/heads/zbomb" not in harness.frontend.workspace.refs(bare),
+          f"a compressed push whose unpacked objects exceed the unpacked quota is refused with HTTP 413 before inflating onto NVMe: {zbomb.stderr.decode()[-240:]}")
+    run(work, "checkout", "-q", "main")
+    async with harness.session.post(harness.base + "/git/main.git/git-receive-pack", data=b"0000",
+                                    headers=dict(harness.headers(), **{"Content-Encoding": "gzip"})) as enc_resp:
+        check(enc_resp.status == 415, f"HTTP Content-Encoding on git-receive-pack is refused with 415: {enc_resp.status}")
     return scope_dir, bare
 
 

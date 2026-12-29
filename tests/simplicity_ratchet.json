@@ -450,15 +450,6 @@
       "max_params": 52,
       "max_ternary_depth": 2
     },
-    "skl2/kernels/gigachat4.skl2": {
-      "assign_in_cond": 0,
-      "goto_count": 0,
-      "max_bool_ops": 2,
-      "max_cognitive": 17,
-      "max_nesting": 3,
-      "max_params": 13,
-      "max_ternary_depth": 1
-    },
     "skl2/kernels/head.skl2": {
       "assign_in_cond": 0,
       "goto_count": 0,
@@ -504,15 +495,6 @@
       "max_params": 26,
       "max_ternary_depth": 2
     },
-    "skl2/kernels/mistral4.skl2": {
-      "assign_in_cond": 0,
-      "goto_count": 0,
-      "max_bool_ops": 1,
-      "max_cognitive": 28,
-      "max_nesting": 4,
-      "max_params": 19,
-      "max_ternary_depth": 2
-    },
     "skl2/kernels/mma_gemm.skl2": {
       "assign_in_cond": 0,
       "goto_count": 0,
@@ -539,33 +521,6 @@
       "max_nesting": 4,
       "max_params": 22,
       "max_ternary_depth": 2
-    },
-    "skl2/kernels/muse_spark.skl2": {
-      "assign_in_cond": 0,
-      "goto_count": 0,
-      "max_bool_ops": 1,
-      "max_cognitive": 18,
-      "max_nesting": 3,
-      "max_params": 21,
-      "max_ternary_depth": 2
-    },
-    "skl2/kernels/nemotron_h.skl2": {
-      "assign_in_cond": 0,
-      "goto_count": 0,
-      "max_bool_ops": 1,
-      "max_cognitive": 21,
-      "max_nesting": 3,
-      "max_params": 25,
-      "max_ternary_depth": 1
-    },
-    "skl2/kernels/nemotron_sigma.skl2": {
-      "assign_in_cond": 0,
-      "goto_count": 0,
-      "max_bool_ops": 2,
-      "max_cognitive": 25,
-      "max_nesting": 4,
-      "max_params": 13,
-      "max_ternary_depth": 1
     },
     "skl2/kernels/norm_rope.skl2": {
       "assign_in_cond": 0,

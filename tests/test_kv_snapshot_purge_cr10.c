@@ -11,6 +11,51 @@
 
 #include "sparkpipe/spark_kv_snapshot.h"
 
+static void TestCr11TailHash(SparkKvLedger *ledger, const char *root)
+{
+	char sdir[512], sub[544];
+	SparkKvSnapshotStore store;
+	snprintf(sdir, sizeof(sdir), "%s/cr11", root);
+	assert(mkdir(sdir, 0700) == 0);
+	assert(SparkKvSnapshotStoreOpen(&store, sdir, ledger, 1u << 20u) == SPARK_STATUS_OK);
+	for (uint32_t i = 0u; i < 8u; i++) {
+		SparkKvSnapshotKey key = {0};
+		uint8_t data[64];
+		SparkKvSnapshotSegment seg = {1u, 0u, sizeof(data), data};
+		memset(key.identity_sha256, 0xA5, 8u);
+		memset(key.layout_sha256, 0x5A, 4u);
+		key.identity_sha256[31] = (uint8_t)(i + 1u);
+		key.layout_sha256[31] = (uint8_t)(0x80u + i);
+		key.token_count = 64u;
+		key.file_kind = SPARK_KV_SNAPSHOT_FILE_STATE;
+		memset(data, (int32_t)(0x30u + i), sizeof(data));
+		assert(SparkKvSnapshotWrite(&store, &key, 0, &seg, 1u) == SPARK_STATUS_OK);
+	}
+	assert(SparkKvSnapshotFlush(&store) == SPARK_STATUS_OK && store.file_count == 8u);
+	for (uint32_t i = 0u; i < 8u; i++) {
+		SparkKvSnapshotKey key = {0};
+		uint8_t out[64] = {0};
+		SparkKvSnapshotSegment seg = {1u, 0u, sizeof(out), out};
+		memset(key.identity_sha256, 0xA5, 8u);
+		memset(key.layout_sha256, 0x5A, 4u);
+		key.identity_sha256[31] = (uint8_t)(i + 1u);
+		key.layout_sha256[31] = (uint8_t)(0x80u + i);
+		key.token_count = 64u;
+		key.file_kind = SPARK_KV_SNAPSHOT_FILE_STATE;
+		assert(SparkKvSnapshotContains(&store, &key) == 1u);
+		assert(SparkKvSnapshotRead(&store, &key, &seg, 1u) == SPARK_STATUS_OK && out[0] == (uint8_t)(0x30u + i));
+		assert(SparkKvSnapshotRemove(&store, &key) == SPARK_STATUS_OK);
+	}
+	SparkKvSnapshotStoreClose(&store);
+	for (uint32_t s_i = 0u; s_i < 256u; s_i++) {
+		snprintf(sub, sizeof(sub), "%s/%02x", sdir, s_i);
+		(void)rmdir(sub);
+	}
+	snprintf(sub, sizeof(sub), "%s/%s", sdir, SPARK_KV_SNAPSHOT_LOCK_NAME);
+	(void)unlink(sub);
+	(void)rmdir(sdir);
+}
+
 int main(void)
 {
 	char tmpl[512];
@@ -67,6 +112,7 @@ int main(void)
 	}
 	assert(remaining == 5u);
 
+	TestCr11TailHash(&ledger, root);
 	SparkKvLedgerClose(&ledger);
 	unlink(lock_path);
 	rmdir(shard_dir);

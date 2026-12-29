@@ -231,13 +231,6 @@
       "sibling_collisions": 0,
       "wordy_func_names": 50
     },
-    "skl2/kernels/gigachat4.skl2": {
-      "long_func_names": 0,
-      "max_func_name_chars": 27,
-      "max_func_name_words": 7,
-      "sibling_collisions": 0,
-      "wordy_func_names": 7
-    },
     "skl2/kernels/head.skl2": {
       "long_func_names": 0,
       "max_func_name_chars": 31,
@@ -273,13 +266,6 @@
       "sibling_collisions": 0,
       "wordy_func_names": 10
     },
-    "skl2/kernels/mistral4.skl2": {
-      "long_func_names": 0,
-      "max_func_name_chars": 26,
-      "max_func_name_words": 7,
-      "sibling_collisions": 0,
-      "wordy_func_names": 18
-    },
     "skl2/kernels/mma_gemm.skl2": {
       "long_func_names": 0,
       "max_func_name_chars": 37,
@@ -300,27 +286,6 @@
       "max_func_name_words": 8,
       "sibling_collisions": 0,
       "wordy_func_names": 20
-    },
-    "skl2/kernels/muse_spark.skl2": {
-      "long_func_names": 0,
-      "max_func_name_chars": 30,
-      "max_func_name_words": 7,
-      "sibling_collisions": 0,
-      "wordy_func_names": 12
-    },
-    "skl2/kernels/nemotron_h.skl2": {
-      "long_func_names": 0,
-      "max_func_name_chars": 30,
-      "max_func_name_words": 7,
-      "sibling_collisions": 0,
-      "wordy_func_names": 7
-    },
-    "skl2/kernels/nemotron_sigma.skl2": {
-      "long_func_names": 0,
-      "max_func_name_chars": 29,
-      "max_func_name_words": 6,
-      "sibling_collisions": 0,
-      "wordy_func_names": 1
     },
     "skl2/kernels/norm_rope.skl2": {
       "long_func_names": 0,

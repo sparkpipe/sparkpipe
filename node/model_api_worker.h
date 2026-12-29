@@ -42,6 +42,36 @@ static uint64_t api_raise_open_files(void)
 	return (uint64_t)limit.rlim_cur;
 }
 
+static uint64_t api_io_timeout_ms(void)
+{
+	const char *env = getenv("SPARKPIPE_API_IO_TIMEOUT_MS");
+	char *end = 0;
+	uint64_t v;
+	if (!env || env[0] == '\0')
+		return (uint64_t)API_IO_TIMEOUT_SECONDS * 1000u;
+	v = (uint64_t)strtoull(env, &end, 10);
+	if (end == env || *end != '\0' || v < 20u)
+		return (uint64_t)API_IO_TIMEOUT_SECONDS * 1000u;
+	return v > 300000u ? 300000u : v;
+}
+
+static void api_set_sock_timeout(int32_t fd, uint64_t ms)
+{
+	uint64_t clamped = ms ? ms : 1u;
+	struct timeval tv;
+	tv.tv_sec = (time_t)(clamped / 1000u);
+	tv.tv_usec = (suseconds_t)((clamped % 1000u) * 1000u);
+	(void)setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof(tv));
+	(void)setsockopt(fd, SOL_SOCKET, SO_SNDTIMEO, &tv, sizeof(tv));
+}
+
+static void api_cfg_client_sock(int32_t fd)
+{
+	int32_t on = 1;
+	(void)setsockopt(fd, IPPROTO_TCP, TCP_NODELAY, &on, sizeof(on));
+	api_set_sock_timeout(fd, api_io_timeout_ms());
+}
+
 static int32_t api_accept(int32_t srv)
 {
 	static uint32_t starved;
@@ -49,6 +79,7 @@ static int32_t api_accept(int32_t srv)
 		int32_t cfd = (int32_t)accept(srv, 0, 0);
 		struct timespec pause = {0, (int32_t)API_ACCEPT_BACKOFF_MS * 1000000};
 		if (cfd >= 0) {
+			api_cfg_client_sock(cfd);
 			if (starved)
 				api_logf("accept recovered after %u retries", starved);
 			starved = 0u;

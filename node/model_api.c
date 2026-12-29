@@ -72,12 +72,7 @@ static uint32_t api_run_cache_probe(const ApiCacheReq *cr, SparkModelBatchCacheS
 	while (Probe.stage != API_PROBE_DONE && S.running &&
 		api_now_ms() < Probe.deadline_ms + API_CACHE_STATE_GRACE_MS) {
 		struct timespec until;
-		clock_gettime(CLOCK_REALTIME, &until);
-		until.tv_nsec += (int32_t)API_CACHE_STATE_SLICE_MS * 1000000;
-		if (until.tv_nsec >= 1000000000) {
-			until.tv_sec += 1;
-			until.tv_nsec -= 1000000000;
-		}
+		api_cond_deadline_ms(API_CACHE_STATE_SLICE_MS, &until);
 		(void)pthread_cond_timedwait(&Probe.cond, &Probe.mutex, &until);
 		if (Probe.stage != API_PROBE_DONE)
 			api_wake_worker();
@@ -302,18 +297,22 @@ static void api_dispatch_http(int32_t fd, const ApiHttpReq *req)
 	send_response(fd, 404, "{\"error\":\"not found\"}");
 }
 
+static int32_t api_is_timeout_err(int32_t err)
+{
+	if (err == EAGAIN || err == EWOULDBLOCK)
+		return 1;
+	return err == ETIMEDOUT ? 1 : 0;
+}
+
 static void *api_connection(void *arg)
 {
 	int32_t fd = (int32_t)(intptr_t)arg;
-	int32_t on = 1;
-	struct timeval io_timeout = {API_IO_TIMEOUT_SECONDS, 0};
 	ApiHttpReq req;
-	(void)setsockopt(fd, IPPROTO_TCP, TCP_NODELAY, &on, sizeof(on));
-	(void)setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &io_timeout, sizeof(io_timeout));
-	(void)setsockopt(fd, SOL_SOCKET, SO_SNDTIMEO, &io_timeout, sizeof(io_timeout));
 	api_quickack(fd);
 	if (!api_read_http_req(fd, &req)) {
-		send_response(fd, 400, "{\"error\":\"bad request\"}");
+		int32_t to = api_is_timeout_err(errno);
+		send_response(fd, to ? 408 : 400,
+			to ? "{\"error\":\"request timeout\"}" : "{\"error\":\"bad request\"}");
 	} else {
 		api_dispatch_http(fd, &req);
 		api_http_buf_free(&req);
@@ -486,6 +485,9 @@ int main(int argc, char **argv)
 	signal(SIGTERM, api_term_signal);
 	signal(SIGINT, api_term_signal);
 	pthread_mutex_init(&S.queue_mutex, 0);
+	(void)pthread_cond_destroy(&Probe.cond);
+	if (api_cond_init(&Probe.cond) != 0)
+		return 1;
 	if (api_init_wake_pipe() != 0)
 		return 1;
 	srv = api_open_listener(a.port_s);

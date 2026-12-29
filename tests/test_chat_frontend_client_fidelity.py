@@ -438,6 +438,16 @@ async def websocket(harness, check):
         alive = await socket_events(socket, codex_body([codex_user("still here")]))
     check(refused["status"] == 400 and other["status"] == 400 and alive[-1]["type"] == "response.completed",
           f"a malformed message is refused with an error event and the connection keeps serving: {refused} {other}")
+    engine.hold = asyncio.Event()
+    async with harness.socket() as socket:
+        await socket.send_json(dict(codex_body([codex_user("hold")]), type="response.create"))
+        await asyncio.sleep(0.1)
+        await socket.ping(b"sd14")
+        await socket.close()
+    await asyncio.sleep(0.1)
+    check(len(harness.frontend.live) == 0, f"closing a WebSocket mid-generation cancels socket_turn and releases live tracking: {harness.frontend.live}")
+    engine.hold.set()
+    engine.hold = None
     async with harness.session.get(harness.base + "/v1/responses", headers=harness.headers()) as response:
         check(response.status == 405, f"a plain GET on /v1/responses names the two ways in: {response.status}")
 

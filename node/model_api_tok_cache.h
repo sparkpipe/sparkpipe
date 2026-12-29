@@ -196,9 +196,15 @@ static void api_tok_slot_store_alloc(
 	for (i = 0u; i < 8u; ++i) {
 		uint32_t st = __atomic_load_n(&ApiTokCache[i].state, __ATOMIC_ACQUIRE);
 		uint64_t tk = __atomic_load_n(&ApiTokCache[i].tick, __ATOMIC_RELAXED);
-		if (!st || (st == 1u && ApiTokCache[i].hash == h && ApiTokCache[i].bytes == in->bytes)) {
+		if (!st) {
 			vic = i;
-			exp = st;
+			exp = 0u;
+			break;
+		}
+		if (st == 1u && ApiTokCache[i].hash == h &&
+				ApiTokCache[i].bytes == in->bytes && ApiTokCache[i].chat == in->chat) {
+			vic = i;
+			exp = 1u;
 			break;
 		}
 		if (st == 1u && tk < min_tick) {
@@ -278,9 +284,9 @@ static void api_tok_prefix_cand_pool(
 static uint32_t api_tok_find_splice_back(const char *text, uint32_t base_bytes)
 {
 	uint32_t back = base_bytes > 768u ? base_bytes - 512u : 256u;
-	while (back > 128u && ((uint8_t)text[back] & 0xc0u) == 0x80u)
+	while (back > 128u && base_bytes - back < 1024u && text[back] != '\n' && text[back] != ' ')
 		back--;
-	while (back > 128u && base_bytes - back < 640u && text[back] != '\n' && text[back] != ' ')
+	while (back > 0u && ((uint8_t)text[back] & 0xc0u) == 0x80u)
 		back--;
 	return back;
 }
@@ -289,10 +295,10 @@ static uint32_t api_tok_unique_overlap(
 	const uint32_t *base_toks, uint32_t base_cnt, const uint32_t *tail_ids, uint32_t tail_cnt)
 {
 	uint32_t k_max = base_cnt < tail_cnt ? base_cnt : tail_cnt, k_hit = 0u, matches = 0u, k;
-	if (k_max > 256u)
-		k_max = 256u;
 	for (k = 16u; k <= k_max; ++k) {
-		if (!memcmp(base_toks + (base_cnt - k), tail_ids, (size_t)k * sizeof(uint32_t))) {
+		const uint32_t *sfx = base_toks + (base_cnt - k);
+		if (sfx[0] == tail_ids[0] && sfx[k - 1u] == tail_ids[k - 1u] &&
+				!memcmp(sfx, tail_ids, (size_t)k * sizeof(uint32_t))) {
 			k_hit = k;
 			matches++;
 		}
@@ -307,10 +313,10 @@ static int32_t api_tok_splice_tail_alloc(
 	uint32_t tail_b = in->bytes - back;
 	SparkTokenizerWorkspace ws;
 	SparkTokenizerEncoding tenc;
-	uint32_t tail_ids[17408];
+	uint32_t tail_ids[18432];
 	uint32_t k_hit = 0u;
 	uint32_t *dst = 0;
-	if (tail_b >= 17407u || !api_workspace_acquire(&ws, tail_b + 1u)) {
+	if (tail_b >= 18431u || !api_workspace_acquire(&ws, tail_b + 1u)) {
 		api_pool_slot_release(&ApiTokBaseBusy, base->slot);
 		return 0;
 	}

@@ -88,6 +88,8 @@ static const char *api_http_status_text(int32_t code)
 {
 	if (code == 200)
 		return "OK";
+	if (code == 408)
+		return "Request Timeout";
 	if (code == 503)
 		return "Service Unavailable";
 	return "Error";
@@ -157,10 +159,24 @@ static int32_t api_http_buf_grow_alloc(ApiHttpReq *req, size_t need)
 	return 1;
 }
 
-static int32_t api_http_recv_headers(int32_t fd, ApiHttpReq *req)
+static int32_t api_step_deadline(int32_t fd, uint64_t deadline_ms)
+{
+	uint64_t now = api_now_ms();
+	if (now >= deadline_ms) {
+		errno = ETIMEDOUT;
+		return 0;
+	}
+	api_set_sock_timeout(fd, deadline_ms - now);
+	return 1;
+}
+
+static int32_t api_http_recv_headers(int32_t fd, ApiHttpReq *req, uint64_t deadline_ms)
 {
 	while (req->total < req->buf_cap - 1u) {
-		ssize_t n = recv(fd, req->buf + req->total, req->buf_cap - 1u - req->total, 0);
+		ssize_t n;
+		if (!api_step_deadline(fd, deadline_ms))
+			return 0;
+		n = recv(fd, req->buf + req->total, req->buf_cap - 1u - req->total, 0);
 		char *end;
 		if (n < 0 && errno == EINTR)
 			continue;
@@ -247,7 +263,7 @@ static int32_t api_http_parse_length(ApiHttpReq *req)
 	return 1;
 }
 
-static int32_t api_http_recv_body(int32_t fd, ApiHttpReq *req)
+static int32_t api_http_recv_body(int32_t fd, ApiHttpReq *req, uint64_t deadline_ms)
 {
 	size_t target = req->header_end + (size_t)req->body_len;
 	if (!req->body_len) {
@@ -259,6 +275,8 @@ static int32_t api_http_recv_body(int32_t fd, ApiHttpReq *req)
 		return 0;
 	while (req->total < target) {
 		ssize_t n;
+		if (!api_step_deadline(fd, deadline_ms))
+			return 0;
 		api_quickack(fd);
 		n = recv(fd, req->buf + req->total, target - req->total, 0);
 		if (n < 0 && errno == EINTR)
@@ -274,18 +292,20 @@ static int32_t api_http_recv_body(int32_t fd, ApiHttpReq *req)
 
 static int32_t api_read_http_req(int32_t fd, ApiHttpReq *req)
 {
+	uint64_t deadline_ms = api_now_ms() + api_io_timeout_ms();
 	memset(req, 0, offsetof(ApiHttpReq, inline_buf));
 	req->buf = req->inline_buf;
 	req->buf_cap = sizeof(req->inline_buf);
 	req->jumbo_slot = -1;
 	req->inline_buf[0] = '\0';
-	if (!api_http_recv_headers(fd, req) ||
+	if (!api_http_recv_headers(fd, req, deadline_ms) ||
 		!api_http_parse_start_line(req) ||
 		!api_http_parse_length(req) ||
-		!api_http_recv_body(fd, req)) {
+		!api_http_recv_body(fd, req, deadline_ms)) {
 		api_http_buf_free(req);
 		return 0;
 	}
+	api_set_sock_timeout(fd, api_io_timeout_ms());
 	return 1;
 }
 
@@ -517,19 +537,47 @@ static uint32_t api_ready(const ApiRequest *req, uint32_t sent, uint32_t mode)
 	return (mode == API_WAIT_ADMISSION && req->submitted ) ? 1u : 0u;
 }
 
+#if defined(__APPLE__)
+#define API_COND_CLOCK CLOCK_REALTIME
+#else
+#define API_COND_CLOCK CLOCK_MONOTONIC
+#endif
+
+static int32_t api_cond_init(pthread_cond_t *cond)
+{
+#if defined(__APPLE__)
+	return (int32_t)pthread_cond_init(cond, 0);
+#else
+	pthread_condattr_t attr;
+	int32_t rc;
+	if (pthread_condattr_init(&attr) != 0)
+		return -1;
+	rc = (int32_t)pthread_condattr_setclock(&attr, API_COND_CLOCK);
+	if (rc == 0)
+		rc = (int32_t)pthread_cond_init(cond, &attr);
+	(void)pthread_condattr_destroy(&attr);
+	return rc;
+#endif
+}
+
+static void api_cond_deadline_ms(uint64_t slice_ms, struct timespec *until)
+{
+	clock_gettime(API_COND_CLOCK, until);
+	until->tv_sec += (time_t)(slice_ms / 1000u);
+	until->tv_nsec += (int32_t)(slice_ms % 1000u) * 1000000;
+	if (until->tv_nsec >= 1000000000) {
+		until->tv_sec += 1;
+		until->tv_nsec -= 1000000000;
+	}
+}
+
 static void api_wait_slice(ApiRequest *req, uint32_t sent, uint32_t mode, uint64_t now_ms)
 {
 	struct timespec until;
 	uint64_t slice = API_WAIT_SLICE_MS;
 	if (req->deadline_ms && req->deadline_ms - now_ms < slice)
 		slice = req->deadline_ms - now_ms;
-	clock_gettime(CLOCK_REALTIME, &until);
-	until.tv_sec += (time_t)(slice / 1000u);
-	until.tv_nsec += (int32_t)(slice % 1000u) * 1000000;
-	if (until.tv_nsec >= 1000000000) {
-		until.tv_sec += 1;
-		until.tv_nsec -= 1000000000;
-	}
+	api_cond_deadline_ms(slice, &until);
 	pthread_mutex_lock(&req->mutex);
 	if (api_ready(req, sent, mode) == 0u)
 		pthread_cond_timedwait(&req->cond, &req->mutex, &until);

@@ -314,7 +314,7 @@ static int32_t api_render_chat_if_needed(
 	if (out == SPARK_CHAT_TEMPLATE_RENDERED) {
 		in->text = chat_text;
 		in->bytes = chat_bytes;
-		in->chat = 1u;
+		in->chat = thinking ? 2u : 1u;
 		return 1;
 	}
 	if (out == SPARK_CHAT_TEMPLATE_NOT_CHAT)
@@ -511,7 +511,11 @@ static ApiRequest *api_request_create(ApiParsedComp *pc)
 	if (!req)
 		return 0;
 	pthread_mutex_init(&req->mutex, 0);
-	pthread_cond_init(&req->cond, 0);
+	if (api_cond_init(&req->cond) != 0) {
+		pthread_mutex_destroy(&req->mutex);
+		free(req);
+		return 0;
+	}
 	if (!api_req_buffers_alloc(req, pc)) {
 		api_request_destroy(req);
 		return 0;
