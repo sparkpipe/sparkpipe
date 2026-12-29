@@ -1,5 +1,6 @@
 #include <math.h>
 #include "inference/runner/device_stage_c.h"
+#include "model-families/common/include/sparkpipe/spark_device_stage_ext.h"
 #include "inference/runner/device_stage_runner.h"
 #include "sparkpipe/spark_glm52_device_stage.h"
 #include "sparkpipe/spark_glm52_family.h"
@@ -71,8 +72,7 @@ static uint32_t Glm52DeviceQueryInput(const Glm52DeviceVariant *v) { return v->q
 static uint32_t Glm52DeviceMoeRows(const Glm52DeviceVariant *v) { return v->expert_inter / v->tp_degree; }
 static uint32_t Glm52DeviceDenseRows(const Glm52DeviceVariant *v) { return v->dense_inter / v->tp_degree; }
 static uint32_t Glm52DeviceIndexQuery(const Glm52DeviceVariant *v) { return v->index_heads * v->index_dim; }
-static void Glm52DevicePreInit(void *raw,
-	const void *variant) { ((Glm52DeviceState *)raw)->v = (const Glm52DeviceVariant *)variant; }
+SDS_PRE_INIT_PTR(Glm52DevicePreInit, Glm52DeviceState, Glm52DeviceVariant, v)
 
 static void Glm52DeviceShapes(void *raw)
 {
@@ -104,42 +104,45 @@ static void Glm52DeviceShapes(void *raw)
 		.rope_original = v->rope_original };
 }
 
-static uint32_t Glm52DeviceScratchSlices(void *raw, SparkDeviceStageSlice *slices)
+static uint64_t Glm52DequantRows(const Glm52DeviceVariant *v, uint64_t ffn)
 {
-	Glm52DeviceState *state = (Glm52DeviceState *)raw;
-	const Glm52DeviceVariant *v = state->v;
-	SparkDeviceStage *s = &state->base.stage;
-	const uint64_t rows = s->max_rows, hidden = v->hidden, routes = rows * v->top_k, heads = Glm52DeviceHeads(v);
-	const uint64_t slot = Glm52DeviceSlot(v), qhead = Glm52DeviceQueryHead(v), qin = Glm52DeviceQueryInput(v),
-		iq = Glm52DeviceIndexQuery(v);
-	const uint64_t moe = Glm52DeviceMoeRows(v), ffn = SparkDeviceStageMax(Glm52DeviceDenseRows(v), moe);
-	const uint64_t records = SparkDeviceStageMax(SparkOpsAttentionScratchBytes(s->max_rows, Glm52DeviceHeads(v),
-		v->latent, s->max_positions),
-		SparkIndexerAttentionScratchBytes(s->max_rows, Glm52DeviceHeads(v), v->latent, v->selected));
-	const SparkDeviceStageSlice plan[] = {
-		{ rows * hidden * 2u, &state->normed }, { rows * hidden * 2u, &state->partial }, { rows * hidden * 2u,
-			&state->shared_out },
-		{ rows * v->experts * sizeof(float), &state->router_logits }, { rows * SparkDeviceStageMax(v->norm_gate_rank,
-			8u) * 2u, &state->gate.bottleneck },
-		{ rows * hidden * 2u, &state->gate.gate }, { rows * qin * 2u, &state->attention.query_lora },
-			{ rows * heads * qhead * 2u, &state->attention.query },
-		{ rows * slot * 2u, &state->attention.kv }, { rows * heads * slot * 2u, &state->attention.packed }, { records,
-			&state->attention.records },
-		{ rows * heads * v->latent * 2u, &state->attention.latent }, { rows * heads * v->value_dim * 2u,
-			&state->attention.value },
-		{ rows * 2u * ffn * 2u, &state->ffn_scratch.gate_up }, { rows * ffn * 2u, &state->ffn_scratch.act },
-		{ rows * iq * 2u, &state->index_query }, { rows * v->index_dim * 2u, &state->index_key },
-			{ rows * v->index_heads * sizeof(float), &state->index_weight },
-		{ SparkIndexerScoreBytes(state->index_rows, state->score_stride), &state->index_scores },
-			{ SparkIndexerSelectedBytes(s->max_rows, v->selected), &state->selected },
-		{ SparkDeviceStageMax(2u * ffn, SparkDeviceStageMax((uint64_t)v->query_a,
-			SparkDeviceStageMax(SparkDeviceStageMax(heads * qhead, iq),
-			SparkDeviceStageMax(slot, hidden)))) * SparkDeviceStageMax(hidden, qin) * 2u, &s->dequant }
-	};
-	return SparkDeviceStageAppendRoutedScratch(&state->experts, routes, moe, hidden, slices,
-		SPARK_DEVICE_STAGE_APPEND_SLICES(slices, 0u, plan));
+	const uint64_t hq = (uint64_t)Glm52DeviceHeads(v) * Glm52DeviceQueryHead(v);
+	const uint64_t d0 = SparkDeviceStageMax(
+		SparkDeviceStageMax(hq, Glm52DeviceIndexQuery(v)), SparkDeviceStageMax(Glm52DeviceSlot(v), v->hidden));
+	return SparkDeviceStageMax(2u * ffn, SparkDeviceStageMax((uint64_t)v->query_a, d0));
 }
 
+static uint32_t Glm52DeviceScratchSlices(void *raw, SparkDeviceStageSlice *slices)
+{
+	Glm52DeviceState *st = (Glm52DeviceState *)raw;
+	const Glm52DeviceVariant *v = st->v;
+	SparkDeviceStage *s = &st->base.stage;
+	const uint32_t hd = Glm52DeviceHeads(v), sl = Glm52DeviceSlot(v), qh = Glm52DeviceQueryHead(v);
+	const uint32_t qi = Glm52DeviceQueryInput(v), iq = Glm52DeviceIndexQuery(v), moe = Glm52DeviceMoeRows(v);
+	const uint64_t r = s->max_rows, H = v->hidden, hb = r * H * 2u,
+		ffn = SparkDeviceStageMax(Glm52DeviceDenseRows(v), moe);
+	const SparkDeviceStageSlice pre[] = {
+		{ hb, &st->normed }, { hb, &st->partial }, { hb, &st->shared_out },
+		{ r * v->experts * sizeof(float), &st->router_logits },
+		{ r * SparkDeviceStageMax(v->norm_gate_rank, 8u) * 2u, &st->gate.bottleneck }, { hb, &st->gate.gate }
+	};
+	const SdsLatentScratchReq lr = {
+		s, hd, qi, qh, v->latent, v->value_dim, sl, 0u,
+		SparkIndexerAttentionScratchBytes(s->max_rows, hd, v->latent, v->selected), &st->attention
+	};
+	const uint64_t dq = Glm52DequantRows(v, ffn);
+	const SparkDeviceStageSlice post[] = {
+		{ r * 2u * ffn * 2u, &st->ffn_scratch.gate_up }, { r * ffn * 2u, &st->ffn_scratch.act },
+		{ r * iq * 2u, &st->index_query }, { r * v->index_dim * 2u, &st->index_key },
+		{ r * v->index_heads * sizeof(float), &st->index_weight },
+		{ SparkIndexerScoreBytes(st->index_rows, st->score_stride), &st->index_scores },
+		{ SparkIndexerSelectedBytes(s->max_rows, v->selected), &st->selected },
+		{ dq * SparkDeviceStageMax(H, qi) * 2u, &s->dequant }
+	};
+	uint32_t c = SdsAppendLatentScratch(&lr, slices, SPARK_DEVICE_STAGE_APPEND_SLICES(slices, 0u, pre));
+	return SparkDeviceStageAppendRoutedScratch(&st->experts, r * v->top_k, moe, H, slices,
+		SPARK_DEVICE_STAGE_APPEND_SLICES(slices, c, post));
+}
 static SparkStatus Glm52DeviceConfigure(void *raw, const SparkStageRunnerModelOpen *request)
 {
 	Glm52DeviceState *state = (Glm52DeviceState *)raw;
@@ -147,9 +150,11 @@ static SparkStatus Glm52DeviceConfigure(void *raw, const SparkStageRunnerModelOp
 	SparkDeviceStage *s = &state->base.stage;
 	(void)request;
 	const SparkDeviceStageConfigValue config[] = {
-		{ "hidden", v->hidden }, { "layers", v->layers }, { "vocab", v->vocab }, { "vocab_rows", SparkCeilDivU32(v->vocab,
+		{ "hidden", v->hidden }, { "layers", v->layers }, { "vocab", v->vocab }, { "vocab_rows",
+			SparkCeilDivU32(v->vocab,
 			v->tp_degree) }, { "experts", v->experts },
-		{ "local_experts", v->experts }, { "top_k", v->top_k }, { "ffn_rows", Glm52DeviceDenseRows(v) }, { "shared_rows",
+		{ "local_experts", v->experts }, { "top_k", v->top_k }, { "ffn_rows", Glm52DeviceDenseRows(v) },
+			{ "shared_rows",
 			Glm52DeviceMoeRows(v) }, { "moe_rows", Glm52DeviceMoeRows(v) }
 	};
 	if ( state->base.shape.index_page_bytes == 0u ) return SparkDeviceStageRefuse(s, SPARK_STATUS_UNSUPPORTED,
@@ -179,27 +184,27 @@ static SparkStatus Glm52DeviceAfterReserve(void *raw, const SparkStageRunnerMode
 	return SPARK_STATUS_OK;
 }
 
-static SparkStatus Glm52DeviceBindIndexer(Glm52DeviceState *state, const SparkStageRunnerDeviceWeights *weights,
-	uint32_t index)
+static SparkStatus Glm52DeviceBindIndexer(
+	Glm52DeviceState *state, const SparkStageRunnerDeviceWeights *weights, uint32_t index)
 {
 	const Glm52DeviceVariant *v = state->v;
 	SparkDeviceStage *s = &state->base.stage;
 	Glm52DeviceLayer *l = &state->layers[index];
-	SparkStatus status = SparkDeviceStageLayerWeight(s, weights, index, "index_q", Glm52DeviceIndexQuery(v),
-		v->query_a, &l->index_query);
-	SPARK_TRY(status, SparkDeviceStageLayerWeight(s, weights, index, "index_k", v->index_dim, v->hidden,
-		&l->index_key));
-	SPARK_TRY(status, SparkDeviceStageLayerWeight(s, weights, index, "index_head", v->index_heads, v->hidden,
-		&l->index_head));
-	SPARK_TRY(status, SparkDeviceStageLayerTensor(s, weights, index, "index_norm", "f32",
-		(uint64_t)v->index_dim * sizeof(float), &l->index_norm));
-	SPARK_TRY(status, SparkDeviceStageLayerTensor(s, weights, index, "index_norm_bias", "f32",
-		(uint64_t)v->index_dim * sizeof(float), &l->index_norm_bias));
-	SPARK_TRY(status, SparkDeviceStageNoteKvRead(s, 0u,
+	const uint64_t nb = (uint64_t)v->index_dim * sizeof(float);
+	const SdsWeightSpec ws[3] = {
+		{ "index_q", Glm52DeviceIndexQuery(v), v->query_a, &l->index_query },
+		{ "index_k", v->index_dim, v->hidden, &l->index_key },
+		{ "index_head", v->index_heads, v->hidden, &l->index_head }
+	};
+	const SdsTensorSpec ts[2] = {
+		{ "index_norm", "f32", nb, &l->index_norm }, { "index_norm_bias", "f32", nb, &l->index_norm_bias }
+	};
+	SparkStatus st = SdsBindLayerWeights(s, weights, index, ws, 3u);
+	SPARK_TRY(st, SdsBindLayerTensors(s, weights, index, ts, 2u));
+	SPARK_TRY(st, SparkDeviceStageNoteKvRead(s, 0u,
 		state->base.shape.index_page_bytes / SPARK_DEVICE_RUNNER_PAGE_SLOTS));
-	return status;
+	return st;
 }
-
 static SparkStatus Glm52DeviceBindLayer(Glm52DeviceState *state, const SparkStageRunnerDeviceWeights *weights,
 	uint32_t index)
 {
@@ -223,12 +228,11 @@ static SparkStatus Glm52DeviceBindLayer(Glm52DeviceState *state, const SparkStag
 		(uint64_t)v->experts * v->hidden * 2u, &l->router));
 	SPARK_TRY(status, SparkDeviceStageLayerTensor(s, weights, index, "router_bias", "f32",
 		(uint64_t)v->experts * sizeof(float), &l->router_bias));
-	SPARK_TRY(status, SparkDeviceStageBindExpertFp8(s, weights, index, "moe_w1", v->experts, v->top_k, moe, v->hidden,
-		GF_SCALE_BLOCK, &l->gate));
-	SPARK_TRY(status, SparkDeviceStageBindExpertFp8(s, weights, index, "moe_w3", v->experts, v->top_k, moe, v->hidden,
-		GF_SCALE_BLOCK, &l->up));
-	SPARK_TRY(status, SparkDeviceStageBindExpertFp8(s, weights, index, "moe_w2", v->experts, v->top_k, v->hidden, moe,
-		GF_SCALE_BLOCK, &l->down));
+	const SdsTripletReq tr = {
+		s, weights, index, v->experts, v->top_k, v->hidden, moe, GF_SCALE_BLOCK, SDS_EXP_FP8_UNDER,
+		"moe_w1", "moe_w3", "moe_w2", 0, 0, 0, &l->gate, &l->up, &l->down
+	};
+	SPARK_TRY(status, SdsBindTriplet(&tr));
 	SPARK_TRY(status, SparkDeviceFfnBindNamed(s, weights, index, "shared_gate_up", "shared_down", moe, &l->shared));
 	return status;
 }
@@ -272,10 +276,12 @@ static SparkStatus Glm52DeviceIndexSelect(Glm52DeviceState *state, Glm52DeviceFr
 			SparkTensorSlice(state->index_query, (uint64_t)first * iq * 2u, (uint64_t)count * iq * 2u),
 			SparkTensorSlice(state->index_weight, (uint64_t)first * v->index_heads * sizeof(float),
 				(uint64_t)count * v->index_heads * sizeof(float)),
-			SparkTensorSlice(t->sequence_of_row, (uint64_t)first * sizeof(uint32_t), (uint64_t)count * sizeof(uint32_t)),
+			SparkTensorSlice(t->sequence_of_row, (uint64_t)first * sizeof(uint32_t),
+				(uint64_t)count * sizeof(uint32_t)),
 			SparkTensorSlice(t->positions, (uint64_t)first * sizeof(uint32_t), (uint64_t)count * sizeof(uint32_t)),
 				state->index_scores,
-			SparkTensorSlice(state->selected, SparkIndexerSelectedBytes(first, v->selected), SparkIndexerSelectedBytes(count,
+			SparkTensorSlice(state->selected, SparkIndexerSelectedBytes(first, v->selected),
+				SparkIndexerSelectedBytes(count,
 				v->selected)),
 			&state->indexer, count, state->score_stride);
 	}
@@ -325,27 +331,34 @@ static SparkStatus Glm52DeviceAttention(Glm52DeviceState *state, Glm52DeviceFram
 	return status;
 }
 
-static SparkStatus Glm52DeviceRoutedMlp(Glm52DeviceState *state, Glm52DeviceFrame *frame, uint32_t layer)
+static SparkStatus Glm52DeviceRoutedMlp(Glm52DeviceState *st, Glm52DeviceFrame *f, uint32_t layer)
+{
+	const Glm52DeviceVariant *v = st->v;
+	const Glm52DeviceLayer *w = &st->layers[layer];
+	const SdsSharedMoeReq req = {
+		&st->base.stage, f->base.queue, &f->base.t, st->normed, st->partial, st->shared_out,
+		w->router, w->router_bias, st->router_logits, &st->experts, &st->ffn_scratch,
+		&w->gate, &w->up, &w->down, &w->shared, v->hidden, v->experts, v->top_k,
+		Glm52DeviceMoeRows(v), v->tp_degree, SPARK_GATED_SILU, v->expert_groups, v->top_groups, v->routed_scale, 0.0f
+	};
+	return SdsRunSharedMoe(&req);
+}
+static SparkStatus Glm52LayerStep(Glm52DeviceState *state, Glm52DeviceFrame *f, uint32_t layer)
 {
 	const Glm52DeviceVariant *v = state->v;
 	SparkDeviceStage *s = &state->base.stage;
-	SparkDeviceQueue *q = frame->base.queue;
-	const Glm52DeviceLayer *w = &state->layers[layer];
-	const uint32_t rows = frame->base.t.rows, moe = Glm52DeviceMoeRows(v);
-	const SparkDeviceRoutedFfnShape ffn = { v->experts, v->top_k, moe, SPARK_GATED_SILU, 0u, 0.0f, 0.0f, 0u };
-	SparkRouteParams route;
-	SparkStatus status = SparkDeviceStageRouteSigmoid(s, q, state->normed, w->router, w->router_bias,
-		state->router_logits, &state->experts,
-		rows, v->hidden, v->experts, v->experts, v->top_k, v->tp_degree, v->routed_scale, 1u, v->expert_groups,
-			v->top_groups, 0u, v->hidden, &route);
-	SPARK_TRY(status, SparkDeviceRoutedFfn(s, q, &ffn, rows, &w->gate, &w->up, &w->down, &state->experts,
-		state->normed));
-	SPARK_TRY(status, SparkOpsRouteCombineWeighted(s->ops, q, state->experts.out, state->experts.weights,
-		state->partial, &route));
-	SPARK_TRY(status, SparkDeviceGatedFfn(s, q, moe, SPARK_GATED_SILU, 0.0f, &frame->base.t, &w->shared,
-		&state->ffn_scratch, state->normed, state->shared_out));
-	SPARK_TRY(status, SparkOpsAddRows(s->ops, q, state->partial, state->shared_out, rows, v->hidden, v->hidden,
-		v->hidden));
+	const Glm52DeviceLayer *l = &state->layers[layer];
+	SparkStatus status = Glm52DeviceAttention(state, f, layer);
+	SPARK_TRY(status, SparkDeviceStageAllReduce(s, f->base.queue, state->partial, f->base.t.rows));
+	SPARK_TRY(status, SparkDeviceStageAddRmsNorm(s, &f->base, state->partial, l->post_norm, state->normed));
+	if ( v->norm_gate_rank != 0u && Glm52DeviceIsRouted(v, layer) )
+		SPARK_TRY(status, SparkDeviceLowRankGate(s, f->base.queue, f->base.t.rows, v->norm_gate_rank,
+			&l->post_gate, &state->gate, state->normed));
+	SPARK_TRY(status, Glm52DeviceIsRouted(v, layer) ? Glm52DeviceRoutedMlp(state, f, layer)
+		: SparkDeviceGatedFfn(s, f->base.queue, Glm52DeviceDenseRows(v), SPARK_GATED_SILU, 0.0f,
+			&f->base.t, &l->ffn, &state->ffn_scratch, state->normed, state->partial));
+	SPARK_TRY(status, SparkDeviceStageAllReduce(s, f->base.queue, state->partial, f->base.t.rows));
+	SPARK_TRY(status, SparkDeviceStageLayerDoneDump(s, &f->base, layer));
 	return status;
 }
 
@@ -354,51 +367,28 @@ static SparkStatus Glm52DeviceStep(void *model, const SparkStageRunnerStep *step
 	Glm52DeviceState *state = (Glm52DeviceState *)model;
 	const Glm52DeviceVariant *v = state->v;
 	SparkDeviceStage *s = &state->base.stage;
-	Glm52DeviceFrame frame = { .sparse = false };
-	SparkStatus status = SparkDeviceStageBeginFrame(s, step, queue, &frame.base);
-	for ( uint32_t row = 0u; status == SPARK_STATUS_OK && row < frame.base.t.rows; row++ )
-		frame.sparse = frame.sparse || SparkIndexerVisibleKeys(&state->indexer,
-			frame.base.t.host_positions[row]) > v->selected;
-	if ( status == SPARK_STATUS_OK && frame.sparse && frame.base.t.tree != 0u )
+	Glm52DeviceFrame f = { .sparse = false };
+	SparkStatus status = SparkDeviceStageBeginFrame(s, step, queue, &f.base);
+	for ( uint32_t r = 0u; status == SPARK_STATUS_OK && r < f.base.t.rows; r++ )
+		f.sparse = f.sparse || SparkIndexerVisibleKeys(&state->indexer, f.base.t.host_positions[r]) > v->selected;
+	if ( status == SPARK_STATUS_OK && f.sparse && f.base.t.tree != 0u )
 		status = SparkDeviceStageRefuse(s, SPARK_STATUS_UNSUPPORTED,
 			"a tree step sees its keys through its ancestors, which the indexer's selection does not follow");
 	for ( uint32_t layer = 0u; layer < v->layers && status == SPARK_STATUS_OK; layer++ )
-	{
-		status = Glm52DeviceAttention(state, &frame, layer);
-		SPARK_TRY(status, SparkDeviceStageAllReduce(s, frame.base.queue, state->partial, frame.base.t.rows));
-		SPARK_TRY(status, SparkDeviceStageAddRmsNorm(s, &frame.base, state->partial, state->layers[layer].post_norm,
-			state->normed));
-		if ( v->norm_gate_rank != 0u && Glm52DeviceIsRouted(v, layer) )
-			SPARK_TRY(status, SparkDeviceLowRankGate(s, frame.base.queue, frame.base.t.rows, v->norm_gate_rank,
-				&state->layers[layer].post_gate, &state->gate, state->normed));
-		SPARK_TRY(status, Glm52DeviceIsRouted(v, layer) ? Glm52DeviceRoutedMlp(state, &frame, layer) :
-			SparkDeviceGatedFfn(s, frame.base.queue, Glm52DeviceDenseRows(v), SPARK_GATED_SILU, 0.0f, &frame.base.t,
-				&state->layers[layer].ffn, &state->ffn_scratch, state->normed, state->partial));
-		SPARK_TRY(status, SparkDeviceStageAllReduce(s, frame.base.queue, state->partial, frame.base.t.rows));
-		SPARK_TRY(status, SparkDeviceStageLayerDoneDump(s, &frame.base, layer));
-	}
-	if ( status == SPARK_STATUS_OK )
-	{
-		const SparkNormParams norm = SparkDeviceStageNormParamsEx(frame.base.t.rows, v->hidden, v->rms_epsilon,
-			s->shape->norm_round_first, 1u, 0u);
-		status = SparkOpsRmsNormResidual(s->ops, frame.base.queue, frame.base.t.hidden, &state->partial, state->head_norm,
-			frame.base.t.hidden, &norm);
+		status = Glm52LayerStep(state, &f, layer);
+	if ( status == SPARK_STATUS_OK ) {
+		const SparkNormParams np = SparkDeviceStageNormParamsEx(
+			f.base.t.rows, v->hidden, v->rms_epsilon, s->shape->norm_round_first, 1u, 0u);
+		status = SparkOpsRmsNormResidual(
+			s->ops, f.base.queue, f.base.t.hidden, &state->partial, state->head_norm, f.base.t.hidden, &np);
 	}
 	return status;
 }
-
-static SparkStatus Glm52DeviceKeepRows(void *m, const SparkStageRunnerStep *st, const uint32_t *k,
-	SparkDeviceQueue *q)
-{ Glm52DeviceState *s = (Glm52DeviceState *)m;
-	return SparkDeviceStageKeepIndexKv(&s->base.stage, q, st, k, s->index_layers, s->v->index_dim);
-}
-
-static const SparkDeviceStageSpec glm52_device_spec = { sizeof(Glm52DeviceState), 1u, Glm52DevicePreInit,
-	Glm52DeviceShapes, Glm52DeviceConfigure,
-	0, Glm52DeviceScratchSlices, Glm52DeviceAfterReserve, Glm52DeviceBindWeights, 0, 0 };
-static SparkStatus Glm52DeviceBindDevice(void *m, const SparkStageRunnerDeviceWeights *w,
-	SparkStageRunnerModelGeometry *g)
-{ return SparkDeviceStageModelBindDevice(&glm52_device_spec, m, w, g); }
+SDS_KEEP_INDEX_FN(Glm52DeviceKeepRows, Glm52DeviceState,
+	((Glm52DeviceState *)m)->index_layers, ((Glm52DeviceState *)m)->v->index_dim)
+SDS_SPEC_AND_BIND(glm52_device_spec, Glm52DeviceBindDevice, Glm52DeviceState, 1u, Glm52DevicePreInit,
+	Glm52DeviceShapes, Glm52DeviceConfigure, 0, Glm52DeviceScratchSlices, Glm52DeviceAfterReserve,
+		Glm52DeviceBindWeights)
 
 #define GLM53_FULL_VARIANT(tp) \
 	{ "sparkpipe_glm53_full_device", (tp), SPARK_GLM52_MODEL_HIDDEN_DIMENSION, SPARK_GLM52_MODEL_LAYER_COUNT, \
@@ -425,14 +415,9 @@ static SparkStatus Glm52DeviceBindDevice(void *m, const SparkStageRunnerDeviceWe
 	  SPARK_AXK2_TP16_STAGE_INDEX_DIM, 1u, 1e-06f, 1000000.0f, 0.0825202391f, 2.5f, 2.0f, 32.0f, 1.0f, 1e-06f, \
 	  	0.0883883476f, Axk2HasIndexer }
 
-static const Glm52DeviceVariant glm53_full_variants[4] = { GLM53_FULL_VARIANT(1u), GLM53_FULL_VARIANT(2u),
-	GLM53_FULL_VARIANT(4u), GLM53_FULL_VARIANT(8u)  };
-static const Glm52DeviceVariant axk2_variants[4] = { AXK2_VARIANT(1u), AXK2_VARIANT(2u), AXK2_VARIANT(4u),
-	AXK2_VARIANT(8u)  };
-
-SPARK_DEVICE_STAGE_DEFINE_TP4(SparkGlm53FullDeviceStageModelAt, Glm52, glm53, "sparkpipe_glm53_full_device",
-	"glm-5.3-full", &glm52_device_spec, glm53_full_variants, SparkDeviceStageClose, Glm52DeviceStep,
-	Glm52DeviceKeepRows, Glm52DeviceBindDevice)
-SPARK_DEVICE_STAGE_DEFINE_TP4(SparkAxk2DeviceStageModelAt, Glm52, axk2, "sparkpipe_axk2_device", "ax-k2",
-	&glm52_device_spec, axk2_variants, SparkDeviceStageClose, Glm52DeviceStep, Glm52DeviceKeepRows,
-	Glm52DeviceBindDevice)
+SDS_DEFINE_TP4_VAR(SparkGlm53FullDeviceStageModelAt, Glm52, glm53, "sparkpipe_glm53_full_device",
+	"glm-5.3-full", glm52_device_spec, Glm52DeviceVariant, GLM53_FULL_VARIANT,
+	Glm52DeviceStep, Glm52DeviceKeepRows, Glm52DeviceBindDevice)
+SDS_DEFINE_TP4_VAR(SparkAxk2DeviceStageModelAt, Glm52, axk2, "sparkpipe_axk2_device",
+	"ax-k2", glm52_device_spec, Glm52DeviceVariant, AXK2_VARIANT,
+	Glm52DeviceStep, Glm52DeviceKeepRows, Glm52DeviceBindDevice)

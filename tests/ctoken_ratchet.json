@@ -72,33 +72,6 @@
       "max_line_chars": 227,
       "packed_lines": 0
     },
-    "model-families/gemma4/device/gemma4_device_stage.c": {
-      "tokens": 5251,
-      "lines": 282,
-      "max_func_tokens": 875,
-      "max_func_lines": 48,
-      "long_lines": 0,
-      "max_line_chars": 116,
-      "packed_lines": 0
-    },
-    "model-families/glm52/device/glm52_device_stage.c": {
-      "tokens": 5019,
-      "lines": 334,
-      "max_func_tokens": 566,
-      "max_func_lines": 24,
-      "long_lines": 0,
-      "max_line_chars": 116,
-      "packed_lines": 0
-    },
-    "model-families/glm5_next/device/glm5_next_device_stage.c": {
-      "tokens": 4998,
-      "lines": 340,
-      "max_func_tokens": 630,
-      "max_func_lines": 28,
-      "long_lines": 0,
-      "max_line_chars": 116,
-      "packed_lines": 0
-    },
     "model-families/hy4/source/hy4_stage.h": {
       "tokens": 15907,
       "lines": 971,
@@ -179,24 +152,6 @@
       "long_lines": 105,
       "max_line_chars": 520,
       "packed_lines": 4
-    },
-    "model-families/nemotron_h/device/nemotron_h_device_stage.c": {
-      "tokens": 6018,
-      "lines": 371,
-      "max_func_tokens": 878,
-      "max_func_lines": 56,
-      "long_lines": 0,
-      "max_line_chars": 116,
-      "packed_lines": 0
-    },
-    "model-families/qwen38/device/qwen38_device_stage.c": {
-      "tokens": 6684,
-      "lines": 630,
-      "max_func_tokens": 518,
-      "max_func_lines": 37,
-      "long_lines": 0,
-      "max_line_chars": 118,
-      "packed_lines": 1
     },
     "model-families/raon1/source/raon1_stage.h": {
       "tokens": 10422,

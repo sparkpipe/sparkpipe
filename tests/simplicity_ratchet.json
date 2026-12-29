@@ -81,24 +81,6 @@
       "assign_in_cond": 0,
       "goto_count": 0
     },
-    "model-families/gemma4/device/gemma4_device_stage.c": {
-      "max_nesting": 2,
-      "max_cognitive": 45,
-      "max_params": 4,
-      "max_bool_ops": 7,
-      "max_ternary_depth": 1,
-      "assign_in_cond": 0,
-      "goto_count": 0
-    },
-    "model-families/glm5_next/device/glm5_next_device_stage.c": {
-      "max_nesting": 2,
-      "max_cognitive": 18,
-      "max_params": 4,
-      "max_bool_ops": 2,
-      "max_ternary_depth": 1,
-      "assign_in_cond": 0,
-      "goto_count": 0
-    },
     "model-families/hy4/source/hy4_stage.h": {
       "max_nesting": 3,
       "max_cognitive": 64,
@@ -196,15 +178,6 @@
       "max_bool_ops": 6,
       "max_ternary_depth": 1,
       "assign_in_cond": 4,
-      "goto_count": 0
-    },
-    "model-families/nemotron_h/device/nemotron_h_device_stage.c": {
-      "max_nesting": 3,
-      "max_cognitive": 14,
-      "max_params": 9,
-      "max_bool_ops": 1,
-      "max_ternary_depth": 1,
-      "assign_in_cond": 0,
       "goto_count": 0
     },
     "model-families/raon1/source/raon1_stage.h": {
