@@ -306,13 +306,6 @@
       "max_func_name_words": 8,
       "sibling_collisions": 0
     },
-    "skl2/kernels/collective.skl2": {
-      "long_func_names": 0,
-      "max_func_name_chars": 34,
-      "wordy_func_names": 16,
-      "max_func_name_words": 7,
-      "sibling_collisions": 0
-    },
     "skl2/kernels/gigachat4.skl2": {
       "long_func_names": 0,
       "max_func_name_chars": 27,
@@ -438,13 +431,6 @@
       "wordy_func_names": 13,
       "max_func_name_words": 9,
       "sibling_collisions": 0
-    },
-    "skl2/stdlib/allreduce_ops.skl2": {
-      "long_func_names": 0,
-      "max_func_name_chars": 33,
-      "wordy_func_names": 8,
-      "max_func_name_words": 8,
-      "sibling_collisions": 2
     },
     "skl2/stdlib/math.skl2": {
       "long_func_names": 0,

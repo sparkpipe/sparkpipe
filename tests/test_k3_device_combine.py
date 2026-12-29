@@ -58,7 +58,7 @@ def main():
         and skl2_kernel is not None
         and "unroll (s = 0..16)" in skl2_kernel
         and "if (s < source_count)" in skl2_kernel
-        and "reg f32 acc_x = 0.0f; reg f32 acc_y = 0.0f;" in skl2_kernel
+        and "reg f32 acc_x = 0.0f;" in skl2_kernel and "reg f32 acc_y = 0.0f;" in skl2_kernel
         and "pack_bf16x2(acc_x, acc_y)" in skl2_kernel
     )
     if not rank_loop:

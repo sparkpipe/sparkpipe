@@ -25,7 +25,7 @@ def _extract_block(src, pat):
                 return src[i + 1:j]
     return None
 
-wait_body = _extract_block(collective, r"kernel\[32,\s*48\]\s+tp_mesh_wait\([^\)]*\)\s*\{")
+wait_body = _extract_block(collective, r"(?:template\s+)?kernel\[32,\s*48\]\s+tp_mesh_wait(?:_tpl<\w+>)?\([^\)]*\)\s*\{")
 loop_body = _extract_block(collective, r"macro\s+tp_wait_peer_loop\([^\)]*\)\s*\{")
 assert wait_body and loop_body, "tp_mesh_wait and tp_wait_peer_loop must exist in skl2/kernels/collective.skl2"
 

@@ -441,15 +441,6 @@
       "max_line_chars": 855,
       "packed_lines": 1287
     },
-    "skl2/kernels/collective.skl2": {
-      "tokens": 51227,
-      "lines": 1261,
-      "max_func_tokens": 663,
-      "max_func_lines": 16,
-      "long_lines": 765,
-      "max_line_chars": 569,
-      "packed_lines": 718
-    },
     "skl2/kernels/gigachat4.skl2": {
       "tokens": 4052,
       "lines": 259,
@@ -611,15 +602,6 @@
       "long_lines": 24,
       "max_line_chars": 251,
       "packed_lines": 138
-    },
-    "skl2/stdlib/allreduce_ops.skl2": {
-      "tokens": 13707,
-      "lines": 710,
-      "max_func_tokens": 547,
-      "max_func_lines": 22,
-      "long_lines": 138,
-      "max_line_chars": 271,
-      "packed_lines": 215
     },
     "skl2/stdlib/codecs.skl2": {
       "tokens": 144,

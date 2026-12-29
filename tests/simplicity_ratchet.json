@@ -495,15 +495,6 @@
       "assign_in_cond": 0,
       "goto_count": 0
     },
-    "skl2/kernels/collective.skl2": {
-      "max_nesting": 4,
-      "max_cognitive": 30,
-      "max_params": 34,
-      "max_bool_ops": 6,
-      "max_ternary_depth": 2,
-      "assign_in_cond": 0,
-      "goto_count": 0
-    },
     "skl2/kernels/gigachat4.skl2": {
       "max_nesting": 3,
       "max_cognitive": 17,
@@ -663,15 +654,6 @@
       "max_params": 19,
       "max_bool_ops": 2,
       "max_ternary_depth": 2,
-      "assign_in_cond": 0,
-      "goto_count": 0
-    },
-    "skl2/stdlib/allreduce_ops.skl2": {
-      "max_nesting": 4,
-      "max_cognitive": 28,
-      "max_params": 24,
-      "max_bool_ops": 3,
-      "max_ternary_depth": 1,
       "assign_in_cond": 0,
       "goto_count": 0
     },
