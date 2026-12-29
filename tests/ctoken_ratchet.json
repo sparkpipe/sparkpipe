@@ -27,15 +27,6 @@
       "max_line_chars": 150,
       "packed_lines": 0
     },
-    "model-families/k3/source/k3_streamed_prefill.h": {
-      "tokens": 7120,
-      "lines": 480,
-      "max_func_tokens": 2458,
-      "max_func_lines": 147,
-      "long_lines": 70,
-      "max_line_chars": 209,
-      "packed_lines": 37
-    },
     "model-families/k3/source/layer.h": {
       "tokens": 20275,
       "lines": 1599,

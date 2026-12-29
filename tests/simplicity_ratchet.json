@@ -36,24 +36,6 @@
       "assign_in_cond": 7,
       "goto_count": 0
     },
-    "model-families/k3/source/k3_resident_decode_stage_cuda.c": {
-      "max_nesting": 3,
-      "max_cognitive": 63,
-      "max_params": 11,
-      "max_bool_ops": 10,
-      "max_ternary_depth": 1,
-      "assign_in_cond": 4,
-      "goto_count": 0
-    },
-    "model-families/k3/source/k3_streamed_prefill.h": {
-      "max_nesting": 3,
-      "max_cognitive": 39,
-      "max_params": 10,
-      "max_bool_ops": 11,
-      "max_ternary_depth": 1,
-      "assign_in_cond": 3,
-      "goto_count": 0
-    },
     "model-families/k3/source/layer.h": {
       "max_nesting": 6,
       "max_cognitive": 70,
@@ -61,15 +43,6 @@
       "max_bool_ops": 10,
       "max_ternary_depth": 1,
       "assign_in_cond": 9,
-      "goto_count": 0
-    },
-    "model-families/k3/source/slice.h": {
-      "max_nesting": 4,
-      "max_cognitive": 83,
-      "max_params": 13,
-      "max_bool_ops": 18,
-      "max_ternary_depth": 1,
-      "assign_in_cond": 16,
       "goto_count": 0
     },
     "node/draftd.c": {

@@ -339,6 +339,22 @@ SparkStatus SparkDeviceQueueWait(SparkDeviceQueue *queue, uint64_t timeout_ns)
 	return SPARK_STATUS_OK;
 }
 
+static uint64_t g_fm05_peer_fault;
+static uint32_t g_fm05_rounds;
+
+static SparkStatus Fm05MockRound(void *ctx, SparkDeviceQueue *q, uint32_t op, uint32_t stg,
+		uint32_t rows, uint32_t width, const void *src, void *dst)
+{
+	(void)ctx; (void)q;
+	if ( op != SPARK_TP_DEVICE_COLLECTIVE_OPERATION_ALL_REDUCE_MAX_U64
+			|| stg != SPARK_STAGE_RUNNER_ROUND_ALL || rows != 1u || width != 1u || !src || !dst )
+		return SPARK_STATUS_INVALID_ARGUMENT;
+	g_fm05_rounds++;
+	uint64_t v = *(const uint64_t *)src;
+	*(uint64_t *)dst = v > g_fm05_peer_fault ? v : g_fm05_peer_fault;
+	return SPARK_STATUS_OK;
+}
+
 static void TestFm05EngramRowsSync(void)
 {
 	static D41State state;
@@ -427,6 +443,42 @@ static void TestFm05EngramRowsSync(void)
 				"FM-05: fetched payload and scale match the waited GPU stream hash rows");
 		}
 	}
+	Check(D41CheckEngramError(0) == SPARK_STATUS_INVALID_ARGUMENT &&
+		D41EngramRows(0, &frame) == SPARK_STATUS_INVALID_ARGUMENT &&
+		D41EngramRows(&state, 0) == SPARK_STATUS_INVALID_ARGUMENT,
+		"FM-05: null state or frame pointers are rejected deterministically");
+	state.engram_pad = DD_VOCAB;
+	Check(D41EngramRows(&state, &frame) == SPARK_STATUS_INVALID_ARGUMENT,
+		"FM-05: out-of-vocabulary engram_pad is rejected");
+	state.engram_pad = 0u;
+	state.base.stage.slots = 2u;
+	frame.t.sequences.sequences = 3u;
+	Check(D41EngramRows(&state, &frame) == SPARK_STATUS_INVALID_ARGUMENT,
+		"FM-05: sequences exceeding stage slots are rejected");
+	frame.t.sequences.sequences = 0u;
+	Check(D41EngramRows(&state, &frame) == SPARK_STATUS_INVALID_ARGUMENT,
+		"FM-05: zero sequences with non-zero rows are rejected");
+	frame.t.sequences.sequences = 1u;
+	SparkNamedPackEntry pe = { .payload_offset = 64u, .bytes = 128u };
+	state.engram_pack.payload_base = 64u;
+	state.engram_bytes = 255u;
+	Check(D41PackSpanOk(&state, &pe, 128u) == 0u, "FM-05: truncated engram pack span rejected");
+	state.engram_bytes = 256u;
+	Check(D41PackSpanOk(&state, &pe, 128u) == 1u, "FM-05: exact engram pack span accepted");
+	uint64_t fault_word = 0u;
+	SparkStageRunnerServices svc;
+	memset(&svc, 0, sizeof(svc));
+	svc.round = Fm05MockRound;
+	state.base.stage.tp_degree = 4u;
+	state.base.stage.services = &svc;
+	state.engram_fault.host = &fault_word;
+	g_fm05_peer_fault = 1ull;
+	g_fm05_rounds = 0u;
+	Check(D41EngramRows(&state, &frame) == SPARK_STATUS_INTERNAL_ERROR && g_fm05_rounds == 1u,
+		"FM-05: peer TP rank engram fault propagates via ALL_REDUCE_MAX_U64 without deadlock");
+	g_fm05_peer_fault = 0ull;
+	Check(D41EngramRows(&state, &frame) == SPARK_STATUS_OK && g_fm05_rounds == 2u,
+		"FM-05: multi-rank ALL_REDUCE_MAX_U64 passes when all TP ranks have valid engram hashes");
 }
 
 int main(void)

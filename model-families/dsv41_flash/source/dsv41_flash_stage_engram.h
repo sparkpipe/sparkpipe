@@ -1,14 +1,32 @@
 #ifndef DSV41_FLASH_STAGE_ENGRAM_H
 #define DSV41_FLASH_STAGE_ENGRAM_H
 
+static inline uint32_t DfEngramIdsValid(const int64_t *ids, uint64_t count, uint64_t table_rows)
+{
+	if (!table_rows || (count && !ids))
+		return 0u;
+	for (uint64_t i = 0u; i < count; ++i)
+		if (ids[i] < 0 || (uint64_t)ids[i] >= table_rows)
+			return 0u;
+	return 1u;
+}
+
 static void D41EngramFetch(void *arg)
 {
-	const D41EngramCall *c = (const D41EngramCall *)arg;
-	D41ModelState *s = c->state;
-	if (SparkRowFileFetch(s->engram_file[c->which], s->engram_ids_host,
-			(uint64_t)c->rows * D41_ENGRAM_COLUMNS, (int64_t)s->engram[c->which].first_row,
-			s->engram_rows_host, D41_ENGRAM_HEAD_DIM) != SPARK_STATUS_OK)
-		s->engram_failed = 1u;
+	const D41EngramCall *c = arg;
+	D41ModelState *s = c ? c->state : 0;
+	if (!s)
+		return;
+	uint64_t cnt = (uint64_t)c->rows * D41_ENGRAM_COLUMNS;
+	if (c->which >= 2u || c->rows > s->base.max_rows ||
+			!DfEngramIdsValid(s->engram_ids_host, cnt, s->engram[c->which].table_rows)) {
+		atomic_store_explicit(&s->engram_failed, 2u, memory_order_release);
+		return;
+	}
+	if (!s->engram_file[c->which] || !s->engram_rows_host ||
+			SparkRowFileFetch(s->engram_file[c->which], s->engram_ids_host, cnt,
+				(int64_t)s->engram[c->which].first_row, s->engram_rows_host, D41_ENGRAM_HEAD_DIM))
+		atomic_store_explicit(&s->engram_failed, 1u, memory_order_release);
 }
 
 static inline uint32_t DfAheadPop(D41EngramAhead *a, uint32_t *w, uint32_t *rows)
@@ -26,20 +44,25 @@ static inline uint32_t DfAheadPop(D41EngramAhead *a, uint32_t *w, uint32_t *rows
 
 static void *D41EngramAheadWork(void *arg)
 {
-	D41ModelState *s = (D41ModelState *)arg;
+	D41ModelState *s = arg;
 	D41EngramAhead *a = &s->engram_ahead;
 	uint32_t w = 0u, rows = 0u;
 	pthread_mutex_lock(&a->lock);
 	while (DfAheadPop(a, &w, &rows)) {
 		pthread_mutex_unlock(&a->lock);
-		SparkStatus st = SparkRowFileFetch(s->engram_file[w], s->engram_ahead_ids_host[w],
-			(uint64_t)rows * D41_ENGRAM_COLUMNS, (int64_t)s->engram[w].first_row,
-			s->engram_ahead_rows_host[w], D41_ENGRAM_HEAD_DIM);
+		uint64_t cnt = (uint64_t)rows * D41_ENGRAM_COLUMNS;
+		uint32_t ok = rows <= s->base.max_rows &&
+			DfEngramIdsValid(s->engram_ahead_ids_host[w], cnt, s->engram[w].table_rows);
+		SparkStatus st = SPARK_STATUS_INTERNAL_ERROR;
+		if (ok)
+			st = (!s->engram_file[w] || !s->engram_ahead_rows_host[w]) ? SPARK_STATUS_IO_ERROR :
+				SparkRowFileFetch(s->engram_file[w], s->engram_ahead_ids_host[w], cnt,
+					(int64_t)s->engram[w].first_row, s->engram_ahead_rows_host[w], D41_ENGRAM_HEAD_DIM);
 		pthread_mutex_lock(&a->lock);
 		a->busy = 0u;
 		a->finished |= 1u << w;
-		if (st != SPARK_STATUS_OK)
-			a->failed |= 1u << w;
+		if (st)
+			a->failed |= (st == SPARK_STATUS_INTERNAL_ERROR ? 2u : 1u) << (2u * w);
 		pthread_cond_broadcast(&a->done);
 	}
 	pthread_mutex_unlock(&a->lock);
@@ -48,7 +71,7 @@ static void *D41EngramAheadWork(void *arg)
 
 static void D41EngramAheadStart(void *arg)
 {
-	const D41EngramCall *c = (const D41EngramCall *)arg;
+	const D41EngramCall *c = arg;
 	D41EngramAhead *a = &c->state->engram_ahead;
 	pthread_mutex_lock(&a->lock);
 	while (a->busy)
@@ -63,14 +86,15 @@ static void D41EngramAheadStart(void *arg)
 
 static void D41EngramAheadJoin(void *arg)
 {
-	const D41EngramCall *c = (const D41EngramCall *)arg;
+	const D41EngramCall *c = arg;
 	D41EngramAhead *a = &c->state->engram_ahead;
 	uint32_t bit = 1u << c->which;
 	pthread_mutex_lock(&a->lock);
 	while (!(a->finished & bit))
 		pthread_cond_wait(&a->done, &a->lock);
-	if (a->failed & bit)
-		c->state->engram_failed = 1u;
+	uint32_t code = (a->failed >> (2u * c->which)) & 3u;
+	if (code)
+		atomic_store_explicit(&c->state->engram_failed, code, memory_order_release);
 	pthread_mutex_unlock(&a->lock);
 }
 
@@ -116,7 +140,7 @@ static SparkStatus D41EngramAheadBegin(D41ModelState *s)
 
 static void D41NgramHistory(D41ModelState *s, const SparkStageRunnerStep *step, const uint32_t *kept)
 {
-	int32_t *hist = (int32_t *)(s->recurrent + s->ring_bytes + s->compressor_bytes);
+	const int32_t *hist = (const int32_t *)(s->recurrent + s->ring_bytes + s->compressor_bytes);
 	D41NgramHistoryLaunchC(DfGridX((step->sequences + 63u) / 64u), s->cur_stream, step->token_ids,
 		s->token_map, step->sequence_row_begin, step->sequence_row_indices, step->recurrent_index,
 		hist, (uint32_t)(s->recurrent_bytes / 4u), step->sequences, D41_ENGRAM_ORDERS,
@@ -141,7 +165,7 @@ static SparkStatus D41EngramPlanExchange(D41ModelState *s)
 			s->engram[w].part, s->engram[w].table_rows,
 			s->engram_slot + (uint64_t)w * s->base.max_rows * D41_ENGRAM_COLUMNS,
 			s->engram_counts + w * D41_TP * D41_TP);
-	if (D41Launched() != SPARK_STATUS_OK)
+	if (D41Launched())
 		SPARK_FAIL(SPARK_STATUS_IO_ERROR);
 	if (rows <= 128u) {
 		s->engram_capacity[0] = s->own_rows * D41_ENGRAM_COLUMNS;
@@ -149,8 +173,8 @@ static SparkStatus D41EngramPlanExchange(D41ModelState *s)
 		return SPARK_STATUS_OK;
 	}
 	if (SparkGpuMemcpyAsync(ch, s->engram_counts, 2u * D41_TP * D41_TP * sizeof(*ch),
-			SPARK_GPU_COPY_DEVICE_TO_HOST, s->cur_stream) != SPARK_GPU_SUCCESS ||
-		SparkGpuStreamSynchronize(s->cur_stream) != SPARK_GPU_SUCCESS)
+			SPARK_GPU_COPY_DEVICE_TO_HOST, s->cur_stream) ||
+		SparkGpuStreamSynchronize(s->cur_stream))
 		SPARK_FAIL(SPARK_STATUS_IO_ERROR);
 	for (uint32_t w = 0u; w < 2u; ++w) {
 		uint32_t cap = DfEngramMaxCap(ch, w);
@@ -194,17 +218,41 @@ static SparkStatus D41EngramExchange(D41ModelState *s, uint32_t w, const int64_t
 	return D41EngramFinishOwn(s, e, own);
 }
 
+static SparkStatus DfEngramHostSync(D41ModelState *s, SparkGpuStream st, uint32_t w, uint32_t rows, uint32_t ahead)
+{
+	D41EngramCall *call = D41EngramCallOf(s, w, rows);
+	SparkGpuHostFunction fn = ahead ? D41EngramAheadJoin : D41EngramFetch;
+	SparkGpuCaptureStatus cap = SPARK_GPU_CAPTURE_STATUS_NONE;
+	if (SparkGpuStreamIsCapturing(st, &cap) == SPARK_GPU_SUCCESS && cap != SPARK_GPU_CAPTURE_STATUS_NONE)
+		return DfHostLaunch(st, fn, call);
+	D41_GPU(SparkGpuStreamSynchronize(st));
+	fn(call);
+	uint32_t err = atomic_exchange_explicit(&s->engram_failed, 0u, memory_order_acq_rel);
+	uint32_t has_rd = D41_TP > 1u && s->base.services && s->base.services->round;
+	if (has_rd && s->engram_ids_host && s->engram_ids) {
+		uint64_t fslot = (uint64_t)s->base.max_rows * D41_ENGRAM_COLUMNS;
+		*(uint64_t *)&s->engram_ids_host[fslot] = (uint64_t)err;
+		D41_TRY(D41Round(s, ALL_REDUCE_MAX_U64, 1u, 1u, &s->engram_ids[fslot], &s->engram_ids[fslot]));
+		D41_GPU(SparkGpuStreamSynchronize(st));
+		err = (uint32_t)(*(uint64_t *)&s->engram_ids_host[fslot]);
+	}
+	if (err)
+		return DfFail(err >= 2u ? SPARK_STATUS_INTERNAL_ERROR : SPARK_STATUS_IO_ERROR,
+			"engram table read failed (%u) from %s", err, s->engram_path);
+	return SPARK_STATUS_OK;
+}
+
 static SparkStatus DfEngramGather(D41ModelState *s, uint32_t w, uint32_t rows, uint32_t ahead)
 {
 	const D41Engram *e = &s->engram[w];
 	D41Grid g = DfGridXY(rows, D41_ENGRAM_COLUMNS);
 	SparkGpuStream st = s->cur_stream;
 	if (ahead) {
-		D41_TRY(DfHostLaunch(st, D41EngramAheadJoin, D41EngramCallOf(s, w, rows)));
+		D41_TRY(DfEngramHostSync(s, st, w, rows, 1u));
 		D41NgramGatherFetchedE8m0LaunchC(g, st, s->engram_ahead_ids[w], s->engram_ahead_rows[w],
 			e->scale, s->engram_embed, e->first_row, e->local_rows, D41_ENGRAM_COLUMNS, D41_ENGRAM_HEAD_DIM);
 	} else if (D41_ENGRAM_DISK) {
-		D41_TRY(DfHostLaunch(st, D41EngramFetch, D41EngramCallOf(s, w, rows)));
+		D41_TRY(DfEngramHostSync(s, st, w, rows, 0u));
 		D41NgramGatherFetchedE8m0LaunchC(g, st, s->engram_ids, s->engram_rows, e->scale,
 			s->engram_embed, e->first_row, e->local_rows, D41_ENGRAM_COLUMNS, D41_ENGRAM_HEAD_DIM);
 	} else {
@@ -221,7 +269,7 @@ static SparkStatus DfEngramPrep(D41ModelState *s, uint32_t w, uint32_t ahead, ui
 	if (!D41_ENGRAM_DISK && !w) {
 		D41EngramHash(s, 1u, s->engram_ids_next);
 		D41NgramHistory(s, s->cur_step, 0);
-		if (own && D41EngramPlanExchange(s) != SPARK_STATUS_OK)
+		if (own && D41EngramPlanExchange(s))
 			SPARK_FAIL(SPARK_STATUS_INTERNAL_ERROR);
 	}
 	return SPARK_STATUS_OK;
@@ -425,7 +473,7 @@ static uint32_t DfIndexScoreFast(D41ModelState *s, uint64_t ps_cache_fl, uint64_
 		(uint64_t)s->base.max_rows * D41_TOPK * D41_MOE_INTER) * 2u;
 	uint64_t k_b = ((uint64_t)stride * 68u + 127u) & ~127ull;
 	uint64_t q_b = ((uint64_t)count * D41_INDEX_HEADS * 68u + 127u) & ~127ull;
-	if (step->sequences != 1u || step->tree || count < 8u || (stride & 7u) != 0u)
+	if (step->sequences != 1u || step->tree || count < 8u || (stride & 7u))
 		return 0u;
 	if (!LmKvViewIsConfigured(s->index_views[cache].pages) || k_b + q_b > act_b)
 		return 0u;
@@ -525,7 +573,7 @@ static SparkStatus DfWholeChunk(D41ModelState *s, uint64_t ps_idx, uint64_t firs
 {
 	uint32_t ps = DfHi(ps_idx), index = DfLo(ps_idx), cache = D41CacheIndex(index), ratio = D41Ratio(index);
 	uint32_t first = DfHi(first_cnt), count = DfLo(first_cnt), dl = !s->dump ? D41_INDEX_TOPK : 0u;
-	uint32_t qloc = D41_ROWS && s->own_rows != 0u, qoff = qloc ? first - s->own_first : first;
+	uint32_t qloc = D41_ROWS && s->own_rows, qoff = qloc ? first - s->own_first : first;
 	const uint16_t *rq = (D41_ROWS ? s->idx_pack_local : s->idx_query) +
 		(uint64_t)qoff * D41_INDEX_HEADS * D41_INDEX_DIM;
 	const uint32_t *bs = len_bnd[1] + first;

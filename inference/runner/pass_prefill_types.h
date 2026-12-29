@@ -238,6 +238,18 @@ typedef struct LmPassModelLayout
 	uint64_t rows_block_bytes;
 } LmPassModelLayout;
 
+typedef struct LmPassLayerArgs
+{
+	void *model;
+	LmPass *pass;
+	uint64_t dense_item;
+	uint64_t *expert_item;
+	uint32_t layer;
+	uint32_t rows;
+	uint32_t mps;
+	SparkGpuStream stream;
+} LmPassLayerArgs;
+
 typedef struct LmPassModelOps
 {
 	SparkStatus (*begin)(
@@ -247,9 +259,7 @@ typedef struct LmPassModelOps
 	uint64_t (*help_capacity)(const void *model);
 	void (*help_changed)(void *model, LmPass *p);
 	uint16_t *(*hidden)(const void *model);
-	SparkStatus (*layer)(
-		void *model, LmPass *p, uint32_t layer, uint64_t dense_item,
-		uint64_t *expert_item, uint32_t rows, uint32_t multiprocessors, SparkGpuStream stream);
+	SparkStatus (*layer)(const struct LmPassLayerArgs *args);
 	void (*pass_report)(void *model, LmPass *p, uint32_t pass);
 	SparkStatus (*end)(
 		void *model, LmPass *p, const SparkStageRunnerStreamedPrefill *request,

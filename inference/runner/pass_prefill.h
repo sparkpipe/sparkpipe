@@ -242,7 +242,8 @@ typedef struct LmPassItemCursor
 static inline SparkStatus LmPassExecOneLayer(
 	LmPass *p, const LmPassExecArgs *a, uint32_t l, uint32_t rows, LmPassItemCursor *cur)
 {
-	SparkStatus st = a->ops->layer(a->model, p, l, cur->di++, &cur->ei, rows, a->req->multiprocessors, a->sm);
+	const LmPassLayerArgs la = { a->model, p, cur->di++, &cur->ei, l, rows, a->req->multiprocessors, a->sm };
+	SparkStatus st = a->ops->layer(&la);
 	if ( st == SPARK_STATUS_OK &&
 		AllReduceSkl2_runner_pass_health_bf16(
 			256u, 1u, 1u, 0u, 1u, a->sm, a->ops->hidden(a->model),
