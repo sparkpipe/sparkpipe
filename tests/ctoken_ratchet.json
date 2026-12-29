@@ -72,15 +72,6 @@
       "max_line_chars": 199,
       "packed_lines": 24
     },
-    "inference/runner/mesh_fast_kernels.h": {
-      "tokens": 13489,
-      "lines": 615,
-      "max_func_tokens": 1639,
-      "max_func_lines": 32,
-      "long_lines": 194,
-      "max_line_chars": 502,
-      "packed_lines": 67
-    },
     "model-families/common/validation/spark_gdn_reference.c": {
       "tokens": 5304,
       "lines": 507,
@@ -89,15 +80,6 @@
       "long_lines": 15,
       "max_line_chars": 227,
       "packed_lines": 0
-    },
-    "model-families/dsv41_flash/source/dsv41_flash_stage_kernels.h": {
-      "tokens": 10501,
-      "lines": 551,
-      "max_func_tokens": 1408,
-      "max_func_lines": 80,
-      "long_lines": 124,
-      "max_line_chars": 437,
-      "packed_lines": 35
     },
     "model-families/gemma4/device/gemma4_device_stage.c": {
       "tokens": 5251,
