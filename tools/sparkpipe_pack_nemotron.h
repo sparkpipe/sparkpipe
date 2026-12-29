@@ -466,10 +466,10 @@ static bool NemResolveSlice(const NemShape *sh, uint32_t tp, uint32_t *out_lr, u
 
 static size_t NemRowOffset(const NemShape *sh, uint32_t tp, uint32_t r, uint32_t lr)
 {
-    if (sh->mode == 0u || sh->mode == 2u || sh->kv == 0u)
-        return 0u;
     if (sh->mode == 1u)
         return (size_t)r * lr * sh->cols;
+    if (sh->mode != 3u || sh->kv == 0u || tp == 0u)
+        return 0u;
     uint32_t h0 = tp <= sh->kv ? r * (sh->kv / tp) : r / (tp / sh->kv);
     return (size_t)h0 * (sh->rows / sh->kv) * sh->cols;
 }

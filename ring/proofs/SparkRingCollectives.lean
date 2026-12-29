@@ -1,3 +1,5 @@
+import Std.Tactic.BVDecide
+
 theorem e50_two_round_sum (a b : Nat) (h : a <= b) : a + (b - a) = b :=
   Nat.add_sub_of_le h
 
