@@ -841,8 +841,8 @@ build/sparkpipe_pack: tools/sparkpipe_pack.c tools/sparkpipe_pack_arena.h tools/
 build/sparkpipe_audit: tools/sparkpipe_audit.c $(wildcard tools/sparkpipe_audit_*.h) | build
 	$(CC) $(CFLAGS) tools/sparkpipe_audit.c -o $@
 
-build/sparkpipe_cli: tools/sparkpipe_cli.c tools/sparkpipe_cli_http.h | build
-	$(CC) $(CFLAGS) tools/sparkpipe_cli.c -o $@
+build/sparkpipe_cli: tools/sparkpipe_cli.c tools/sparkpipe_cli_http.h src/spark_sha256.c include/sparkpipe/spark_sha256.h | build
+	$(CC) $(CFLAGS) -Iinclude tools/sparkpipe_cli.c src/spark_sha256.c -pthread -o $@
 
 build/sparkpipe_telemetryd: tools/sparkpipe_telemetryd.c | build
 	$(CC) $(CFLAGS) tools/sparkpipe_telemetryd.c -o $@

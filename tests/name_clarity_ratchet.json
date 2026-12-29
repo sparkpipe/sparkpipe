@@ -285,13 +285,6 @@
       "max_func_name_words": 6,
       "sibling_collisions": 0
     },
-    "model-families/step5/device/step5_device_stage.c": {
-      "long_func_names": 0,
-      "max_func_name_chars": 19,
-      "wordy_func_names": 1,
-      "max_func_name_words": 6,
-      "sibling_collisions": 0
-    },
     "model-families/step5/source/step5_stage.h": {
       "long_func_names": 0,
       "max_func_name_chars": 23,

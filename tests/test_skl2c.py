@@ -5175,7 +5175,8 @@ kernel[32, 32] c15_moe_wide_ptr(global u64* out, global u8* w1, u32 grp, u32 n_d
         cli_bin = td_p / "sparkpipe_cli_san"
         subprocess.run([
             cc, "-std=c11", "-O1", "-g", "-fsanitize=address,undefined", "-fno-sanitize-recover=all",
-            str(ROOT / "tools" / "sparkpipe_cli.c"), "-o", str(cli_bin),
+            f"-I{ROOT / 'include'}", str(ROOT / "tools" / "sparkpipe_cli.c"),
+            str(ROOT / "src" / "spark_sha256.c"), "-pthread", "-o", str(cli_bin),
         ], cwd=str(ROOT), check=True)
         aj_long = td_p / "adapter_long.json"
         aj_long.write_text(json.dumps({"chat_template": "X" * 400, "stage_pack_path": "/sparkdata/m/stage_00.pack"}), encoding="utf-8")

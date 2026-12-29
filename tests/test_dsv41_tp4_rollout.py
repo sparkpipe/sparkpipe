@@ -91,12 +91,16 @@ class Dsv41Tp4RolloutTests(unittest.TestCase):
             wd_unit,
         )
         self.assertIn(
-            "Environment=LD_LIBRARY_PATH=/home/spark3a/sparkpipe-runtime-1214/lib/runtime_libs",
+            "Environment=LD_LIBRARY_PATH=/home/spark3a/sparkpipe-runtime-1214/lib:/home/spark3a/sparkpipe-runtime-1214/lib/runtime_libs",
             wd_unit,
         )
         self.assertIn(
-            "Environment=LD_LIBRARY_PATH=/home/spark3a/sparkpipe-runtime-1214/lib/runtime_libs",
+            "Environment=LD_LIBRARY_PATH=/home/spark3a/tp4-lanes/dsv41_flash_b/root/lib:/home/spark3a/tp4-lanes/dsv41_flash_b/root/lib/runtime_libs",
             res_unit,
+        )
+        self.assertIn(
+            "Environment=LD_LIBRARY_PATH=/home/spark3a/tp4-lanes/dsv41_flash_b/root/lib:/home/spark3a/tp4-lanes/dsv41_flash_b/root/lib/runtime_libs",
+            api_unit,
         )
         self.assertIn("--port 8619", api_unit)
 
@@ -196,6 +200,82 @@ class Dsv41Tp4RolloutTests(unittest.TestCase):
         dep = dtr.render_tp4_deployment(dtr.replica_a_100g_mgmt_spec())
         self.assertEqual(dep["draft_server"]["host"], "172.30.3.235")
         self.assertEqual(dep["draft_server"]["port"], 7712)
+
+
+    def test_md09_ssh_host_key_pinning_and_atomic_lane_swap(self) -> None:
+        spec_a = dtr.replica_a_100g_mgmt_spec()
+        opts_direct, _ = dtr.build_rank_ssh_args(
+            spec_a,
+            spec_a.ranks[0],
+            reachability_fn=lambda ip: True,
+            known_hosts_file="/etc/ssh/sparkpipe_known_hosts",
+        )
+        self.assertIn("StrictHostKeyChecking=yes", opts_direct)
+        self.assertNotIn("StrictHostKeyChecking=no", opts_direct)
+        self.assertIn("UserKnownHostsFile=/etc/ssh/sparkpipe_known_hosts", opts_direct)
+
+        opts_jump, _ = dtr.build_rank_ssh_args(
+            spec_a,
+            spec_a.ranks[3],
+            reachability_fn=lambda ip: ip == "100.106.87.106",
+            known_hosts_file="/etc/ssh/sparkpipe_known_hosts",
+        )
+        self.assertIn("StrictHostKeyChecking=yes", opts_jump)
+        self.assertNotIn("StrictHostKeyChecking=no", opts_jump)
+        self.assertIn("UserKnownHostsFile=/etc/ssh/sparkpipe_known_hosts", opts_jump)
+
+        with self.assertRaises(dtr.RuntimeBundleError):
+            dtr.build_rank_ssh_args(spec_a, spec_a.ranks[0], known_hosts_file="/dev/null")
+
+        with tempfile.TemporaryDirectory() as tmpd:
+            home = Path(tmpd) / "spark3a"
+            rt = home / "sparkpipe-runtime-1214"
+            _populate_mock_runtime(rt, include_weightd=True)
+            kdir = rt / "lib" / "libdsv41_flash_tp4_serving_adapter.so.kernels"
+            kdir.mkdir(parents=True, exist_ok=True)
+            (kdir / "gen1.cubin").write_bytes(b"GEN1")
+            (rt / "SOURCE_COMMIT").write_text("gen111\n", encoding="utf-8")
+
+            pack_dir = home / "sparkdata" / "dsv41flash-1214.mxfp4.tp4"
+            (pack_dir / "packs").mkdir(parents=True, exist_ok=True)
+            (pack_dir / "packs" / "rank0.spstage").write_bytes(b"PACK")
+            (pack_dir / "tokenizer").mkdir(parents=True, exist_ok=True)
+            (pack_dir / "tokenizer" / "tokenizer.compiled").write_bytes(b"TOK")
+
+            spec = dtr.canonical_four_replica_specs()[0]
+            info1 = dtr.materialize_lane_root(home, spec, rank_index=0, expected_commit="gen111")
+            lane_root = Path(info1["lane_root"])
+            self.assertTrue(lane_root.is_dir() and not lane_root.is_symlink())
+            (lane_root / "kvsnapshot" / "snap0.bin").write_bytes(b"SNAP0")
+
+            old_so_fd = (lane_root / "lib" / "libdsv41_flash_tp4_serving_adapter.so").open("rb")
+            old_cubin_fd = (lane_root / "lib" / "libdsv41_flash_tp4_serving_adapter.so.kernels" / "gen1.cubin").open("rb")
+            try:
+                (rt / "lib" / "libdsv41_flash_tp4_serving_adapter.so").write_bytes(b"ELF_GEN2")
+                (kdir / "gen1.cubin").unlink()
+                (kdir / "gen2.cubin").write_bytes(b"GEN2")
+                (rt / "SOURCE_COMMIT").write_text("gen222\n", encoding="utf-8")
+
+                # Failed mid-rollout commit check leaves live lane_root completely untouched
+                with self.assertRaises(dtr.RuntimeBundleError):
+                    dtr.materialize_lane_root(home, spec, rank_index=0, expected_commit="wrong_sha")
+                self.assertEqual((lane_root / "lib" / "libdsv41_flash_tp4_serving_adapter.so").read_bytes(), b"ELF")
+
+                # Atomic swap replaces directory tree without mutating open inodes in place and removes stale files
+                dtr.materialize_lane_root(home, spec, rank_index=0, expected_commit="gen222")
+                self.assertTrue(lane_root.is_dir() and not lane_root.is_symlink())
+                self.assertEqual(old_so_fd.read(), b"ELF")
+                self.assertEqual(old_cubin_fd.read(), b"GEN1")
+                self.assertEqual((lane_root / "lib" / "libdsv41_flash_tp4_serving_adapter.so").read_bytes(), b"ELF_GEN2")
+                self.assertFalse((lane_root / "lib" / "libdsv41_flash_tp4_serving_adapter.so.kernels" / "gen1.cubin").exists())
+                self.assertEqual((lane_root / "lib" / "libdsv41_flash_tp4_serving_adapter.so.kernels" / "gen2.cubin").read_bytes(), b"GEN2")
+                self.assertEqual((lane_root / "kvsnapshot" / "snap0.bin").read_bytes(), b"SNAP0")
+                leftovers = [p.name for p in lane_root.parent.iterdir() if p.name != "root"]
+                self.assertEqual(leftovers, [])
+            finally:
+                old_so_fd.close()
+                old_cubin_fd.close()
+
 
 if __name__ == "__main__":
     unittest.main()

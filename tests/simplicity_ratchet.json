@@ -117,15 +117,6 @@
       "assign_in_cond": 18,
       "goto_count": 0
     },
-    "model-families/beam/device/beam_device_stage.c": {
-      "max_nesting": 2,
-      "max_cognitive": 8,
-      "max_params": 7,
-      "max_bool_ops": 0,
-      "max_ternary_depth": 1,
-      "assign_in_cond": 0,
-      "goto_count": 0
-    },
     "model-families/beam/source/beam_stage.h": {
       "max_nesting": 3,
       "max_cognitive": 37,
@@ -196,15 +187,6 @@
       "max_bool_ops": 4,
       "max_ternary_depth": 2,
       "assign_in_cond": 9,
-      "goto_count": 0
-    },
-    "model-families/ernie55/device/ernie55_device_stage.c": {
-      "max_nesting": 2,
-      "max_cognitive": 12,
-      "max_params": 7,
-      "max_bool_ops": 2,
-      "max_ternary_depth": 1,
-      "assign_in_cond": 0,
       "goto_count": 0
     },
     "model-families/ernie55/source/ernie55_stage.h": {
@@ -279,30 +261,12 @@
       "assign_in_cond": 8,
       "goto_count": 0
     },
-    "model-families/hy4/device/hy4_flash_device_stage.c": {
-      "max_nesting": 2,
-      "max_cognitive": 11,
-      "max_params": 7,
-      "max_bool_ops": 1,
-      "max_ternary_depth": 1,
-      "assign_in_cond": 0,
-      "goto_count": 0
-    },
     "model-families/hy4/source/hy4_stage.h": {
       "max_nesting": 3,
       "max_cognitive": 64,
       "max_params": 13,
       "max_bool_ops": 5,
       "max_ternary_depth": 2,
-      "assign_in_cond": 0,
-      "goto_count": 0
-    },
-    "model-families/inkling2/device/inkling2_device_stage.c": {
-      "max_nesting": 2,
-      "max_cognitive": 6,
-      "max_params": 7,
-      "max_bool_ops": 0,
-      "max_ternary_depth": 1,
       "assign_in_cond": 0,
       "goto_count": 0
     },
@@ -369,15 +333,6 @@
       "assign_in_cond": 3,
       "goto_count": 0
     },
-    "model-families/k3/source/k3_weight_binds.h": {
-      "max_nesting": 2,
-      "max_cognitive": 46,
-      "max_params": 7,
-      "max_bool_ops": 6,
-      "max_ternary_depth": 1,
-      "assign_in_cond": 0,
-      "goto_count": 0
-    },
     "model-families/k3/source/layer.h": {
       "max_nesting": 6,
       "max_cognitive": 70,
@@ -432,15 +387,6 @@
       "assign_in_cond": 3,
       "goto_count": 0
     },
-    "model-families/minimax_m3/device/minimax_m3_device_stage.c": {
-      "max_nesting": 2,
-      "max_cognitive": 4,
-      "max_params": 7,
-      "max_bool_ops": 0,
-      "max_ternary_depth": 1,
-      "assign_in_cond": 0,
-      "goto_count": 0
-    },
     "model-families/minimax_m3/source/minimax_m3_stage.h": {
       "max_nesting": 2,
       "max_cognitive": 18,
@@ -459,15 +405,6 @@
       "assign_in_cond": 4,
       "goto_count": 0
     },
-    "model-families/motif/device/motif_device_stage.c": {
-      "max_nesting": 2,
-      "max_cognitive": 15,
-      "max_params": 7,
-      "max_bool_ops": 1,
-      "max_ternary_depth": 1,
-      "assign_in_cond": 0,
-      "goto_count": 0
-    },
     "model-families/motif/source/motif_stage.h": {
       "max_nesting": 3,
       "max_cognitive": 73,
@@ -475,15 +412,6 @@
       "max_bool_ops": 6,
       "max_ternary_depth": 1,
       "assign_in_cond": 4,
-      "goto_count": 0
-    },
-    "model-families/muse_spark/device/muse_spark_device_stage.c": {
-      "max_nesting": 2,
-      "max_cognitive": 5,
-      "max_params": 7,
-      "max_bool_ops": 1,
-      "max_ternary_depth": 1,
-      "assign_in_cond": 0,
       "goto_count": 0
     },
     "model-families/muse_spark/source/muse_spark_stage.h": {
@@ -522,29 +450,11 @@
       "assign_in_cond": 3,
       "goto_count": 0
     },
-    "model-families/raon1/device/raon1_device_stage.c": {
-      "max_nesting": 2,
-      "max_cognitive": 6,
-      "max_params": 8,
-      "max_bool_ops": 1,
-      "max_ternary_depth": 1,
-      "assign_in_cond": 0,
-      "goto_count": 0
-    },
     "model-families/raon1/source/raon1_stage.h": {
       "max_nesting": 2,
       "max_cognitive": 20,
       "max_params": 8,
       "max_bool_ops": 13,
-      "max_ternary_depth": 1,
-      "assign_in_cond": 0,
-      "goto_count": 0
-    },
-    "model-families/step5/device/step5_device_stage.c": {
-      "max_nesting": 2,
-      "max_cognitive": 4,
-      "max_params": 7,
-      "max_bool_ops": 0,
       "max_ternary_depth": 1,
       "assign_in_cond": 0,
       "goto_count": 0
