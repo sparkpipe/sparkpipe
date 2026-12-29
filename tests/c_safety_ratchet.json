@@ -40,10 +40,6 @@
       "bare_int_types": 10,
       "hot_heap_allocs": 9
     },
-    "model-families/qwen38/source/qwen38_hybrid_stage.h": {
-      "bare_int_types": 0,
-      "hot_heap_allocs": 6
-    },
     "modules/dsv41_dspark_draft_stage/source/spark_dsv41_dspark_module.c": {
       "bare_int_types": 1,
       "hot_heap_allocs": 2

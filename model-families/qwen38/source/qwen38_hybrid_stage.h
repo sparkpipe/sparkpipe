@@ -1,39 +1,11 @@
 #pragma once
 
-#include <math.h>
-#include <assert.h>
-#include <stdalign.h>
-#include <stdbool.h>
-#include <stddef.h>
-#include <stdint.h>
-#include <stdio.h>
-#include <stdlib.h>
-#include <string.h>
-
-#include "runtime/launch.h"
-#include "sparkpipe/spark_tp_device_collective.h"
-#include "sparkpipe/spark_weight_codec.h"
-#include "inference/runner/stage_model_gpu.h"
-#include "inference/kernels/attn.h"
-#include "inference/kernels/dense_rows.h"
-#include "inference/kernels/gqa_shard.h"
-#include "inference/kernels/kv.h"
-#include "inference/kernels/kv_shard.h"
+#include "sparkpipe/spark_stage_family_dry.h"
 #include "inference/kernels/linear_attn.h"
-#include "inference/kernels/moe_experts.h"
-#include "inference/kernels/moe_local.h"
-#include "inference/kernels/norm.h"
-#include "inference/kernels/project.h"
-#include "inference/kernels/route.h"
-#include "inference/kernels/skinny.h"
-#include "inference/kernels/stream_gemm.h"
-#include "inference/kernels/topk_warp.h"
-#include "inference/kernels/weight_codec.h"
-#include "runtime/gemm.h"
 #include "sparkpipe/spark_qwen38_family.h"
-#include "sparkpipe/spark_gpu.h"
 #include "skl2_qwen38_embedded.h"
 #include "qwen38_hybrid_perf_helpers.h"
+
 #define QH_THREADS 256u
 #define QH_SCALE_K 128u
 #define QH_PREFILL_MAX_SEQS 64u
@@ -46,46 +18,79 @@
 
 typedef struct QwenHybridConfig
 {
-	uint32_t tp_degree, hidden, layers, vocab, period, phase;
-	uint32_t gdn_key_heads, gdn_value_heads, heads, kv_heads, head_dim, rope_dim;
-	uint32_t page_slots, verify_rows, experts, local_experts, top_k, moe_inter, shared_rows;
-	uint32_t streams, hc_low_rank, ple_layer, ple_orders, ple_heads_per_order, ple_head_dim, ple_conv, ple_dilation, ple_eos;
-	uint32_t index_heads, index_dim, index_budget, index_ratio, expert_codec, ple_table_codec;
-	uint32_t rank_heads, moe, gdn_sigmoid_gate, rope_rounded_terms, tied_head;
+	uint32_t tp_degree, hidden, layers, vocab, period, phase,
+		gdn_key_heads, gdn_value_heads, heads, kv_heads, head_dim, rope_dim,
+		page_slots, verify_rows, experts, local_experts, top_k, moe_inter, shared_rows,
+		streams, hc_low_rank, ple_layer, ple_orders, ple_heads_per_order, ple_head_dim, ple_conv, ple_dilation, ple_eos,
+		index_heads, index_dim, index_budget, index_ratio, expert_codec, ple_table_codec,
+		rank_heads, moe, gdn_sigmoid_gate, rope_rounded_terms, tied_head;
 	float rope_theta;
 	const char *tag, *name, *dump_env, *report_tag;
 } QwenHybridConfig;
 
-static inline bool QwenIsAttn(const QwenHybridConfig *c, uint32_t i) { return (i % c->period) == c->phase; }
-static inline uint32_t QwenAttnLayers(const QwenHybridConfig *c) { return c->layers / c->period; }
-static inline uint32_t QwenGdnLayers(const QwenHybridConfig *c) { return c->layers - QwenAttnLayers(c); }
-static inline uint32_t QwenQWidth(const QwenHybridConfig *c) { return c->heads * c->head_dim; }
-static inline uint32_t QwenKvWidth(const QwenHybridConfig *c) { return c->kv_heads * c->head_dim; }
-static inline uint32_t QwenQkvWidth(const QwenHybridConfig *c) { return 2u * QwenQWidth(c) + 2u * QwenKvWidth(c); }
-static inline bool QwenIsHyper(const QwenHybridConfig *c) { return c->streams > 1u; }
-static inline uint32_t QwenResidual(const QwenHybridConfig *c) { return c->streams * c->hidden; }
-static inline bool QwenIsPle(const QwenHybridConfig *c) { return c->ple_layer < c->layers; }
-static inline uint32_t QwenPleColumns(const QwenHybridConfig *c) { return c->ple_orders * c->ple_heads_per_order; }
-static inline uint32_t QwenPleSpan(const QwenHybridConfig *c) { return (c->ple_conv - 1u) * c->ple_dilation + 1u; }
-static inline bool QwenIsIndexer(const QwenHybridConfig *c) { return c->index_heads > 0u; }
-static inline uint32_t QwenIndexWidth(const QwenHybridConfig *c) { return (c->index_heads + 1u) * c->index_dim; }
-static inline uint32_t QwenIndexBlocks(const QwenHybridConfig *c) { return c->index_budget / c->index_ratio; }
-static inline uint32_t QwenIndexTail(const QwenHybridConfig *c) { return c->index_ratio - 1u; }
-static inline bool QwenTreeVerify(const QwenHybridConfig *c) { return !QwenIsPle(c) && !QwenIsIndexer(c) && c->verify_rows != 0u; }
-static inline uint32_t QwenKvSlotBytes(const QwenHybridConfig *c) { return 2u * QwenKvWidth(c) * 2u; }
-static inline uint32_t QwenIndexPageSlots(const QwenHybridConfig *c) { return c->index_ratio ? c->page_slots / c->index_ratio : 0u; }
-static inline uint32_t QwenIndexSlotBytes(const QwenHybridConfig *c) { return QwenIsIndexer(c) ? c->index_dim * 2u : 16u; }
-static inline uint32_t QwenLaneBucket(uint32_t x) { return x >= 32u ? 2u : (x >= 16u ? 1u : 0u); }
-static inline uint32_t QwenHiddenBucket(uint32_t h) { return h <= 2048u ? 0u : (h <= 4096u ? 1u : 2u); }
-static inline uint32_t QwenExact(const SparkStageRunnerStep *step) { return step->commit == 0u && step->sequences < QH_VERIFY_INVARIANT_SEQS ? 1u : 0u; }
+#define QwenIsAttn(c, i) StageIsPeriod(c, i)
+#define QwenAttnLayers(c) ((c)->layers / (c)->period)
+static inline uint32_t QwenGdnLayers(const QwenHybridConfig *c)
+{
+	return StageNonPeriod(c, QwenAttnLayers(c));
+}
+static inline uint32_t QwenQWidth(const QwenHybridConfig *c)
+{
+	return ((c)->heads * (c)->head_dim);
+}
+static inline uint32_t QwenKvWidth(const QwenHybridConfig *c)
+{
+	return ((c)->kv_heads * (c)->head_dim);
+}
+#define QwenQkvWidth(c) (2u * QwenQWidth(c) + 2u * QwenKvWidth(c))
+#define QwenIsHyper(c) ((c)->streams > 1u)
+static inline uint32_t QwenResidual(const QwenHybridConfig *c)
+{
+	return ((c)->streams * (c)->hidden);
+}
+#define QwenIsPle(c) ((c)->ple_layer < (c)->layers)
+static inline uint32_t QwenPleColumns(const QwenHybridConfig *c)
+{
+	return ((c)->ple_orders * (c)->ple_heads_per_order);
+}
+#define QwenPleSpan(c) (((c)->ple_conv - 1u) * (c)->ple_dilation + 1u)
+#define QwenIsIndexer(c) ((c)->index_heads > 0u)
+#define QwenIndexWidth(c) (((c)->index_heads + 1u) * (c)->index_dim)
+static inline uint32_t QwenIndexBlocks(const QwenHybridConfig *c)
+{
+	return ((c)->index_budget / (c)->index_ratio);
+}
+#define QwenIndexTail(c) ((c)->index_ratio - 1u)
+#define QwenTreeVerify(c) (!QwenIsPle(c) && !QwenIsIndexer(c) && (c)->verify_rows != 0u)
+#define QwenKvSlotBytes(c) (4u * QwenKvWidth(c))
+#define QwenIndexPageSlots(c) ((c)->index_ratio ? (c)->page_slots / (c)->index_ratio : 0u)
+static inline uint32_t QwenLaneBucket(uint32_t x)
+{
+	if ( x >= 32u ) return 2u;
+	return x >= 16u ? 1u : 0u;
+}
+static inline uint32_t QwenHiddenBucket(uint32_t h)
+{
+	if ( h <= 2048u ) return 0u;
+	return h <= 4096u ? 1u : 2u;
+}
+#define QwenExact(step) ((!(step)->commit && (step)->sequences < QH_VERIFY_INVARIANT_SEQS) ? 1u : 0u)
+static inline uint32_t QwRowBucket(uint32_t rows)
+{
+	if ( rows <= 4u ) return 0u;
+	if ( rows <= 8u ) return 1u;
+	return rows <= 16u ? 2u : 3u;
+}
 
 typedef struct QwenHybridLayer
 {
 	const uint8_t *mix_weight, *out_weight, *ffn_gate_up, *ffn_down;
 	const uint8_t *moe_w1, *moe_w1_scale, *moe_w3, *moe_w3_scale, *moe_w2, *moe_w2_scale;
 	const void *mix_scale, *out_scale, *ffn_gate_up_scale, *ffn_down_scale;
-	const float *gdn_a_log, *gdn_dt_bias, *q_norm, *k_norm, *input_norm, *post_norm, *hc_norm[2], *index_q_norm, *index_k_norm;
-	const uint16_t *gdn_ba, *gdn_conv, *gdn_norm, *moe_router, *moe_shared_gate_up, *moe_shared_down, *moe_shared_gate, *hc_down[2], *hc_up[2], *hc_inject[2], *index_qk;
+	float *gdn_a_log, *gdn_dt_bias, *q_norm, *k_norm, *input_norm, *post_norm;
+	float *hc_norm[2], *index_q_norm, *index_k_norm;
+	const uint16_t *gdn_ba, *gdn_conv, *gdn_norm, *moe_router, *moe_shared_gate_up, *moe_shared_down, *moe_shared_gate;
+	const uint16_t *hc_down[2], *hc_up[2], *hc_inject[2], *index_qk;
 	uint32_t recurrent_index, kv_index;
 } QwenHybridLayer;
 
@@ -93,699 +98,355 @@ typedef struct QwenHybridState
 {
 	CudaStagePackStateC pack;
 	const char *linear_kind;
-	uint32_t linear_codec, linear_bytes, ffn_rows, expert_first, gdn_heads, gdn_qk, gdn_v, gdn_channels, attn_rows, attn_width;
-	uint64_t gdn_state_bytes, gdn_window_bytes, record_stride, tap_stride, ple_window_bytes;
+	uint32_t linear_codec, linear_bytes, ffn_rows, expert_first, gdn_heads,
+		gdn_qk, gdn_v, gdn_channels, attn_rows, attn_width;
+	uint64_t gdn_state_bytes, gdn_window_bytes, record_stride, tap_stride, ple_window_bytes, split_gqa_floats;
 	QwenHybridLayer layers[QH_MAX_LAYERS];
 	FILE *dump;
 	int16_t tap_output[QH_MAX_LAYERS];
-	uint16_t *dump_rows, *tap_slab, *normed, *partial, *gate_up, *intermediate;
-	uint16_t *qkv, *z, *ba, *gdn_qkvz, *value, *query_heads, *key_heads, *mixed;
-	uint16_t *attn_local, *attn_gathered, *attn_query, *merged, *merged_gate;
-	uint16_t *router_logits, *expert_gate, *expert_up, *expert_act, *expert_out, *shared_gate_up, *shared_act, *shared_out, *shared_logit;
-	uint16_t *gdn_window, *replay_qkv, *replay_ba, *replay_ple, *replay_index, *residual, *hc_normed, *hc_low, *hc_up;
-	uint16_t *ple_embed, *ple_key, *ple_query, *ple_value, *ple_gated, *ple_conv_in, *ple_conv_out, *ple_window, *index_qk, *index_query, *index_key, *index_tail;
-	float *retention, *write_gate, *send, *received, *router_probs, *route_weight, *packed_weight, *gdn_snapshots, *hc_inject, *index_scores;
-	uint32_t *dump_positions, *route_expert, *route_global, *group_row_offset, *route_packed_row, *route_source_token, *packed_expert, *tile_prefix_up, *tile_prefix_down;
-	uint32_t *row_lane, *row_ordinal, *index_local_selected, *index_mask;
+	uint16_t *dump_rows, *tap_slab;
+	uint32_t *dump_positions;
+	uint16_t *normed, *partial, *residual;
+	float *hc_inject;
+	uint32_t *row_lane, *row_ordinal;
 	uint8_t *gdn_state;
-	const float *final_hc_norm, *ple_norm_key, *ple_norm_query, *ple_norm_conv, *ple_table_scale;
+	uint16_t *gdn_window;
+	float *gdn_snapshots;
+	uint16_t *replay_qkv, *replay_ba, *replay_ple, *replay_index, *ple_window;
+	int32_t *ple_history;
+	uint16_t *index_tail;
+	uint16_t *router_logits;
+	float *router_probs;
+	uint32_t *route_expert, *route_global;
+	float *route_weight;
+	uint32_t *group_row_offset, *route_packed_row, *route_source_token, *packed_expert,
+		*tile_prefix_up, *tile_prefix_down;
+	float *packed_weight;
+	uint16_t *expert_gate, *expert_up, *expert_act, *expert_out;
+	uint16_t *shared_gate_up, *shared_act, *shared_out, *shared_logit;
+	uint16_t *gate_up, *intermediate;
+	uint16_t *qkv, *z, *gdn_qkvz;
+	uint16_t *ba, *value, *query_heads, *key_heads;
+	float *retention, *write_gate;
+	uint16_t *mixed;
+	uint16_t *attn_local, *attn_gathered, *attn_query;
+	float *send, *received;
+	uint16_t *merged, *merged_gate, *index_qk, *index_query, *index_key;
+	float *index_scores;
+	uint32_t *index_local_selected;
+	uint64_t *index_candidates, *index_gathered;
+	uint32_t *index_mask;
+	uint16_t *hc_normed, *hc_low, *hc_up;
+	int64_t *ple_ids;
+	uint16_t *ple_embed, *ple_key, *ple_query, *ple_value, *ple_gated, *ple_conv_in, *ple_conv_out;
+	float *final_hc_norm, *ple_norm_key, *ple_norm_query, *ple_norm_conv, *ple_table_scale;
 	const uint16_t *final_hc_down, *final_hc_up, *ple_key_weight, *ple_value_weight, *ple_conv_weight;
 	const uint8_t *ple_table;
 	const int64_t *ple_multipliers, *ple_vocab_sizes, *ple_offsets;
-	int64_t *ple_ids;
-	int32_t *ple_history;
-	uint32_t ple_table_first, ple_table_rows, max_positions, index_local_stride, index_global_stride, index_mask_words, hc_pending_inject;
-	uint64_t split_gqa_floats, *index_candidates, *index_gathered;
+	uint32_t ple_table_first, ple_table_rows, max_positions, index_local_stride,
+		index_global_stride, index_mask_words, hc_pending_inject;
 	LmKvShardView index_views[QH_MAX_ATTN_LAYERS], kv_views[QH_MAX_ATTN_LAYERS];
 } QwenHybridState;
+
+static_assert(offsetof(QwenHybridState, index_tail) - offsetof(QwenHybridState, normed) == 15u * sizeof(void *),
+	"pers span");
+static_assert(offsetof(QwenHybridState, shared_logit) - offsetof(QwenHybridState, router_logits)
+	== 19u * sizeof(void *), "fm span");
+static_assert(offsetof(QwenHybridState, intermediate) - offsetof(QwenHybridState, gate_up) == 1u * sizeof(void *),
+	"fd span");
+static_assert(offsetof(QwenHybridState, z) - offsetof(QwenHybridState, qkv) == 1u * sizeof(void *), "gq span");
+static_assert(offsetof(QwenHybridState, mixed) - offsetof(QwenHybridState, ba) == 6u * sizeof(void *), "gr span");
+static_assert(offsetof(QwenHybridState, index_mask) - offsetof(QwenHybridState, attn_local) == 14u * sizeof(void *),
+	"ag span");
+static_assert(offsetof(QwenHybridState, ple_conv_out) - offsetof(QwenHybridState, hc_normed) == 10u * sizeof(void *),
+	"hp span");
 
 typedef struct QwenPrefillSeqPlan
 {
 	uint32_t count, total_prior, total_peer;
-	uint32_t seq_id[QH_PREFILL_MAX_SEQS], row_begin[QH_PREFILL_MAX_SEQS], row_len[QH_PREFILL_MAX_SEQS], old_ctx[QH_PREFILL_MAX_SEQS];
+	uint32_t seq_id[QH_PREFILL_MAX_SEQS], row_begin[QH_PREFILL_MAX_SEQS], row_len[QH_PREFILL_MAX_SEQS],
+		old_ctx[QH_PREFILL_MAX_SEQS];
 	uint32_t prior_off[QH_PREFILL_MAX_SEQS], peer_off[QH_PREFILL_MAX_SEQS], peer_keys[QH_PREFILL_MAX_SEQS];
 } QwenPrefillSeqPlan;
 
-typedef struct QwenBf16Part { const uint16_t *weight; uint16_t *output; uint32_t out_dim, first_block; } QwenBf16Part;
-typedef struct QwenBf16MultiArgs { QwenBf16Part part[3]; uint32_t count, total_blocks; const uint16_t *activation; uint32_t rows, input_dim; } QwenBf16MultiArgs;
+typedef struct QwenBf16Part
+{
+	const uint16_t *weight;
+	uint16_t *output;
+	uint32_t out_dim, first_block;
+} QwenBf16Part;
+
+typedef struct QwenBf16MultiArgs
+{
+	QwenBf16Part part[3];
+	uint32_t count, total_blocks;
+	const uint16_t *activation;
+	uint32_t rows, input_dim;
+} QwenBf16MultiArgs;
 
 static_assert(sizeof(QwenPrefillSeqPlan) == 1804u, "QwenPrefillSeqPlan matches skl2 blob[1804, 4]");
 static_assert(sizeof(QwenBf16MultiArgs) == 96u, "QwenBf16MultiArgs matches skl2 blob[96, 8]");
-static_assert(sizeof(LmKvShardView) == 56u, "LmKvShardView matches skl2 blob[56, 8]");
 
-typedef struct QwenHybridFrame { const SparkStageRunnerStep *step; SparkGpuStream stream; } QwenHybridFrame;
+typedef StageStepFrame QwenHybridFrame;
 
-static inline CudaStageState *QwenBase(QwenHybridState *s) { return &s->pack.base; }
-static inline const CudaStageState *QwenBaseC(const QwenHybridState *s) { return &s->pack.base; }
-static inline const QwenHybridConfig *QwenCfg(const QwenHybridState *s) { return (const QwenHybridConfig *)s->pack.base.spec->cfg; }
+#define QwenBase(s) (&(s)->pack.base)
+#define QwenBaseC(s) StageBaseC(s)
+#define QwenCfg(s) StageCfg(QwenHybridConfig, s)
 
-static inline int32_t QwenLaunchExactBf16Multi(QwenBf16MultiArgs args, SparkGpuStream stream)
+static inline int32_t QwExactMulti(QwenBf16MultiArgs args, SparkGpuStream st)
 {
-	const uint32_t rows = args.rows, tn = rows <= 8u ? 16u : (rows <= 16u ? 8u : 4u);
-	uint32_t blk = 0u;
+	uint32_t rows = args.rows, tn = rows <= 8u ? 16u : (rows <= 16u ? 8u : 4u), blk = 0u;
 	for ( uint32_t i = 0u; i < args.count; ++i )
 	{
-		LmWeightPrefetchNote(stream, args.part[i].weight, (uint64_t)args.part[i].out_dim * args.input_dim * sizeof(uint16_t));
-		args.part[i].first_block = blk; blk += (args.part[i].out_dim + tn - 1u) / tn;
+		LmWeightPrefetchNote(st, args.part[i].weight, (uint64_t)args.part[i].out_dim * args.input_dim * 2u);
+		args.part[i].first_block = blk;
+		blk += (args.part[i].out_dim + tn - 1u) / tn;
 	}
 	args.total_blocks = blk;
-	static const uint32_t kIds[4] = { QWENSKL2_qwen_exact_bf16_multi_w1x4_r4_n4, QWENSKL2_qwen_exact_bf16_multi_w2x4_r4_n4,
-		QWENSKL2_qwen_exact_bf16_multi_w4x2_r4_n4, QWENSKL2_qwen_exact_bf16_multi_w4x2_r8_n2 };
-	const SparkGpuArg a[1] = { SparkGpuArgBuf(&args, 96u, 8u) };
-	return QwenSkl2LaunchArgs(kIds[rows <= 4u ? 0u : (rows <= 8u ? 1u : (rows <= 16u ? 2u : 3u))], blk, rows <= 16u ? 1u : (rows + 31u) / 32u, 1u, rows <= 4u ? 128u : 256u, 1u, 0u, stream, a, 1u) == SPARK_GPU_SUCCESS ? LM_LAUNCH_OK : LM_LAUNCH_ERR_LAUNCH;
+	static const uint32_t kIds[4] = {
+		QWENSKL2_qwen_exact_bf16_multi_w1x4_r4_n4, QWENSKL2_qwen_exact_bf16_multi_w2x4_r4_n4,
+		QWENSKL2_qwen_exact_bf16_multi_w4x2_r4_n4, QWENSKL2_qwen_exact_bf16_multi_w4x2_r8_n2
+	};
+	const SparkGpuArg a[1] = { SGB(&args, 96u, 8u) };
+	uint32_t gy = rows <= 16u ? 1u : (rows + 31u) / 32u;
+	return QwenSkl2LaunchArgs(kIds[QwRowBucket(rows)], SLA2(blk, gy, rows <= 4u ? 128u : 256u, st, a, 1u))
+		== SPARK_GPU_SUCCESS
+		? LM_LAUNCH_OK : LM_LAUNCH_ERR_LAUNCH;
 }
 
-static inline int32_t QwenLaunchBf16MultiOrSkinny(const QwenBf16Part *parts, uint32_t count, const uint16_t *act, uint32_t rows, uint32_t K, uint32_t exact, SparkGpuStream s)
+static inline int32_t QwMultiOrSkinny(
+	const QwenBf16Part *parts, uint32_t cnt, const uint16_t *act, const uint32_t rke[3], SparkGpuStream st)
 {
-	if ( rows >= 2u && rows <= 32u && K >= 256u && (K & 7u) == 0u )
+	if ( rke[0] >= 2u && rke[0] <= 32u && rke[1] >= 256u && (rke[1] & 7u) == 0u )
 	{
 		QwenBf16MultiArgs args;
 		memset(&args, 0, sizeof(args));
-		for ( uint32_t i = 0u; i < count; ++i ) args.part[i] = parts[i];
-		args.count = count; args.activation = act; args.rows = rows; args.input_dim = K;
-		return QwenLaunchExactBf16Multi(args, s);
+		for ( uint32_t i = 0u; i < cnt; ++i ) args.part[i] = parts[i];
+		args.count = cnt;
+		args.activation = act;
+		args.rows = rke[0];
+		args.input_dim = rke[1];
+		return QwExactMulti(args, st);
 	}
 	LmSkinnyDenseTarget t[4];
-	for ( uint32_t i = 0u; i < count; ++i ) t[i] = (LmSkinnyDenseTarget){ parts[i].weight, parts[i].output, 0, parts[i].out_dim, parts[i].out_dim, 0u, LmScaleTensorNone() };
-	return LmSkinnyDenseMultiC(LM_FMT_BF16, t, count, act, rows, K, s, exact, 0u, LM_SKINNY_MULTI_MAX, 0, 0, 0, 0u);
+	for ( uint32_t i = 0u; i < cnt; ++i )
+		t[i] = StageBf16TgtStride(parts[i].weight, parts[i].output, parts[i].out_dim);
+	return LmSkinnyDenseMultiC(
+		LM_FMT_BF16, t, cnt, act, rke[0], rke[1], st, rke[2], 0u, LM_SKINNY_MULTI_MAX, 0, 0, 0, 0u);
 }
 
-static inline int32_t QwenLaunchBf16Mma(const uint16_t *w, const uint16_t *src, uint16_t *dst, uint32_t rows, uint32_t K, uint32_t N, uint32_t sms, SparkGpuStream s)
-{ return QwenBf16MmaRun(&(QwenMmaDesc){ w, src, dst, rows, K, N, sms, s }); }
-
-static inline int32_t QwenProject(LmWeightFormat fmt, const void *w, const float *sc_rows, const uint16_t *src, uint16_t *dst,
-	uint32_t rows, uint32_t K, uint32_t N, uint32_t exact, uint32_t sms, SparkGpuStream s, bool force_stream)
+typedef struct QwProjReq
 {
-	if ( fmt == LM_FMT_BF16 )
+	LmWeightFormat fmt;
+	const void *w;
+	const float *sc_rows;
+	const uint16_t *src;
+	uint16_t *dst;
+	uint32_t rows, K, N, exact, sms;
+	SparkGpuStream st;
+	bool force_s;
+} QwProjReq;
+
+static inline int32_t QwRunProj(const QwProjReq *p)
+{
+	if ( p->fmt == LM_FMT_BF16 )
 	{
-		const bool use_mma = force_stream || (exact == 0u && rows >= LM_SKINNY_ROWS_WIDE);
-		if ( use_mma && (K % 64u) == 0u && (N & 1u) == 0u )
+		bool use_mma = p->force_s || (!p->exact && p->rows >= LM_SKINNY_ROWS_WIDE);
+		if ( use_mma && (p->K % 64u) == 0u && (p->N & 1u) == 0u )
 		{
-			const int32_t st = QwenLaunchBf16Mma((const uint16_t *)w, src, dst, rows, K, N, sms, s);
+			const QwenMmaDesc md = { (const uint16_t *)p->w, p->src, p->dst, p->rows, p->K, p->N, p->sms, p->st };
+			int32_t st = QwenBf16MmaRun(&md);
 			if ( st != LM_LAUNCH_ERR_SHAPE ) return st;
 		}
-		else if ( !use_mma && rows >= 2u && rows <= 32u && K >= 256u && (K & 7u) == 0u && N > 384u )
+		bool ex_r = !use_mma && p->rows >= 2u && p->rows <= 32u;
+		if ( ex_r && p->K >= 256u && (p->K & 7u) == 0u && p->N > 384u )
 		{
 			QwenBf16MultiArgs args;
 			memset(&args, 0, sizeof(args));
-			args.part[0] = (QwenBf16Part){ (const uint16_t *)w, dst, N, 0u };
-			args.count = 1u; args.activation = src; args.rows = rows; args.input_dim = K;
-			return QwenLaunchExactBf16Multi(args, s);
+			args.part[0] = (QwenBf16Part){ (const uint16_t *)p->w, p->dst, p->N, 0u };
+			args.count = 1u;
+			args.activation = p->src;
+			args.rows = p->rows;
+			args.input_dim = p->K;
+			return QwExactMulti(args, p->st);
 		}
 	}
-	const LmScaleTensor sc = sc_rows ? LmScaleTensorBuild(sc_rows, LM_SCALE_ENCODING_F32, 1u, N, K, 1u, QH_SCALE_K) : LmScaleTensorNone();
-	return LmLinearDispatchC(fmt, w, sc, src, dst, 0, rows, K, N, force_stream, exact, sms, s);
+	const LmScaleTensor sc = p->sc_rows
+		? LmScaleTensorBuild(p->sc_rows, LM_SCALE_ENCODING_F32, 1u, p->N, p->K, 1u, QH_SCALE_K)
+		: LmScaleTensorNone();
+	return LmLinearDispatchC(
+		p->fmt, p->w, sc, p->src, p->dst, 0, p->rows, p->K, p->N, p->force_s, p->exact, p->sms, p->st);
 }
 
-static inline int32_t QwenLinear(const QwenHybridState *s, const uint8_t *w, const void *sc, const uint16_t *src, uint16_t *dst,
-	uint32_t rows, uint32_t K, uint32_t N, uint32_t exact, uint32_t sms, SparkGpuStream st, bool force_stream)
+#define QwenProject(fmt, w, scr, src, dst, rows, K, N, exact, sms, st, fs) \
+	QwRunProj(&(QwProjReq){ (fmt), (w), (scr), (src), (dst), (rows), (K), (N), (exact), (sms), (st), (fs) })
+
+typedef struct QwLinReq
 {
-	if ( s->linear_codec == SPARK_WEIGHT_CODEC_NVFP4_E2M1 )
-		return LmLinearDispatchC(LM_FMT_NVFP4, w, LmWeightCodecScaleTensorC(s->linear_codec, sc, 1u, N, K), src, dst, 0, rows, K, N, force_stream, exact, sms, st);
-	return QwenProject(s->linear_bytes == 1u ? LM_FMT_FP8 : LM_FMT_BF16, w, s->linear_bytes == 1u ? (const float *)sc : 0, src, dst, rows, K, N, exact, sms, st, force_stream);
-}
+	const QwenHybridState *s;
+	const uint8_t *w;
+	const void *sc;
+	const uint16_t *src;
+	uint16_t *dst;
+	uint32_t rows, K, N, exact, sms;
+	SparkGpuStream st;
+	bool force_s;
+} QwLinReq;
 
-static inline SparkStatus QwenGdnRecur(QwenHybridState *state, const QwenHybridLayer *layer, const SparkStageRunnerStep *step, const uint16_t *qkv,
-	const uint16_t *ba, const uint32_t *kept, uint32_t commit, SparkGpuStream stream, uint32_t qkv_stride, uint16_t *replay_qkv_out)
+static inline int32_t QwRunLinear(const QwLinReq *p)
 {
-	const CudaStageState *base = QwenBaseC(state);
-	const uint32_t rows = step->rows, seqs = step->sequences, heads = state->gdn_heads, tree = step->tree != 0u && commit == 0u ? 1u : 0u;
-	uint8_t *pool = state->gdn_state + (uint64_t)layer->recurrent_index * base->slots * state->gdn_state_bytes;
-	uint16_t *win = state->gdn_window + (uint64_t)layer->recurrent_index * base->slots * (state->gdn_window_bytes / 2u);
-	const uint32_t istride = qkv_stride != 0u ? qkv_stride : state->gdn_channels;
-	if ( tree == 0u && commit != 0u && kept == 0 && CudaStagePrefillWave(step) )
+	if ( p->s->linear_codec == SPARK_WEIGHT_CODEC_NVFP4_E2M1 )
 	{
-		const uint32_t rt = (rows + LM_CAUSAL_CONV_TILE_ROWS - 1u) / LM_CAUSAL_CONV_TILE_ROWS;
-		const uint32_t ct = (state->gdn_channels + LM_CAUSAL_CONV_TILE_CHANNELS - 1u) / LM_CAUSAL_CONV_TILE_CHANNELS;
-		const uint32_t tier = QwenGdnChunkTier(seqs, heads, step->multiprocessors);
-		const uint32_t ef = QwenGdnEdgeFlags(step);
-		const QwenConv128Desc cd = { win, step->recurrent_index, step->sequence_row_begin, kept, qkv, layer->gdn_conv, state->query_heads, state->key_heads, state->value, step->sequence_row_indices, state->gdn_qk, state->gdn_v, istride, seqs, 1u, 0u };
-		QwenEdgeDesc ed = { pool, step->recurrent_index, step->sequence_row_begin, kept, step->positions, state->query_heads, state->key_heads, state->value, ba, layer->gdn_a_log, layer->gdn_dt_bias, state->mixed, step->sequence_row_indices, (uint32_t)state->gdn_state_bytes, state->gdn_qk / QH_KEY_DIM, heads, seqs, commit, 1u };
-		const SparkGpuError cv_err = rows <= 128u ? QwenConv128Run(&cd, ct, stream)
-			: (QwenSkl2_qwen_gdn_conv_prefill_2d_4_128_pdl(seqs, ct, rt, 0u, 1u, stream, win, step->recurrent_index, step->sequence_row_begin, kept, qkv, layer->gdn_conv, state->query_heads, state->key_heads, state->value, state->gdn_qk, state->gdn_v, istride, seqs, 0u, step->sequence_row_indices) != SPARK_GPU_SUCCESS
-				? SPARK_GPU_ERROR_UNKNOWN : QwenSkl2_qwen_gdn_conv_window_commit_4_pdl(seqs, (state->gdn_channels + QH_THREADS - 1u) / QH_THREADS, 1u, 0u, 1u, stream, win, step->recurrent_index, step->sequence_row_begin, kept, qkv, state->gdn_channels, istride, seqs, step->sequence_row_indices));
-		if ( cv_err != SPARK_GPU_SUCCESS || SparkGpuPeekAtLastError() != SPARK_GPU_SUCCESS || seqs == 0u || heads == 0u ||
-			((ef & 1u) != 0u && QwenEdgeRun(&ed, 1u, stream) != SPARK_GPU_SUCCESS) ||
-			((ef & 4u) != 0u && QwenGdnChunkRun(&ed, tier, stream) != SPARK_GPU_SUCCESS) ||
-			((ef & 2u) != 0u && QwenEdgeRun(&ed, 0u, stream) != SPARK_GPU_SUCCESS) )
-			SPARK_FAIL(SPARK_STATUS_INTERNAL_ERROR);
-		return CudaStageLaunched();
+		return LmLinearDispatchC(
+			LM_FMT_NVFP4, p->w, LmWeightCodecScaleTensorC(p->s->linear_codec, p->sc, 1u, p->N, p->K),
+			p->src, p->dst, 0, p->rows, p->K, p->N, p->force_s, p->exact, p->sms, p->st);
 	}
-	if ( tree == 0u )
-	{
-		const uint32_t gb = (heads + (QH_THREADS / LM_WARP_LANES) - 1u) / (QH_THREADS / LM_WARP_LANES);
-		if ( rows <= LM_CAUSAL_CONV_SERIAL_ROWS * seqs )
-		{
-			const uint32_t cb = (state->gdn_channels + QH_THREADS - 1u) / QH_THREADS;
-			if ( QwenSkl2_qwen_gdn_conv_split_serial_4_128_pdl(seqs, cb + gb, 1u, 0u, 1u, stream, win, step->recurrent_index, step->sequence_row_begin, kept, qkv, layer->gdn_conv, ba, layer->gdn_a_log, layer->gdn_dt_bias, state->query_heads, state->key_heads, state->value, state->retention, state->write_gate, replay_qkv_out, state->gdn_qk, state->gdn_v, heads, istride, cb, seqs, commit, step->sequence_row_indices) != SPARK_GPU_SUCCESS )
-				SPARK_FAIL(SPARK_STATUS_INTERNAL_ERROR);
-		}
-		else if ( QwenSkl2_gdn_conv_split_tiled_4_128_pdl(seqs, (state->gdn_channels + LM_CAUSAL_CONV_TILE_CHANNELS - 1u) / LM_CAUSAL_CONV_TILE_CHANNELS, 1u, 0u, 1u, stream, win, step->recurrent_index, step->sequence_row_begin, kept, qkv, layer->gdn_conv, state->query_heads, state->key_heads, state->value, replay_qkv_out, state->gdn_qk, state->gdn_v, heads, istride, seqs, commit, step->sequence_row_indices) != SPARK_GPU_SUCCESS ||
-			QwenSkl2_qwen_gdn_gate_only_128_pdl(gb, rows, 1u, 0u, 1u, stream, ba, layer->gdn_a_log, layer->gdn_dt_bias, state->retention, state->write_gate, heads, rows) != SPARK_GPU_SUCCESS )
-			SPARK_FAIL(SPARK_STATUS_INTERNAL_ERROR);
-		if ( SparkGpuPeekAtLastError() != SPARK_GPU_SUCCESS ) SPARK_FAIL(SPARK_STATUS_INTERNAL_ERROR);
-	}
-	else if ( LmCausalConvLaunchC(QH_CONV, LM_CONV_SWISH, 0u, 1u, win, step->recurrent_index, step->sequence_row_begin, kept, qkv, layer->gdn_conv, state->qkv, state->gdn_channels, seqs, commit, step->sequence_row_indices, rows, stream, step->parent_rows) != SPARK_GPU_SUCCESS ||
-		QwenSkl2_qwen_gdn_split_expand_gate_256_128_pdl(rows, 1u, 1u, 0u, 1u, stream, state->qkv, ba, layer->gdn_a_log, layer->gdn_dt_bias, state->query_heads, state->key_heads, state->value, state->retention, state->write_gate, state->gdn_qk, state->gdn_v, heads, rows) != SPARK_GPU_SUCCESS )
-		SPARK_FAIL(SPARK_STATUS_INTERNAL_ERROR);
-	const SparkGpuError de = (commit != 0u && kept == 0 && CudaStagePrefillWave(step))
-		? LmDeltaRuleChunkLaunchC(QH_VALUE_DIM, pool, (uint32_t)state->gdn_state_bytes, step->recurrent_index, step->sequence_row_begin, kept, state->query_heads, state->key_heads, state->value, state->retention, state->write_gate, state->mixed, heads, 1u, seqs, commit, step->sequence_row_indices, stream)
-		: LmDeltaRuleLaunchC(QH_VALUE_DIM, rows, pool, (uint32_t)state->gdn_state_bytes, step->recurrent_index, step->sequence_row_begin, kept, state->query_heads, state->key_heads, state->value, state->retention, state->write_gate, state->mixed, heads, 1u, seqs, commit, step->sequence_row_indices, stream, tree ? step->state_loads : 0, tree ? step->state_saves : 0, tree ? state->gdn_snapshots : 0);
-	if ( de != SPARK_GPU_SUCCESS ) SPARK_FAIL(SPARK_STATUS_INTERNAL_ERROR);
-	return CudaStageLaunched();
+	bool fp8 = p->s->linear_bytes == 1u;
+	return QwenProject(
+		fp8 ? LM_FMT_FP8 : LM_FMT_BF16, p->w, fp8 ? (const float *)p->sc : 0,
+		p->src, p->dst, p->rows, p->K, p->N, p->exact, p->sms, p->st, p->force_s);
 }
 
-static inline SparkStatus QwenGdn(QwenHybridState *state, const QwenHybridFrame *frame, const QwenHybridLayer *layer)
-{
-	const QwenHybridConfig *c = QwenCfg(state);
-	const CudaStageState *base = QwenBaseC(state);
-	const SparkStageRunnerStep *step = frame->step;
-	SparkGpuStream stream = frame->stream;
-	const uint32_t rows = step->rows, heads = state->gdn_heads, exact = QwenExact(step), sms = step->multiprocessors, qkvz_w = state->gdn_channels + state->gdn_v;
-	const uint64_t replay = (uint64_t)layer->recurrent_index * c->verify_rows, ba_w = (uint64_t)heads + heads;
-	const bool prefill = CudaStagePrefillWave(step), nv4 = state->linear_codec == SPARK_WEIGHT_CODEC_NVFP4_E2M1;
-	const bool fp8_b1 = !nv4 && state->linear_bytes == 1u && rows == 1u && !prefill;
-	const bool fused_qkvz = (nv4 || fp8_b1 || ((prefill || rows >= LM_SKINNY_ROWS_WIDE) && exact == 0u)) && step->tree == 0u;
-	uint16_t *qkv_dst = step->commit == 0u ? state->replay_qkv + replay * state->gdn_channels : state->qkv;
-	uint16_t *ba_dst = step->commit == 0u ? state->replay_ba + replay * ba_w : state->ba;
-	if ( !nv4 && !fp8_b1 && !prefill && (rows < LM_SKINNY_ROWS_WIDE || exact != 0u) )
-	{
-		if ( state->linear_bytes == 2u )
-		{
-			const QwenBf16Part parts[3] = {
-				{ (const uint16_t *)layer->mix_weight, qkv_dst, state->gdn_channels, 0u },
-				{ (const uint16_t *)(layer->mix_weight + (uint64_t)state->gdn_channels * c->hidden * 2u), state->z, state->gdn_v, 0u },
-				{ layer->gdn_ba, ba_dst, 2u * heads, 0u }
-			};
-			if ( QwenLaunchBf16MultiOrSkinny(parts, 3u, state->normed, rows, c->hidden, exact, stream) != LM_LAUNCH_OK ) SPARK_FAIL(SPARK_STATUS_INTERNAL_ERROR);
-		}
-		else
-		{
-			const float *ms = (const float *)layer->mix_scale;
-			const LmSkinnyDenseTarget t[2] = {
-				{ layer->mix_weight, qkv_dst, 0, state->gdn_channels, state->gdn_channels, 0u, LmScaleTensorBuild(ms, LM_SCALE_ENCODING_F32, 1u, state->gdn_channels, c->hidden, 1u, QH_SCALE_K) },
-				{ layer->mix_weight + (uint64_t)state->gdn_channels * c->hidden, state->z, 0, state->gdn_v, state->gdn_v, 0u, LmScaleTensorBuild(ms + (uint64_t)state->gdn_channels * (c->hidden / QH_SCALE_K), LM_SCALE_ENCODING_F32, 1u, state->gdn_v, c->hidden, 1u, QH_SCALE_K) }
-			};
-			if ( LmSkinnyDenseMultiC(LM_FMT_FP8, t, 2u, state->normed, rows, c->hidden, stream, exact, 0u, LM_SKINNY_MULTI_MAX, 0, 0, 0, 0u) != LM_LAUNCH_OK ||
-				QwenProject(LM_FMT_BF16, layer->gdn_ba, 0, state->normed, ba_dst, rows, c->hidden, 2u * heads, exact, sms, stream, false) != LM_LAUNCH_OK )
-				SPARK_FAIL(SPARK_STATUS_INTERNAL_ERROR);
-		}
-	}
-	else if ( fused_qkvz )
-	{
-		if ( QwenLinear(state, layer->mix_weight, layer->mix_scale, state->normed, state->gdn_qkvz, rows, c->hidden, qkvz_w, exact, sms, stream, prefill) != LM_LAUNCH_OK ||
-			QwenProject(LM_FMT_BF16, layer->gdn_ba, 0, state->normed, ba_dst, rows, c->hidden, 2u * heads, exact, sms, stream, prefill) != LM_LAUNCH_OK )
-			SPARK_FAIL(SPARK_STATUS_INTERNAL_ERROR);
-	}
-	else if ( nv4 )
-	{
-		if ( QwenLinear(state, layer->mix_weight, layer->mix_scale, state->normed, state->gdn_qkvz, rows, c->hidden, qkvz_w, exact, sms, stream, prefill) != LM_LAUNCH_OK ||
-			LmSplit2RowsLaunch(state->gdn_qkvz, qkv_dst, state->z, rows, state->gdn_channels, state->gdn_v, stream) != SPARK_GPU_SUCCESS ||
-			QwenProject(LM_FMT_BF16, layer->gdn_ba, 0, state->normed, ba_dst, rows, c->hidden, 2u * heads, exact, sms, stream, prefill) != LM_LAUNCH_OK )
-			SPARK_FAIL(SPARK_STATUS_INTERNAL_ERROR);
-	}
-	else if ( QwenLinear(state, layer->mix_weight, layer->mix_scale, state->normed, qkv_dst, rows, c->hidden, state->gdn_channels, exact, sms, stream, prefill) != LM_LAUNCH_OK ||
-		QwenLinear(state, layer->mix_weight + (uint64_t)state->gdn_channels * c->hidden * state->linear_bytes,
-			layer->mix_scale ? (const float *)layer->mix_scale + (uint64_t)state->gdn_channels * (c->hidden / QH_SCALE_K) : 0, state->normed, state->z, rows, c->hidden, state->gdn_v, exact, sms, stream, prefill) != LM_LAUNCH_OK ||
-		QwenProject(LM_FMT_BF16, layer->gdn_ba, 0, state->normed, ba_dst, rows, c->hidden, 2u * heads, exact, sms, stream, prefill) != LM_LAUNCH_OK )
-		SPARK_FAIL(SPARK_STATUS_INTERNAL_ERROR);
-	CudaStageRowState(base, layer->recurrent_index, SPARK_STAGE_RUNNER_ROW_STATE_READ);
-	const SparkStatus st = QwenGdnRecur(state, layer, step, fused_qkvz ? state->gdn_qkvz : qkv_dst,
-		ba_dst, 0, step->commit, stream, fused_qkvz ? qkvz_w : 0u, fused_qkvz && step->commit == 0u ? state->replay_qkv + replay * state->gdn_channels : 0);
-	CudaStageRowState(base, layer->recurrent_index, SPARK_STAGE_RUNNER_ROW_STATE_WRITTEN);
-	if ( st != SPARK_STATUS_OK ) return st;
-	const QwenHeadNormDesc hnd = { state->mixed, fused_qkvz ? state->gdn_qkvz : state->z, layer->gdn_norm,
-		state->mixed, rows, heads, fused_qkvz ? qkvz_w : state->gdn_v, fused_qkvz ? state->gdn_channels : 0u };
-	if ( QwenHeadNormRun(&hnd, c->gdn_sigmoid_gate != 0u, stream) != SPARK_GPU_SUCCESS ||
-		QwenLinear(state, layer->out_weight, layer->out_scale, state->mixed, state->partial, rows, state->gdn_v, c->hidden, exact, sms, stream, prefill) != LM_LAUNCH_OK )
-		SPARK_FAIL(SPARK_STATUS_INTERNAL_ERROR);
-	return SPARK_STATUS_OK;
-}
+#define QwenLinear(s, w, sc, src, dst, rows, K, N, exact, sms, st, fs) \
+	QwRunLinear(&(QwLinReq){ (s), (w), (sc), (src), (dst), (rows), (K), (N), (exact), (sms), (st), (fs) })
 
-static inline SparkStatus QwenIndexPrepare(QwenHybridState *state, const QwenHybridLayer *layer, const SparkStageRunnerStep *step, SparkGpuStream stream, bool force_stream, bool host_dense)
-{
-	const QwenHybridConfig *c = QwenCfg(state);
-	const CudaStageState *base = QwenBaseC(state);
-	const uint32_t rows = step->rows, sms = step->multiprocessors, exact = QwenExact(step);
-	const uint32_t q_dim = c->index_heads * c->index_dim, idx_blocks = QwenIndexBlocks(c), idx_tail = QwenIndexTail(c), idx_ps = QwenIndexPageSlots(c);
-	uint16_t *tail = state->index_tail + (uint64_t)layer->kv_index * base->slots * idx_tail * c->index_dim;
-	const bool fast_skip = c->index_dim <= 256u && (c->index_dim & 7u) == 0u && c->index_heads + 1u <= QH_THREADS / LM_WARP_LANES && c->rope_dim == 64u && (c->hidden % 64u) == 0u && (q_dim % 64u) == 0u;
-	const float rope_step = -2.0f * log2f(c->rope_theta) / (float)c->rope_dim;
-	const uint32_t qprep_id = c->index_heads <= 4u ? (uint32_t)QWENSKL2_index_q_prep_qonly_128 : (uint32_t)QWENSKL2_index_q_prep_qonly_256;
-	const uint32_t qprep_blk = c->index_heads <= 4u ? 128u : QH_THREADS;
-	const SparkGpuArg qa[15] = { SparkGpuArgP(state->index_qk), SparkGpuArgP(layer->index_q_norm), SparkGpuArgP(step->positions),
-		SparkGpuArgP(step->sequence_of_row), SparkGpuArgP(step->context_length), SparkGpuArgP(state->index_query), SparkGpuArgP(state->index_key),
-		SparkGpuArgU32(rows), SparkGpuArgU32(c->index_heads), SparkGpuArgU32(c->index_dim), SparkGpuArgU32(c->rope_dim),
-		SparkGpuArgU32(c->index_ratio), SparkGpuArgU32(idx_blocks), SparkGpuArgF32(rope_step), SparkGpuArgF32(QH_EPSILON) };
-	if ( fast_skip )
-	{
-		if ( host_dense )
-		{
-			if ( QwenProject(LM_FMT_BF16, layer->index_qk + (uint64_t)q_dim * c->hidden, 0, state->normed, state->index_key, rows, c->hidden, c->index_dim, exact, sms, stream, force_stream) != LM_LAUNCH_OK )
-				SPARK_FAIL(SPARK_STATUS_INTERNAL_ERROR);
-		}
-		else if ( !force_stream && (rows < LM_SKINNY_ROWS_WIDE || exact != 0u) )
-		{
-			if ( QwenSkl2_index_qk_exact_skip_128((QwenIndexWidth(c) + 7u) >> 3u, (rows + 7u) >> 3u, 1u, 0u, 1u, stream, layer->index_qk, state->normed, state->index_qk, state->index_key, step->sequence_of_row, step->context_length, step->positions, rows, c->hidden, q_dim, c->index_dim, c->index_ratio, idx_blocks) != SPARK_GPU_SUCCESS ||
-				QwenSkl2LaunchArgs(qprep_id, rows, 1u, 1u, qprep_blk, 1u, 0u, stream, qa, 15u) != SPARK_GPU_SUCCESS )
-				SPARK_FAIL(SPARK_STATUS_INTERNAL_ERROR);
-		}
-		else
-		{
-			const SparkGpuArg ma[11] = { SparkGpuArgP(layer->index_qk), SparkGpuArgP(state->normed), SparkGpuArgP(state->index_qk),
-				SparkGpuArgP(step->sequence_of_row), SparkGpuArgP(step->context_length), SparkGpuArgP(step->positions),
-				SparkGpuArgU32(rows), SparkGpuArgU32(c->hidden), SparkGpuArgU32(q_dim), SparkGpuArgU32(c->index_ratio), SparkGpuArgU32(idx_blocks) };
-			if ( QwenProject(LM_FMT_BF16, layer->index_qk + (uint64_t)q_dim * c->hidden, 0, state->normed, state->index_key, rows, c->hidden, c->index_dim, exact, sms, stream, force_stream) != LM_LAUNCH_OK ||
-				QwenSkl2LaunchArgs(rows > 32u ? (uint32_t)QWENSKL2_index_q_mma_skip_64x64 : (uint32_t)QWENSKL2_index_q_mma_skip_32x64, q_dim / 64u, rows > 32u ? (rows + 63u) / 64u : (rows + 31u) / 32u, 1u, QH_THREADS, 1u, 0u, stream, ma, 11u) != SPARK_GPU_SUCCESS ||
-				QwenSkl2LaunchArgs(qprep_id, rows, 1u, 1u, qprep_blk, 1u, 0u, stream, qa, 15u) != SPARK_GPU_SUCCESS )
-				SPARK_FAIL(SPARK_STATUS_INTERNAL_ERROR);
-		}
-	}
-	else
-	{
-		if ( QwenProject(LM_FMT_BF16, layer->index_qk, 0, state->normed, state->index_qk, rows, c->hidden, QwenIndexWidth(c), exact, sms, stream, force_stream) != LM_LAUNCH_OK )
-			SPARK_FAIL(SPARK_STATUS_INTERNAL_ERROR);
-		if ( c->index_dim <= 256u && (c->index_dim & 7u) == 0u && c->index_heads + 1u <= QH_THREADS / LM_WARP_LANES && c->rope_dim == 64u )
-		{
-			if ( QwenSkl2LaunchArgs((uint32_t)QWENSKL2_index_q_prep_256, rows, 1u, 1u, QH_THREADS, 1u, 0u, stream, qa, 15u) != SPARK_GPU_SUCCESS ) SPARK_FAIL(SPARK_STATUS_INTERNAL_ERROR);
-		}
-		else if ( LmSplit2RowsLaunch(state->index_qk, state->index_query, state->index_key, rows, q_dim, c->index_dim, stream) != SPARK_GPU_SUCCESS ||
-			NormSkl2_head_rmsnorm_f32_pdl_bf16(c->index_heads, rows, 1u, 0u, 1u, stream, state->index_query, layer->index_q_norm, state->index_query, rows, c->index_heads, c->index_dim, QH_EPSILON, 1.0f) != SPARK_GPU_SUCCESS ||
-			LmRopePerHeadLaunchC(LM_ROPE_HALF_SPLIT, LM_ROPE_FP32, state->index_query, step->positions, c->index_heads, c->index_dim, c->rope_dim, c->rope_theta, 0, 1.0f, 0u, rows, stream) != SPARK_GPU_SUCCESS )
-			SPARK_FAIL(SPARK_STATUS_INTERNAL_ERROR);
-	}
-	if ( step->commit == 0u && SparkGpuMemcpyAsync(state->replay_index + (uint64_t)layer->kv_index * c->verify_rows * c->index_dim, state->index_key, (uint64_t)rows * c->index_dim * sizeof(uint16_t), SPARK_GPU_COPY_DEVICE_TO_DEVICE, stream) != SPARK_GPU_SUCCESS )
-		SPARK_FAIL(SPARK_STATUS_IO_ERROR);
-	const SparkGpuArg ba[17] = { SparkGpuArgP(state->index_key), SparkGpuArgP(tail), SparkGpuArgP(layer->index_k_norm),
-		SparkGpuArgBuf(&state->index_views[layer->kv_index], 56u, 8u), SparkGpuArgP(step->sequence_of_row), SparkGpuArgP(step->positions),
-		SparkGpuArgP(state->row_lane), SparkGpuArgP(state->row_ordinal), SparkGpuArgP(step->sequence_row_begin), SparkGpuArgP(step->sequence_row_indices),
-		SparkGpuArgP(step->recurrent_index), SparkGpuArgU32(c->index_dim), SparkGpuArgU32(c->index_ratio), SparkGpuArgU32(idx_ps),
-		SparkGpuArgU32(c->rope_dim), SparkGpuArgF32(rope_step), SparkGpuArgF32(QH_EPSILON) };
-	if ( QwenSkl2LaunchArgs(c->index_dim == 64u ? (uint32_t)QWENSKL2_index_block_store_64 : (uint32_t)QWENSKL2_index_block_store_128, rows, 1u, 1u, c->index_dim, 1u, 0u, stream, ba, 17u) != SPARK_GPU_SUCCESS ||
-		QwenSkl2_index_tail_128(step->sequences, 1u, 1u, 0u, 1u, stream, state->index_key, tail, step->positions, step->sequence_row_begin, step->sequence_row_indices, step->recurrent_index, step->commit, 0, c->index_dim, c->index_ratio) != SPARK_GPU_SUCCESS )
-		SPARK_FAIL(SPARK_STATUS_INTERNAL_ERROR);
-	return CudaStageLaunched();
-}
-
-static inline SparkStatus QwenIndexSelect(QwenHybridState *state, const QwenHybridLayer *layer, const SparkStageRunnerStep *step, SparkGpuStream stream, bool prefill_unified, bool host_dense)
-{
-	if ( host_dense ) return SPARK_STATUS_OK;
-	const QwenHybridConfig *c = QwenCfg(state);
-	const CudaStageState *base = QwenBaseC(state);
-	const uint32_t rows = step->rows, deg = base->tp_degree, idx_blocks = QwenIndexBlocks(c), idx_ps = QwenIndexPageSlots(c);
-	const LmKvShardView *view = &state->index_views[layer->kv_index];
-	const uint32_t total_blocks = (prefill_unified ? step->gather_context : 0u) / c->index_ratio;
-	const uint32_t max_local = total_blocks > idx_blocks ? SparkKvShardGatherKeys(view->shard, total_blocks) : 0u;
-	const uint64_t cand_cap = (uint64_t)base->max_rows * idx_blocks * sizeof(uint64_t), gath_cap = (uint64_t)deg * cand_cap;
-	const uint64_t pack_b = (uint64_t)max_local * c->index_dim * 2u, keys_b = ((uint64_t)deg * pack_b + 63u) & ~(uint64_t)63u;
-	const uint64_t score_f = gath_cap > keys_b ? (gath_cap - keys_b) / 4u : 0u;
-	const float scale = 1.0f / sqrtf((float)c->index_dim);
-	if ( prefill_unified && total_blocks > idx_blocks && max_local != 0u && max_local <= base->max_rows && pack_b <= cand_cap && score_f >= total_blocks && c->index_dim <= c->hidden && ((c->index_heads * c->index_dim) & 7u) == 0u )
-	{
-		uint16_t *pack_buf = (uint16_t *)state->index_candidates, *keys_buf = (uint16_t *)state->index_gathered;
-		float *scores_buf = (float *)((uint8_t *)state->index_gathered + keys_b);
-		const uint32_t chunk_rows = (uint32_t)(score_f / total_blocks) < rows ? (uint32_t)(score_f / total_blocks) : rows;
-		if ( QwenSkl2_index_pack_local_keys_256(max_local, 1u, 1u, 0u, 1u, stream, view, step->sequence_of_row, total_blocks, max_local, deg > 1u ? pack_buf : keys_buf, c->index_dim, idx_ps) != SPARK_GPU_SUCCESS || CudaStageLaunched() != SPARK_STATUS_OK )
-			SPARK_FAIL(SPARK_STATUS_INTERNAL_ERROR);
-		if ( deg > 1u ) { const SparkStatus st = CudaStageRoundNoWire(base, stream, SPARK_TP_DEVICE_COLLECTIVE_OPERATION_ALL_GATHER, max_local, c->index_dim, pack_buf, keys_buf); if ( st != SPARK_STATUS_OK ) return st; }
-		for ( uint32_t first = 0u; first < rows; first += chunk_rows )
-		{
-			const uint32_t cnt = rows - first < chunk_rows ? rows - first : chunk_rows;
-			const SparkGpuArg ga[14] = { SparkGpuArgP(keys_buf), SparkGpuArgU32(max_local), SparkGpuArgU32(deg), SparkGpuArgP(state->index_query),
-				SparkGpuArgP(step->positions), SparkGpuArgU32(first), SparkGpuArgU32(cnt), SparkGpuArgU32(total_blocks), SparkGpuArgP(scores_buf),
-				SparkGpuArgF32(scale), SparkGpuArgU32(c->index_heads), SparkGpuArgU32(c->index_dim), SparkGpuArgU32(c->index_ratio), SparkGpuArgU32(idx_blocks) };
-			if ( QwenSkl2LaunchArgs(c->index_heads == 4u ? (uint32_t)QWENSKL2_index_gathered_score_h4_256 : (uint32_t)QWENSKL2_index_gathered_score_gen_256, (total_blocks + QH_THREADS - 1u) / QH_THREADS, cnt, 1u, QH_THREADS, 1u, 0u, stream, ga, 14u) != SPARK_GPU_SUCCESS ||
-				QwenSkl2_index_local_mask_from_scores_256(cnt, 1u, 1u, 0u, 1u, stream, scores_buf, total_blocks, step->positions, first, cnt, state->index_mask, state->index_mask_words, c->index_ratio, idx_blocks) != SPARK_GPU_SUCCESS )
-				SPARK_FAIL(SPARK_STATUS_INTERNAL_ERROR);
-		}
-		return CudaStageLaunched();
-	}
-	const SparkGpuArg sa[14] = { SparkGpuArgBuf(view, 56u, 8u), SparkGpuArgP(state->index_query), SparkGpuArgP(step->sequence_of_row),
-		SparkGpuArgP(step->context_length), SparkGpuArgP(step->positions), SparkGpuArgP(state->index_scores), SparkGpuArgP(state->index_candidates),
-		SparkGpuArgU32(state->index_local_stride), SparkGpuArgF32(scale), SparkGpuArgU32(c->index_heads),
-		SparkGpuArgU32(c->index_dim), SparkGpuArgU32(c->index_ratio), SparkGpuArgU32(idx_blocks), SparkGpuArgU32(idx_ps) };
-	if ( QwenSkl2LaunchArgs(c->index_heads == 4u ? (uint32_t)QWENSKL2_index_score_sharded_h4_256 : (uint32_t)QWENSKL2_index_score_sharded_gen_256, (state->index_local_stride + QH_THREADS - 1u) / QH_THREADS, rows, 1u, QH_THREADS, 1u, 0u, stream, sa, 14u) != SPARK_GPU_SUCCESS ||
-		QwenSkl2_index_local_topk_pack_256(rows, 1u, 1u, 0u, 1u, stream, view->shard.degree, view->shard.rank, view->shard.grain, state->index_scores, state->index_local_stride, step->sequence_of_row, step->context_length, step->positions, state->index_local_selected, state->index_candidates, c->index_ratio, idx_blocks) != SPARK_GPU_SUCCESS ||
-		CudaStageLaunched() != SPARK_STATUS_OK )
-		SPARK_FAIL(SPARK_STATUS_INTERNAL_ERROR);
-	const SparkStatus st = CudaStageRoundNoWire(base, stream, SPARK_TP_DEVICE_COLLECTIVE_OPERATION_ALL_GATHER, rows, idx_blocks * 4u, state->index_candidates, state->index_gathered);
-	if ( st != SPARK_STATUS_OK ) return st;
-	if ( QwenSkl2_index_gathered_select_mask_256(rows, 1u, 1u, 0u, 1u, stream, state->index_gathered, (uint32_t)((uint64_t)rows * idx_blocks), deg, step->sequence_of_row, step->context_length, step->positions, state->index_mask, state->index_mask_words, c->index_ratio, idx_blocks) != SPARK_GPU_SUCCESS )
-		SPARK_FAIL(SPARK_STATUS_INTERNAL_ERROR);
-	return CudaStageLaunched();
-}
-
-typedef struct QwenScanCtx { QwenPrefillSeqPlan *plan; uint32_t grain, degree, max_seq_rows, max_seq_prior, max_seq_peer, max_seq_total_ctx; } QwenScanCtx;
-
-static inline void QwenScanRun(void *v, uint32_t s, uint32_t seq_id, uint32_t r0, uint32_t len, uint32_t old_ctx)
-{
-	QwenScanCtx *x = (QwenScanCtx *)v;
-	QwenPrefillSeqPlan *p = x->plan;
-	const uint32_t total = old_ctx + len, b1 = (old_ctx + x->grain - 1u) / x->grain;
-	const uint32_t peerk = old_ctx != 0u ? (((b1 + x->degree - 1u) / x->degree) * x->grain) : 0u;
-	p->seq_id[s] = seq_id; p->row_begin[s] = r0; p->row_len[s] = len; p->old_ctx[s] = old_ctx;
-	p->prior_off[s] = p->total_prior; p->peer_off[s] = p->total_peer; p->peer_keys[s] = peerk;
-	p->total_prior += old_ctx; p->total_peer += peerk;
-	if ( len > x->max_seq_rows ) x->max_seq_rows = len;
-	if ( old_ctx > x->max_seq_prior ) x->max_seq_prior = old_ctx;
-	if ( peerk > x->max_seq_peer ) x->max_seq_peer = peerk;
-	if ( total > x->max_seq_total_ctx ) x->max_seq_total_ctx = total;
-}
-
+#include "qwen38_hybrid_gdn.h"
 #include "qwen38_hybrid_attn_helpers.h"
-
-static inline SparkStatus QwenAttention(
-	QwenHybridState *state,
-	const QwenHybridFrame *frame,
-	const QwenHybridLayer *layer)
-{
-	QwenAttnCtx a;
-	SparkStatus status = QwenAttnInit(&a, state, frame, layer);
-	if ( status != SPARK_STATUS_OK )
-	{
-		return status;
-	}
-	status = QwenAttnSetup(&a);
-	if ( status != SPARK_STATUS_OK )
-	{
-		return status;
-	}
-	QwenAttnPlan(&a);
-	if ( QwenPrefillFits(&a) )
-	{
-		return QwenPrefillRun(&a);
-	}
-	return QwenDecodeRun(&a);
-}
-
 #include "qwen38_hybrid_moe_helpers.h"
+#include "qwen38_hybrid_ple.h"
 
-static inline SparkStatus QwenMoe(
-	QwenHybridState *state,
-	const QwenHybridLayer *layer,
-	const SparkStageRunnerStep *step,
-	uint32_t first,
-	uint32_t rows,
-	SparkGpuStream stream)
+static inline SparkStatus QwenDumpLayer(
+	QwenHybridState *s, uint32_t layer, const QwenHybridFrame *f,
+	const uint16_t *hidden, const uint16_t *partial)
 {
-	const QwenHybridConfig *c = QwenCfg(state);
-	const uint32_t routes = rows * c->top_k, exact = QwenExact(step);
-	const bool prefill = CudaStagePrefillWave(step);
-	const QwenMoeCtx x = {
-		state, layer, step, c, state->normed + (uint64_t)first * c->hidden,
-		stream, first, rows, step->multiprocessors, routes, exact,
-		(routes + c->experts - 1u) / c->experts, prefill,
-		!prefill && (rows < LM_SKINNY_ROWS_WIDE || exact != 0u),
-		prefill || (exact == 0u && rows > LM_SKINNY_ROWS_WIDE),
-		LmWeightCodecFormatC(c->expert_codec)
-	};
-	const bool nvfp4_align = (c->hidden % 128u) == 0u && (c->moe_inter % 128u) == 0u;
-	const bool nvfp4_ok = c->expert_codec == SPARK_WEIGHT_CODEC_NVFP4_E2M1 && nvfp4_align;
-	const bool bf16_align = (c->hidden & 63u) == 0u && (c->moe_inter & 63u) == 0u && c->local_experts <= 256u;
-	const bool bf16_ok = c->expert_codec == SPARK_WEIGHT_CODEC_BF16 && bf16_align;
-	bool sh_act = false;
-	SparkStatus st = QwenMoeProjectInit(&x);
-	if ( st != SPARK_STATUS_OK )
+	const QwenHybridConfig *c = QwenCfg(s);
+	const SparkStageRunnerStep *step = f->step;
+	bool hyper = QwenIsHyper(c);
+	uint32_t width = (hyper && layer != 0xffffffffu) ? QwenResidual(c) : c->hidden;
+	uint32_t header[4] = { hyper ? 0x484c5751u : 0x444c5751u, layer, step->rows, width };
+	uint64_t vals = (uint64_t)step->rows * width,
+		parts = (uint64_t)step->rows * c->hidden;
+	STG_REQ(SparkGpuStreamSynchronize(f->stream) == SPARK_GPU_SUCCESS, SPARK_STATUS_IO_ERROR);
+	STG_REQ(SparkGpuMemcpy(
+		s->dump_positions, step->positions, (size_t)step->rows * sizeof(uint32_t),
+		SPARK_GPU_COPY_DEVICE_TO_HOST) == SPARK_GPU_SUCCESS, SPARK_STATUS_IO_ERROR);
+	STG_REQ(SparkGpuMemcpy(
+		s->dump_rows, hidden, (size_t)vals * sizeof(uint16_t),
+		SPARK_GPU_COPY_DEVICE_TO_HOST) == SPARK_GPU_SUCCESS, SPARK_STATUS_IO_ERROR);
+	if ( partial )
 	{
-		return st;
+		STG_REQ(SparkGpuMemcpy(
+			s->dump_rows + vals, partial, (size_t)parts * sizeof(uint16_t),
+			SPARK_GPU_COPY_DEVICE_TO_HOST) == SPARK_GPU_SUCCESS, SPARK_STATUS_IO_ERROR);
 	}
-	st = QwenMoeRoute(&x);
-	if ( st != SPARK_STATUS_OK )
-	{
-		return st;
-	}
-	if ( nvfp4_ok )
-	{
-		st = x.wide
-			? QwenMoeNvfp4Prefill(&x)
-			: QwenMoeNvfp4Skinny(&x, QwenLaneBucket(c->hidden >> 5u), QwenLaneBucket(c->moe_inter >> 5u));
-	}
-	else if ( bf16_ok )
-	{
-		st = x.wide ? QwenMoeBf16Prefill(&x) : QwenMoeBf16Skinny(&x);
-	}
-	else
-	{
-		st = QwenMoeGenericExperts(&x);
-	}
-	if ( st != SPARK_STATUS_OK )
-	{
-		return st;
-	}
-	st = QwenMoeSharedPrep(&x, &sh_act);
-	if ( st != SPARK_STATUS_OK )
-	{
-		return st;
-	}
-	return QwenMoeFinalize(&x, sh_act);
-}
-
-static inline SparkStatus QwenFfn(QwenHybridState *state, const QwenHybridFrame *frame, const QwenHybridLayer *layer)
-{
-	const QwenHybridConfig *c = QwenCfg(state);
-	const SparkStageRunnerStep *step = frame->step;
-	SparkGpuStream stream = frame->stream;
-	if ( c->moe != 0u ) return QwenMoe(state, layer, step, 0u, step->rows, stream);
-	const uint32_t rows = step->rows, sms = step->multiprocessors, exact = QwenExact(step);
-	const bool prefill = CudaStagePrefillWave(step);
-	const QwenQuantSwigluDesc qd = {
-		layer->ffn_gate_up, layer->ffn_gate_up_scale, 0, state->normed, state->intermediate, c->hidden, state->ffn_rows
-	};
-	bool fused = rows == 1u && !prefill && (state->linear_bytes == 2u
-		? LmSkinnySwigluC(LM_FMT_BF16, layer->ffn_gate_up, state->normed, state->intermediate, c->hidden, state->ffn_rows, stream) == LM_LAUNCH_OK
-		: ((state->linear_codec == SPARK_WEIGHT_CODEC_NVFP4_E2M1 || state->linear_bytes == 1u) &&
-			QwenQuantSwigluRun(&qd, state->linear_codec != SPARK_WEIGHT_CODEC_NVFP4_E2M1, stream)));
-	if ( !fused && state->linear_bytes == 2u && c->hidden >= 256u && (c->hidden & 7u) == 0u && (state->ffn_rows & 1u) == 0u )
-	{
-		const bool use_mma = (prefill || (exact == 0u && rows >= LM_SKINNY_ROWS_WIDE)) && (c->hidden % 64u) == 0u;
-		const SparkGpuArg a[6] = { SparkGpuArgP(layer->ffn_gate_up), SparkGpuArgP(state->normed), SparkGpuArgP(state->intermediate), SparkGpuArgU32(rows), SparkGpuArgU32(c->hidden), SparkGpuArgU32(state->ffn_rows) };
-		if ( use_mma || (rows >= 2u && rows <= 32u) ) LmWeightPrefetchNote(stream, layer->ffn_gate_up, (uint64_t)2u * state->ffn_rows * c->hidden * sizeof(uint16_t));
-		if ( use_mma )
-		{
-			static const uint32_t kIds[4] = { QWENSKL2_qwen_bf16_fused_swiglu_mma_16x64, QWENSKL2_qwen_bf16_fused_swiglu_mma_32x64, QWENSKL2_qwen_bf16_fused_swiglu_mma_64x32, QWENSKL2_qwen_bf16_fused_swiglu_mma_128x64 };
-			const bool sm16 = rows <= 16u && state->ffn_rows < 1280u && (c->hidden % 256u) == 0u;
-			const uint32_t idx = rows <= 16u ? 0u : (rows <= 32u ? 1u : (rows <= 96u ? 2u : 3u)), tm = 16u << idx, tn = sm16 ? 16u : (idx == 2u ? 32u : 64u);
-			if ( QwenSkl2LaunchArgs(sm16 ? (uint32_t)QWENSKL2_qwen_shared_gate_up_swiglu_wide_16 : kIds[idx], ((rows + tm - 1u) / tm) * ((state->ffn_rows + tn - 1u) / tn), 1u, 1u, idx == 0u ? 128u : 256u, 1u, sm16 ? 49152u : (idx == 3u ? 3u * 256u * 128u : 0u), stream, a, 6u) != SPARK_GPU_SUCCESS )
-				SPARK_FAIL(SPARK_STATUS_INTERNAL_ERROR);
-			fused = true;
-		}
-		else if ( rows >= 2u && rows <= 32u )
-		{
-			static const uint32_t kIds[4] = { QWENSKL2_qwen_exact_bf16_gate_up_swiglu_w1x4_r4_n4, QWENSKL2_qwen_exact_bf16_gate_up_swiglu_w2x4_r4_n4, QWENSKL2_qwen_exact_bf16_gate_up_swiglu_w4x2_r4_n4, QWENSKL2_qwen_exact_bf16_gate_up_swiglu_w4x2_r8_n2 };
-			const uint32_t tn = rows <= 8u ? 16u : (rows <= 16u ? 8u : 4u);
-			if ( QwenSkl2LaunchArgs(kIds[rows <= 4u ? 0u : (rows <= 8u ? 1u : (rows <= 16u ? 2u : 3u))], (state->ffn_rows + tn - 1u) / tn, 1u, 1u, rows <= 4u ? 128u : 256u, 1u, 0u, stream, a, 6u) != SPARK_GPU_SUCCESS )
-				SPARK_FAIL(SPARK_STATUS_INTERNAL_ERROR);
-			fused = true;
-		}
-	}
-	if ( !fused && (state->linear_codec == SPARK_WEIGHT_CODEC_NVFP4_E2M1 || state->linear_bytes == 1u) )
-	{
-		const QwenFp8SwigluDesc fd = { layer->ffn_gate_up, layer->ffn_gate_up_scale, state->normed, state->intermediate, rows, c->hidden, state->ffn_rows, { 0u, 0u, 0u } };
-		fused = QwenQuantGuRun(&fd, state->linear_codec == SPARK_WEIGHT_CODEC_NVFP4_E2M1, state->linear_bytes == 1u, stream);
-	}
-	if ( (!fused && (QwenLinear(state, layer->ffn_gate_up, layer->ffn_gate_up_scale, state->normed, state->gate_up, rows, c->hidden, 2u * state->ffn_rows, exact, sms, stream, prefill) != LM_LAUNCH_OK ||
-		QwenSwigluRun(state->gate_up, state->intermediate, rows, state->ffn_rows, stream) != SPARK_GPU_SUCCESS)) ||
-		CudaStageLaunched() != SPARK_STATUS_OK ||
-		QwenLinear(state, layer->ffn_down, layer->ffn_down_scale, state->intermediate, state->partial, rows, state->ffn_rows, c->hidden, exact, sms, stream, prefill) != LM_LAUNCH_OK )
-		SPARK_FAIL(SPARK_STATUS_INTERNAL_ERROR);
-	return SPARK_STATUS_OK;
-}
-
-static inline SparkStatus QwenDumpLayer(QwenHybridState *state, uint32_t layer, const SparkStageRunnerStep *step, const uint16_t *hidden, const uint16_t *partial, SparkGpuStream stream)
-{
-	const QwenHybridConfig *c = QwenCfg(state);
-	const bool hyper = QwenIsHyper(c);
-	const uint32_t width = hyper && layer != 0xffffffffu ? QwenResidual(c) : c->hidden, header[4] = { hyper ? 0x484c5751u : 0x444c5751u, layer, step->rows, width };
-	const uint64_t vals = (uint64_t)step->rows * width, parts = (uint64_t)step->rows * c->hidden;
-	if ( SparkGpuStreamSynchronize(stream) != SPARK_GPU_SUCCESS ||
-		SparkGpuMemcpy(state->dump_positions, step->positions, (size_t)step->rows * sizeof(uint32_t), SPARK_GPU_COPY_DEVICE_TO_HOST) != SPARK_GPU_SUCCESS ||
-		SparkGpuMemcpy(state->dump_rows, hidden, (size_t)vals * sizeof(uint16_t), SPARK_GPU_COPY_DEVICE_TO_HOST) != SPARK_GPU_SUCCESS ||
-		(partial != 0 && SparkGpuMemcpy(state->dump_rows + vals, partial, (size_t)parts * sizeof(uint16_t), SPARK_GPU_COPY_DEVICE_TO_HOST) != SPARK_GPU_SUCCESS) )
-		SPARK_FAIL(SPARK_STATUS_IO_ERROR);
-	if ( !partial ) memset(state->dump_rows + vals, 0, (size_t)parts * sizeof(uint16_t));
-	fwrite(header, sizeof(uint32_t), hyper ? 4u : 3u, state->dump);
-	fwrite(state->dump_positions, sizeof(uint32_t), step->rows, state->dump);
+	else memset(s->dump_rows + vals, 0, (size_t)parts * sizeof(uint16_t));
+	fwrite(header, sizeof(uint32_t), hyper ? 4u : 3u, s->dump);
+	fwrite(s->dump_positions, sizeof(uint32_t), step->rows, s->dump);
 	if ( hyper && layer == 0xffffffffu )
 	{
-		if ( !step->token_ids || SparkGpuMemcpy(state->dump_positions, step->token_ids, (size_t)step->rows * sizeof(uint32_t), SPARK_GPU_COPY_DEVICE_TO_HOST) != SPARK_GPU_SUCCESS )
-			SPARK_FAIL(SPARK_STATUS_IO_ERROR);
-		fwrite(state->dump_positions, sizeof(uint32_t), step->rows, state->dump);
+		STG_REQ(step->token_ids && SparkGpuMemcpy(
+			s->dump_positions, step->token_ids, (size_t)step->rows * sizeof(uint32_t),
+			SPARK_GPU_COPY_DEVICE_TO_HOST) == SPARK_GPU_SUCCESS, SPARK_STATUS_IO_ERROR);
+		fwrite(s->dump_positions, sizeof(uint32_t), step->rows, s->dump);
 	}
-	fwrite(state->dump_rows, sizeof(uint16_t), (size_t)(vals + parts), state->dump);
-	fflush(state->dump);
+	fwrite(s->dump_rows, sizeof(uint16_t), (size_t)(vals + parts), s->dump);
+	fflush(s->dump);
 	return SPARK_STATUS_OK;
 }
 
-static inline SparkStatus QwenHcPre(QwenHybridState *state, const float *norm, const uint16_t *down, const uint16_t *up, const uint16_t *inject,
-	uint16_t *mixed, uint32_t rows, uint32_t exact, uint32_t sms, SparkGpuStream stream, bool prefill_u)
+static inline SparkStatus QwCheckStepBegin(const QwenHybridState *s, const SparkStageRunnerStep *step)
 {
-	const QwenHybridConfig *c = QwenCfg(state);
-	if ( !QwenIsHyper(c) ) return CudaStageLaunched();
-	const uint32_t res_w = QwenResidual(c), hb = QwenHiddenBucket(c->hidden);
-	const bool skinny = !prefill_u && (rows < LM_SKINNY_ROWS_WIDE || exact != 0u);
-	if ( state->hc_pending_inject != 0u )
-	{
-		static const uint32_t kIn[3] = { QWENSKL2_hc_inject_norm_256_w2048, QWENSKL2_hc_inject_norm_256_w4096, QWENSKL2_hc_inject_norm_256_w8192 };
-		state->hc_pending_inject = 0u;
-		const SparkGpuArg ia[8] = { SparkGpuArgP(state->residual), SparkGpuArgP(state->partial), SparkGpuArgP(state->hc_inject), SparkGpuArgP(norm), SparkGpuArgP(state->hc_normed), SparkGpuArgU32(c->streams), SparkGpuArgU32(c->hidden), SparkGpuArgF32(QH_EPSILON) };
-		if ( QwenSkl2LaunchArgs(kIn[hb], c->streams, rows, 1u, QH_THREADS, 1u, 0u, stream, ia, 8u) != SPARK_GPU_SUCCESS ) SPARK_FAIL(SPARK_STATUS_INTERNAL_ERROR);
-	}
-	else
-	{
-		static const uint32_t kGn[3] = { QWENSKL2_hc_group_rmsnorm_256_w2048, QWENSKL2_hc_group_rmsnorm_256_w4096, QWENSKL2_hc_group_rmsnorm_256_w8192 };
-		const SparkGpuArg ga[6] = { SparkGpuArgP(state->residual), SparkGpuArgP(norm), SparkGpuArgP(state->hc_normed), SparkGpuArgU32(c->streams), SparkGpuArgU32(c->hidden), SparkGpuArgF32(QH_EPSILON) };
-		if ( QwenSkl2LaunchArgs(kGn[hb], c->streams, rows, 1u, QH_THREADS, 1u, 0u, stream, ga, 6u) != SPARK_GPU_SUCCESS ) SPARK_FAIL(SPARK_STATUS_INTERNAL_ERROR);
-	}
-	const SparkGpuArg da[9] = { SparkGpuArgP(down), SparkGpuArgP(inject), SparkGpuArgP(state->hc_normed), SparkGpuArgP(state->hc_low),
-		SparkGpuArgP(inject ? state->hc_inject : 0), SparkGpuArgU32(rows), SparkGpuArgU32(c->streams), SparkGpuArgU32(c->hidden), SparkGpuArgU32(c->hc_low_rank) };
-	const SparkGpuArg ua[8] = { SparkGpuArgP(up), SparkGpuArgP(state->hc_low), SparkGpuArgP(state->hc_normed), SparkGpuArgP(mixed),
-		SparkGpuArgU32(rows), SparkGpuArgU32(c->streams), SparkGpuArgU32(c->hidden), SparkGpuArgU32(c->hc_low_rank) };
-	if ( skinny )
-	{
-		static const uint32_t kDn[3][3] = {
-			{ QWENSKL2_hc_down_gate_inject_skinny_t32_r1, QWENSKL2_hc_down_gate_inject_skinny_t32_r4, QWENSKL2_hc_down_gate_inject_skinny_t32_r8 },
-			{ QWENSKL2_hc_down_gate_inject_skinny_t128_r1, QWENSKL2_hc_down_gate_inject_skinny_t128_r4, QWENSKL2_hc_down_gate_inject_skinny_t128_r8 },
-			{ QWENSKL2_hc_down_gate_inject_skinny_t256_r1, QWENSKL2_hc_down_gate_inject_skinny_t256_r4, QWENSKL2_hc_down_gate_inject_skinny_t256_r8 }
-		};
-		static const uint32_t kUp[2][3] = {
-			{ QWENSKL2_hc_up_mix_skinny_r4_l8, QWENSKL2_hc_up_mix_skinny_r4_l16, QWENSKL2_hc_up_mix_skinny_r4_l32 },
-			{ QWENSKL2_hc_up_mix_skinny_r1_l8, QWENSKL2_hc_up_mix_skinny_r1_l16, QWENSKL2_hc_up_mix_skinny_r1_l32 }
-		};
-		const uint32_t ti = res_w >= 2048u ? 2u : (res_w >= 1024u ? 1u : 0u), ri = rows == 1u ? 0u : (rows <= 4u ? 1u : 2u);
-		const uint32_t th = ti == 2u ? 256u : (ti == 1u ? 128u : 32u), rg = ri == 0u ? 1u : (ri == 1u ? 4u : 8u);
-		const uint32_t lb = QwenLaneBucket(c->hc_low_rank >> 3u), cb = (c->hidden + (QH_THREADS / (8u << lb)) - 1u) / (QH_THREADS / (8u << lb));
-		if ( QwenSkl2LaunchArgs(kDn[ti][ri], (c->hc_low_rank + (inject ? c->streams : 0u)) * ((rows + rg - 1u) / rg), 1u, 1u, th, 1u, 0u, stream, da, 9u) != SPARK_GPU_SUCCESS ||
-			QwenSkl2LaunchArgs(kUp[rows == 1u ? 1u : 0u][lb], rows == 1u ? cb : cb * ((rows + 3u) / 4u), 1u, 1u, QH_THREADS, 1u, 0u, stream, ua, 8u) != SPARK_GPU_SUCCESS )
-			SPARK_FAIL(SPARK_STATUS_INTERNAL_ERROR);
-	}
-	else if ( (res_w % 64u) == 0u && (c->hc_low_rank % 64u) == 0u && (c->hidden % 64u) == 0u )
-	{
-		static const uint32_t kUp[4] = { QWENSKL2_qwen_hc_up_mix_mma_16, QWENSKL2_qwen_hc_up_mix_mma_32, QWENSKL2_qwen_hc_up_mix_mma_64, QWENSKL2_qwen_hc_up_mix_mma_128 };
-		const bool u32 = ((res_w % 256u) == 0u) ? (rows <= 160u) : (rows <= 32u);
-		const uint32_t tdn = u32 ? 32u : 64u, ui = rows >= 128u ? 3u : (rows > 32u ? 2u : ((rows > 16u || (res_w % 256u) != 0u) ? 1u : 0u)), utm = 16u << ui;
-		const uint32_t dnid = u32 ? (inject ? (uint32_t)QWENSKL2_qwen_hc_down_gate_inject_mma_32x32 : (uint32_t)QWENSKL2_qwen_hc_down_gate_mma_32x32)
-			: (inject ? (uint32_t)QWENSKL2_qwen_hc_down_gate_inject_mma_64x64 : (uint32_t)QWENSKL2_qwen_hc_down_gate_mma_64x64);
-		if ( QwenSkl2LaunchArgs(dnid, ((rows + tdn - 1u) / tdn) * ((c->hc_low_rank + (inject ? c->streams : 0u) + tdn - 1u) / tdn), 1u, 1u, 128u, 1u, 0u, stream, da, 9u) != SPARK_GPU_SUCCESS ||
-			QwenSkl2LaunchArgs(kUp[ui], ((rows + utm - 1u) / utm) * (c->hidden / 64u), 1u, 1u, ui == 3u ? 256u : 128u, 1u, 0u, stream, ua, 8u) != SPARK_GPU_SUCCESS )
-			SPARK_FAIL(SPARK_STATUS_INTERNAL_ERROR);
-	}
-	else if ( QwenProject(LM_FMT_BF16, down, 0, state->hc_normed, state->hc_low, rows, res_w, c->hc_low_rank, exact, sms, stream, prefill_u) != LM_LAUNCH_OK ||
-		QwenSkl2_hc_gate_256(LmVecBlocksC((uint64_t)rows * c->hc_low_rank, QH_THREADS), 1u, 1u, 0u, 1u, stream, state->hc_low, (uint64_t)rows * c->hc_low_rank, (float)c->streams) != SPARK_GPU_SUCCESS ||
-		QwenProject(LM_FMT_BF16, up, 0, state->hc_low, state->hc_up, rows, c->hc_low_rank, res_w, exact, sms, stream, prefill_u) != LM_LAUNCH_OK ||
-		QwenSkl2_hc_mix_vec_256(rows, 1u, 1u, 0u, 1u, stream, state->hc_up, state->hc_normed, mixed, c->streams, c->hidden) != SPARK_GPU_SUCCESS ||
-		(inject != 0 && QwenSkl2_hc_inject_weights_vec_256(rows, 1u, 1u, 0u, 1u, stream, state->hc_normed, inject, state->hc_inject, c->streams, c->hidden) != SPARK_GPU_SUCCESS) )
-		SPARK_FAIL(SPARK_STATUS_INTERNAL_ERROR);
-	return CudaStageLaunched();
-}
-
-static inline SparkStatus QwenHcInject(QwenHybridState *s, uint32_t rows, SparkGpuStream stream)
-{
+	const CudaStageState *base = QwenBaseC(s);
 	const QwenHybridConfig *c = QwenCfg(s);
-	if ( QwenSkl2_hc_inject_256(LmVecBlocksC(QwenResidual(c), QH_THREADS), rows, 1u, 0u, 1u, stream, s->residual, s->partial, s->hc_inject, c->streams, c->hidden) != SPARK_GPU_SUCCESS )
-		SPARK_FAIL(SPARK_STATUS_INTERNAL_ERROR);
-	return CudaStageLaunched();
-}
-
-static inline SparkStatus QwenPleRecur(QwenHybridState *s, const SparkStageRunnerStep *step, const uint16_t *conv_in, const uint32_t *kept, uint32_t commit, SparkGpuStream stream)
-{
-	const QwenHybridConfig *c = QwenCfg(s);
-	if ( LmCausalConvLaunchC(c->ple_conv, LM_CONV_SWISH, 0u, c->ple_dilation, s->ple_window, step->recurrent_index, step->sequence_row_begin, kept, conv_in, s->ple_conv_weight, s->ple_conv_out, QwenResidual(c), step->sequences, commit, step->sequence_row_indices, step->rows, stream, 0) != SPARK_GPU_SUCCESS ||
-		QwenSkl2_ngram_history_64((step->sequences + 63u) / 64u, 1u, 1u, 0u, 1u, stream, step->token_ids, 0, step->sequence_row_begin, step->sequence_row_indices, step->recurrent_index, s->ple_history, QH_PLE_HISTORY, step->sequences, c->ple_orders, commit, kept) != SPARK_GPU_SUCCESS )
-		SPARK_FAIL(SPARK_STATUS_INTERNAL_ERROR);
-	return CudaStageLaunched();
-}
-
-static inline SparkStatus QwenPle(QwenHybridState *state, const QwenHybridFrame *frame)
-{
-	const QwenHybridConfig *c = QwenCfg(state);
-	const CudaStageState *base = QwenBaseC(state);
-	const SparkStageRunnerStep *step = frame->step;
-	SparkGpuStream stream = frame->stream;
-	const uint32_t rows = step->rows, sms = step->multiprocessors, exact = QwenExact(step), res_w = QwenResidual(c), ple_cols = QwenPleColumns(c), hb = QwenHiddenBucket(c->hidden);
-	const uint64_t elems = (uint64_t)rows * res_w;
-	SparkStatus status;
-	if ( !step->token_ids ) SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
-	if ( state->hc_pending_inject != 0u ) { state->hc_pending_inject = 0u; status = QwenHcInject(state, rows, stream); if ( status != SPARK_STATUS_OK ) return status; }
-	CudaStageRowState(base, c->ple_layer, SPARK_STAGE_RUNNER_ROW_STATE_READ);
-	if ( QwenSkl2_ngram_hash_64((rows + 63u) / 64u, 1u, 1u, 0u, 1u, stream, step->token_ids, 0, step->positions, state->row_lane, state->row_ordinal, step->sequence_row_begin, step->sequence_row_indices, step->recurrent_index, state->ple_history, QH_PLE_HISTORY, state->ple_multipliers, state->ple_vocab_sizes, state->ple_offsets, state->ple_ids, rows, c->ple_orders, c->ple_heads_per_order, c->ple_eos, c->ple_eos, 1u) != SPARK_GPU_SUCCESS ||
-		(c->ple_table_codec == SPARK_WEIGHT_CODEC_BF16
-			? QwenSkl2_ngram_gather_bf16_256(rows, ple_cols, 1u, 0u, 1u, stream, state->ple_ids, state->ple_table, 0, state->ple_embed, state->ple_table_first, state->ple_table_rows, ple_cols, c->ple_head_dim)
-			: QwenSkl2_ngram_gather_scaled_256(rows, ple_cols, 1u, 0u, 1u, stream, state->ple_ids, state->ple_table, (const uint8_t *)state->ple_table_scale, state->ple_embed, state->ple_table_first, state->ple_table_rows, ple_cols, c->ple_head_dim)) != SPARK_GPU_SUCCESS )
-		SPARK_FAIL(SPARK_STATUS_INTERNAL_ERROR);
-	status = CudaStageLaunched();
-	if ( status == SPARK_STATUS_OK ) status = CudaStageRound(base, stream, SPARK_TP_DEVICE_COLLECTIVE_OPERATION_ALL_REDUCE_SUM_BF16, rows, 0u, state->ple_embed, state->ple_embed);
-	if ( status != SPARK_STATUS_OK ) return status;
-	if ( !CudaStagePrefillWave(step) && (rows < LM_SKINNY_ROWS_WIDE || exact != 0u) )
+	STG_REQ(step->rows && step->rows <= base->max_rows && step->sequences <= base->slots,
+		SPARK_STATUS_CAPACITY_EXCEEDED);
+	STG_REQ(step->commit || step->rows <= c->verify_rows, SPARK_STATUS_CAPACITY_EXCEEDED);
+	if ( !step->commit )
 	{
-		const QwenBf16Part parts[2] = { { state->ple_key_weight, state->ple_key, res_w, 0u }, { state->ple_value_weight, state->ple_value, c->hidden, 0u } };
-		if ( QwenLaunchBf16MultiOrSkinny(parts, 2u, state->ple_embed, rows, c->hidden, exact, stream) != LM_LAUNCH_OK ) SPARK_FAIL(SPARK_STATUS_INTERNAL_ERROR);
+		STG_REQ(!QwenGdnLayers(c) || (s->replay_qkv && s->replay_ba), SPARK_STATUS_UNSUPPORTED);
+		STG_REQ((!QwenIsPle(c) || s->replay_ple) && (!QwenIsIndexer(c) || s->replay_index),
+			SPARK_STATUS_UNSUPPORTED);
 	}
-	else if ( QwenProject(LM_FMT_BF16, state->ple_key_weight, 0, state->ple_embed, state->ple_key, rows, c->hidden, res_w, exact, sms, stream, CudaStagePrefillWave(step)) != LM_LAUNCH_OK ||
-		QwenProject(LM_FMT_BF16, state->ple_value_weight, 0, state->ple_embed, state->ple_value, rows, c->hidden, c->hidden, exact, sms, stream, CudaStagePrefillWave(step)) != LM_LAUNCH_OK )
-		SPARK_FAIL(SPARK_STATUS_INTERNAL_ERROR);
-	if ( (c->hidden & 7u) == 0u && c->hidden <= QH_THREADS * LM_RMS_NORM_STAGED )
+	if ( step->tree )
 	{
-		static const uint32_t kP[3] = { QWENSKL2_ple_key_query_gate_norm_256_w2048, QWENSKL2_ple_key_query_gate_norm_256_w4096, QWENSKL2_ple_key_query_gate_norm_256_w8192 };
-		const SparkGpuArg pa[11] = { SparkGpuArgP(state->ple_key), SparkGpuArgP(state->residual), SparkGpuArgP(state->ple_value), SparkGpuArgP(state->ple_norm_key), SparkGpuArgP(state->ple_norm_query), SparkGpuArgP(state->ple_norm_conv), SparkGpuArgP(state->ple_gated), SparkGpuArgP(state->ple_conv_in), SparkGpuArgU32(c->streams), SparkGpuArgU32(c->hidden), SparkGpuArgF32(QH_EPSILON) };
-		if ( QwenSkl2LaunchArgs(kP[hb], c->streams, rows, 1u, QH_THREADS, 1u, 0u, stream, pa, 11u) != SPARK_GPU_SUCCESS ) SPARK_FAIL(SPARK_STATUS_INTERNAL_ERROR);
+		STG_REQ(QwenTreeVerify(c) && !step->commit && step->sequences == 1u, SPARK_STATUS_UNSUPPORTED);
+		STG_REQ(s->gdn_snapshots && step->slots && step->fork_positions, SPARK_STATUS_UNSUPPORTED);
+		STG_REQ(step->slot_offsets && step->parent_rows, SPARK_STATUS_UNSUPPORTED);
+		STG_REQ(step->state_loads && step->state_saves, SPARK_STATUS_UNSUPPORTED);
 	}
-	else
-	{
-		static const uint32_t kGn[3] = { QWENSKL2_hc_group_rmsnorm_256_w2048, QWENSKL2_hc_group_rmsnorm_256_w4096, QWENSKL2_hc_group_rmsnorm_256_w8192 };
-		const SparkGpuArg a0[6] = { SparkGpuArgP(state->ple_key), SparkGpuArgP(state->ple_norm_key), SparkGpuArgP(state->ple_key), SparkGpuArgU32(c->streams), SparkGpuArgU32(c->hidden), SparkGpuArgF32(QH_EPSILON) };
-		const SparkGpuArg a1[6] = { SparkGpuArgP(state->residual), SparkGpuArgP(state->ple_norm_query), SparkGpuArgP(state->ple_query), SparkGpuArgU32(c->streams), SparkGpuArgU32(c->hidden), SparkGpuArgF32(QH_EPSILON) };
-		const SparkGpuArg a2[6] = { SparkGpuArgP(state->ple_gated), SparkGpuArgP(state->ple_norm_conv), SparkGpuArgP(state->ple_conv_in), SparkGpuArgU32(c->streams), SparkGpuArgU32(c->hidden), SparkGpuArgF32(QH_EPSILON) };
-		if ( QwenSkl2LaunchArgs(kGn[hb], c->streams, rows, 1u, QH_THREADS, 1u, 0u, stream, a0, 6u) != SPARK_GPU_SUCCESS ||
-			QwenSkl2LaunchArgs(kGn[hb], c->streams, rows, 1u, QH_THREADS, 1u, 0u, stream, a1, 6u) != SPARK_GPU_SUCCESS ||
-			QwenSkl2_hc_key_gate_256(c->streams, rows, 1u, 0u, 1u, stream, state->ple_key, state->ple_query, state->ple_value, state->ple_gated, c->streams, c->hidden) != SPARK_GPU_SUCCESS ||
-			QwenSkl2LaunchArgs(kGn[hb], c->streams, rows, 1u, QH_THREADS, 1u, 0u, stream, a2, 6u) != SPARK_GPU_SUCCESS )
-			SPARK_FAIL(SPARK_STATUS_INTERNAL_ERROR);
-	}
-	if ( step->commit == 0u && SparkGpuMemcpyAsync(state->replay_ple, state->ple_conv_in, elems * sizeof(uint16_t), SPARK_GPU_COPY_DEVICE_TO_DEVICE, stream) != SPARK_GPU_SUCCESS ) SPARK_FAIL(SPARK_STATUS_IO_ERROR);
-	status = QwenPleRecur(state, step, state->ple_conv_in, 0, step->commit, stream);
-	if ( status != SPARK_STATUS_OK ) return status;
-	if ( QwenSkl2_hc_add_256(LmVecBlocksC(elems, QH_THREADS), 1u, 1u, 0u, 1u, stream, state->residual, state->ple_gated, state->ple_conv_out, elems) != SPARK_GPU_SUCCESS ) SPARK_FAIL(SPARK_STATUS_INTERNAL_ERROR);
-	CudaStageRowState(base, c->ple_layer, SPARK_STAGE_RUNNER_ROW_STATE_WRITTEN);
-	return CudaStageLaunched();
+	return SPARK_STATUS_OK;
 }
 
-static inline SparkStatus QwenRmsNorm(QwenHybridState *s, const QwenHybridFrame *f, const float *w, bool add)
-{
-	const QwenHybridConfig *c = QwenCfg(s);
-	uint16_t *h = f->step->hidden_bf16;
-	const SparkGpuError err = c->hidden == 5120u
-		? (add ? QwenSkl2_fused_residual_rmsnorm_pdl_exact_5120_bf16x8(f->step->rows, 1u, 1u, 0u, 1u, f->stream, h, s->partial, w, s->normed, QH_EPSILON)
-			: QwenSkl2_rmsnorm_pdl_exact_5120_bf16x8(f->step->rows, 1u, 1u, 0u, 1u, f->stream, h, 0, w, s->normed, QH_EPSILON))
-		: c->hidden == 2560u ? QwenRms2560Call(&(QwenRmsDesc){ h, s->partial, w, s->normed, f->step->rows, QH_EPSILON, add, f->stream })
-		: QwenSkl2_fused_residual_rmsnorm_f32_generic_pdl_exact_bf16x8(f->step->rows, 1u, 1u, 0u, 1u, f->stream, h, add ? s->partial : 0, w, add ? h : 0, s->normed, c->hidden, c->hidden, QH_EPSILON);
-	return err == SPARK_GPU_SUCCESS ? SPARK_STATUS_OK : SPARK_STATUS_INTERNAL_ERROR;
-}
-
-static inline SparkStatus QwenStepBegin(void *model, const SparkStageRunnerStep *step, void *frame_void, void *queue)
+static inline SparkStatus QwenStepBegin(
+	void *model, const SparkStageRunnerStep *step, void *frame_void, void *queue)
 {
 	QwenHybridState *s = (QwenHybridState *)model;
 	QwenHybridFrame *f = (QwenHybridFrame *)frame_void;
-	const CudaStageState *base = QwenBaseC(s);
 	const QwenHybridConfig *c = QwenCfg(s);
-	SparkGpuStream stream = (SparkGpuStream)queue;
-	if ( step->rows == 0u || step->rows > base->max_rows || step->sequences > base->slots || (step->commit == 0u && step->rows > c->verify_rows) ) SPARK_FAIL(SPARK_STATUS_CAPACITY_EXCEEDED);
-	if ( (step->commit == 0u && ((QwenGdnLayers(c) && (!s->replay_qkv || !s->replay_ba)) || (QwenIsPle(c) && !s->replay_ple) || (QwenIsIndexer(c) && !s->replay_index))) ||
-		(step->tree != 0u && (!QwenTreeVerify(c) || step->commit != 0u || step->sequences != 1u || !s->gdn_snapshots || !step->slots || !step->fork_positions || !step->slot_offsets || !step->parent_rows || !step->state_loads || !step->state_saves)) )
-		SPARK_FAIL(SPARK_STATUS_UNSUPPORTED);
-	s->hc_pending_inject = 0u; f->step = step; f->stream = stream;
-	if ( s->dump != 0 )
+	SparkGpuStream st = (SparkGpuStream)queue;
+	STG_OK(QwCheckStepBegin(s, step));
+	s->hc_pending_inject = 0u;
+	f->step = step;
+	f->stream = st;
+	if ( s->dump )
 	{
 		SparkGpuCaptureStatus cap = SPARK_GPU_CAPTURE_STATUS_NONE;
-		if ( SparkGpuStreamIsCapturing(stream, &cap) != SPARK_GPU_SUCCESS || cap != SPARK_GPU_CAPTURE_STATUS_NONE ) SPARK_FAIL(SPARK_STATUS_UNSUPPORTED);
-		const SparkStatus st = QwenDumpLayer(s, 0xffffffffu, step, step->hidden_bf16, 0, stream);
-		if ( st != SPARK_STATUS_OK ) return st;
+		STG_REQ(SparkGpuStreamIsCapturing(st, &cap) == SPARK_GPU_SUCCESS && cap == SPARK_GPU_CAPTURE_STATUS_NONE,
+			SPARK_STATUS_UNSUPPORTED);
+		STG_OK(QwenDumpLayer(s, 0xffffffffu, f, step->hidden_bf16, 0));
 	}
+	if ( !QwenIsHyper(c) ) return SPARK_STATUS_OK;
+	STG_GPU(QwenSkl2_hc_expand_streams_256(S2D(LmVecBlocksC(c->hidden, QH_THREADS), step->rows, st), step->hidden_bf16,
+		s->residual, c->streams, c->hidden, step->rows));
+	if ( QwenIsPle(c) || QwenIsIndexer(c) )
+	{
+		STG_GPU(QwenSkl2_ngram_row_lanes_256(S1D(step->sequences, st), step->sequence_row_begin, step->sequence_row_indices,
+			s->row_lane, s->row_ordinal));
+	}
+	return CudaStageLaunched();
+}
+
+static inline SparkStatus QwTapLayer(QwenHybridState *s, const QwenHybridFrame *f, uint32_t index)
+{
+	if ( !s->tap_slab || s->tap_output[index] < 0 ) return SPARK_STATUS_OK;
+	const QwenHybridConfig *c = QwenCfg(s);
+	uint32_t rows = f->step->rows;
+	uint16_t *dst = s->tap_slab + (uint64_t)f->step->dispatch_row_offset * s->tap_stride +
+		(uint64_t)s->tap_output[index] * c->hidden;
+	uint32_t gx = LmGridBlocksC(c->hidden, QH_THREADS);
 	if ( QwenIsHyper(c) )
 	{
-		if ( QwenSkl2_hc_expand_streams_256(LmVecBlocksC(c->hidden, QH_THREADS), step->rows, 1u, 0u, 1u, stream, step->hidden_bf16, s->residual, c->streams, c->hidden, step->rows) != SPARK_GPU_SUCCESS ||
-			((QwenIsPle(c) || QwenIsIndexer(c)) && QwenSkl2_ngram_row_lanes_256(step->sequences, 1u, 1u, 0u, 1u, stream, step->sequence_row_begin, step->sequence_row_indices, s->row_lane, s->row_ordinal) != SPARK_GPU_SUCCESS) )
-			SPARK_FAIL(SPARK_STATUS_INTERNAL_ERROR);
-		return CudaStageLaunched();
+		if ( s->hc_pending_inject )
+		{
+			s->hc_pending_inject = 0u;
+			STG_OK(QwenHcInject(s, rows, f->stream));
+		}
+		STG_GPU(NormSkl2_lm_stream_mean_rows_pdl(S2D(gx, rows, f->stream), s->residual, dst, rows, c->streams, c->hidden,
+			s->tap_stride));
+		return SPARK_STATUS_OK;
+	}
+	STG_GPU(NormSkl2_lm_add_rows_strided_pdl_bf16x8(S2D(gx, rows, f->stream), f->step->hidden_bf16, s->partial, dst, rows,
+		c->hidden, s->tap_stride));
+	return SPARK_STATUS_OK;
+}
+
+static inline SparkStatus QwRunSublayer(
+	QwenHybridState *s, const QwenHybridFrame *f, const QwenHybridLayer *l, uint32_t index, uint32_t part)
+{
+	const QwenHybridConfig *c = QwenCfg(s);
+	if ( QwenIsHyper(c) )
+	{
+		const QwHcReq hr = { l->hc_norm[part], l->hc_down[part], l->hc_up[part], l->hc_inject[part], s->normed };
+		STG_OK(QwHcPre(s, f, &hr));
+	}
+	else STG_OK(QwenRmsNorm(s, f, part == 0u ? l->input_norm : l->post_norm, part || index));
+	if ( part == 1u ) STG_OK(QwenFfn(s, f, l));
+	else STG_OK(QwenIsAttn(c, index) ? QwenAttention(s, f, l) : QwenGdn(s, f, l));
+	if ( c->tp_degree > 1u ) STG_OK(CudaStageAllReduceSum(QwenBaseC(s), f->stream, s->partial, f->step->rows));
+	if ( QwenIsHyper(c) )
+	{
+		if ( !s->dump ) s->hc_pending_inject = 1u;
+		else STG_OK(QwenHcInject(s, f->step->rows, f->stream));
 	}
 	return SPARK_STATUS_OK;
 }
@@ -795,35 +456,16 @@ static inline SparkStatus QwenStepLayer(void *model, void *frame_void, uint32_t 
 	QwenHybridState *s = (QwenHybridState *)model;
 	const QwenHybridFrame *f = (const QwenHybridFrame *)frame_void;
 	const QwenHybridConfig *c = QwenCfg(s);
-	const CudaStageState *base = QwenBaseC(s);
 	const QwenHybridLayer *l = &s->layers[index];
-	SparkStatus st = SPARK_STATUS_OK;
 	(void)queue;
-	if ( QwenIsHyper(c) && QwenIsPle(c) && index == c->ple_layer ) st = QwenPle(s, f);
-	for ( uint32_t part = 0u; part < 2u && st == SPARK_STATUS_OK; ++part )
-	{
-		st = QwenIsHyper(c)
-			? QwenHcPre(s, l->hc_norm[part], l->hc_down[part], l->hc_up[part], l->hc_inject[part], s->normed, f->step->rows, QwenExact(f->step), f->step->multiprocessors, f->stream, CudaStagePrefillWave(f->step))
-			: QwenRmsNorm(s, f, part == 0u ? l->input_norm : l->post_norm, part != 0u || index != 0u);
-		if ( st == SPARK_STATUS_OK ) st = part == 1u ? QwenFfn(s, f, l) : (QwenIsAttn(c, index) ? QwenAttention(s, f, l) : QwenGdn(s, f, l));
-		if ( st == SPARK_STATUS_OK && c->tp_degree > 1u ) st = CudaStageAllReduceSum(base, f->stream, s->partial, f->step->rows);
-		if ( st == SPARK_STATUS_OK && QwenIsHyper(c) ) { if ( !s->dump ) s->hc_pending_inject = 1u; else st = QwenHcInject(s, f->step->rows, f->stream); }
-	}
-	if ( st == SPARK_STATUS_OK && s->dump != 0 ) st = QwenDumpLayer(s, index, f->step, QwenIsHyper(c) ? s->residual : f->step->hidden_bf16, s->partial, f->stream);
-	if ( st == SPARK_STATUS_OK && s->tap_slab != 0 && s->tap_output[index] >= 0 )
-	{
-		uint16_t *dst = s->tap_slab + (uint64_t)f->step->dispatch_row_offset * s->tap_stride + (uint64_t)s->tap_output[index] * c->hidden;
-		if ( QwenIsHyper(c) )
-		{
-			if ( s->hc_pending_inject != 0u ) { s->hc_pending_inject = 0u; st = QwenHcInject(s, f->step->rows, f->stream); }
-			if ( st == SPARK_STATUS_OK && NormSkl2_lm_stream_mean_rows_pdl(LmGridBlocksC(c->hidden, QH_THREADS), f->step->rows, 1u, 0u, 1u, f->stream, s->residual, dst, f->step->rows, c->streams, c->hidden, s->tap_stride) != SPARK_GPU_SUCCESS )
-				st = SPARK_STATUS_INTERNAL_ERROR;
-		}
-		else if ( NormSkl2_lm_add_rows_strided_pdl_bf16x8(LmGridBlocksC(c->hidden, QH_THREADS), f->step->rows, 1u, 0u, 1u, f->stream, f->step->hidden_bf16, s->partial, dst, f->step->rows, c->hidden, s->tap_stride) != SPARK_GPU_SUCCESS )
-			st = SPARK_STATUS_INTERNAL_ERROR;
-	}
-	if ( st == SPARK_STATUS_OK ) CudaStageLayerDone(base, index);
-	return st;
+	if ( QwenIsHyper(c) && QwenIsPle(c) && index == c->ple_layer ) STG_OK(QwenPle(s, f));
+	STG_OK(QwRunSublayer(s, f, l, index, 0u));
+	STG_OK(QwRunSublayer(s, f, l, index, 1u));
+	if ( s->dump )
+		STG_OK(QwenDumpLayer(s, index, f, QwenIsHyper(c) ? s->residual : f->step->hidden_bf16, s->partial));
+	STG_OK(QwTapLayer(s, f, index));
+	CudaStageLayerDone(QwenBaseC(s), index);
+	return SPARK_STATUS_OK;
 }
 
 static inline SparkStatus QwenStepEnd(void *model, void *frame_void, SparkStatus status, void *queue)
@@ -832,115 +474,201 @@ static inline SparkStatus QwenStepEnd(void *model, void *frame_void, SparkStatus
 	const QwenHybridFrame *f = (const QwenHybridFrame *)frame_void;
 	const QwenHybridConfig *c = QwenCfg(s);
 	(void)queue;
-	if ( status != SPARK_STATUS_OK ) return status;
-	if ( QwenIsHyper(c) ) return QwenHcPre(s, s->final_hc_norm, s->final_hc_down, s->final_hc_up, 0, f->step->hidden_bf16, f->step->rows, QwenExact(f->step), f->step->multiprocessors, f->stream, CudaStagePrefillWave(f->step));
-	const uint64_t width = (uint64_t)f->step->rows * c->hidden;
-	if ( NormSkl2_add_elements_pdl_exact_bf16x8(LmVecBlocksC(width, QH_THREADS), 1u, 1u, 0u, 1u, f->stream, f->step->hidden_bf16, s->partial, width) != SPARK_GPU_SUCCESS ) SPARK_FAIL(SPARK_STATUS_INTERNAL_ERROR);
+	STG_OK(status);
+	if ( QwenIsHyper(c) )
+	{
+		const QwHcReq hr = { s->final_hc_norm, s->final_hc_down, s->final_hc_up, 0, f->step->hidden_bf16 };
+		return QwHcPre(s, f, &hr);
+	}
+	uint64_t width = (uint64_t)f->step->rows * c->hidden;
+	STG_GPU(NormSkl2_add_elements_pdl_exact_bf16x8(S1D(LmVecBlocksC(width, QH_THREADS), f->stream), f->step->hidden_bf16,
+		s->partial, width));
 	return CudaStageLaunched();
 }
 
-CUDA_STAGE_DEFINE_STEP(QwenStep, QwenStepBegin, QwenStepLayer, QwenStepEnd, QwenHybridFrame, QwenCfg((const QwenHybridState *)model)->layers)
+CUDA_STAGE_DEFINE_STEP(
+	QwenStep, QwenStepBegin, QwenStepLayer, QwenStepEnd, QwenHybridFrame,
+	QwenCfg((const QwenHybridState *)model)->layers)
+
+static inline uint64_t QwPlanPersistent(QwenHybridState *s, uint8_t *base_ptr, uint32_t lane)
+{
+	const CudaStageState *base = QwenBaseC(s);
+	const QwenHybridConfig *c = QwenCfg(s);
+	uint64_t rows = base->max_rows, slots = !lane ? base->slots : 0u, rep = !lane ? c->verify_rows : 0u,
+		width = rows * c->hidden * 2u;
+	uint64_t rw = QwenResidual(c), gl = QwenGdnLayers(c), al = QwenAttnLayers(c);
+	bool hyper = QwenIsHyper(c), ple = QwenIsPle(c), row_meta = ple || QwenIsIndexer(c);
+	uint64_t snap = (rep && QwenTreeVerify(c))
+		? LmDeltaRuleSnapshotBytes(s->gdn_heads, QH_KEY_DIM, QH_VALUE_DIM) : 0u;
+	uint64_t pers[16] = {
+		width, width, hyper ? rows * rw * 2u : 0u, hyper ? rows * c->streams * 4u : 0u,
+		row_meta ? rows * 4u : 0u, row_meta ? rows * 4u : 0u,
+		gl * slots * s->gdn_state_bytes, gl * slots * s->gdn_window_bytes, snap,
+		gl * rep * s->gdn_channels * 2u, gl * rep * 2u * s->gdn_heads * 2u,
+		ple ? rep * rw * 2u : 0u, al * rep * c->index_dim * 2u,
+		slots * s->ple_window_bytes, ple ? slots * QH_PLE_HISTORY * 4u : 0u,
+		al * slots * QwenIndexTail(c) * c->index_dim * 2u
+	};
+	return StageAlignCursor(StagePlaceSpan(s, offsetof(QwenHybridState, normed), pers, 16u, base_ptr));
+}
+
+static inline uint64_t QwPlanFfnGdn(QwenHybridState *s, uint8_t *sb)
+{
+	const QwenHybridConfig *c = QwenCfg(s);
+	uint64_t rows = QwenBaseC(s)->max_rows,
+		width = rows * c->hidden * 2u;
+	uint64_t scr = 0u;
+	if ( c->moe )
+	{
+		uint64_t routes = rows * c->top_k,
+			grps = (c->local_experts + 2u) * 4u;
+		bool nv4_a = (c->hidden % 128u) == 0u && (c->moe_inter % 128u) == 0u,
+			fnv = c->expert_codec == SPARK_WEIGHT_CODEC_NVFP4_E2M1 && nv4_a;
+		bool wt = c->experts <= LM_TOPK_WARP_PER_LANE * LM_WARP_LANES;
+		uint64_t gu_el = fnv ? 0u : routes * c->moe_inter * 2u;
+		uint64_t fm[20] = {
+			rows * c->experts * 2u, rows * (wt ? 0u : c->experts) * 4u,
+			routes * 4u, routes * 4u, routes * 4u, grps, routes * 4u, routes * 4u,
+			routes * 4u, grps, grps, routes * 4u, gu_el, gu_el,
+			routes * c->moe_inter * 2u, routes * c->hidden * 2u,
+			rows * 2u * c->shared_rows * 2u, rows * c->shared_rows * 2u, width, rows * 2u
+		};
+		scr = StagePlaceSpan(s, offsetof(QwenHybridState, router_logits), fm, 20u, sb);
+	}
+	else
+	{
+		uint64_t fd[2] = { rows * 2u * s->ffn_rows * 2u, rows * s->ffn_rows * 2u };
+		scr = StagePlaceSpan(s, offsetof(QwenHybridState, gate_up), fd, 2u, sb);
+	}
+	return scr;
+}
+
+static inline uint64_t QwPlanGdn(QwenHybridState *s, uint8_t *sb)
+{
+	uint64_t rows = QwenBaseC(s)->max_rows, hk = rows * s->gdn_heads * QH_KEY_DIM;
+	uint64_t gq[2] = { rows * s->gdn_channels * 2u, rows * s->gdn_v * 2u };
+	uint64_t gqz[1] = { rows * (s->gdn_channels + s->gdn_v) * 2u };
+	uint64_t ga = StagePlaceSpan(s, offsetof(QwenHybridState, qkv), gq, 2u, sb), gq_al = StageAlignCursor(ga);
+	bool sep = s->linear_codec == SPARK_WEIGHT_CODEC_NVFP4_E2M1;
+	uint64_t gb = StagePlaceSpan(s, offsetof(QwenHybridState, gdn_qkvz), gqz, 1u, (sep && sb) ? sb + gq_al : sb),
+		gh = StageAlignCursor(sep ? gq_al + gb : (ga > gb ? ga : gb));
+	uint64_t gr[7] = {
+		rows * 2u * s->gdn_heads * 2u, rows * s->gdn_v * 2u, hk * 2u, hk * 2u,
+		hk * 4u, rows * s->gdn_heads * 4u, rows * s->gdn_v * 2u
+	};
+	return gh + StagePlaceSpan(s, offsetof(QwenHybridState, ba), gr, 7u, sb ? sb + gh : 0);
+}
+
+static inline uint64_t QwPlanAttn(QwenHybridState *s, uint8_t *sb)
+{
+	const CudaStageState *base = QwenBaseC(s);
+	const QwenHybridConfig *c = QwenCfg(s);
+	uint64_t rows = base->max_rows, ib = QwenIndexBlocks(c), deg_rec = (uint64_t)base->tp_degree * s->record_stride,
+		sf = deg_rec > s->split_gqa_floats ? deg_rec : s->split_gqa_floats, m = c->tp_degree > 1u ? 1u : 0u;
+	uint64_t ag[15] = {
+		rows * s->attn_rows * 2u, m * rows * QwenQkvWidth(c) * 2u,
+		rows * QwenQWidth(c) * 2u, sf * 4u, m * deg_rec * 4u,
+		rows * s->attn_width * 2u, m * rows * s->attn_width * 2u
+	};
+	if ( QwenIsIndexer(c) )
+	{
+		ag[7] = rows * QwenIndexWidth(c) * 2u;
+		ag[8] = rows * c->index_heads * c->index_dim * 2u;
+		ag[9] = rows * c->index_dim * 2u;
+		ag[10] = rows * s->index_local_stride * 4u;
+		ag[11] = rows * ib * 4u;
+		ag[12] = rows * ib * 8u;
+		ag[13] = (uint64_t)base->tp_degree * rows * ib * 8u;
+		ag[14] = rows * s->index_mask_words * 4u;
+	}
+	return StagePlaceSpan(s, offsetof(QwenHybridState, attn_local), ag, 15u, sb);
+}
+
+static inline uint64_t QwPlanHcPle(QwenHybridState *s, uint8_t *sb)
+{
+	const QwenHybridConfig *c = QwenCfg(s);
+	uint64_t rows = QwenBaseC(s)->max_rows, width = rows * c->hidden * 2u, rw = QwenResidual(c);
+	uint64_t hp[11] = { 0 };
+	if ( QwenIsHyper(c) )
+	{
+		hp[0] = rows * rw * 2u;
+		hp[1] = rows * c->hc_low_rank * 2u;
+		hp[2] = rows * rw * 2u;
+	}
+	if ( QwenIsPle(c) )
+	{
+		bool fple = (c->hidden & 7u) == 0u && c->hidden <= QH_THREADS * LM_RMS_NORM_STAGED;
+		uint64_t prw = rows * rw * 2u;
+		hp[3] = rows * QwenPleColumns(c) * 8u;
+		hp[4] = width;
+		hp[5] = prw;
+		hp[6] = fple ? 0u : prw;
+		hp[7] = width;
+		hp[8] = prw;
+		hp[9] = prw;
+		hp[10] = prw;
+	}
+	return StagePlaceSpan(s, offsetof(QwenHybridState, hc_normed), hp, 11u, sb);
+}
 
 static inline uint64_t QwenPlan(void *model, uint8_t *base_ptr, uint32_t lane)
 {
 	QwenHybridState *s = (QwenHybridState *)model;
-	const CudaStageState *base = QwenBaseC(s);
-	const QwenHybridConfig *c = QwenCfg(s);
-	const uint64_t rows = base->max_rows, slots = lane == 0u ? base->slots : 0u, routes = rows * (c->moe ? c->top_k : 0u), width = rows * c->hidden * 2u, replay = lane == 0u ? c->verify_rows : 0u;
-	const bool hyper = QwenIsHyper(c), ple = QwenIsPle(c), idx = QwenIsIndexer(c);
-	const uint64_t rw = QwenResidual(c), qw = QwenQWidth(c), qkvw = QwenQkvWidth(c), iw = QwenIndexWidth(c), ib = QwenIndexBlocks(c), gl = QwenGdnLayers(c), al = QwenAttnLayers(c);
-	const uint64_t sf = (uint64_t)base->tp_degree * s->record_stride > s->split_gqa_floats ? (uint64_t)base->tp_degree * s->record_stride : s->split_gqa_floats;
-	const CudaStageSlice pers[] = {
-		{ (void **)&s->normed, width }, { (void **)&s->partial, width }, { (void **)&s->residual, hyper ? rows * rw * 2u : 0u }, { (void **)&s->hc_inject, hyper ? rows * c->streams * 4u : 0u },
-		{ (void **)&s->row_lane, ple || idx ? rows * 4u : 0u }, { (void **)&s->row_ordinal, ple || idx ? rows * 4u : 0u },
-		{ (void **)&s->gdn_state, gl * slots * s->gdn_state_bytes }, { (void **)&s->gdn_window, gl * slots * s->gdn_window_bytes },
-		{ (void **)&s->gdn_snapshots, replay && QwenTreeVerify(c) ? LmDeltaRuleSnapshotBytes(s->gdn_heads, QH_KEY_DIM, QH_VALUE_DIM) : 0u },
-		{ (void **)&s->replay_qkv, gl * replay * s->gdn_channels * 2u }, { (void **)&s->replay_ba, gl * replay * 2u * s->gdn_heads * 2u },
-		{ (void **)&s->replay_ple, ple ? replay * rw * 2u : 0u }, { (void **)&s->replay_index, al * replay * c->index_dim * 2u },
-		{ (void **)&s->ple_window, slots * s->ple_window_bytes }, { (void **)&s->ple_history, ple ? slots * QH_PLE_HISTORY * 4u : 0u },
-		{ (void **)&s->index_tail, al * slots * QwenIndexTail(c) * c->index_dim * 2u },
-	};
-	const uint64_t fixed = (CUDA_STAGE_PLACE(pers, base_ptr) + CUDA_STAGE_SLICE_ALIGNMENT - 1u) & ~(uint64_t)(CUDA_STAGE_SLICE_ALIGNMENT - 1u);
+	uint64_t fixed = QwPlanPersistent(s, base_ptr, lane);
 	uint8_t *sb = base_ptr ? base_ptr + fixed : 0;
-	uint64_t scr = 0u, b;
-	if ( c->moe != 0u )
+	uint64_t scr = CudaStageMaxU64(
+		CudaStageMaxU64(QwPlanFfnGdn(s, sb), QwPlanGdn(s, sb)),
+		CudaStageMaxU64(QwPlanAttn(s, sb), QwPlanHcPle(s, sb)));
+	if ( base_ptr && QwenCfg(s)->tp_degree <= 1u )
 	{
-		const bool fnv = c->expert_codec == SPARK_WEIGHT_CODEC_NVFP4_E2M1 && (c->hidden % 128u) == 0u && (c->moe_inter % 128u) == 0u, wt = c->experts <= LM_TOPK_WARP_PER_LANE * LM_WARP_LANES;
-		const CudaStageSlice fm[] = {
-			{ (void **)&s->router_logits, rows * c->experts * 2u }, { (void **)&s->router_probs, rows * (!wt ? c->experts : 0u) * 4u },
-			{ (void **)&s->route_expert, routes * 4u }, { (void **)&s->route_global, routes * 4u }, { (void **)&s->route_weight, routes * 4u },
-			{ (void **)&s->group_row_offset, (c->local_experts + 2u) * 4u }, { (void **)&s->route_packed_row, routes * 4u }, { (void **)&s->route_source_token, routes * 4u },
-			{ (void **)&s->packed_expert, routes * 4u }, { (void **)&s->tile_prefix_up, (c->local_experts + 2u) * 4u }, { (void **)&s->tile_prefix_down, (c->local_experts + 2u) * 4u },
-			{ (void **)&s->packed_weight, routes * 4u }, { (void **)&s->expert_gate, routes * (!fnv ? c->moe_inter : 0u) * 2u }, { (void **)&s->expert_up, routes * (!fnv ? c->moe_inter : 0u) * 2u },
-			{ (void **)&s->expert_act, routes * c->moe_inter * 2u }, { (void **)&s->expert_out, routes * c->hidden * 2u },
-			{ (void **)&s->shared_gate_up, rows * 2u * c->shared_rows * 2u }, { (void **)&s->shared_act, rows * c->shared_rows * 2u }, { (void **)&s->shared_out, width }, { (void **)&s->shared_logit, rows * 2u },
-		};
-		b = CUDA_STAGE_PLACE(fm, sb); if ( b > scr ) scr = b;
+		s->attn_gathered = s->attn_local;
+		s->received = s->send;
+		s->merged_gate = 0;
 	}
-	else { const CudaStageSlice fd[] = { { (void **)&s->gate_up, rows * 2u * s->ffn_rows * 2u }, { (void **)&s->intermediate, rows * s->ffn_rows * 2u } }; b = CUDA_STAGE_PLACE(fd, sb); if ( b > scr ) scr = b; }
-	const CudaStageSlice gq[] = { { (void **)&s->qkv, rows * s->gdn_channels * 2u }, { (void **)&s->z, rows * s->gdn_v * 2u } };
-	const CudaStageSlice gqz[] = { { (void **)&s->gdn_qkvz, rows * (s->gdn_channels + s->gdn_v) * 2u } };
-	const uint64_t ga = CUDA_STAGE_PLACE(gq, sb), gq_al = (ga + CUDA_STAGE_SLICE_ALIGNMENT - 1u) & ~(uint64_t)(CUDA_STAGE_SLICE_ALIGNMENT - 1u);
-	const bool sep_qz = s->linear_codec == SPARK_WEIGHT_CODEC_NVFP4_E2M1;
-	const uint64_t gb = CUDA_STAGE_PLACE(gqz, sep_qz ? (sb ? sb + gq_al : 0) : sb);
-	const uint64_t gh = ((sep_qz ? gq_al + gb : (ga > gb ? ga : gb)) + CUDA_STAGE_SLICE_ALIGNMENT - 1u) & ~(uint64_t)(CUDA_STAGE_SLICE_ALIGNMENT - 1u);
-	const CudaStageSlice gr[] = {
-		{ (void **)&s->ba, rows * 2u * s->gdn_heads * 2u }, { (void **)&s->value, rows * s->gdn_v * 2u },
-		{ (void **)&s->query_heads, rows * s->gdn_heads * QH_KEY_DIM * 2u }, { (void **)&s->key_heads, rows * s->gdn_heads * QH_KEY_DIM * 2u },
-		{ (void **)&s->retention, rows * s->gdn_heads * QH_KEY_DIM * 4u }, { (void **)&s->write_gate, rows * s->gdn_heads * 4u }, { (void **)&s->mixed, rows * s->gdn_v * 2u },
-	};
-	b = gh + CUDA_STAGE_PLACE(gr, sb ? sb + gh : 0); if ( b > scr ) scr = b;
-	const CudaStageSlice ag[] = {
-		{ (void **)&s->attn_local, rows * s->attn_rows * 2u }, { (void **)&s->attn_gathered, c->tp_degree > 1u ? rows * qkvw * 2u : 0u },
-		{ (void **)&s->attn_query, rows * qw * 2u }, { (void **)&s->send, sf * 4u }, { (void **)&s->received, c->tp_degree > 1u ? (uint64_t)base->tp_degree * s->record_stride * 4u : 0u },
-		{ (void **)&s->merged, rows * s->attn_width * 2u }, { (void **)&s->merged_gate, c->tp_degree > 1u ? rows * s->attn_width * 2u : 0u },
-		{ (void **)&s->index_qk, idx ? rows * iw * 2u : 0u }, { (void **)&s->index_query, idx ? rows * c->index_heads * c->index_dim * 2u : 0u },
-		{ (void **)&s->index_key, idx ? rows * c->index_dim * 2u : 0u }, { (void **)&s->index_scores, idx ? rows * s->index_local_stride * 4u : 0u },
-		{ (void **)&s->index_local_selected, idx ? rows * ib * 4u : 0u }, { (void **)&s->index_candidates, idx ? rows * ib * 8u : 0u },
-		{ (void **)&s->index_gathered, idx ? (uint64_t)base->tp_degree * rows * ib * 8u : 0u }, { (void **)&s->index_mask, idx ? rows * s->index_mask_words * 4u : 0u },
-	};
-	b = CUDA_STAGE_PLACE(ag, sb); if ( b > scr ) scr = b;
-	const bool fple = ple && (c->hidden & 7u) == 0u && c->hidden <= QH_THREADS * LM_RMS_NORM_STAGED;
-	const CudaStageSlice hp[] = {
-		{ (void **)&s->hc_normed, hyper ? rows * rw * 2u : 0u }, { (void **)&s->hc_low, hyper ? rows * c->hc_low_rank * 2u : 0u }, { (void **)&s->hc_up, hyper ? rows * rw * 2u : 0u },
-		{ (void **)&s->ple_ids, ple ? rows * QwenPleColumns(c) * 8u : 0u }, { (void **)&s->ple_embed, ple ? width : 0u }, { (void **)&s->ple_key, ple ? rows * rw * 2u : 0u },
-		{ (void **)&s->ple_query, ple && !fple ? rows * rw * 2u : 0u }, { (void **)&s->ple_value, ple ? width : 0u }, { (void **)&s->ple_gated, ple ? rows * rw * 2u : 0u },
-		{ (void **)&s->ple_conv_in, ple ? rows * rw * 2u : 0u }, { (void **)&s->ple_conv_out, ple ? rows * rw * 2u : 0u },
-	};
-	b = CUDA_STAGE_PLACE(hp, sb); if ( b > scr ) scr = b;
-	if ( base_ptr && c->tp_degree == 1u ) { s->attn_gathered = s->attn_local; s->received = s->send; s->merged_gate = 0; }
 	return fixed + scr;
 }
 
-static inline void QwenReleaseFn(void *m) { QwenHybridState *s = (QwenHybridState *)m; if ( s->dump ) fclose(s->dump); free(s->dump_rows); free(s->dump_positions); }
+static inline void qwen_release_dump(void *m)
+{
+	QwenHybridState *s = (QwenHybridState *)m;
+	if ( s->dump ) fclose(s->dump);
+	free(s->dump_rows);
+	free(s->dump_positions);
+}
 
 static inline SparkStatus QwenConfigFn(void *model, const SparkStageRunnerConfiguration *cf)
 {
+	STG_REQ(model != 0, SPARK_STATUS_INVALID_ARGUMENT);
 	QwenHybridState *s = (QwenHybridState *)model;
 	const QwenHybridConfig *c = QwenCfg(s);
-	if ( !s || !cf || cf->tp_degree == 0u || cf->tp_rank >= cf->tp_degree || (c->vocab % cf->tp_degree) != 0u ) SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
-	const CudaStagePackCheck base[] = { { "tp_degree", cf->tp_degree }, { "tp_rank", cf->tp_rank }, { "hidden", c->hidden }, { "layers", c->layers }, { "vocab_rows", c->vocab / cf->tp_degree } };
-	SparkStatus st = CUDA_STAGE_PACK_EXPECT(c->tag, &s->pack.pack, base);
-	if ( st != SPARK_STATUS_OK ) return st;
+	uint32_t bdims[3] = { c->hidden, c->layers, c->vocab };
+	STG_OK(StageCheckBasePack(c->tag, &s->pack.pack, cf, bdims));
 	if ( c->moe )
 	{
-		const uint32_t ef = cf->tp_rank * c->local_experts;
-		const CudaStagePackCheck moe[] = { { "experts", c->experts }, { "local_experts", c->local_experts }, { "expert_first", ef }, { "top_k", c->top_k } };
-		if ( (st = CUDA_STAGE_PACK_EXPECT(c->tag, &s->pack.pack, moe)) != SPARK_STATUS_OK ) return st;
-		s->expert_first = ef;
+		uint32_t mdims[3] = { c->experts, c->local_experts, c->top_k };
+		STG_OK(StageCheckMoePack(c->tag, &s->pack.pack, cf->tp_rank, mdims, &s->expert_first));
 	}
-	else if ( SparkNamedPackConfigU32(&s->pack.pack, "ffn_rows", &s->ffn_rows) != SPARK_STATUS_OK || !s->ffn_rows || s->ffn_rows % QH_SCALE_K != 0u ) SPARK_FAIL(SPARK_STATUS_PARSE_ERROR);
+	else
+	{
+		SparkStatus ps = SparkNamedPackConfigU32(&s->pack.pack, "ffn_rows", &s->ffn_rows);
+		STG_REQ(ps == SPARK_STATUS_OK && s->ffn_rows && (s->ffn_rows % QH_SCALE_K) == 0u, SPARK_STATUS_PARSE_ERROR);
+	}
 	if ( QwenIsHyper(c) )
 	{
-		const CudaStagePackCheck hc[] = { { "hc_streams", c->streams }, { "hc_lowrank", c->hc_low_rank }, { "shared_rows", c->shared_rows } };
-		if ( (st = CUDA_STAGE_PACK_EXPECT(c->tag, &s->pack.pack, hc)) != SPARK_STATUS_OK ) return st;
+		const CudaStagePackCheck hc[3] = {
+			{ "hc_streams", c->streams }, { "hc_lowrank", c->hc_low_rank }, { "shared_rows", c->shared_rows }
+		};
+		STG_OK(CUDA_STAGE_PACK_EXPECT(c->tag, &s->pack.pack, hc));
 	}
 	if ( QwenIsPle(c) )
 	{
-		const CudaStagePackCheck ple[] = { { "ple_layer", c->ple_layer }, { "ple_eos", c->ple_eos } };
-		const CudaStagePackValue tbl[] = { { "ple_table_first", &s->ple_table_first }, { "ple_table_rows", &s->ple_table_rows } };
-		if ( (st = CUDA_STAGE_PACK_EXPECT(c->tag, &s->pack.pack, ple)) != SPARK_STATUS_OK ) return st;
-		if ( CUDA_STAGE_PACK_VALUES(&s->pack.pack, tbl) != SPARK_STATUS_OK || !s->ple_table_rows ) SPARK_FAIL(SPARK_STATUS_TARGET_MISMATCH);
+		const CudaStagePackCheck ple[2] = { { "ple_layer", c->ple_layer }, { "ple_eos", c->ple_eos } };
+		const CudaStagePackValue tbl[2] = {
+			{ "ple_table_first", &s->ple_table_first }, { "ple_table_rows", &s->ple_table_rows }
+		};
+		STG_OK(CUDA_STAGE_PACK_EXPECT(c->tag, &s->pack.pack, ple));
+		STG_REQ(CUDA_STAGE_PACK_VALUES(&s->pack.pack, tbl) == SPARK_STATUS_OK && s->ple_table_rows,
+			SPARK_STATUS_TARGET_MISMATCH);
 	}
 	return SPARK_STATUS_OK;
 }
@@ -950,21 +678,59 @@ static inline SparkStatus QwenShapeFn(void *model)
 	QwenHybridState *s = (QwenHybridState *)model;
 	const CudaStageState *b = QwenBaseC(s);
 	const QwenHybridConfig *c = QwenCfg(s);
-	s->gdn_heads = c->gdn_value_heads / b->tp_degree; s->gdn_qk = c->gdn_key_heads / b->tp_degree * QH_KEY_DIM;
-	s->gdn_v = s->gdn_heads * QH_VALUE_DIM; s->gdn_channels = 2u * s->gdn_qk + s->gdn_v;
-	s->attn_rows = QwenQkvWidth(c) / b->tp_degree; s->attn_width = QwenQWidth(c) / b->tp_degree;
-	s->gdn_state_bytes = (uint64_t)s->gdn_heads * QH_KEY_DIM * QH_VALUE_DIM * 4u; s->gdn_window_bytes = (uint64_t)s->gdn_channels * QH_CONV * 2u;
+	s->gdn_heads = c->gdn_value_heads / b->tp_degree;
+	s->gdn_qk = c->gdn_key_heads / b->tp_degree * QH_KEY_DIM;
+	s->gdn_v = s->gdn_heads * QH_VALUE_DIM;
+	s->gdn_channels = 2u * s->gdn_qk + s->gdn_v;
+	s->attn_rows = QwenQkvWidth(c) / b->tp_degree;
+	s->attn_width = QwenQWidth(c) / b->tp_degree;
+	s->gdn_state_bytes = (uint64_t)s->gdn_heads * QH_KEY_DIM * QH_VALUE_DIM * 4u;
+	s->gdn_window_bytes = (uint64_t)s->gdn_channels * QH_CONV * 2u;
 	s->ple_window_bytes = QwenIsPle(c) ? (uint64_t)QwenResidual(c) * QwenPleSpan(c) * 2u : 0u;
 	if ( QwenIsIndexer(c) )
 	{
 		SparkKvShard sh = { b->tp_degree, b->tp_rank, 1u };
-		const uint32_t blks = s->max_positions / c->index_ratio, ib = QwenIndexBlocks(c);
-		const uint32_t loc = ((SparkKvShardGatherKeys(sh, blks) + 63u) / 64u) * 64u, glob = ((blks + 63u) / 64u) * 64u;
-		s->index_local_stride = loc > ib ? loc : ib; s->index_global_stride = glob > ib ? glob : ib; s->index_mask_words = s->index_global_stride / 32u;
+		uint32_t blks = s->max_positions / c->index_ratio, ib = QwenIndexBlocks(c),
+			loc = ((SparkKvShardGatherKeys(sh, blks) + 63u) / 64u) * 64u;
+		uint32_t glob = ((blks + 63u) / 64u) * 64u;
+		s->index_local_stride = loc > ib ? loc : ib;
+		s->index_global_stride = glob > ib ? glob : ib;
+		s->index_mask_words = s->index_global_stride / 32u;
 	}
-	s->record_stride = CudaStageRecordStride(b->max_rows, LmGqaShardRecordFloats(c->heads, c->head_dim, b->tp_degree), c->hidden);
-	s->split_gqa_floats = (c->tp_degree == 1u && !QwenIsIndexer(c) && c->head_dim == 256u && (c->heads % c->kv_heads) == 0u)
-		? (uint64_t)(b->max_rows < 64u ? b->max_rows : 64u) * QH_GQA_MAX_SPLITS * c->heads * (c->head_dim + 4u) : 0u;
+	s->record_stride = CudaStageRecordStride(b->max_rows, LmGqaShardRecordFloats(c->heads, c->head_dim, b->tp_degree),
+		c->hidden);
+	bool split_ok = c->tp_degree == 1u && !QwenIsIndexer(c) && c->head_dim == 256u;
+	uint64_t cap_r = b->max_rows < 64u ? b->max_rows : 64u;
+	s->split_gqa_floats = (split_ok && (c->heads % c->kv_heads) == 0u)
+		? cap_r * QH_GQA_MAX_SPLITS * c->heads * (c->head_dim + 4u) : 0u;
+	return SPARK_STATUS_OK;
+}
+
+static inline SparkStatus qwen_open_dump(QwenHybridState *s)
+{
+#ifdef DEBUG
+	const QwenHybridConfig *c = QwenCfg(s);
+	const char *dp = c->dump_env ? getenv(c->dump_env) : 0;
+	if ( !dp ) return SPARK_STATUS_OK;
+	uint64_t mr = QwenBaseC(s)->max_rows, row_el = (uint64_t)QwenResidual(c) + c->hidden;
+	STG_REQ(mr <= SIZE_MAX / sizeof(uint32_t), SPARK_STATUS_CAPACITY_EXCEEDED);
+	STG_REQ(row_el <= (SIZE_MAX / sizeof(uint16_t)) / (mr ? mr : 1u), SPARK_STATUS_CAPACITY_EXCEEDED);
+	s->dump = fopen(dp, "wb");
+	s->dump_rows = (uint16_t *)malloc((size_t)(mr * row_el) * sizeof(uint16_t));
+	s->dump_positions = (uint32_t *)malloc((size_t)mr * sizeof(uint32_t));
+	if ( !s->dump || !s->dump_rows || !s->dump_positions )
+	{
+		qwen_release_dump(s);
+		s->dump = 0;
+		s->dump_rows = 0;
+		s->dump_positions = 0;
+		SPARK_FAIL(SPARK_STATUS_IO_ERROR);
+	}
+	fprintf(stderr, "%s: this rank dumps every layer's residual and sublayer output to %s (debug; graphs off)\n", c->tag,
+		dp);
+#else
+	(void)s;
+#endif
 	return SPARK_STATUS_OK;
 }
 
@@ -972,28 +738,30 @@ static inline SparkStatus QwenPrepareFn(void *model, const SparkStageRunnerConfi
 {
 	QwenHybridState *s = (QwenHybridState *)model;
 	const QwenHybridConfig *c = QwenCfg(s);
-	for ( uint32_t i = 0u; i < c->layers; ++i ) s->tap_output[i] = -1;
-#ifdef DEBUG
-	if ( c->dump_env && getenv(c->dump_env) )
+	CudaStageResetTaps(s->tap_output, c->layers);
+	STG_OK(qwen_open_dump(s));
+	uint32_t cd = cf->linear_weight_codec;
+	s->linear_codec = cd;
+	if ( cd == SPARK_WEIGHT_CODEC_FP8_E4M3 && !c->moe )
 	{
-		const uint64_t mr = QwenBaseC(s)->max_rows, row_el = (uint64_t)QwenResidual(c) + c->hidden;
-		if ( mr > SIZE_MAX / sizeof(uint32_t) || row_el > (SIZE_MAX / sizeof(uint16_t)) / (mr != 0u ? mr : 1u) ) SPARK_FAIL(SPARK_STATUS_CAPACITY_EXCEEDED);
-		s->dump = fopen(getenv(c->dump_env), "wb");
-		s->dump_rows = (uint16_t *)malloc((size_t)(mr * row_el) * sizeof(uint16_t));
-		s->dump_positions = (uint32_t *)malloc((size_t)mr * sizeof(uint32_t));
-		if ( !s->dump || !s->dump_rows || !s->dump_positions ) {
-			if ( s->dump ) { fclose(s->dump); s->dump = 0; }
-			free(s->dump_rows); s->dump_rows = 0; free(s->dump_positions); s->dump_positions = 0;
-			SPARK_FAIL(SPARK_STATUS_IO_ERROR);
-		}
-		fprintf(stderr, "%s: this rank dumps every layer's residual and sublayer output to %s (debug; graphs off)\n", c->tag, getenv(c->dump_env));
+		s->linear_bytes = 1u;
+		s->linear_kind = "fp8_e4m3";
 	}
-#endif
-	s->linear_codec = cf->linear_weight_codec;
-	if ( cf->linear_weight_codec == SPARK_WEIGHT_CODEC_FP8_E4M3 && !c->moe ) { s->linear_bytes = 1u; s->linear_kind = "fp8_e4m3"; }
-	else if ( cf->linear_weight_codec == SPARK_WEIGHT_CODEC_NVFP4_E2M1 && !c->moe ) { s->linear_bytes = 0u; s->linear_kind = "nvfp4_e2m1"; }
-	else if ( cf->linear_weight_codec == SPARK_WEIGHT_CODEC_BF16 ) { s->linear_bytes = 2u; s->linear_kind = "bf16"; }
-	else { fprintf(stderr, "%s: linear weight codec %u is not supported by this model\n", c->tag, cf->linear_weight_codec); SPARK_FAIL(SPARK_STATUS_UNSUPPORTED); }
+	else if ( cd == SPARK_WEIGHT_CODEC_NVFP4_E2M1 && !c->moe )
+	{
+		s->linear_bytes = 0u;
+		s->linear_kind = "nvfp4_e2m1";
+	}
+	else if ( cd == SPARK_WEIGHT_CODEC_BF16 )
+	{
+		s->linear_bytes = 2u;
+		s->linear_kind = "bf16";
+	}
+	else
+	{
+		fprintf(stderr, "%s: linear weight codec %u is not supported by this model\n", c->tag, cd);
+		SPARK_FAIL(SPARK_STATUS_UNSUPPORTED);
+	}
 	s->max_positions = cf->kv_pages_per_sequence * c->page_slots;
 	return SPARK_STATUS_OK;
 }
@@ -1002,119 +770,20 @@ static inline SparkStatus QwenHeadFn(void *m, SparkStageRunnerModelGeometry *g)
 {
 	QwenHybridState *s = (QwenHybridState *)m;
 	const QwenHybridConfig *c = QwenCfg(s);
-	g->tree_verify = QwenTreeVerify(c) ? 1u : 0u; g->graph_ignores_gather = 0u; g->head_prenormed = QwenIsHyper(c) ? 1u : 0u; g->sparse_context_threshold = QwenIsIndexer(c) ? c->index_budget : 0u;
+	g->tree_verify = QwenTreeVerify(c) ? 1u : 0u;
+	g->graph_ignores_gather = 0u;
+	g->head_prenormed = QwenIsHyper(c) ? 1u : 0u;
+	g->sparse_context_threshold = QwenIsIndexer(c) ? c->index_budget : 0u;
 	return CudaStageHeadRangesC(c->tag, &s->pack.pack, g, c->tied_head != 0u, QwenIsHyper(c));
 }
 
-static inline void QwenLinearTensors(const QwenHybridState *s, CudaStageTensors *t, const char *nm, const uint8_t **f, const void **sf, uint64_t r, uint64_t col)
-{
-	const uint32_t c = s->linear_codec;
-	CudaStageTensorsAdd(t, nm, s->linear_kind, SparkWeightCodecPayloadBytes(c, r, col), (const void **)f, 0u);
-	*sf = 0;
-	if ( c != SPARK_WEIGHT_CODEC_BF16 ) CudaStageTensorsAddScaled(t, nm, ".scale", c == SPARK_WEIGHT_CODEC_NVFP4_E2M1 ? "ue4m3_f32_global" : "f32", SparkWeightCodecScaleBytes(c, 1u, r, col), sf, 0u);
-}
+STAGE_DEFINE_HYBRID_ARRANGE(QwenArrangeFn, QwenHybridState, QwenHybridConfig, QwenCfg, QwenIsAttn)
 
-static inline void QwenExpertTensors(const QwenHybridConfig *c, CudaStageTensors *t, const char *nm, const uint8_t **f, const uint8_t **sf, uint64_t r, uint64_t col)
+static inline uint32_t QwenLaneReadyFn(const void *m)
 {
-	const bool sc = LmWeightCodecScaleEncodingC(c->expert_codec) != LM_SCALE_ENCODING_NONE;
-	CudaStageTensorsAdd(t, nm, sc ? "nvfp4_e2m1" : "bf16", SparkWeightCodecPayloadBytes(c->expert_codec, c->local_experts * r, col), (const void **)f, 0u);
-	*sf = 0;
-	if ( sc ) CudaStageTensorsAddScaled(t, nm, ".scale", "ue4m3_f32_global", SparkWeightCodecScaleBytes(c->expert_codec, c->local_experts, r, col), (const void **)sf, 0u);
+	const QwenHybridState *s = (const QwenHybridState *)m;
+	return (QwenBaseC(s)->lane_arena != 0 && !s->dump) ? 1u : 0u;
 }
-
-static inline SparkStatus QwenGlobalTensorsFn(void *m, CudaStageTensors *t)
-{
-	QwenHybridState *s = (QwenHybridState *)m;
-	const QwenHybridConfig *c = QwenCfg(s);
-	if ( QwenIsHyper(c) )
-	{
-		const uint64_t rw = QwenResidual(c);
-		CudaStageTensorsAdd(t, "final_hc_norm", "f32", rw * 4u, (const void **)&s->final_hc_norm, 0u);
-		CudaStageTensorsAdd(t, "final_hc_down", "bf16", (uint64_t)c->hc_low_rank * rw * 2u, (const void **)&s->final_hc_down, 0u);
-		CudaStageTensorsAdd(t, "final_hc_up", "bf16", rw * c->hc_low_rank * 2u, (const void **)&s->final_hc_up, 0u);
-	}
-	return SPARK_STATUS_OK;
-}
-
-static inline SparkStatus QwenLayerTensorsFn(void *m, uint32_t index, CudaStageTensors *t)
-{
-	QwenHybridState *s = (QwenHybridState *)m;
-	const QwenHybridConfig *c = QwenCfg(s);
-	QwenHybridLayer *l = &s->layers[index];
-	const bool attn = QwenIsAttn(c, index), hyper = QwenIsHyper(c);
-	const uint64_t rw = QwenResidual(c);
-	if ( c->moe )
-	{
-		CudaStageTensorsAdd(t, "moe_router", "bf16", (uint64_t)c->experts * c->hidden * 2u, (const void **)&l->moe_router, 0u);
-		QwenExpertTensors(c, t, "moe_w1", &l->moe_w1, &l->moe_w1_scale, c->moe_inter, c->hidden);
-		QwenExpertTensors(c, t, "moe_w3", &l->moe_w3, &l->moe_w3_scale, c->moe_inter, c->hidden);
-		QwenExpertTensors(c, t, "moe_w2", &l->moe_w2, &l->moe_w2_scale, c->hidden, c->moe_inter);
-		CudaStageTensorsAdd(t, "moe_shared_gate_up", "bf16", (uint64_t)2u * c->shared_rows * c->hidden * 2u, (const void **)&l->moe_shared_gate_up, 0u);
-		CudaStageTensorsAdd(t, "moe_shared_down", "bf16", (uint64_t)c->hidden * c->shared_rows * 2u, (const void **)&l->moe_shared_down, 0u);
-		CudaStageTensorsAdd(t, "moe_shared_gate", "bf16", (uint64_t)c->hidden * 2u, (const void **)&l->moe_shared_gate, 0u);
-	}
-	else { QwenLinearTensors(s, t, "ffn_gate_up", &l->ffn_gate_up, &l->ffn_gate_up_scale, 2u * s->ffn_rows, c->hidden); QwenLinearTensors(s, t, "ffn_down", &l->ffn_down, &l->ffn_down_scale, c->hidden, s->ffn_rows); }
-	if ( attn ) { QwenLinearTensors(s, t, "attn_qkv", &l->mix_weight, &l->mix_scale, QwenQkvWidth(c) / c->tp_degree, c->hidden); QwenLinearTensors(s, t, "attn_out", &l->out_weight, &l->out_scale, c->hidden, QwenQWidth(c) / c->tp_degree); }
-	else { QwenLinearTensors(s, t, "gdn_qkvz", &l->mix_weight, &l->mix_scale, 2u * s->gdn_qk + 2u * s->gdn_v, c->hidden); QwenLinearTensors(s, t, "gdn_out", &l->out_weight, &l->out_scale, c->hidden, s->gdn_v); }
-	if ( !hyper ) { CudaStageTensorsAdd(t, "input_norm", "f32", (uint64_t)c->hidden * 4u, (const void **)&l->input_norm, 0u); CudaStageTensorsAdd(t, "post_norm", "f32", (uint64_t)c->hidden * 4u, (const void **)&l->post_norm, 0u); }
-	for ( uint32_t p = 0u; p < 2u && hyper; ++p )
-	{
-		const char *px = p == 0u ? "attn_hc_" : "mlp_hc_";
-		char nm[SPARK_NAMED_PACK_MAX_NAME_BYTES];
-		snprintf(nm, sizeof(nm), "%snorm", px); CudaStageTensorsAdd(t, nm, "f32", rw * 4u, (const void **)&l->hc_norm[p], 0u);
-		snprintf(nm, sizeof(nm), "%sdown", px); CudaStageTensorsAdd(t, nm, "bf16", (uint64_t)c->hc_low_rank * rw * 2u, (const void **)&l->hc_down[p], 0u);
-		snprintf(nm, sizeof(nm), "%sup", px); CudaStageTensorsAdd(t, nm, "bf16", rw * c->hc_low_rank * 2u, (const void **)&l->hc_up[p], 0u);
-		snprintf(nm, sizeof(nm), "%sinject", px); CudaStageTensorsAdd(t, nm, "bf16", (uint64_t)c->streams * rw * 2u, (const void **)&l->hc_inject[p], 0u);
-	}
-	if ( QwenIsPle(c) && index == c->ple_layer )
-	{
-		const uint64_t pc = QwenPleColumns(c);
-		CudaStageTensorsAdd(t, "ple_key", "bf16", rw * c->hidden * 2u, (const void **)&s->ple_key_weight, 0u);
-		CudaStageTensorsAdd(t, "ple_value", "bf16", (uint64_t)c->hidden * c->hidden * 2u, (const void **)&s->ple_value_weight, 0u);
-		CudaStageTensorsAdd(t, "ple_norm_key", "f32", rw * 4u, (const void **)&s->ple_norm_key, 0u);
-		CudaStageTensorsAdd(t, "ple_norm_query", "f32", rw * 4u, (const void **)&s->ple_norm_query, 0u);
-		CudaStageTensorsAdd(t, "ple_norm_conv", "f32", rw * 4u, (const void **)&s->ple_norm_conv, 0u);
-		CudaStageTensorsAdd(t, "ple_conv", "bf16", rw * c->ple_conv * 2u, (const void **)&s->ple_conv_weight, 0u);
-		s->ple_table_scale = 0;
-		CudaStageTensorsAdd(t, "ple_table", c->ple_table_codec == SPARK_WEIGHT_CODEC_BF16 ? "bf16" : "fp8_e4m3", (uint64_t)s->ple_table_rows * c->ple_head_dim * (c->ple_table_codec == SPARK_WEIGHT_CODEC_BF16 ? 2u : 1u), (const void **)&s->ple_table, 0u);
-		if ( c->ple_table_codec != SPARK_WEIGHT_CODEC_BF16 ) CudaStageTensorsAdd(t, "ple_table_scale", "f32", 4u, (const void **)&s->ple_table_scale, 0u);
-		CudaStageTensorsAdd(t, "ple_multipliers", "i64", (uint64_t)(c->ple_orders + 1u) * 8u, (const void **)&s->ple_multipliers, 0u);
-		CudaStageTensorsAdd(t, "ple_vocab_sizes", "i64", pc * 8u, (const void **)&s->ple_vocab_sizes, 0u);
-		CudaStageTensorsAdd(t, "ple_offsets", "i64", pc * 8u, (const void **)&s->ple_offsets, 0u);
-	}
-	if ( attn )
-	{
-		CudaStageTensorsAdd(t, "attn_q_norm", "f32", (uint64_t)c->head_dim * 4u, (const void **)&l->q_norm, 0u);
-		CudaStageTensorsAdd(t, "attn_k_norm", "f32", (uint64_t)c->head_dim * 4u, (const void **)&l->k_norm, 0u);
-		if ( QwenIsIndexer(c) )
-		{
-			CudaStageTensorsAdd(t, "attn_index_qk", "bf16", (uint64_t)QwenIndexWidth(c) * c->hidden * 2u, (const void **)&l->index_qk, 0u);
-			CudaStageTensorsAdd(t, "attn_index_q_norm", "f32", (uint64_t)c->index_dim * 4u, (const void **)&l->index_q_norm, 0u);
-			CudaStageTensorsAdd(t, "attn_index_k_norm", "f32", (uint64_t)c->index_dim * 4u, (const void **)&l->index_k_norm, 0u);
-		}
-	}
-	else
-	{
-		CudaStageTensorsAdd(t, "gdn_ba", "bf16", (uint64_t)2u * s->gdn_heads * c->hidden * 2u, (const void **)&l->gdn_ba, 0u);
-		CudaStageTensorsAdd(t, "gdn_conv", "bf16", (uint64_t)s->gdn_channels * QH_CONV * 2u, (const void **)&l->gdn_conv, 0u);
-		CudaStageTensorsAdd(t, "gdn_norm", "bf16", (uint64_t)QH_VALUE_DIM * 2u, (const void **)&l->gdn_norm, 0u);
-		CudaStageTensorsAdd(t, "gdn_a_log", "f32", (uint64_t)s->gdn_heads * 4u, (const void **)&l->gdn_a_log, 0u);
-		CudaStageTensorsAdd(t, "gdn_dt_bias", "f32", (uint64_t)s->gdn_heads * 4u, (const void **)&l->gdn_dt_bias, 0u);
-	}
-	return SPARK_STATUS_OK;
-}
-
-static inline SparkStatus QwenArrangeFn(void *m)
-{
-	QwenHybridState *s = (QwenHybridState *)m;
-	const QwenHybridConfig *c = QwenCfg(s);
-	for ( uint32_t i = 0u, rec = 0u, att = 0u; i < c->layers; ++i )
-		if ( QwenIsAttn(c, i) ) s->layers[i].kv_index = att++;
-		else s->layers[i].recurrent_index = rec++;
-	return SPARK_STATUS_OK;
-}
-
-static inline uint32_t QwenLaneReadyFn(const void *m) { const QwenHybridState *s = (const QwenHybridState *)m; return QwenBaseC(s)->lane_arena != 0 && s->dump == 0 ? 1u : 0u; }
 
 static inline uint32_t QwenRecurrentPartsFn(const void *m, CudaStageRecurrent *p)
 {
@@ -1123,8 +792,14 @@ static inline uint32_t QwenRecurrentPartsFn(const void *m, CudaStageRecurrent *p
 	uint32_t n = 0u;
 	p[n++] = (CudaStageRecurrent){ s->gdn_state, s->gdn_state_bytes, QwenGdnLayers(c) };
 	p[n++] = (CudaStageRecurrent){ (uint8_t *)s->gdn_window, s->gdn_window_bytes, QwenGdnLayers(c) };
-	if ( QwenIsPle(c) ) { p[n++] = (CudaStageRecurrent){ (uint8_t *)s->ple_window, s->ple_window_bytes, 1u }; p[n++] = (CudaStageRecurrent){ (uint8_t *)s->ple_history, QH_PLE_HISTORY * 4u, 1u }; }
-	if ( QwenIsIndexer(c) ) p[n++] = (CudaStageRecurrent){ (uint8_t *)s->index_tail, (uint64_t)QwenIndexTail(c) * c->index_dim * 2u, QwenAttnLayers(c) };
+	if ( QwenIsPle(c) )
+	{
+		p[n++] = (CudaStageRecurrent){ (uint8_t *)s->ple_window, s->ple_window_bytes, 1u };
+		p[n++] = (CudaStageRecurrent){ (uint8_t *)s->ple_history, QH_PLE_HISTORY * 4u, 1u };
+	}
+	if ( QwenIsIndexer(c) )
+		p[n++] = (CudaStageRecurrent){ (uint8_t *)s->index_tail, (uint64_t)QwenIndexTail(c) * c->index_dim * 2u,
+			QwenAttnLayers(c) };
 	return n;
 }
 
@@ -1138,85 +813,35 @@ static inline void QwenLaneSharedCopy(void *to, const void *from)
 {
 	QwenHybridState *d = (QwenHybridState *)to;
 	const QwenHybridState *s = (const QwenHybridState *)from;
-	d->gdn_state = s->gdn_state; d->gdn_window = s->gdn_window; d->ple_window = s->ple_window;
-	d->ple_history = s->ple_history; d->index_tail = s->index_tail; d->pack.base.kv_error = s->pack.base.kv_error;
-}
-
-static inline SparkStatus QwenTapPlan(void *m, const SparkStageRunnerTapPlan *p)
-{
-	QwenHybridState *s = (QwenHybridState *)m;
-	if ( !s ) SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
-	const QwenHybridConfig *c = QwenCfg(s);
-	return CudaStageTapPlanApplyC(c->tag, QwenIsHyper(c) ? "layer outputs are the mean of the hyper-connection streams" : "a layer output is its residual after the feed-forward add", p, s->tap_output, c->layers, &s->tap_slab, &s->tap_stride, 0);
-}
-
-static inline uint32_t QwenGraphKey(void *m, const SparkStageRunnerStep *step)
-{
-	const QwenHybridState *s = (const QwenHybridState *)m;
-	const QwenHybridConfig *c = QwenCfg(s);
-	if ( s->dump ) return 0u;
-	if ( step->commit == 0u && step->last_rows_only == 0u && step->sequences == 1u && step->rows > 1u && step->rows <= c->verify_rows )
-		return step->tree != 0u && !QwenTreeVerify(c) ? 0u : 2u;
-	return 1u;
-}
-
-static inline SparkStatus QwenKeepRows(void *m, const SparkStageRunnerStep *step, const uint32_t *kept, SparkDeviceQueue *stream_void)
-{
-	QwenHybridState *s = (QwenHybridState *)m;
-	const CudaStageState *base = QwenBaseC(s);
-	const QwenHybridConfig *c = QwenCfg(s);
-	SparkGpuStream stream = (SparkGpuStream)stream_void;
-	SparkStatus st = SPARK_STATUS_OK;
-	if ( !c->verify_rows || !kept || step->commit != 0u || !step->rows || step->rows > c->verify_rows || !step->sequences || step->sequences > base->slots || (QwenIsPle(c) && !step->token_ids) ||
-		(step->tree && (!QwenTreeVerify(c) || step->sequences != 1u || !step->slots || !step->sequence_row_indices)) )
-		SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
-	const uint32_t sb = QwenKvSlotBytes(c), kvw = QwenKvWidth(c), it = QwenIndexTail(c);
-	for ( uint32_t i = 0u; i < c->layers && st == SPARK_STATUS_OK; ++i )
-	{
-		const QwenHybridLayer *l = &s->layers[i];
-		const uint64_t rep = (uint64_t)l->recurrent_index * c->verify_rows;
-		if ( QwenIsAttn(c, i) )
-		{
-			if ( QwenIsIndexer(c) )
-			{
-				if ( QwenSkl2_index_tail_128(step->sequences, 1u, 1u, 0u, 1u, stream, s->replay_index + (uint64_t)l->kv_index * c->verify_rows * c->index_dim, s->index_tail + (uint64_t)l->kv_index * base->slots * it * c->index_dim, step->positions, step->sequence_row_begin, step->sequence_row_indices, step->recurrent_index, 1u, kept, c->index_dim, c->index_ratio) != SPARK_GPU_SUCCESS )
-					SPARK_FAIL(SPARK_STATUS_INTERNAL_ERROR);
-				st = CudaStageLaunched();
-			}
-			else if ( step->tree )
-			{
-				CudaStageRowState(base, l->kv_index, SPARK_STAGE_RUNNER_ROW_STATE_READ);
-				if ( LmKvShardPathMoveLaunchC(s->kv_views[l->kv_index], step->sequence_of_row, step->sequence_row_indices, kept, step->slots, c->verify_rows, 2u * kvw, c->page_slots, c->page_slots * sb, sb, stream) != SPARK_GPU_SUCCESS )
-					SPARK_FAIL(SPARK_STATUS_INTERNAL_ERROR);
-				CudaStageRowState(base, l->kv_index, SPARK_STAGE_RUNNER_ROW_STATE_WRITTEN);
-				st = CudaStageLaunched();
-			}
-		}
-		else st = QwenGdnRecur(s, l, step, s->replay_qkv + rep * s->gdn_channels, s->replay_ba + rep * 2u * s->gdn_heads, kept, 1u, stream, 0u, 0);
-	}
-	if ( QwenIsPle(c) && st == SPARK_STATUS_OK ) st = QwenPleRecur(s, step, s->replay_ple, kept, 1u, stream);
-	return st;
+	d->gdn_state = s->gdn_state;
+	d->gdn_window = s->gdn_window;
+	d->ple_window = s->ple_window;
+	d->ple_history = s->ple_history;
+	d->index_tail = s->index_tail;
+	d->pack.base.kv_error = s->pack.base.kv_error;
 }
 
 static inline void QwenInitSpec(CudaStageKvViewDesc kv[2], SparkGpuStageSpec *spec, const QwenHybridConfig *c)
 {
-	const uint32_t attn = QwenAttnLayers(c), sb = QwenKvSlotBytes(c), isb = QwenIndexSlotBytes(c), ips = QwenIndexPageSlots(c);
-	memset(kv, 0, 2u * sizeof(kv[0]));
-	kv[0].pool = 0u; kv[0].layers = attn; kv[0].page_slots = c->page_slots; kv[0].page_bytes = c->page_slots * sb; kv[0].slot_bytes = sb; kv[0].views_offset = offsetof(QwenHybridState, kv_views);
-	kv[1].pool = 1u; kv[1].layers = attn; kv[1].page_slots = ips; kv[1].page_bytes = ips * isb; kv[1].slot_bytes = isb; kv[1].views_offset = offsetof(QwenHybridState, index_views);
-	memset(spec, 0, sizeof(*spec));
-	spec->tag = c->tag; spec->report_tag = c->report_tag; spec->cfg = c; spec->tp_degree = c->tp_degree; spec->hidden = c->hidden; spec->vocab = c->vocab;
-	spec->layers = c->layers; spec->epsilon = QH_EPSILON; spec->pack_alignment = QH_PACK_ALIGNMENT;
-	spec->has_lanes = c->tp_degree > 1u ? 1u : 0u; spec->has_pack = 1u; spec->state_bytes = (uint32_t)sizeof(QwenHybridState);
-	spec->kv = kv; spec->kv_count = QwenIsIndexer(c) ? 2u : 1u;
-	spec->prepare = QwenPrepareFn; spec->config = QwenConfigFn; spec->shape = QwenShapeFn; spec->plan = QwenPlan; spec->head = QwenHeadFn;
-	spec->global_tensors = QwenGlobalTensorsFn; spec->layer_tensors = QwenLayerTensorsFn; spec->arrange = QwenArrangeFn; spec->release = QwenReleaseFn;
-	spec->recurrent_parts = QwenRecurrentPartsFn; spec->report_fields = QwenReportFieldsFn;
-	spec->lane_ready = QwenLaneReadyFn; spec->lane_shared_copy = QwenLaneSharedCopy;
+	uint32_t attn = QwenAttnLayers(c), sb = QwenKvSlotBytes(c), isb = QwenIsIndexer(c) ? c->index_dim * 2u : 16u,
+		ips = QwenIndexPageSlots(c);
+	kv[0] = (CudaStageKvViewDesc){ 0u, attn, 0u, c->page_slots, c->page_slots * sb, sb, 0u, offsetof(QwenHybridState,
+		kv_views), 0 };
+	kv[1] = (CudaStageKvViewDesc){ 1u, attn, 0u, ips, ips * isb, isb, 0u, offsetof(QwenHybridState, index_views), 0 };
+	*spec = (SparkGpuStageSpec){
+		c->tag, c->report_tag, c, c->tp_degree, c->hidden, c->vocab, c->layers, QH_EPSILON,
+		QH_PACK_ALIGNMENT, c->tp_degree > 1u, 1u, (uint32_t)sizeof(QwenHybridState),
+		SPARK_STATUS_OK, kv, QwenIsIndexer(c) ? 2u : 1u, 0, QwenPrepareFn, QwenConfigFn, QwenShapeFn,
+		QwenPlan, QwenHeadFn, QwenGlobalTensorsFn, QwenLayerTensorsFn, 0, 0, QwenArrangeFn, 0, qwen_release_dump,
+		QwenRecurrentPartsFn, QwenReportFieldsFn, QwenLaneReadyFn, 0, QwenLaneSharedCopy, 0, 0
+	};
 }
 
 #define QWEN_DEFINE_STAGE(PREFIX, CFG, TAG_STR, NAME_STR, INTERFACE_FN, CHUNK_ROWS_VAL, HAS_LANES_VAL, HAS_KEEP_VAL) \
 	CUDA_STAGE_DEFINE_OPEN(PREFIX, PREFIX##Open, 2u, QwenInitSpec, CFG) \
-	SPARK_GPU_STAGE_DEFINE_INTERFACE(INTERFACE_FN, TAG_STR, NAME_STR, "official", PREFIX##Open, QwenStep, QwenStepBegin, QwenStepLayer, \
-		QwenStepEnd, QwenHybridFrame, .graph_key = QwenGraphKey, .lane = (HAS_LANES_VAL) ? SparkGpuStageLane : 0, \
-		.keep_rows = (HAS_KEEP_VAL) ? QwenKeepRows : 0, .tap_plan = QwenTapPlan, .chunk_rows = (CHUNK_ROWS_VAL))
+	SPARK_GPU_STAGE_DEFINE_INTERFACE( \
+		INTERFACE_FN, TAG_STR, NAME_STR, "official", PREFIX##Open, QwenStep, \
+		QwenStepBegin, QwenStepLayer, QwenStepEnd, QwenHybridFrame, \
+		.graph_key = QwenGraphKey, .lane = (HAS_LANES_VAL) ? SparkGpuStageLane : 0, \
+		.keep_rows = (HAS_KEEP_VAL) ? QwenKeepRows : 0, \
+		.tap_plan = QwenTapPlan, .chunk_rows = (CHUNK_ROWS_VAL))
