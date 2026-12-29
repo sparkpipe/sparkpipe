@@ -411,8 +411,9 @@ static void *RaceWorker(void *arg)
 			SparkDeviceEventCreate(&ev1) == SPARK_STATUS_OK, "race queue+events");
 		CHECK(SparkDeviceEventRecord(ev0, q) == SPARK_STATUS_OK &&
 			SparkDeviceEventRecord(ev1, q) == SPARK_STATUS_OK &&
-			SparkDeviceEventWait(ev1, 5000000000ull) == SPARK_STATUS_OK &&
 			SparkDeviceQueueWait(q, 5000000000ull) == SPARK_STATUS_OK &&
+			SparkDeviceEventWait(ev0, 0u) == SPARK_STATUS_OK &&
+			SparkDeviceEventWait(ev1, 0u) == SPARK_STATUS_OK &&
 			SparkDeviceEventElapsed(ev0, ev1, &ns) == SPARK_STATUS_OK, "race monotonic event+queue wait");
 		CHECK(SparkDeviceEventDestroy(ev1) == SPARK_STATUS_OK &&
 			SparkDeviceEventDestroy(ev0) == SPARK_STATUS_OK &&
@@ -454,8 +455,22 @@ static void TestConcurrentHandlesAndQueues(uint64_t gran)
 	atomic_store_explicit(&gate, 1u, memory_order_release);
 	CHECK(SparkDeviceEventWait(ev, 5000000000ull) == SPARK_STATUS_OK &&
 		SparkDeviceQueueWait(q, 5000000000ull) == SPARK_STATUS_OK &&
-		SparkDeviceEventDestroy(ev) == SPARK_STATUS_OK &&
-		SparkDeviceQueueDestroy(q) == SPARK_STATUS_OK, "monotonic waits complete after gate release");
+		SparkDeviceEventDestroy(ev) == SPARK_STATUS_OK, "monotonic waits complete after gate release");
+	for (uint32_t i = 0u; i < 64u; i++) {
+		SparkDeviceEvent *e0 = 0, *e1 = 0;
+		uint64_t ns = 0u;
+		CHECK(SparkDeviceEventCreate(&e0) == SPARK_STATUS_OK &&
+			SparkDeviceEventCreate(&e1) == SPARK_STATUS_OK &&
+			SparkDeviceEventRecord(e0, q) == SPARK_STATUS_OK &&
+			SparkDeviceEventRecord(e1, q) == SPARK_STATUS_OK &&
+			SparkDeviceQueueWait(q, 5000000000ull) == SPARK_STATUS_OK &&
+			SparkDeviceEventWait(e0, 0u) == SPARK_STATUS_OK &&
+			SparkDeviceEventWait(e1, 0u) == SPARK_STATUS_OK &&
+			SparkDeviceEventElapsed(e0, e1, &ns) == SPARK_STATUS_OK &&
+			SparkDeviceEventDestroy(e0) == SPARK_STATUS_OK &&
+			SparkDeviceEventDestroy(e1) == SPARK_STATUS_OK, "QueueWait orders EventWait(0)+Elapsed+Destroy");
+	}
+	CHECK(SparkDeviceQueueDestroy(q) == SPARK_STATUS_OK, "destroy timeout q");
 }
 
 int main(int argc, char **argv)

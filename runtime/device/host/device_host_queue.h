@@ -104,15 +104,14 @@ static void HostPublishQueueDone(HostQueue *q, uint64_t seq)
 	HostFutexWake(&q->done_seq);
 }
 
-static void HostCompleteRecord(HostQueue *q, const HostOperation *op)
+static void HostCompleteRecord(const HostOperation *op)
 {
 	HostEvent *ev = op->event;
-	HostPublishQueueDone(q, op->sequence);
 	if (atomic_load_explicit(&ev->completed, memory_order_acquire) < op->generation) {
 		const uint64_t now = SparkMonotonicNs();
 		uint64_t ts = atomic_load_explicit(&ev->timestamp_ns, memory_order_relaxed);
 		while (now > ts && !atomic_compare_exchange_weak_explicit(
-				&ev->timestamp_ns, &ts, now, memory_order_relaxed, memory_order_relaxed)) {
+				&ev->timestamp_ns, &ts, now, memory_order_release, memory_order_relaxed)) {
 		}
 		uint64_t cur = atomic_load_explicit(&ev->completed, memory_order_acquire);
 		while (cur < op->generation && !atomic_compare_exchange_weak_explicit(
@@ -148,7 +147,7 @@ static void HostRelaxedFill(uint8_t *dst, uint8_t value, uint64_t bytes)
 		__atomic_store_n(&dst[i], value, __ATOMIC_RELAXED);
 }
 
-static void HostRun(HostQueue *q, const HostOperation *op)
+static void HostRun(const HostOperation *op)
 {
 	if (op->kind == HOST_OP_COPY) {
 		HostRelaxedCopy(op->destination, op->source, op->bytes);
@@ -157,7 +156,7 @@ static void HostRun(HostQueue *q, const HostOperation *op)
 	} else if (op->kind == HOST_OP_CALLBACK) {
 		op->function(op->context);
 	} else if (op->kind == HOST_OP_RECORD) {
-		HostCompleteRecord(q, op);
+		HostCompleteRecord(op);
 	} else if (op->kind == HOST_OP_WAIT) {
 		_Atomic uint64_t goal = op->generation;
 		(void)HostWaitCounter(&op->event->completed, &op->event->wake_seq, &goal, SPARK_DEVICE_WAIT_FOREVER);
@@ -172,7 +171,7 @@ static void *HostWorker(void *argument)
 		HostOperation *op = HostQueuePop(q);
 		if (op != 0) {
 			const uint64_t done = op->sequence;
-			HostRun(q, op);
+			HostRun(op);
 			atomic_store_explicit(&op->used, 0u, memory_order_release);
 			HostPublishQueueDone(q, done);
 			continue;
@@ -182,7 +181,7 @@ static void *HostWorker(void *argument)
 			if (op == 0)
 				break;
 			const uint64_t done = op->sequence;
-			HostRun(q, op);
+			HostRun(op);
 			atomic_store_explicit(&op->used, 0u, memory_order_release);
 			HostPublishQueueDone(q, done);
 			continue;
