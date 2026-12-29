@@ -2247,11 +2247,11 @@ $(K31_DSPARK_DRAFTER_MODULE): modules/k31_dspark_draft_stage/source/spark_k31_ds
 	@mkdir -p $(@D)
 	$(CC) $(DRAFTER_C99_FLAGS) $< $(DRAFTER_C99_LINK) -o $@
 
-$(DSV41_DSPARK_DRAFTER_MODULE): modules/dsv41_dspark_draft_stage/source/spark_dsv41_dspark_module.c $(SKL2_DRAFTERS_EMBEDDED) $(SKL2_LINEAR_EMBEDDED) $(SKL2_NORM_EMBEDDED) $(SKL2_ROUTE_EMBEDDED) inference/kernels/dspark_draft_stage_common.h inference/kernels/topk_exact_plan.h include/sparkpipe/spark_drafter_module.h include/sparkpipe/spark_draft_tree_pack.h $(DEVICE_NVRM_LIBRARY) $(RUNTIME_LIBRARY) $(CORE_LIBRARY) | build
+$(DSV41_DSPARK_DRAFTER_MODULE): modules/dsv41_dspark_draft_stage/source/spark_dsv41_dspark_module.c modules/dsv41_dspark_draft_stage/source/dsv41_dspark_pack.h inference/runner/draft_stage.h $(SKL2_DRAFTERS_EMBEDDED) $(SKL2_LINEAR_EMBEDDED) $(SKL2_NORM_EMBEDDED) $(SKL2_ROUTE_EMBEDDED) inference/kernels/dspark_draft_stage_common.h inference/kernels/topk_exact_plan.h include/sparkpipe/spark_drafter_module.h include/sparkpipe/spark_draft_tree_pack.h $(DEVICE_NVRM_LIBRARY) $(RUNTIME_LIBRARY) $(CORE_LIBRARY) | build
 	@mkdir -p $(@D)
 	$(CC) $(DRAFTER_C99_FLAGS) $< $(DRAFTER_C99_LINK) -o $@
 
-$(QWEN38_DSPINE_DRAFTER_MODULE): modules/qwen38_dspine_draft_stage/source/spark_qwen38_dspine_module.c $(SKL2_DRAFTERS_EMBEDDED) $(SKL2_LINEAR_EMBEDDED) inference/kernels/dspark_draft_stage_common.h include/sparkpipe/spark_drafter_module.h include/sparkpipe/spark_draft_tree_pack.h $(DEVICE_NVRM_LIBRARY) $(RUNTIME_LIBRARY) $(CORE_LIBRARY) | build
+$(QWEN38_DSPINE_DRAFTER_MODULE): modules/qwen38_dspine_draft_stage/source/spark_qwen38_dspine_module.c inference/runner/draft_stage.h $(SKL2_DRAFTERS_EMBEDDED) $(SKL2_LINEAR_EMBEDDED) inference/kernels/dspark_draft_stage_common.h include/sparkpipe/spark_drafter_module.h include/sparkpipe/spark_draft_tree_pack.h $(DEVICE_NVRM_LIBRARY) $(RUNTIME_LIBRARY) $(CORE_LIBRARY) | build
 	@mkdir -p $(@D)
 	$(CC) $(DRAFTER_C99_FLAGS) $< $(DRAFTER_C99_LINK) -o $@
 

@@ -176,20 +176,14 @@ uint64_t SparkNvrmHostGate(const SparkNvrmHostWorker *worker, uint32_t done)
 	return worker->gates.address + (done != 0u ? HOST_DONE_OFFSET : HOST_REACHED_OFFSET);
 }
 
-SparkStatus SparkNvrmHostWork(
-	SparkNvrmGpu *gpu,
-	SparkNvrmChannel *channel,
-	SparkNvrmHostWorker *worker,
-	const SparkNvrmHostItem *item,
-	uint64_t *value,
-	const char *owner)
+SparkStatus SparkNvrmHostRun(const SparkNvrmHostReq *r)
 {
 	SparkStatus status;
-	HostRoom(worker);
-	status = HostSubmit(gpu, channel, worker, value, owner);
+	HostRoom(r->worker);
+	status = HostSubmit(r->gpu, r->channel, r->worker, r->value, r->owner);
 	if (status != SPARK_STATUS_OK) {
 		SPARK_FAIL(status);
 	}
-	SparkNvrmHostQueue(worker, item);
+	SparkNvrmHostQueue(r->worker, r->item);
 	return SPARK_STATUS_OK;
 }

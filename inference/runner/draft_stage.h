@@ -2,6 +2,26 @@
 #define SPARKPIPE_INFERENCE_RUNNER_DRAFT_STAGE_H
 
 #include "inference/kernels/dspark_draft_stage_common.h"
+#define DSPARK_A256 _Alignas(256)
+#define DSPARK_Z0 DA_P(0)
+#define DSPARK_U0 DA_U32(0u)
+#define DSPARK_F0 DA_F32(0.0f)
+#define DSPARK_FP(x) DA_P(f->x)
+#define DSPARK_SDP(x) DA_P(st->dev->x)
+static inline const uint64_t *DsparkDevPtrAddr(const void *slot) {
+	const uint64_t *p = 0;
+	memcpy(&p, &slot, sizeof(p));
+	return p;
+}
+#define DSPARK_SKL2_1D(fn, id, gx, gy, bx, s, ...) \
+	fn##SKL2_LAUNCH((id), (gx), (gy), 1u, (bx), 1u, 0u, (s), __VA_ARGS__)
+#define DSPARK_HOST_STAGE_STRUCT(Name, Rows, Width, DraftT, PicksT) \
+	typedef struct Name { \
+		uint16_t taps[(uint64_t)(Rows) * (Width)]; \
+		uint32_t positions[(Rows)]; \
+		DraftT draft; \
+		PicksT picks; \
+	} Name
 
 typedef struct SparkDraftProposePlan {
     uint32_t source;

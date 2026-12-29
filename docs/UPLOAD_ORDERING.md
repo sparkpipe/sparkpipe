@@ -55,7 +55,7 @@ The synchronous copy and fill sites in production code, by file. `tests/test_upl
 | `model-families/muse_spark/source/muse_spark_stage.h` | 2 uploads | Load: the RoPE frequency and unit-weight tables in `MsUploadFn`. |
 | `model-families/qwen38/source/qwen38_hybrid_stage.h` | 4 readbacks | Readback after sync: the layer dump syncs the stream first and launches nothing in between. |
 | `modules/k31_dspark_draft_stage/source/spark_k31_dspark_module.c` | 2 uploads | Uploads: load, the YaRN table and the block rows' destinations at `open`. |
-| `modules/dsv41_dspark_draft_stage/source/spark_dsv41_dspark_module.c` | 2 uploads | Uploads: load, the routed experts' weight table and the stages' first hyper-connection mix at `open`. |
+| `modules/dsv41_dspark_draft_stage/source/dsv41_dspark_pack.h` | 2 uploads | Uploads: load, the routed experts' weight table and the stages' first hyper-connection mix at `open`. |
 | `ring/transport/tp_device_collective.c` (`ring/transport/tp_device_collective_internal.h`, `ring/transport/tp_device_collective_setup.h`, `ring/transport/tp_device_collective_rounds.h`) | 9 uploads, 15 readbacks, 3 fills | See below. |
 | `runtime/spark_weightd_lazy_pack.c` | 1 device copy | Load: on a device without unified memory, the bind copies a held pack from its device-read-only import into the spine it has just allocated, in 1 GiB pieces, and returns only after the copies land. No stream has work on that spine before the bind returns. |
 
