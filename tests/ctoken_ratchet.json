@@ -144,24 +144,6 @@
       "max_line_chars": 346,
       "packed_lines": 15
     },
-    "model-families/k3/source/bind.c": {
-      "tokens": 378,
-      "lines": 43,
-      "max_func_tokens": 49,
-      "max_func_lines": 10,
-      "long_lines": 4,
-      "max_line_chars": 312,
-      "packed_lines": 0
-    },
-    "model-families/k3/source/k3_fast.h": {
-      "tokens": 3577,
-      "lines": 309,
-      "max_func_tokens": 481,
-      "max_func_lines": 45,
-      "long_lines": 35,
-      "max_line_chars": 185,
-      "packed_lines": 4
-    },
     "model-families/k3/source/k3_resident_decode_stage_cuda.c": {
       "tokens": 10324,
       "lines": 822,

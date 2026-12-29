@@ -6,33 +6,18 @@
 #include <stdlib.h>
 #include <string.h>
 
-#include "runtime/launch.h"
+#include "sparkpipe/spark_cuda_stage_common.h"
 #include "sparkpipe/spark_tp_device_collective.h"
 #include "sparkpipe/spark_weight_codec.h"
-#include "inference/runner/stage_model_gpu.h"
 #include "inference/kernels/attn.h"
-#include "inference/kernels/attn_shard.h"
-#include "inference/kernels/attn_shard_prefill.h"
 #include "inference/kernels/formats/fp8.h"
 #include "inference/kernels/formats/mxfp8.h"
 #include "inference/kernels/frame_error.h"
 #include "inference/kernels/hc.h"
-#include "inference/kernels/index_score.h"
-#include "inference/kernels/index_select.h"
-#include "inference/kernels/index_shard.h"
-#include "inference/kernels/kv.h"
-#include "inference/kernels/kv_shard.h"
-#include "inference/kernels/moe_experts.h"
-#include "inference/kernels/moe_local.h"
-#include "inference/kernels/norm.h"
 #include "inference/kernels/project.h"
-#include "inference/kernels/project_chain.h"
-#include "inference/kernels/route.h"
-#include "inference/kernels/scale.h"
 #include "inference/kernels/topk_exact.h"
 #include "inference/kernels/topk_exact_plan.h"
 #include "inference/kernels/topk_group.h"
-#include "runtime/gemm.h"
 #include "sparkpipe/spark_hy4_family.h"
 #include "sparkpipe/spark_gpu.h"
 #include "skl2_hy4_embedded.h"
@@ -393,9 +378,8 @@ static inline SparkStatus HySharedFfn(HyState *state, const HyLayer *layer, cons
 		const uint32_t blocks = (state->shared_rows + 1u) / 2u;
 		const SparkGpuError err = layer->shared_gate_up.codec == HY_CODEC_BF16
 			? Hy4Skl2_hy4_shared_gate_up_silu_bf16_64(blocks, 1u, 1u, 0u, 1u, stream, layer->shared_gate_up.weight, normed, state->shared_act, g->hidden, state->shared_rows, rows)
-			: (layer->shared_gate_up.codec == HY_CODEC_FP8_BLOCK128
-				? Hy4Skl2_hy4_shared_gate_up_silu_fp8_64(blocks, 1u, 1u, 0u, 1u, stream, layer->shared_gate_up.weight, layer->shared_gate_up.scale, normed, state->shared_act, g->hidden, state->shared_rows, rows)
-				: Hy4Skl2_hy4_shared_gate_up_silu_mxfp8_64(blocks, 1u, 1u, 0u, 1u, stream, layer->shared_gate_up.weight, layer->shared_gate_up.scale, normed, state->shared_act, g->hidden, state->shared_rows, rows));
+			: (layer->shared_gate_up.codec == HY_CODEC_FP8_BLOCK128 ? Hy4Skl2_hy4_shared_gate_up_silu_fp8_64 : Hy4Skl2_hy4_shared_gate_up_silu_mxfp8_64)(
+				blocks, 1u, 1u, 0u, 1u, stream, layer->shared_gate_up.weight, layer->shared_gate_up.scale, normed, state->shared_act, g->hidden, state->shared_rows, rows);
 		if ( err != SPARK_GPU_SUCCESS ) SPARK_FAIL(SPARK_STATUS_INTERNAL_ERROR);
 	}
 	else if ( HyLinear(&layer->shared_gate_up, normed, state->shared_gate_up, rows, g->hidden, 2u * state->shared_rows, step, stream, 0u) != LM_LAUNCH_OK ||
@@ -419,20 +403,19 @@ static inline SparkStatus HyExperts(HyState *state, const HyFrame *frame, const 
 		SPARK_FAIL(SPARK_STATUS_INTERNAL_ERROR);
 	const uint32_t tile_m = LmLaunchGroupedTileM(rows, g->top_k, g->local_experts + 1u);
 	const uint32_t n_up = (g->moe_inter + LM_MOE_GEMM_TILE_N - 1u) / LM_MOE_GEMM_TILE_N, n_down = (moe_h + LM_MOE_GEMM_TILE_N - 1u) / LM_MOE_GEMM_TILE_N;
-	if ( g->top_k > 8u )
-	{
-		if ( Hy4Skl2_hy4_flash_sigmoid_topk16_32(rows, 1u, 1u, 0u, 1u, stream, state->router_logits, layer->router_bias, rows, g->experts, g->top_k, state->expert_first, g->local_experts, g->route_scale, state->route_expert, state->route_weight) != SPARK_GPU_SUCCESS ||
-			Hy4Skl2_moe_route_build_packed_256(1u, 1u, 1u, 0u, 1u, stream, state->route_expert, state->route_weight, routes, g->top_k, g->local_experts + 1u, state->group_row_offset, state->route_packed_row, state->route_source_token, state->route_global, state->packed_weight, tile_m, n_up, state->tile_prefix_up, n_down, state->tile_prefix_down) != SPARK_GPU_SUCCESS )
-			SPARK_FAIL(SPARK_STATUS_INTERNAL_ERROR);
-	}
-	else if ( routes <= 32u )
+	if ( routes <= 32u && g->top_k <= 8u )
 	{
 		if ( Hy4Skl2_hy4_sigmoid_route_small_256(1u, 1u, 1u, 0u, 1u, stream, state->router_logits, layer->router_bias, rows, g->experts, state->expert_first, g->local_experts, g->route_scale, step->route_fault, state->route_expert, state->route_weight, state->route_global, state->group_row_offset, state->route_packed_row, state->route_source_token, state->packed_weight, tile_m, n_up, state->tile_prefix_up, n_down, state->tile_prefix_down) != SPARK_GPU_SUCCESS )
 			SPARK_FAIL(SPARK_STATUS_INTERNAL_ERROR);
 	}
-	else if ( Hy4Skl2_ling_group_topk_256((rows + (HY_THREADS / LM_WARP_LANES) - 1u) / (HY_THREADS / LM_WARP_LANES), 1u, 1u, 0u, 1u, stream, state->router_logits, layer->router_bias, rows, g->experts, 1u, 1u, state->expert_first, g->local_experts, g->route_scale, step->route_fault, state->route_expert, state->route_weight) != SPARK_GPU_SUCCESS ||
-		Hy4Skl2_moe_route_build_packed_256(1u, 1u, 1u, 0u, 1u, stream, state->route_expert, state->route_weight, routes, g->top_k, g->local_experts + 1u, state->group_row_offset, state->route_packed_row, state->route_source_token, state->route_global, state->packed_weight, tile_m, n_up, state->tile_prefix_up, n_down, state->tile_prefix_down) != SPARK_GPU_SUCCESS )
-		SPARK_FAIL(SPARK_STATUS_INTERNAL_ERROR);
+	else
+	{
+		const SparkGpuError rerr = g->top_k > 8u
+			? Hy4Skl2_hy4_flash_sigmoid_topk16_32(rows, 1u, 1u, 0u, 1u, stream, state->router_logits, layer->router_bias, rows, g->experts, g->top_k, state->expert_first, g->local_experts, g->route_scale, state->route_expert, state->route_weight)
+			: Hy4Skl2_ling_group_topk_256((rows + (HY_THREADS / LM_WARP_LANES) - 1u) / (HY_THREADS / LM_WARP_LANES), 1u, 1u, 0u, 1u, stream, state->router_logits, layer->router_bias, rows, g->experts, 1u, 1u, state->expert_first, g->local_experts, g->route_scale, step->route_fault, state->route_expert, state->route_weight);
+		if ( rerr != SPARK_GPU_SUCCESS || Hy4Skl2_moe_route_build_packed_256(1u, 1u, 1u, 0u, 1u, stream, state->route_expert, state->route_weight, routes, g->top_k, g->local_experts + 1u, state->group_row_offset, state->route_packed_row, state->route_source_token, state->route_global, state->packed_weight, tile_m, n_up, state->tile_prefix_up, n_down, state->tile_prefix_down) != SPARK_GPU_SUCCESS )
+			SPARK_FAIL(SPARK_STATUS_INTERNAL_ERROR);
+	}
 	if ( HySharedFfn(state, layer, normed, step, stream) != SPARK_STATUS_OK ) SPARK_FAIL(SPARK_STATUS_INTERNAL_ERROR);
 	if ( latent_moe )
 	{
@@ -447,25 +430,25 @@ static inline SparkStatus HyExperts(HyState *state, const HyFrame *frame, const 
 	{
 		const uint32_t pblk = sms * 4u, dn_lanes = (g->moe_inter / 16u) >= 32u ? 32u : 16u, dn_cols = (128u / dn_lanes) * 4u;
 		const bool fp8_f32 = layer->moe_w1.codec == HY_CODEC_FP8_BLOCK128;
-		const SparkGpuError w13_err = fp8_f32
-			? Hy4Skl2_hy4_moe_fast_w1w3_fp8_128(pblk, 1u, 1u, 0u, 1u, stream, layer->moe_w1.weight, layer->moe_w1.scale, layer->moe_w3.weight, layer->moe_w3.scale, moe_in, state->packed_weight, state->route_source_token, state->group_row_offset, state->expert_act, g->local_experts, moe_h, g->moe_inter, rows, g->swiglu_limit)
-			: Hy4Skl2_hy4_moe_fast_w1w3_mxfp8_128(pblk, 1u, 1u, 0u, 1u, stream, layer->moe_w1.weight, layer->moe_w1.scale, layer->moe_w3.weight, layer->moe_w3.scale, moe_in, state->packed_weight, state->route_source_token, state->group_row_offset, state->expert_act, g->local_experts, moe_h, g->moe_inter, rows, g->swiglu_limit);
+		const SparkGpuError w13_err = (fp8_f32 ? Hy4Skl2_hy4_moe_fast_w1w3_fp8_128 : Hy4Skl2_hy4_moe_fast_w1w3_mxfp8_128)(
+			pblk, 1u, 1u, 0u, 1u, stream, layer->moe_w1.weight, layer->moe_w1.scale, layer->moe_w3.weight, layer->moe_w3.scale,
+			moe_in, state->packed_weight, state->route_source_token, state->group_row_offset, state->expert_act, g->local_experts, moe_h, g->moe_inter, rows, g->swiglu_limit);
 		if ( w13_err != SPARK_GPU_SUCCESS ) SPARK_FAIL(SPARK_STATUS_INTERNAL_ERROR);
 		if ( rows == 1u && !latent_moe )
 		{
 			const uint32_t gx = (moe_h + dn_cols - 1u) / dn_cols;
-			const SparkGpuError ferr = dn_lanes == 32u
-				? (fp8_f32 ? Hy4Skl2_hy4_moe_small_w2_finalize_fp8_l32_128(gx, 1u, 1u, 0u, 1u, stream, layer->moe_w2.weight, layer->moe_w2.scale, state->expert_act, state->route_packed_row, state->route_expert, state->shared_out, state->partial, g->top_k, g->local_experts, g->moe_inter, moe_h)
-					: Hy4Skl2_hy4_moe_small_w2_finalize_mxfp8_l32_128(gx, 1u, 1u, 0u, 1u, stream, layer->moe_w2.weight, layer->moe_w2.scale, state->expert_act, state->route_packed_row, state->route_expert, state->shared_out, state->partial, g->top_k, g->local_experts, g->moe_inter, moe_h))
-				: (fp8_f32 ? Hy4Skl2_hy4_moe_small_w2_finalize_fp8_l16_128(gx, 1u, 1u, 0u, 1u, stream, layer->moe_w2.weight, layer->moe_w2.scale, state->expert_act, state->route_packed_row, state->route_expert, state->shared_out, state->partial, g->top_k, g->local_experts, g->moe_inter, moe_h)
-					: Hy4Skl2_hy4_moe_small_w2_finalize_mxfp8_l16_128(gx, 1u, 1u, 0u, 1u, stream, layer->moe_w2.weight, layer->moe_w2.scale, state->expert_act, state->route_packed_row, state->route_expert, state->shared_out, state->partial, g->top_k, g->local_experts, g->moe_inter, moe_h));
+			const SparkGpuError ferr = (dn_lanes == 32u
+				? (fp8_f32 ? Hy4Skl2_hy4_moe_small_w2_finalize_fp8_l32_128 : Hy4Skl2_hy4_moe_small_w2_finalize_mxfp8_l32_128)
+				: (fp8_f32 ? Hy4Skl2_hy4_moe_small_w2_finalize_fp8_l16_128 : Hy4Skl2_hy4_moe_small_w2_finalize_mxfp8_l16_128))(
+				gx, 1u, 1u, 0u, 1u, stream, layer->moe_w2.weight, layer->moe_w2.scale, state->expert_act,
+				state->route_packed_row, state->route_expert, state->shared_out, state->partial, g->top_k, g->local_experts, g->moe_inter, moe_h);
 			return ferr == SPARK_GPU_SUCCESS ? SPARK_STATUS_OK : SPARK_STATUS_INTERNAL_ERROR;
 		}
-		const SparkGpuError w2_err = dn_lanes == 32u
-			? (fp8_f32 ? Hy4Skl2_hy4_moe_fast_w2_fp8_l32_128(pblk, 1u, 1u, 0u, 1u, stream, layer->moe_w2.weight, layer->moe_w2.scale, state->expert_act, state->group_row_offset, state->expert_out, g->local_experts, g->moe_inter, moe_h)
-				: Hy4Skl2_hy4_moe_fast_w2_mxfp8_l32_128(pblk, 1u, 1u, 0u, 1u, stream, layer->moe_w2.weight, layer->moe_w2.scale, state->expert_act, state->group_row_offset, state->expert_out, g->local_experts, g->moe_inter, moe_h))
-			: (fp8_f32 ? Hy4Skl2_hy4_moe_fast_w2_fp8_l16_128(pblk, 1u, 1u, 0u, 1u, stream, layer->moe_w2.weight, layer->moe_w2.scale, state->expert_act, state->group_row_offset, state->expert_out, g->local_experts, g->moe_inter, moe_h)
-				: Hy4Skl2_hy4_moe_fast_w2_mxfp8_l16_128(pblk, 1u, 1u, 0u, 1u, stream, layer->moe_w2.weight, layer->moe_w2.scale, state->expert_act, state->group_row_offset, state->expert_out, g->local_experts, g->moe_inter, moe_h));
+		const SparkGpuError w2_err = (dn_lanes == 32u
+			? (fp8_f32 ? Hy4Skl2_hy4_moe_fast_w2_fp8_l32_128 : Hy4Skl2_hy4_moe_fast_w2_mxfp8_l32_128)
+			: (fp8_f32 ? Hy4Skl2_hy4_moe_fast_w2_fp8_l16_128 : Hy4Skl2_hy4_moe_fast_w2_mxfp8_l16_128))(
+			pblk, 1u, 1u, 0u, 1u, stream, layer->moe_w2.weight, layer->moe_w2.scale, state->expert_act,
+			state->group_row_offset, state->expert_out, g->local_experts, g->moe_inter, moe_h);
 		if ( w2_err != SPARK_GPU_SUCCESS ) SPARK_FAIL(SPARK_STATUS_INTERNAL_ERROR);
 	}
 	else if ( exact == 0u && (force_stream != 0u || rows > 8u) && uniform_quant )
@@ -544,11 +527,12 @@ static inline SparkStatus HyHyperStep(HyState *state, const HyFrame *frame, cons
 		return err == SPARK_GPU_SUCCESS ? SPARK_STATUS_OK : SPARK_STATUS_INTERNAL_ERROR;
 	}
 	float *hc_buf = rows <= LM_HC_MIX_SPLIT_ROWS ? state->hc_partial : (float *)state->expert_out;
-	const SparkGpuError dot_err = rows <= 16u
-		? (has_post ? Hy4Skl2_hy4_hc_post_dot_small_p1(rows, 16u, 1u, 0u, 1u, frame->stream, state->streams, state->hc_post, state->partial, fn, hc_buf, g->hidden)
-			: Hy4Skl2_hy4_hc_post_dot_small_p0(rows, 16u, 1u, 0u, 1u, frame->stream, state->streams, fn, hc_buf, g->hidden))
-		: (has_post ? Hy4Skl2_hy4_hc_post_dot_tile_p1((rows + 7u) / 8u, 16u, 1u, 0u, 1u, frame->stream, state->streams, state->hc_post, state->partial, fn, hc_buf, g->hidden, rows)
-			: Hy4Skl2_hy4_hc_post_dot_tile_p0((rows + 7u) / 8u, 16u, 1u, 0u, 1u, frame->stream, state->streams, fn, hc_buf, g->hidden, rows));
+	const uint32_t dgx = rows <= 16u ? rows : (rows + 7u) / 8u;
+	const SparkGpuError dot_err = has_post
+		? (rows <= 16u ? Hy4Skl2_hy4_hc_post_dot_small_p1(dgx, 16u, 1u, 0u, 1u, frame->stream, state->streams, state->hc_post, state->partial, fn, hc_buf, g->hidden)
+			: Hy4Skl2_hy4_hc_post_dot_tile_p1(dgx, 16u, 1u, 0u, 1u, frame->stream, state->streams, state->hc_post, state->partial, fn, hc_buf, g->hidden, rows))
+		: (rows <= 16u ? Hy4Skl2_hy4_hc_post_dot_small_p0(dgx, 16u, 1u, 0u, 1u, frame->stream, state->streams, fn, hc_buf, g->hidden)
+			: Hy4Skl2_hy4_hc_post_dot_tile_p0(dgx, 16u, 1u, 0u, 1u, frame->stream, state->streams, fn, hc_buf, g->hidden, rows));
 	if ( dot_err != SPARK_GPU_SUCCESS ||
 		Hy4Skl2_hy4_hc_mix_norm_256(rows, 1u, 1u, 0u, 1u, frame->stream, state->streams, hc_buf, hc_base, hc_scale, state->hc_post, norm_w, state->normed, g->hidden, g->epsilon, g->hc_epsilon, g->hc_magnitude) != SPARK_GPU_SUCCESS )
 		SPARK_FAIL(SPARK_STATUS_INTERNAL_ERROR);
@@ -662,37 +646,37 @@ static inline uint64_t HyPlan(void *model, uint8_t *base_ptr, uint32_t lane)
 	const uint32_t rh = HyMaxRankHeads(g), moe_h = HyMoeHidden(g);
 	const uint64_t engram_units = g->engram_layers != 0u ? (rows * HyEngramLocalHeads(g) * g->engram_head_dim + g->hidden - 1u) / g->hidden : 0u;
 	const CudaStageSlice plan[] = {
-		{ (void **)&state->streams, rows * HyResidual(g) * b2 }, { (void **)&state->hc_post, rows * g->streams * sizeof(float) },
-		{ (void **)&state->hc_partial, LmHcMixPartialBytes(rows, 2u * g->streams) }, { (void **)&state->normed, width }, { (void **)&state->partial, width },
-		{ (void **)&state->q_resid, rows * g->q_lora * b2 }, { (void **)&state->q, rows * rh * HyQkDim(g) * b2 },
-		{ (void **)&state->query, (uint64_t)state->indexing_units_max * unit_bytes }, { (void **)&state->kv, rows * HySlot(g) * b2 },
-		{ (void **)&state->gathered, (uint64_t)st->tp_degree * state->indexing_units_max * unit_bytes }, { (void **)&state->send, comm_bytes }, { (void **)&state->received, comm_bytes },
-		{ (void **)&state->latent, rows * rh * g->latent * b2 }, { (void **)&state->value, rows * rh * g->value_dim * b2 }, { (void **)&state->gate, rows * rh * g->value_dim * b2 },
-		{ (void **)&state->index_q, rows * HyIndexWidth(g) * b2 }, { (void **)&state->index_k, rows * g->index_dim * b2 },
-		{ (void **)&state->index_weights, rows * g->index_heads * sizeof(float) }, { (void **)&state->index_scores, rows * state->local_capacity * sizeof(float) },
-		{ (void **)&state->index_bitmaps, chunk * 2u * state->bitmap_words * sizeof(uint32_t) }, { (void **)&state->selected, select_rows * g->index_topk * sizeof(uint32_t) },
-		{ (void **)&state->split_positions, select_rows * g->index_topk * sizeof(uint32_t) }, { (void **)&state->split_offsets, rows * (st->tp_degree + 1u) * sizeof(uint32_t) },
-		{ (void **)&state->gather_seq, sizeof(uint32_t) }, { (void **)&state->gather_offset, (uint64_t)st->slots * sizeof(uint32_t) }, { (void **)&state->gather_context, (uint64_t)st->slots * sizeof(uint32_t) },
-		{ (void **)&state->group_pos, g->index_kpool > 1u ? rows * sizeof(uint32_t) : 0u },
-		{ (void **)&state->group_ctx, g->index_kpool > 1u ? (uint64_t)st->slots * sizeof(uint32_t) : 0u },
-		{ (void **)&state->recalled_groups, g->index_kpool > 1u ? select_rows * (g->index_topk / g->index_kpool) * sizeof(uint32_t) : 0u },
-		{ (void **)&state->gate_up, rows * 2u * state->ffn_rows * b2 }, { (void **)&state->intermediate, rows * state->ffn_rows * b2 },
-		{ (void **)&state->router_logits, rows * g->experts * sizeof(float) }, { (void **)&state->route_expert, routes * sizeof(uint32_t) },
-		{ (void **)&state->route_global, routes * sizeof(uint32_t) }, { (void **)&state->route_weight, routes * sizeof(float) },
-		{ (void **)&state->group_row_offset, groups * sizeof(uint32_t) }, { (void **)&state->route_packed_row, routes * sizeof(uint32_t) },
-		{ (void **)&state->route_source_token, routes * sizeof(uint32_t) }, { (void **)&state->tile_prefix_up, groups * sizeof(uint32_t) },
-		{ (void **)&state->tile_prefix_down, groups * sizeof(uint32_t) }, { (void **)&state->packed_weight, routes * sizeof(float) },
-		{ (void **)&state->expert_gate, routes * g->moe_inter * b2 }, { (void **)&state->expert_up, routes * g->moe_inter * b2 },
-		{ (void **)&state->expert_act, routes * g->moe_inter * b2 }, { (void **)&state->expert_out, routes * moe_h * b2 },
-		{ (void **)&state->routed_in, g->moe_hidden != 0u ? rows * moe_h * b2 : 0u }, { (void **)&state->routed_latent, g->moe_hidden != 0u ? rows * moe_h * b2 : 0u },
-		{ (void **)&state->shared_gate_up, rows * 2u * state->shared_rows * b2 }, { (void **)&state->shared_act, rows * state->shared_rows * b2 }, { (void **)&state->shared_out, width },
-		{ (void **)&state->engram_local, engram_units * unit_bytes },
-		{ (void **)&state->engram_embed, g->engram_layers != 0u ? rows * HyEngramWidth(g) * b2 : 0u },
-		{ (void **)&state->engram_kv, g->engram_layers != 0u ? rows * (g->streams + 1u) * g->hidden * b2 : 0u },
-		{ (void **)&state->engram_ids, g->engram_layers != 0u ? rows * HyEngramTotalHeads(g) * sizeof(uint64_t) : 0u },
-		{ (void **)&state->row_lane, g->engram_layers != 0u ? rows * sizeof(uint32_t) : 0u },
-		{ (void **)&state->row_ordinal, g->engram_layers != 0u ? rows * sizeof(uint32_t) : 0u },
-		{ (void **)&state->engram_history, (g->engram_layers != 0u && lane == 0u) ? (uint64_t)st->slots * 4u * sizeof(uint32_t) : 0u },
+		CUDA_STAGE_SLICE(state->streams, rows * HyResidual(g) * b2), CUDA_STAGE_SLICE(state->hc_post, rows * g->streams * sizeof(float)),
+		CUDA_STAGE_SLICE(state->hc_partial, LmHcMixPartialBytes(rows, 2u * g->streams)), CUDA_STAGE_SLICE(state->normed, width), CUDA_STAGE_SLICE(state->partial, width),
+		CUDA_STAGE_SLICE(state->q_resid, rows * g->q_lora * b2), CUDA_STAGE_SLICE(state->q, rows * rh * HyQkDim(g) * b2),
+		CUDA_STAGE_SLICE(state->query, (uint64_t)state->indexing_units_max * unit_bytes), CUDA_STAGE_SLICE(state->kv, rows * HySlot(g) * b2),
+		CUDA_STAGE_SLICE(state->gathered, (uint64_t)st->tp_degree * state->indexing_units_max * unit_bytes), CUDA_STAGE_SLICE(state->send, comm_bytes), CUDA_STAGE_SLICE(state->received, comm_bytes),
+		CUDA_STAGE_SLICE(state->latent, rows * rh * g->latent * b2), CUDA_STAGE_SLICE(state->value, rows * rh * g->value_dim * b2), CUDA_STAGE_SLICE(state->gate, rows * rh * g->value_dim * b2),
+		CUDA_STAGE_SLICE(state->index_q, rows * HyIndexWidth(g) * b2), CUDA_STAGE_SLICE(state->index_k, rows * g->index_dim * b2),
+		CUDA_STAGE_SLICE(state->index_weights, rows * g->index_heads * sizeof(float)), CUDA_STAGE_SLICE(state->index_scores, rows * state->local_capacity * sizeof(float)),
+		CUDA_STAGE_SLICE(state->index_bitmaps, chunk * 2u * state->bitmap_words * sizeof(uint32_t)), CUDA_STAGE_SLICE(state->selected, select_rows * g->index_topk * sizeof(uint32_t)),
+		CUDA_STAGE_SLICE(state->split_positions, select_rows * g->index_topk * sizeof(uint32_t)), CUDA_STAGE_SLICE(state->split_offsets, rows * (st->tp_degree + 1u) * sizeof(uint32_t)),
+		CUDA_STAGE_SLICE(state->gather_seq, sizeof(uint32_t)), CUDA_STAGE_SLICE(state->gather_offset, (uint64_t)st->slots * sizeof(uint32_t)), CUDA_STAGE_SLICE(state->gather_context, (uint64_t)st->slots * sizeof(uint32_t)),
+		CUDA_STAGE_SLICE(state->group_pos, g->index_kpool > 1u ? rows * sizeof(uint32_t) : 0u),
+		CUDA_STAGE_SLICE(state->group_ctx, g->index_kpool > 1u ? (uint64_t)st->slots * sizeof(uint32_t) : 0u),
+		CUDA_STAGE_SLICE(state->recalled_groups, g->index_kpool > 1u ? select_rows * (g->index_topk / g->index_kpool) * sizeof(uint32_t) : 0u),
+		CUDA_STAGE_SLICE(state->gate_up, rows * 2u * state->ffn_rows * b2), CUDA_STAGE_SLICE(state->intermediate, rows * state->ffn_rows * b2),
+		CUDA_STAGE_SLICE(state->router_logits, rows * g->experts * sizeof(float)), CUDA_STAGE_SLICE(state->route_expert, routes * sizeof(uint32_t)),
+		CUDA_STAGE_SLICE(state->route_global, routes * sizeof(uint32_t)), CUDA_STAGE_SLICE(state->route_weight, routes * sizeof(float)),
+		CUDA_STAGE_SLICE(state->group_row_offset, groups * sizeof(uint32_t)), CUDA_STAGE_SLICE(state->route_packed_row, routes * sizeof(uint32_t)),
+		CUDA_STAGE_SLICE(state->route_source_token, routes * sizeof(uint32_t)), CUDA_STAGE_SLICE(state->tile_prefix_up, groups * sizeof(uint32_t)),
+		CUDA_STAGE_SLICE(state->tile_prefix_down, groups * sizeof(uint32_t)), CUDA_STAGE_SLICE(state->packed_weight, routes * sizeof(float)),
+		CUDA_STAGE_SLICE(state->expert_gate, routes * g->moe_inter * b2), CUDA_STAGE_SLICE(state->expert_up, routes * g->moe_inter * b2),
+		CUDA_STAGE_SLICE(state->expert_act, routes * g->moe_inter * b2), CUDA_STAGE_SLICE(state->expert_out, routes * moe_h * b2),
+		CUDA_STAGE_SLICE(state->routed_in, g->moe_hidden != 0u ? rows * moe_h * b2 : 0u), CUDA_STAGE_SLICE(state->routed_latent, g->moe_hidden != 0u ? rows * moe_h * b2 : 0u),
+		CUDA_STAGE_SLICE(state->shared_gate_up, rows * 2u * state->shared_rows * b2), CUDA_STAGE_SLICE(state->shared_act, rows * state->shared_rows * b2), CUDA_STAGE_SLICE(state->shared_out, width),
+		CUDA_STAGE_SLICE(state->engram_local, engram_units * unit_bytes),
+		CUDA_STAGE_SLICE(state->engram_embed, g->engram_layers != 0u ? rows * HyEngramWidth(g) * b2 : 0u),
+		CUDA_STAGE_SLICE(state->engram_kv, g->engram_layers != 0u ? rows * (g->streams + 1u) * g->hidden * b2 : 0u),
+		CUDA_STAGE_SLICE(state->engram_ids, g->engram_layers != 0u ? rows * HyEngramTotalHeads(g) * sizeof(uint64_t) : 0u),
+		CUDA_STAGE_SLICE(state->row_lane, g->engram_layers != 0u ? rows * sizeof(uint32_t) : 0u),
+		CUDA_STAGE_SLICE(state->row_ordinal, g->engram_layers != 0u ? rows * sizeof(uint32_t) : 0u),
+		CUDA_STAGE_SLICE(state->engram_history, (g->engram_layers != 0u && lane == 0u) ? (uint64_t)st->slots * 4u * sizeof(uint32_t) : 0u),
 	};
 	return CUDA_STAGE_PLACE(plan, base_ptr);
 }
@@ -703,11 +687,7 @@ static inline SparkStatus HyShapeFn(void *model)
 	const CudaStageState *st = HyBaseC(state);
 	const HyConfig *g = HyCfg(state);
 	const uint64_t unit_bytes = (uint64_t)g->hidden * sizeof(uint16_t);
-	state->local_capacity = ((state->context_capacity + st->tp_degree - 1u) / st->tp_degree + 63u) / 64u * 64u;
-	state->context_capacity = (state->context_capacity + 63u) / 64u * 64u;
-	if ( state->local_capacity < g->index_topk ) state->local_capacity = g->index_topk;
-	if ( state->context_capacity < g->index_topk ) state->context_capacity = g->index_topk;
-	state->bitmap_words = LmIndexSelectBitmapWords(state->context_capacity);
+	CudaStageIdxCap(&state->context_capacity, &state->local_capacity, &state->bitmap_words, st->tp_degree, g->index_topk);
 	state->indexing_units_max = (uint32_t)(((uint64_t)st->max_rows * HyMaxRankHeads(g) * HySlot(g) * sizeof(uint16_t) + (uint64_t)st->max_rows * g->index_topk * LM_INDEX_SHARD_CANDIDATE_BYTES + unit_bytes - 1u) / unit_bytes);
 	if ( g->engram_layers != 0u )
 	{
@@ -809,6 +789,10 @@ static inline SparkStatus HyAddScaled(HyState *state, CudaStageTensors *t, uint3
 	return SPARK_STATUS_OK;
 }
 
+#define HY_TA(f, k, sz) \
+	CudaStageTensorsAdd(t, #f, (k), (sz), (const void **)&layer->f, 0u)
+#define HY_SA(f, r, c) \
+	do { if ( status == SPARK_STATUS_OK ) status = HyAddScaled(state, t, index, #f, &layer->f, (r), (c)); } while ( 0 )
 static inline SparkStatus HyLayerTensors(void *model, uint32_t index, CudaStageTensors *t)
 {
 	HyState *state = (HyState *)model;
@@ -817,63 +801,63 @@ static inline SparkStatus HyLayerTensors(void *model, uint32_t index, CudaStageT
 	const uint32_t heads = HyLayerHeads(g, index), rh = HyLayerRankHeads(g, index), qk = HyQkDim(g), sl = HySlot(g), res = HyResidual(g), moe_h = HyMoeHidden(g);
 	const int32_t eslot = HyEngramSlot(g, index);
 	SparkStatus status = SPARK_STATUS_OK;
-	CudaStageTensorsAdd(t, "attn_hc_fn", "f32", (uint64_t)2u * g->streams * res * sizeof(float), (const void **)&layer->attn_hc_fn, 0u);
-	CudaStageTensorsAdd(t, "attn_hc_base", "f32", (uint64_t)2u * g->streams * sizeof(float), (const void **)&layer->attn_hc_base, 0u);
-	CudaStageTensorsAdd(t, "attn_hc_scale", "f32", 2u * sizeof(float), (const void **)&layer->attn_hc_scale, 0u);
-	CudaStageTensorsAdd(t, "mlp_hc_fn", "f32", (uint64_t)2u * g->streams * res * sizeof(float), (const void **)&layer->mlp_hc_fn, 0u);
-	CudaStageTensorsAdd(t, "mlp_hc_base", "f32", (uint64_t)2u * g->streams * sizeof(float), (const void **)&layer->mlp_hc_base, 0u);
-	CudaStageTensorsAdd(t, "mlp_hc_scale", "f32", 2u * sizeof(float), (const void **)&layer->mlp_hc_scale, 0u);
-	CudaStageTensorsAdd(t, "input_norm", "bf16", (uint64_t)g->hidden * sizeof(uint16_t), (const void **)&layer->input_norm, 0u);
-	CudaStageTensorsAdd(t, "post_norm", "bf16", (uint64_t)g->hidden * sizeof(uint16_t), (const void **)&layer->post_norm, 0u);
+	HY_TA(attn_hc_fn, "f32", (uint64_t)2u * g->streams * res * sizeof(float));
+	HY_TA(attn_hc_base, "f32", (uint64_t)2u * g->streams * sizeof(float));
+	HY_TA(attn_hc_scale, "f32", 2u * sizeof(float));
+	HY_TA(mlp_hc_fn, "f32", (uint64_t)2u * g->streams * res * sizeof(float));
+	HY_TA(mlp_hc_base, "f32", (uint64_t)2u * g->streams * sizeof(float));
+	HY_TA(mlp_hc_scale, "f32", 2u * sizeof(float));
+	HY_TA(input_norm, "bf16", (uint64_t)g->hidden * sizeof(uint16_t));
+	HY_TA(post_norm, "bf16", (uint64_t)g->hidden * sizeof(uint16_t));
 	if ( g->sandwich_norm != 0u )
 	{
-		CudaStageTensorsAdd(t, "attn_post_norm", "bf16", (uint64_t)g->hidden * sizeof(uint16_t), (const void **)&layer->attn_post_norm, 0u);
-		CudaStageTensorsAdd(t, "mlp_post_norm", "bf16", (uint64_t)g->hidden * sizeof(uint16_t), (const void **)&layer->mlp_post_norm, 0u);
+		HY_TA(attn_post_norm, "bf16", (uint64_t)g->hidden * sizeof(uint16_t));
+		HY_TA(mlp_post_norm, "bf16", (uint64_t)g->hidden * sizeof(uint16_t));
 	}
-	if ( status == SPARK_STATUS_OK ) status = HyAddScaled(state, t, index, "q_a", &layer->q_a, g->q_lora, g->hidden);
-	CudaStageTensorsAdd(t, "q_norm", "bf16", (uint64_t)g->q_lora * sizeof(uint16_t), (const void **)&layer->q_norm, 0u);
-	if ( status == SPARK_STATUS_OK ) status = HyAddScaled(state, t, index, "q_b", &layer->q_b, (uint64_t)rh * qk, g->q_lora);
-	if ( status == SPARK_STATUS_OK ) status = HyAddScaled(state, t, index, "kv_a", &layer->kv_a, sl, g->hidden);
-	CudaStageTensorsAdd(t, "kv_norm", "bf16", (uint64_t)g->latent * sizeof(uint16_t), (const void **)&layer->kv_norm, 0u);
-	CudaStageTensorsAdd(t, "uk", "bf16", (uint64_t)rh * g->latent * g->nope * sizeof(uint16_t), (const void **)&layer->uk, 0u);
-	CudaStageTensorsAdd(t, "uv", "bf16", (uint64_t)rh * g->value_dim * g->latent * sizeof(uint16_t), (const void **)&layer->uv, 0u);
-	if ( status == SPARK_STATUS_OK ) status = HyAddScaled(state, t, index, "gate", &layer->gate, (uint64_t)rh * g->value_dim, g->hidden);
-	if ( status == SPARK_STATUS_OK ) status = HyAddScaled(state, t, index, "out", &layer->out, g->hidden, rh * g->value_dim);
-	CudaStageTensorsAdd(t, "sinks", "f32", (uint64_t)heads * sizeof(float), (const void **)&layer->sinks, 0u);
+	HY_SA(q_a, g->q_lora, g->hidden);
+	HY_TA(q_norm, "bf16", (uint64_t)g->q_lora * sizeof(uint16_t));
+	HY_SA(q_b, (uint64_t)rh * qk, g->q_lora);
+	HY_SA(kv_a, sl, g->hidden);
+	HY_TA(kv_norm, "bf16", (uint64_t)g->latent * sizeof(uint16_t));
+	HY_TA(uk, "bf16", (uint64_t)rh * g->latent * g->nope * sizeof(uint16_t));
+	HY_TA(uv, "bf16", (uint64_t)rh * g->value_dim * g->latent * sizeof(uint16_t));
+	HY_SA(gate, (uint64_t)rh * g->value_dim, g->hidden);
+	HY_SA(out, g->hidden, rh * g->value_dim);
+	HY_TA(sinks, "f32", (uint64_t)heads * sizeof(float));
 	if ( HyIndexerLayer(index) )
 	{
-		if ( status == SPARK_STATUS_OK ) status = HyAddScaled(state, t, index, "index_q", &layer->index_q, HyIndexWidth(g), g->q_lora);
-		if ( status == SPARK_STATUS_OK ) status = HyAddScaled(state, t, index, "index_k", &layer->index_k, g->index_dim, g->hidden);
-		CudaStageTensorsAdd(t, "index_k_norm", "f32", (uint64_t)g->index_dim * sizeof(float), (const void **)&layer->index_k_norm, 0u);
+		HY_SA(index_q, HyIndexWidth(g), g->q_lora);
+		HY_SA(index_k, g->index_dim, g->hidden);
+		HY_TA(index_k_norm, "f32", (uint64_t)g->index_dim * sizeof(float));
 		if ( g->index_kpool > 1u )
 		{
-			CudaStageTensorsAdd(t, "index_tok_norm", "bf16", (uint64_t)g->index_dim * sizeof(uint16_t), (const void **)&layer->index_tok_norm, 0u);
-			CudaStageTensorsAdd(t, "index_k_val", "f32", (uint64_t)g->index_dim * g->index_dim * sizeof(float), (const void **)&layer->index_k_val, 0u);
-			CudaStageTensorsAdd(t, "index_k_gate", "f32", (uint64_t)g->index_dim * g->index_dim * sizeof(float), (const void **)&layer->index_k_gate, 0u);
-			CudaStageTensorsAdd(t, "index_ape", "f32", (uint64_t)g->index_kpool * g->index_dim * sizeof(float), (const void **)&layer->index_ape, 0u);
+			HY_TA(index_tok_norm, "bf16", (uint64_t)g->index_dim * sizeof(uint16_t));
+			HY_TA(index_k_val, "f32", (uint64_t)g->index_dim * g->index_dim * sizeof(float));
+			HY_TA(index_k_gate, "f32", (uint64_t)g->index_dim * g->index_dim * sizeof(float));
+			HY_TA(index_ape, "f32", (uint64_t)g->index_kpool * g->index_dim * sizeof(float));
 		}
-		else CudaStageTensorsAdd(t, "index_k_bias", "f32", (uint64_t)g->index_dim * sizeof(float), (const void **)&layer->index_k_bias, 0u);
-		CudaStageTensorsAdd(t, "index_weights", "bf16", (uint64_t)g->index_heads * g->hidden * sizeof(uint16_t), (const void **)&layer->index_weights, 0u);
+		else HY_TA(index_k_bias, "f32", (uint64_t)g->index_dim * sizeof(float));
+		HY_TA(index_weights, "bf16", (uint64_t)g->index_heads * g->hidden * sizeof(uint16_t));
 	}
 	if ( index < g->dense_layers )
 	{
-		if ( status == SPARK_STATUS_OK ) status = HyAddScaled(state, t, index, "ffn_gate_up", &layer->ffn_gate_up, 2u * (uint64_t)state->ffn_rows, g->hidden);
-		if ( status == SPARK_STATUS_OK ) status = HyAddScaled(state, t, index, "ffn_down", &layer->ffn_down, g->hidden, state->ffn_rows);
+		HY_SA(ffn_gate_up, 2u * (uint64_t)state->ffn_rows, g->hidden);
+		HY_SA(ffn_down, g->hidden, state->ffn_rows);
 	}
 	else
 	{
-		CudaStageTensorsAdd(t, "router", "bf16", (uint64_t)g->experts * g->hidden * sizeof(uint16_t), (const void **)&layer->router, 0u);
-		CudaStageTensorsAdd(t, "router_bias", "f32", (uint64_t)g->experts * sizeof(float), (const void **)&layer->router_bias, 0u);
+		HY_TA(router, "bf16", (uint64_t)g->experts * g->hidden * sizeof(uint16_t));
+		HY_TA(router_bias, "f32", (uint64_t)g->experts * sizeof(float));
 		if ( g->moe_hidden != 0u )
 		{
-			CudaStageTensorsAdd(t, "moe_down_proj", "bf16", (uint64_t)moe_h * g->hidden * sizeof(uint16_t), (const void **)&layer->moe_down_proj, 0u);
-			CudaStageTensorsAdd(t, "moe_up_proj", "bf16", (uint64_t)g->hidden * moe_h * sizeof(uint16_t), (const void **)&layer->moe_up_proj, 0u);
+			HY_TA(moe_down_proj, "bf16", (uint64_t)moe_h * g->hidden * sizeof(uint16_t));
+			HY_TA(moe_up_proj, "bf16", (uint64_t)g->hidden * moe_h * sizeof(uint16_t));
 		}
-		if ( status == SPARK_STATUS_OK ) status = HyAddScaled(state, t, index, "moe_w1", &layer->moe_w1, (uint64_t)g->local_experts * g->moe_inter, moe_h);
-		if ( status == SPARK_STATUS_OK ) status = HyAddScaled(state, t, index, "moe_w3", &layer->moe_w3, (uint64_t)g->local_experts * g->moe_inter, moe_h);
-		if ( status == SPARK_STATUS_OK ) status = HyAddScaled(state, t, index, "moe_w2", &layer->moe_w2, (uint64_t)g->local_experts * moe_h, g->moe_inter);
-		if ( status == SPARK_STATUS_OK ) status = HyAddScaled(state, t, index, "shared_gate_up", &layer->shared_gate_up, 2u * (uint64_t)state->shared_rows, g->hidden);
-		if ( status == SPARK_STATUS_OK ) status = HyAddScaled(state, t, index, "shared_down", &layer->shared_down, g->hidden, state->shared_rows);
+		HY_SA(moe_w1, (uint64_t)g->local_experts * g->moe_inter, moe_h);
+		HY_SA(moe_w3, (uint64_t)g->local_experts * g->moe_inter, moe_h);
+		HY_SA(moe_w2, (uint64_t)g->local_experts * moe_h, g->moe_inter);
+		HY_SA(shared_gate_up, 2u * (uint64_t)state->shared_rows, g->hidden);
+		HY_SA(shared_down, g->hidden, state->shared_rows);
 	}
 	if ( eslot >= 0 )
 	{
@@ -893,19 +877,21 @@ static inline SparkStatus HyLayerTensors(void *model, uint32_t index, CudaStageT
 			CudaStageTensorsAdd(t, "engram_table", "fp8", erows * g->engram_head_dim, &layer->engram_table, 0u);
 			CudaStageTensorsAdd(t, "engram_table_scale", "f32", erows * sizeof(float), &layer->engram_table_scale, 0u);
 		}
-		CudaStageTensorsAdd(t, "engram_mult", "i64", 3u * sizeof(uint64_t), (const void **)&layer->engram_mult, 0u);
-		CudaStageTensorsAdd(t, "engram_primes", "i64", (uint64_t)total_h * sizeof(uint64_t), (const void **)&layer->engram_primes, 0u);
-		CudaStageTensorsAdd(t, "engram_offsets", "i64", (uint64_t)total_h * sizeof(uint64_t), (const void **)&layer->engram_offsets, 0u);
-		CudaStageTensorsAdd(t, "engram_head_norms", "bf16", (uint64_t)loc_h * g->engram_head_dim * sizeof(uint16_t), (const void **)&layer->engram_head_norms, 0u);
-		CudaStageTensorsAdd(t, "engram_kv_w", "bf16", (uint64_t)(g->streams + 1u) * g->hidden * ew * sizeof(uint16_t), (const void **)&layer->engram_kv_w, 0u);
-		CudaStageTensorsAdd(t, "engram_kv_b", "bf16", (uint64_t)(g->streams + 1u) * g->hidden * sizeof(uint16_t), (const void **)&layer->engram_kv_b, 0u);
-		CudaStageTensorsAdd(t, "engram_norm_k", "bf16", (uint64_t)g->streams * g->hidden * sizeof(uint16_t), (const void **)&layer->engram_norm_k, 0u);
-		CudaStageTensorsAdd(t, "engram_norm_q", "bf16", (uint64_t)g->streams * g->hidden * sizeof(uint16_t), (const void **)&layer->engram_norm_q, 0u);
-		CudaStageTensorsAdd(t, "engram_pre_gamma", "bf16", (uint64_t)g->hidden * sizeof(uint16_t), (const void **)&layer->engram_pre_gamma, 0u);
-		CudaStageTensorsAdd(t, "engram_hc_scales", "bf16", (uint64_t)g->streams * g->hidden * sizeof(uint16_t), (const void **)&layer->engram_hc_scales, 0u);
+		HY_TA(engram_mult, "i64", 3u * sizeof(uint64_t));
+		HY_TA(engram_primes, "i64", (uint64_t)total_h * sizeof(uint64_t));
+		HY_TA(engram_offsets, "i64", (uint64_t)total_h * sizeof(uint64_t));
+		HY_TA(engram_head_norms, "bf16", (uint64_t)loc_h * g->engram_head_dim * sizeof(uint16_t));
+		HY_TA(engram_kv_w, "bf16", (uint64_t)(g->streams + 1u) * g->hidden * ew * sizeof(uint16_t));
+		HY_TA(engram_kv_b, "bf16", (uint64_t)(g->streams + 1u) * g->hidden * sizeof(uint16_t));
+		HY_TA(engram_norm_k, "bf16", (uint64_t)g->streams * g->hidden * sizeof(uint16_t));
+		HY_TA(engram_norm_q, "bf16", (uint64_t)g->streams * g->hidden * sizeof(uint16_t));
+		HY_TA(engram_pre_gamma, "bf16", (uint64_t)g->hidden * sizeof(uint16_t));
+		HY_TA(engram_hc_scales, "bf16", (uint64_t)g->streams * g->hidden * sizeof(uint16_t));
 	}
 	return status;
 }
+#undef HY_TA
+#undef HY_SA
 
 static inline SparkStatus HyArrange(void *model)
 {
@@ -940,13 +926,12 @@ static inline uint32_t HyRecurrentParts(const void *model, CudaStageRecurrent *p
 
 static inline uint32_t HyReportFields(const void *model, CudaStageReportField *fields)
 {
-	const HyState *state = (const HyState *)model;
-	const CudaStageState *st = HyBaseC(state);
-	const CudaStageReportField report[] = {
-		{ "arena_bytes", st->arena_bytes }, { "slots", st->slots }, { "rows", st->max_rows }, { "ffn_rows", state->ffn_rows },
-		{ "shared_rows", state->shared_rows }, { "expert_first", state->expert_first }, { "context", state->context_capacity }
+	const HyState *s = (const HyState *)model;
+	const CudaStageReportField ex[] = {
+		{ "ffn_rows", s->ffn_rows }, { "shared_rows", s->shared_rows },
+		{ "expert_first", s->expert_first }, { "context", s->context_capacity }
 	};
-	return CUDA_STAGE_REPORT_OUT(fields, report);
+	return CudaStageReportExtra(HyBaseC(s), fields, ex, 4u);
 }
 
 static inline void HyLaneSharedCopy(void *to_void, const void *from_void)

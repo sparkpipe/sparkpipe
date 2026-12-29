@@ -6,22 +6,11 @@
 #include <stdlib.h>
 #include <string.h>
 
-#include "runtime/gemm.h"
-#include "runtime/launch.h"
-#include "inference/kernels/attn_shard.h"
-#include "inference/kernels/attn_shard_prefill.h"
+#include "sparkpipe/spark_cuda_stage_common.h"
 #include "inference/kernels/formats/bf16.h"
 #include "inference/kernels/hc.h"
-#include "inference/kernels/kv.h"
-#include "inference/kernels/kv_shard.h"
-#include "inference/kernels/moe_experts.h"
-#include "inference/kernels/moe_local.h"
-#include "inference/kernels/norm.h"
 #include "inference/kernels/project.h"
-#include "inference/kernels/project_chain.h"
-#include "inference/kernels/route.h"
 #include "inference/kernels/topk_group.h"
-#include "inference/runner/stage_model_gpu.h"
 #include "sparkpipe/spark_motif_family.h"
 #include "sparkpipe/spark_rope_plan.h"
 #include "sparkpipe/spark_weightd.h"
@@ -359,32 +348,32 @@ static inline uint64_t MotifPlan(void *model, uint8_t *base_ptr, uint32_t lane)
 	CudaStageState *st = MotifBase(state);
 	const uint64_t rows = st->max_rows, routes = rows * MO_TOP_K, groups = MO_LOCAL_EXPERTS + 2u, degree = st->tp_degree, b = sizeof(uint16_t);
 	const CudaStageSlice plan[] = {
-		{ (void **)&state->streams, rows * SPARK_MOTIF_MODEL_HC_STREAMS * MO_HIDDEN * b },
-		{ (void **)&state->snapshot, rows * SPARK_MOTIF_MODEL_HC_STREAMS * MO_HIDDEN * b },
-		{ (void **)&state->collapsed, rows * MO_HIDDEN * b }, { (void **)&state->normed, rows * MO_HIDDEN * b },
-		{ (void **)&state->hc_mixes, rows * SPARK_MOTIF_MODEL_HC_MIX_DIMENSION * sizeof(float) },
-		{ (void **)&state->hc_pre, rows * SPARK_MOTIF_MODEL_HC_STREAMS * sizeof(float) },
-		{ (void **)&state->hc_post, rows * SPARK_MOTIF_MODEL_HC_STREAMS * sizeof(float) },
-		{ (void **)&state->hc_comb, rows * SPARK_MOTIF_MODEL_HC_STREAMS * SPARK_MOTIF_MODEL_HC_STREAMS * sizeof(float) },
-		{ (void **)&state->q_c, rows * MO_QA * b }, { (void **)&state->q, rows * MO_LOCAL_HEADS * MO_HEAD * b },
-		{ (void **)&state->q_latent, rows * MO_LOCAL_HEADS * MO_LATENT * b },
-		{ (void **)&state->query, (uint64_t)MotifQuerySequences(st->max_rows) * MO_HIDDEN * b },
-		{ (void **)&state->gathered, degree * MotifQuerySequences(st->max_rows) * MO_HIDDEN * b },
-		{ (void **)&state->slot, rows * MO_SLOT * b }, { (void **)&state->windows, rows * MO_WINDOW * sizeof(uint32_t) },
-		{ (void **)&state->partials, degree * MotifRecordSequences(st->max_rows) * MO_HIDDEN * b },
-		{ (void **)&state->received, degree * MotifRecordSequences(st->max_rows) * MO_HIDDEN * b },
-		{ (void **)&state->merged, rows * MO_LOCAL_HEADS * MO_LATENT * b }, { (void **)&state->values, rows * MO_LOCAL_HEADS * MO_VALUE * b },
-		{ (void **)&state->lambda, rows * MO_GROUPS * MO_SIGNAL * b }, { (void **)&state->gate, rows * MO_LOCAL_SIGNAL * MO_VALUE * b },
-		{ (void **)&state->diff, rows * MO_LOCAL_SIGNAL * MO_VALUE * b }, { (void **)&state->partial, rows * MO_HIDDEN * b },
-		{ (void **)&state->router_logits, rows * MO_EXPERTS * sizeof(float) }, { (void **)&state->route_expert, routes * sizeof(uint32_t) },
-		{ (void **)&state->route_global, routes * sizeof(uint32_t) }, { (void **)&state->route_weight, routes * sizeof(float) },
-		{ (void **)&state->group_row_offset, groups * sizeof(uint32_t) }, { (void **)&state->route_packed_row, routes * sizeof(uint32_t) },
-		{ (void **)&state->route_source_token, routes * sizeof(uint32_t) }, { (void **)&state->tile_prefix_up, groups * sizeof(uint32_t) },
-		{ (void **)&state->tile_prefix_down, groups * sizeof(uint32_t) }, { (void **)&state->param_of_row, routes * sizeof(uint32_t) },
-		{ (void **)&state->expert_gate_up, routes * 2u * MO_EXPERT_INTER * b }, { (void **)&state->expert_act, routes * MO_EXPERT_INTER * b },
-		{ (void **)&state->expert_out, routes * MO_HIDDEN * b }, { (void **)&state->mlp_gate_up, rows * 2u * MO_DENSE_INTER * b },
-		{ (void **)&state->mlp_act, rows * MO_DENSE_INTER * b }, { (void **)&state->shared_out, rows * MO_HIDDEN * b },
-		{ (void **)&state->full_inv_freq, lane == 0u ? (MO_ROPE / 2u) * sizeof(float) : 0u },
+		CUDA_STAGE_SLICE(state->streams, rows * SPARK_MOTIF_MODEL_HC_STREAMS * MO_HIDDEN * b),
+		CUDA_STAGE_SLICE(state->snapshot, rows * SPARK_MOTIF_MODEL_HC_STREAMS * MO_HIDDEN * b),
+		CUDA_STAGE_SLICE(state->collapsed, rows * MO_HIDDEN * b), CUDA_STAGE_SLICE(state->normed, rows * MO_HIDDEN * b),
+		CUDA_STAGE_SLICE(state->hc_mixes, rows * SPARK_MOTIF_MODEL_HC_MIX_DIMENSION * sizeof(float)),
+		CUDA_STAGE_SLICE(state->hc_pre, rows * SPARK_MOTIF_MODEL_HC_STREAMS * sizeof(float)),
+		CUDA_STAGE_SLICE(state->hc_post, rows * SPARK_MOTIF_MODEL_HC_STREAMS * sizeof(float)),
+		CUDA_STAGE_SLICE(state->hc_comb, rows * SPARK_MOTIF_MODEL_HC_STREAMS * SPARK_MOTIF_MODEL_HC_STREAMS * sizeof(float)),
+		CUDA_STAGE_SLICE(state->q_c, rows * MO_QA * b), CUDA_STAGE_SLICE(state->q, rows * MO_LOCAL_HEADS * MO_HEAD * b),
+		CUDA_STAGE_SLICE(state->q_latent, rows * MO_LOCAL_HEADS * MO_LATENT * b),
+		CUDA_STAGE_SLICE(state->query, (uint64_t)MotifQuerySequences(st->max_rows) * MO_HIDDEN * b),
+		CUDA_STAGE_SLICE(state->gathered, degree * MotifQuerySequences(st->max_rows) * MO_HIDDEN * b),
+		CUDA_STAGE_SLICE(state->slot, rows * MO_SLOT * b), CUDA_STAGE_SLICE(state->windows, rows * MO_WINDOW * sizeof(uint32_t)),
+		CUDA_STAGE_SLICE(state->partials, degree * MotifRecordSequences(st->max_rows) * MO_HIDDEN * b),
+		CUDA_STAGE_SLICE(state->received, degree * MotifRecordSequences(st->max_rows) * MO_HIDDEN * b),
+		CUDA_STAGE_SLICE(state->merged, rows * MO_LOCAL_HEADS * MO_LATENT * b), CUDA_STAGE_SLICE(state->values, rows * MO_LOCAL_HEADS * MO_VALUE * b),
+		CUDA_STAGE_SLICE(state->lambda, rows * MO_GROUPS * MO_SIGNAL * b), CUDA_STAGE_SLICE(state->gate, rows * MO_LOCAL_SIGNAL * MO_VALUE * b),
+		CUDA_STAGE_SLICE(state->diff, rows * MO_LOCAL_SIGNAL * MO_VALUE * b), CUDA_STAGE_SLICE(state->partial, rows * MO_HIDDEN * b),
+		CUDA_STAGE_SLICE(state->router_logits, rows * MO_EXPERTS * sizeof(float)), CUDA_STAGE_SLICE(state->route_expert, routes * sizeof(uint32_t)),
+		CUDA_STAGE_SLICE(state->route_global, routes * sizeof(uint32_t)), CUDA_STAGE_SLICE(state->route_weight, routes * sizeof(float)),
+		CUDA_STAGE_SLICE(state->group_row_offset, groups * sizeof(uint32_t)), CUDA_STAGE_SLICE(state->route_packed_row, routes * sizeof(uint32_t)),
+		CUDA_STAGE_SLICE(state->route_source_token, routes * sizeof(uint32_t)), CUDA_STAGE_SLICE(state->tile_prefix_up, groups * sizeof(uint32_t)),
+		CUDA_STAGE_SLICE(state->tile_prefix_down, groups * sizeof(uint32_t)), CUDA_STAGE_SLICE(state->param_of_row, routes * sizeof(uint32_t)),
+		CUDA_STAGE_SLICE(state->expert_gate_up, routes * 2u * MO_EXPERT_INTER * b), CUDA_STAGE_SLICE(state->expert_act, routes * MO_EXPERT_INTER * b),
+		CUDA_STAGE_SLICE(state->expert_out, routes * MO_HIDDEN * b), CUDA_STAGE_SLICE(state->mlp_gate_up, rows * 2u * MO_DENSE_INTER * b),
+		CUDA_STAGE_SLICE(state->mlp_act, rows * MO_DENSE_INTER * b), CUDA_STAGE_SLICE(state->shared_out, rows * MO_HIDDEN * b),
+		CUDA_STAGE_SLICE(state->full_inv_freq, lane == 0u ? (MO_ROPE / 2u) * sizeof(float) : 0u),
 	};
 	return CUDA_STAGE_PLACE(plan, base_ptr);
 }
@@ -429,44 +418,47 @@ static inline SparkStatus MotifLayerTensors(void *model, uint32_t index, CudaSta
 	MotifLayer *w = &state->layers[index];
 	w->window = MOTIF_LAYER_IS_WINDOW(index) ? 1u : 0u;
 	w->owner = index % st->tp_degree == st->tp_rank ? 1u : 0u;
-	CudaStageTensorsAdd(t, "attn_norm", "f32", h * f, (const void **)&w->attn_norm, 0u);
-	CudaStageTensorsAdd(t, "ffn_norm", "f32", h * f, (const void **)&w->ffn_norm, 0u);
-	CudaStageTensorsAdd(t, "hc_attn_fn", "f32", mix * f, (const void **)&w->hc_attn_fn, 0u);
-	CudaStageTensorsAdd(t, "hc_attn_scale", "f32", 3u * f, (const void **)&w->hc_attn_scale, 0u);
-	CudaStageTensorsAdd(t, "hc_attn_base", "f32", SPARK_MOTIF_MODEL_HC_MIX_DIMENSION * f, (const void **)&w->hc_attn_base, 0u);
-	CudaStageTensorsAdd(t, "hc_ffn_fn", "f32", mix * f, (const void **)&w->hc_ffn_fn, 0u);
-	CudaStageTensorsAdd(t, "hc_ffn_scale", "f32", 3u * f, (const void **)&w->hc_ffn_scale, 0u);
-	CudaStageTensorsAdd(t, "hc_ffn_base", "f32", SPARK_MOTIF_MODEL_HC_MIX_DIMENSION * f, (const void **)&w->hc_ffn_base, 0u);
-	CudaStageTensorsAdd(t, "attn_q_a", "bf16", (uint64_t)MO_QA * h * b, (const void **)&w->q_a, 0u);
-	CudaStageTensorsAdd(t, "attn_q_norm", "f32", (uint64_t)MO_QA * f, (const void **)&w->q_norm, 0u);
-	CudaStageTensorsAdd(t, "attn_kv_a", "bf16", (uint64_t)MO_SLOT * h * b, (const void **)&w->kv_a, 0u);
-	CudaStageTensorsAdd(t, "attn_kv_norm", "f32", (uint64_t)MO_LATENT * f, (const void **)&w->kv_norm, 0u);
-	CudaStageTensorsAdd(t, "attn_lambda", "bf16", (uint64_t)MO_GROUPS * MO_SIGNAL * h * b, (const void **)&w->lambda, 0u);
-	CudaStageTensorsAdd(t, "attn_q_b", "bf16", (uint64_t)MO_LOCAL_HEADS * MO_HEAD * MO_QA * b, (const void **)&w->q_b, 0u);
-	CudaStageTensorsAdd(t, "attn_gate", "bf16", (uint64_t)MO_LOCAL_SIGNAL * MO_VALUE * MO_QA * b, (const void **)&w->gate, 0u);
-	CudaStageTensorsAdd(t, "attn_out", "bf16", h * MO_LOCAL_SIGNAL * MO_VALUE * b, (const void **)&w->out, 0u);
-	CudaStageTensorsAdd(t, "attn_uk", "bf16", (uint64_t)MO_LOCAL_HEADS * MO_LATENT * MO_NOPE * b, (const void **)&w->uk, 0u);
-	CudaStageTensorsAdd(t, "attn_uv", "bf16", (uint64_t)MO_LOCAL_HEADS * MO_VALUE * MO_LATENT * b, (const void **)&w->uv, 0u);
+#define MO_TA(n, k, sz, d) \
+	CudaStageTensorsAdd(t, (n), (k), (sz), (const void **)&(d), 0u)
+	MO_TA("attn_norm", "f32", h * f, w->attn_norm);
+	MO_TA("ffn_norm", "f32", h * f, w->ffn_norm);
+	MO_TA("hc_attn_fn", "f32", mix * f, w->hc_attn_fn);
+	MO_TA("hc_attn_scale", "f32", 3u * f, w->hc_attn_scale);
+	MO_TA("hc_attn_base", "f32", SPARK_MOTIF_MODEL_HC_MIX_DIMENSION * f, w->hc_attn_base);
+	MO_TA("hc_ffn_fn", "f32", mix * f, w->hc_ffn_fn);
+	MO_TA("hc_ffn_scale", "f32", 3u * f, w->hc_ffn_scale);
+	MO_TA("hc_ffn_base", "f32", SPARK_MOTIF_MODEL_HC_MIX_DIMENSION * f, w->hc_ffn_base);
+	MO_TA("attn_q_a", "bf16", (uint64_t)MO_QA * h * b, w->q_a);
+	MO_TA("attn_q_norm", "f32", (uint64_t)MO_QA * f, w->q_norm);
+	MO_TA("attn_kv_a", "bf16", (uint64_t)MO_SLOT * h * b, w->kv_a);
+	MO_TA("attn_kv_norm", "f32", (uint64_t)MO_LATENT * f, w->kv_norm);
+	MO_TA("attn_lambda", "bf16", (uint64_t)MO_GROUPS * MO_SIGNAL * h * b, w->lambda);
+	MO_TA("attn_q_b", "bf16", (uint64_t)MO_LOCAL_HEADS * MO_HEAD * MO_QA * b, w->q_b);
+	MO_TA("attn_gate", "bf16", (uint64_t)MO_LOCAL_SIGNAL * MO_VALUE * MO_QA * b, w->gate);
+	MO_TA("attn_out", "bf16", h * MO_LOCAL_SIGNAL * MO_VALUE * b, w->out);
+	MO_TA("attn_uk", "bf16", (uint64_t)MO_LOCAL_HEADS * MO_LATENT * MO_NOPE * b, w->uk);
+	MO_TA("attn_uv", "bf16", (uint64_t)MO_LOCAL_HEADS * MO_VALUE * MO_LATENT * b, w->uv);
 	if ( !MOTIF_LAYER_IS_ROUTED(index) && w->owner != 0u )
 	{
-		CudaStageTensorsAdd(t, "ffn_gate_up", "bf16", 2ull * MO_DENSE_INTER * h * b, (const void **)&w->ffn_gate_up, 0u);
-		CudaStageTensorsAdd(t, "ffn_down", "bf16", h * MO_DENSE_INTER * b, (const void **)&w->ffn_down, 0u);
-		CudaStageTensorsAdd(t, "ffn_poly", "f32", 4u * f, (const void **)&w->ffn_poly, 0u);
+		MO_TA("ffn_gate_up", "bf16", 2ull * MO_DENSE_INTER * h * b, w->ffn_gate_up);
+		MO_TA("ffn_down", "bf16", h * MO_DENSE_INTER * b, w->ffn_down);
+		MO_TA("ffn_poly", "f32", 4u * f, w->ffn_poly);
 	}
 	if ( MOTIF_LAYER_IS_ROUTED(index) )
 	{
-		CudaStageTensorsAdd(t, "router_proj", "bf16", (uint64_t)MO_EXPERTS * h * b, (const void **)&w->router, 0u);
-		CudaStageTensorsAdd(t, "expert_bias", "f32", (uint64_t)MO_EXPERTS * f, (const void **)&w->expert_bias, 0u);
-		CudaStageTensorsAdd(t, "moe_w13", "bf16", (uint64_t)MO_LOCAL_EXPERTS * 2u * MO_EXPERT_INTER * h * b, (const void **)&w->moe_w13, 0u);
-		CudaStageTensorsAdd(t, "moe_w2", "bf16", (uint64_t)MO_LOCAL_EXPERTS * h * MO_EXPERT_INTER * b, (const void **)&w->moe_w2, 0u);
-		CudaStageTensorsAdd(t, "moe_poly", "f32", (uint64_t)MO_LOCAL_EXPERTS * 4u * f, (const void **)&w->moe_poly, 0u);
+		MO_TA("router_proj", "bf16", (uint64_t)MO_EXPERTS * h * b, w->router);
+		MO_TA("expert_bias", "f32", (uint64_t)MO_EXPERTS * f, w->expert_bias);
+		MO_TA("moe_w13", "bf16", (uint64_t)MO_LOCAL_EXPERTS * 2u * MO_EXPERT_INTER * h * b, w->moe_w13);
+		MO_TA("moe_w2", "bf16", (uint64_t)MO_LOCAL_EXPERTS * h * MO_EXPERT_INTER * b, w->moe_w2);
+		MO_TA("moe_poly", "f32", (uint64_t)MO_LOCAL_EXPERTS * 4u * f, w->moe_poly);
 		if ( w->owner != 0u )
 		{
-			CudaStageTensorsAdd(t, "shared_gate_up", "bf16", 2ull * MO_EXPERT_INTER * h * b, (const void **)&w->shared_gate_up, 0u);
-			CudaStageTensorsAdd(t, "shared_down", "bf16", h * MO_EXPERT_INTER * b, (const void **)&w->shared_down, 0u);
-			CudaStageTensorsAdd(t, "shared_poly", "f32", 4u * f, (const void **)&w->shared_poly, 0u);
+			MO_TA("shared_gate_up", "bf16", 2ull * MO_EXPERT_INTER * h * b, w->shared_gate_up);
+			MO_TA("shared_down", "bf16", h * MO_EXPERT_INTER * b, w->shared_down);
+			MO_TA("shared_poly", "f32", 4u * f, w->shared_poly);
 		}
 	}
+#undef MO_TA
 	return SPARK_STATUS_OK;
 }
 
@@ -481,13 +473,13 @@ static inline SparkStatus MotifUpload(void *model)
 
 static inline uint32_t MotifReportFields(const void *model, CudaStageReportField *fields)
 {
-	const MotifState *state = (const MotifState *)model;
-	const CudaStageState *st = MotifBaseC(state);
-	const CudaStageReportField report[] = {
-		{ "arena_bytes", st->arena_bytes }, { "lane_bytes", st->lane_bytes }, { "slots", st->slots }, { "rows", st->max_rows },
-		{ "expert_first", state->expert_first }, { "steps", state->steps }, { "prefill_rows", state->prefill_rows }
+	const MotifState *s = (const MotifState *)model;
+	const CudaStageState *st = MotifBaseC(s);
+	const CudaStageReportField ex[] = {
+		{ "lane_bytes", st->lane_bytes }, { "expert_first", s->expert_first },
+		{ "steps", s->steps }, { "prefill_rows", s->prefill_rows }
 	};
-	return CUDA_STAGE_REPORT_OUT(fields, report);
+	return CudaStageReportExtra(st, fields, ex, 4u);
 }
 
 static inline void MotifLaneSharedCopy(void *to_void, const void *from_void)

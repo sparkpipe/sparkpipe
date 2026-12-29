@@ -1,3 +1,4 @@
+#include <inttypes.h>
 #include <stddef.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -26,7 +27,8 @@ int32_t K3StageFold(const void *layer_weights, const void *slice_state, void *la
 	uint32_t layer_count, uint32_t sequences, const uint32_t *verify_row_begin, const uint32_t *verify_row_indices,
 	const uint32_t *accepted, uint32_t slab_rows, uint32_t multiprocessors, void *stream);
 int32_t K3StageSlicePair(const void *layer_weights, const void *slice_state, void *buffers_a, void *buffers_b,
-	uint32_t first_layer, uint32_t layer_count, uint32_t rows_a, uint32_t rows_b, uint32_t commit, uint32_t multiprocessors, void *stream);
+	uint32_t first_layer, uint32_t layer_count, uint32_t rows_a, uint32_t rows_b, uint32_t commit,
+		uint32_t multiprocessors, void *stream);
 #ifdef __cplusplus
 }
 #endif
@@ -51,22 +53,23 @@ static uint64_t K3DispatchGatherWindowKeys(uint32_t max_rows, uint32_t degree)
 
 static uint64_t K3DispatchExpandedValueBytes(uint32_t max_rows, uint32_t degree)
 {
-	return (uint64_t)degree * K3DispatchGatherWindowKeys(max_rows, degree) * SparkK3KvShardHeads(degree) * K3_V_HEAD_DIM * sizeof(uint16_t);
+	return (uint64_t)degree * K3DispatchGatherWindowKeys(max_rows,
+		degree) * SparkK3KvShardHeads(degree) * K3_V_HEAD_DIM * sizeof(uint16_t);
 }
 
 #include "k3_weight_binds.h"
 
-static const char *const k3_required_every[] = { "attn_norm_weight", "mlp_norm_weight", "attnres_attn_weight", "attnres_mlp_weight" };
-static const char *const k3_required_kda[] = {
-	"kda_qkv_beta_weight", "kda_decay_down_weight", "kda_q_conv_weight", "kda_k_conv_weight", "kda_v_conv_weight",
-	"kda_decay_up_weight", "kda_decay_bias", "kda_head_log_scale", "kda_gate_weight", "kda_out_norm_weight", "kda_out_weight" };
-static const char *const k3_required_mla[] = {
-	"mla_q_down_weight", "mla_q_norm_weight", "mla_q_up_weight", "mla_kv_a_weight",
-	"mla_kv_a_norm_weight", "mla_kv_b_value_weight", "mla_gate_weight", "mla_out_weight" };
-static const char *const k3_required_moe[] = {
-	"router_weight", "router_bias", "routed_down_weight", "routed_up_weight", "routed_norm_weight",
-	"expert_w1_weight", "expert_w2_weight", "shared_w1_weight", "shared_w2_weight" };
-static const char *const k3_required_dense[] = { "dense_gate_up_weight", "dense_down_weight" };
+#include "sparkpipe/spark_k3_bind.h"
+static inline void *k3_dispatch_alloc(size_t n, size_t s) { return calloc(n, s); }
+static inline void k3_dispatch_free(void *x) { free(x); }
+static inline SparkGpuError K3GpuMalloc(void *dst, size_t bytes)
+{
+	void *p = 0;
+	const SparkGpuError e = SparkGpuMalloc(&p, bytes);
+	if ( e == SPARK_GPU_SUCCESS )
+		memcpy(dst, &p, sizeof(p));
+	return e;
+}
 
 static int32_t k3_require(const SparkK3BoundLayer *bound, const char *const *names, uint32_t count)
 {
@@ -79,8 +82,8 @@ static int32_t k3_require_whole_head_table(const SparkK3BoundLayer *bound, const
 {
 	const SparkK3PackEntry *entry = SparkK3BoundEntry(bound, name);
 	if ( entry != 0 && entry->bytes == bytes ) return SPARK_K3_DISPATCH_OK;
-	fprintf(stderr, "sparkpipe_k3: %s holds %llu bytes, the per-head table must carry all %u heads (%llu bytes)\n",
-		name, (unsigned long long)(entry != 0 ? entry->bytes : 0u), K3_KDA_HEADS, (unsigned long long)bytes);
+	fprintf(stderr, "sparkpipe_k3: %s holds %" PRIu64 " bytes, the per-head table must carry all %u heads (%" PRIu64 " bytes)\n",
+		name, (uint64_t)(entry != 0 ? entry->bytes : 0u), K3_KDA_HEADS, (uint64_t)bytes);
 	SPARK_FAIL(SPARK_K3_DISPATCH_ERR_BIND);
 }
 
@@ -114,18 +117,23 @@ static void K3ScratchWidthsFor(const K3LayerBuffers *b, SparkK3ScratchWidths *w)
 	w->qkvb = K3_RANK_DIM(b, kda_qkvb_rows, K3_KDA_QKVB_FUSED_ROWS);
 	w->query = K3Max(kda_heads * K3_KDA_KEY_DIM, K3_RANK_DIM(b, mla_q_up_rows, K3_MLA_Q_DIM));
 	w->key = kda_heads * K3_KDA_KEY_DIM;
-	w->value = K3Max(K3Max(kda_heads * K3_KDA_VALUE_DIM, mla_heads * K3_V_HEAD_DIM), K3_RANK_DIM(b, mla_gate_rows, K3_MLA_OUT_DIM));
+	w->value = K3Max(K3Max(kda_heads * K3_KDA_VALUE_DIM, mla_heads * K3_V_HEAD_DIM), K3_RANK_DIM(b, mla_gate_rows,
+		K3_MLA_OUT_DIM));
 	w->gate = K3Max(K3_RANK_DIM(b, kda_gate_rows, K3_KDA_V_DIM), K3_RANK_DIM(b, mla_gate_rows, K3_MLA_OUT_DIM));
 	w->decay = K3_RANK_DIM(b, kda_decay_up_rows, K3_KDA_QK_DIM);
-	w->latent = cells != 0u ? K3Max(K3Max(K3_KDA_KEY_DIM, K3_Q_LORA_RANK + K3_MLA_KV_A_DIM), K3Max(slice + router, K3_ROUTED_EXPERT_HIDDEN)) : K3_TOP_K * K3_ROUTED_EXPERT_HIDDEN;
+	w->latent = cells != 0u ? K3Max(K3Max(K3_KDA_KEY_DIM, K3_Q_LORA_RANK + K3_MLA_KV_A_DIM), K3Max(slice + router,
+		K3_ROUTED_EXPERT_HIDDEN)) : K3_TOP_K * K3_ROUTED_EXPERT_HIDDEN;
 	w->attention_out = K3Max(K3Max(K3_HIDDEN, mla_heads * K3_KV_LORA_RANK), kda_heads * K3_KDA_VALUE_DIM);
 	w->gate_up = K3Max(K3_TOP_K * K3Max(w1, K3_ROUTED_EXPERT_HIDDEN),
-		K3Max(K3_RANK_DIM(b, shared_w1_rows, K3_SHARED_INTERMEDIATE * 2u), K3_RANK_DIM(b, dense_gate_up_rows, K3_DENSE_INTERMEDIATE * 2u)));
+		K3Max(K3_RANK_DIM(b, shared_w1_rows, K3_SHARED_INTERMEDIATE * 2u), K3_RANK_DIM(b, dense_gate_up_rows,
+			K3_DENSE_INTERMEDIATE * 2u)));
 	w->intermediate = K3Max(K3_TOP_K * (w1 / 2u),
-		K3Max(K3_RANK_DIM(b, shared_w2_input, K3_SHARED_INTERMEDIATE), K3_RANK_DIM(b, dense_down_input, K3_DENSE_INTERMEDIATE)));
+		K3Max(K3_RANK_DIM(b, shared_w2_input, K3_SHARED_INTERMEDIATE), K3_RANK_DIM(b, dense_down_input,
+			K3_DENSE_INTERMEDIATE)));
 	w->retention = kda_heads * K3_KDA_KEY_DIM;
 	w->shared_mid = K3_RANK_DIM(b, shared_w2_input, K3_SHARED_INTERMEDIATE);
-	w->fused = cells != 0u ? K3Max(K3_HIDDEN, K3Max((slice + router) * ranks, K3_Q_LORA_RANK + K3_MLA_KV_A_DIM)) : K3_TOP_K * K3_EXPERT_INTERMEDIATE * 2u;
+	w->fused = cells != 0u ? K3Max(K3_HIDDEN, K3Max((slice + router) * ranks,
+		K3_Q_LORA_RANK + K3_MLA_KV_A_DIM)) : K3_TOP_K * K3_EXPERT_INTERMEDIATE * 2u;
 }
 
 static uint32_t K3ScratchFits(const SparkK3ScratchWidths *needs, const SparkK3ScratchWidths *capacity)
@@ -187,8 +195,8 @@ int32_t SparkK3DispatchScratchWidths(SparkK3Pack *pack, uint32_t first_layer, ui
 	uint32_t tp_degree, SparkK3ScratchWidths *widths)
 {
 	if ( pack == 0 || widths == 0 || layer_count == 0u ) SPARK_FAIL(SPARK_K3_DISPATCH_ERR_ARGUMENT);
-	K3LayerBuffers *dims = (K3LayerBuffers *)calloc(1u, sizeof(K3LayerBuffers));
-	if ( dims == 0 ) SPARK_FAIL(SPARK_K3_DISPATCH_ERR_CUDA);
+	K3LayerBuffers dims_buf = { 0 };
+	K3LayerBuffers *dims = &dims_buf;
 	dims->tp_sharded = tp_degree > 1u ? 1u : 0u;
 	int32_t status = K3PackRankDims(pack, first_layer, layer_count, dims);
 	if ( status == SPARK_K3_DISPATCH_OK && K3ProjectionShapes(dims) != LM_LAUNCH_OK ) status = SPARK_K3_DISPATCH_ERR_BIND;
@@ -199,7 +207,6 @@ int32_t SparkK3DispatchScratchWidths(SparkK3Pack *pack, uint32_t first_layer, ui
 		status = SPARK_K3_DISPATCH_ERR_BIND;
 	}
 	if ( status == SPARK_K3_DISPATCH_OK ) K3ScratchWidthsFor(dims, widths);
-	free(dims);
 	return status;
 }
 
@@ -216,7 +223,8 @@ int32_t SparkK3DispatchScratchWidths(SparkK3Pack *pack, uint32_t first_layer, ui
 	X(kv_slot_bf16, uint16_t, rows * K3_MLA_KV_A_DIM, r * K3_MLA_KV_A_DIM, 1) \
 	X(attention_out_bf16, uint16_t, rows * w->attention_out, r * w->attention_out, 1) \
 	X(shared_out_bf16, uint16_t, rows * K3_HIDDEN, r * K3_HIDDEN, 1) \
-	X(attnres_bank_bf16, uint16_t, (size_t)K3_ATTNRES_MAX_SOURCES * rows * K3_HIDDEN, (size_t)K3_ATTNRES_MAX_SOURCES * r * K3_HIDDEN, 1) \
+	X(attnres_bank_bf16, uint16_t, (size_t)K3_ATTNRES_MAX_SOURCES * rows * K3_HIDDEN, \
+		(size_t)K3_ATTNRES_MAX_SOURCES * r * K3_HIDDEN, 1) \
 	X(attnres_partial_bf16, uint16_t, rows * K3_HIDDEN, r * K3_HIDDEN, 1) \
 	X(kda_beta_logit, uint16_t, rows * K3_KDA_HEADS, r * K3_KDA_HEADS, 1) \
 	X(kda_write_gate_out, float, rows * K3_KDA_HEADS, r * K3_KDA_HEADS, 1) \
@@ -228,6 +236,8 @@ int32_t SparkK3DispatchScratchWidths(SparkK3Pack *pack, uint32_t first_layer, ui
 	X(latent_full_bf16, uint16_t, rows * K3_ROUTED_EXPERT_HIDDEN, r * K3_ROUTED_EXPERT_HIDDEN, 0) \
 	X(shared_mid_bf16, uint16_t, rows * w->shared_mid, r * w->shared_mid, 1)
 
+#define K3_SIZE_SLOT(field, T, elems, pair_off, align16) d->scratch_bytes += ((size_t)(elems) * sizeof(T) + 31u) & ~(size_t)15u;
+#define K3_CARVE_SLOT(field, T, elems, pair_off, align16) b->field = (T *)k3_carve(d, &off, (size_t)(elems) * sizeof(T) + 16u);
 int32_t SparkK3DispatchCreate(SparkK3Dispatch *d, const SparkK3PoolSizing *sizing,
 	uint32_t sequences, uint32_t max_rows, uint32_t attention_rows, uint32_t kv_pages_per_view,
 	uint64_t kv_page_bytes, uint32_t tp_degree, uint32_t tp_rank, const SparkK3ScratchWidths *widths, int32_t device)
@@ -257,20 +267,21 @@ int32_t SparkK3DispatchCreate(SparkK3Dispatch *d, const SparkK3PoolSizing *sizin
 	const uint64_t v_bytes = (uint64_t)d->kda_count * sequences * layout.v_window_slot_bytes;
 	if ( state_bytes + 2u * qk_bytes + v_bytes != state_plan.kda_state + state_plan.kda_windows )
 		SPARK_FAIL(SPARK_K3_DISPATCH_ERR_ARGUMENT);
-	if ( SparkGpuMalloc((void **)&d->kda_state_pool, state_bytes) != SPARK_GPU_SUCCESS ||
-		SparkGpuMalloc((void **)&d->kda_q_window_pool, qk_bytes) != SPARK_GPU_SUCCESS ||
-		SparkGpuMalloc((void **)&d->kda_k_window_pool, qk_bytes) != SPARK_GPU_SUCCESS ||
-		SparkGpuMalloc((void **)&d->kda_v_window_pool, v_bytes) != SPARK_GPU_SUCCESS ||
+	if ( K3GpuMalloc(&d->kda_state_pool, state_bytes) != SPARK_GPU_SUCCESS ||
+		K3GpuMalloc(&d->kda_q_window_pool, qk_bytes) != SPARK_GPU_SUCCESS ||
+		K3GpuMalloc(&d->kda_k_window_pool, qk_bytes) != SPARK_GPU_SUCCESS ||
+		K3GpuMalloc(&d->kda_v_window_pool, v_bytes) != SPARK_GPU_SUCCESS ||
 		SparkGpuMemset(d->kda_state_pool, 0, state_bytes) != SPARK_GPU_SUCCESS ||
 		SparkGpuMemset(d->kda_q_window_pool, 0, qk_bytes) != SPARK_GPU_SUCCESS ||
 		SparkGpuMemset(d->kda_k_window_pool, 0, qk_bytes) != SPARK_GPU_SUCCESS ||
 		SparkGpuMemset(d->kda_v_window_pool, 0, v_bytes) != SPARK_GPU_SUCCESS ||
-		CudaStageAllocKvErrorN(&d->access_error_host, &d->access_error, d->mla_count != 0u ? d->mla_count : 1u) != SPARK_STATUS_OK )
+		CudaStageAllocKvErrorN(&d->access_error_host, &d->access_error,
+			d->mla_count != 0u ? d->mla_count : 1u) != SPARK_STATUS_OK )
 		{ SparkK3DispatchDestroy(d); SPARK_FAIL(SPARK_K3_DISPATCH_ERR_CUDA); }
-	d->mla_cache = (LmKvView *)calloc((size_t)(d->mla_count != 0u ? d->mla_count : 1u), sizeof(LmKvView));
-	d->weights = (K3LayerWeights *)calloc((size_t)d->layer_count, sizeof(K3LayerWeights));
-	d->slice_state = (K3SliceState *)calloc(1u, sizeof(K3SliceState));
-	d->buffers = d->buffers_host = (K3LayerBuffers *)calloc(1u, sizeof(K3LayerBuffers));
+	d->mla_cache = (LmKvView *)k3_dispatch_alloc((size_t)(d->mla_count != 0u ? d->mla_count : 1u), sizeof(LmKvView));
+	d->weights = (K3LayerWeights *)k3_dispatch_alloc((size_t)d->layer_count, sizeof(K3LayerWeights));
+	d->slice_state = (K3SliceState *)k3_dispatch_alloc(1u, sizeof(K3SliceState));
+	d->buffers = d->buffers_host = (K3LayerBuffers *)k3_dispatch_alloc(1u, sizeof(K3LayerBuffers));
 	if ( d->mla_cache == 0 || d->weights == 0 || d->slice_state == 0 || d->buffers == 0 )
 		{ SparkK3DispatchDestroy(d); SPARK_FAIL(SPARK_K3_DISPATCH_ERR_CUDA); }
 	for ( uint32_t i = 0u; i < d->mla_count; ++i ) d->mla_cache[i].access_error = d->access_error + i;
@@ -285,20 +296,16 @@ int32_t SparkK3DispatchCreate(SparkK3Dispatch *d, const SparkK3PoolSizing *sizin
 	const size_t query_elements = tp_degree > 1u && SparkK3KvShardQueryStride(attention_rows, tp_degree) > rows * w->query
 		? (size_t)SparkK3KvShardQueryStride(attention_rows, tp_degree) : rows * w->query;
 	d->scratch_bytes = 256u;
-#define K3_SIZE_SLOT(field, T, elems, pair_off, align16) d->scratch_bytes += ((size_t)(elems) * sizeof(T) + 31u) & ~(size_t)15u;
 	K3_SCRATCH_SLOTS(K3_SIZE_SLOT)
-#undef K3_SIZE_SLOT
 	if ( tp_degree > 1u )
 		d->scratch_bytes += (size_t)SparkK3KvShardScratchBytes(attention_rows, tp_degree) + 48u +
 			(size_t)K3DispatchExpandedValueBytes(attention_rows, tp_degree) + 16u +
 			(size_t)attention_rows * ((K3_MLA_HEADS + LM_LATENT_SHARD_QUERIES - 1u) / LM_LATENT_SHARD_QUERIES) * sizeof(uint32_t) + 32u;
-	if ( SparkGpuMalloc((void **)&d->scratch, d->scratch_bytes) != SPARK_GPU_SUCCESS ||
+	if ( K3GpuMalloc(&d->scratch, d->scratch_bytes) != SPARK_GPU_SUCCESS ||
 		SparkGpuMemset(d->scratch, 0, d->scratch_bytes) != SPARK_GPU_SUCCESS )
 		{ SparkK3DispatchDestroy(d); SPARK_FAIL(SPARK_K3_DISPATCH_ERR_CUDA); }
 	K3LayerBuffers *b = d->buffers_host;
-#define K3_CARVE_SLOT(field, T, elems, pair_off, align16) b->field = (T *)k3_carve(d, &off, (size_t)(elems) * sizeof(T) + 16u);
 	K3_SCRATCH_SLOTS(K3_CARVE_SLOT)
-#undef K3_CARVE_SLOT
 	if ( tp_degree > 1u )
 	{
 		const size_t q_stride = SparkK3KvShardQueryStride(attention_rows, tp_degree);
@@ -311,20 +318,23 @@ int32_t SparkK3DispatchCreate(SparkK3Dispatch *d, const SparkK3PoolSizing *sizin
 		b->shard_gather_send = (uint8_t *)b->shard_partials_f32;
 		b->shard_gather_keys = (const uint8_t *)b->shard_query_gathered_bf16;
 		b->shard_gather_values_bytes = K3DispatchExpandedValueBytes(attention_rows, tp_degree);
-		b->shard_gather_values = b->shard_gather_values_bytes != 0u ? k3_carve(d, &off, (size_t)b->shard_gather_values_bytes) : 0;
+		b->shard_gather_values = b->shard_gather_values_bytes != 0u ? k3_carve(d, &off,
+			(size_t)b->shard_gather_values_bytes) : 0;
 		b->shard_split_done_count = attention_rows * ((K3_MLA_HEADS + LM_LATENT_SHARD_QUERIES - 1u) / LM_LATENT_SHARD_QUERIES);
 		b->shard_split_done = (uint32_t *)k3_carve(d, &off, (size_t)b->shard_split_done_count * sizeof(uint32_t) + 16u);
-		if ( SparkGpuMalloc((void **)&d->gather_plan, (size_t)3u * sequences * sizeof(uint32_t)) != SPARK_GPU_SUCCESS ||
+		if ( K3GpuMalloc(&d->gather_plan, (size_t)3u * sequences * sizeof(uint32_t)) != SPARK_GPU_SUCCESS ||
 			SparkGpuMemset(d->gather_plan, 0, (size_t)3u * sequences * sizeof(uint32_t)) != SPARK_GPU_SUCCESS ||
-			(d->pair_buffers = (K3LayerBuffers *)calloc(1u, sizeof(K3LayerBuffers))) == 0 ||
-			SparkGpuMalloc((void **)&d->pair_arrays, ((size_t)K3_DISPATCH_PAIR_IDENTITY + max_rows) * sizeof(uint32_t)) != SPARK_GPU_SUCCESS ||
+			(d->pair_buffers = (K3LayerBuffers *)k3_dispatch_alloc(1u, sizeof(K3LayerBuffers))) == 0 ||
+			K3GpuMalloc(&d->pair_arrays,
+				((size_t)K3_DISPATCH_PAIR_IDENTITY + max_rows) * sizeof(uint32_t)) != SPARK_GPU_SUCCESS ||
 			SparkGpuMemset(d->pair_arrays, 0, ((size_t)K3_DISPATCH_PAIR_IDENTITY + max_rows) * sizeof(uint32_t)) != SPARK_GPU_SUCCESS )
 			{ SparkK3DispatchDestroy(d); SPARK_FAIL(SPARK_K3_DISPATCH_ERR_CUDA); }
 	}
 	return SPARK_K3_DISPATCH_OK;
 }
 
-int32_t SparkK3DispatchAttachKv(SparkK3Dispatch *d, uint8_t *pool, uint64_t layer_stride_bytes, uint8_t *index_pool, uint64_t index_layer_stride_bytes,
+int32_t SparkK3DispatchAttachKv(SparkK3Dispatch *d, uint8_t *pool, uint64_t layer_stride_bytes, uint8_t *index_pool,
+	uint64_t index_layer_stride_bytes,
 	const uint32_t *page_table, uint32_t page_table_stride, uint32_t pool_page_count, uint32_t sequence_count)
 {
 	if ( d == 0 || d->mla_cache == 0 || (d->mla_count != 0u && (pool == 0 || page_table == 0 || layer_stride_bytes == 0u ||
@@ -341,7 +351,8 @@ int32_t SparkK3DispatchAttachKv(SparkK3Dispatch *d, uint8_t *pool, uint64_t laye
 	for ( uint32_t i = 0u; i < d->mla_count; ++i )
 	{
 		LmKvView *v[2] = { &d->mla_cache[i], index_pool != 0 ? &d->index_cache[i] : 0 };
-		uint8_t *p[2] = { pool + (size_t)i * layer_stride_bytes, index_pool != 0 ? index_pool + (size_t)i * index_layer_stride_bytes : 0 };
+		uint8_t *p[2] = { pool + (size_t)i * layer_stride_bytes,
+			index_pool != 0 ? index_pool + (size_t)i * index_layer_stride_bytes : 0 };
 		for ( uint32_t k = 0u; k < 2u; ++k )
 			if ( v[k] != 0 ) { v[k]->pool = p[k]; v[k]->page_table = page_table; v[k]->page_table_stride = page_table_stride; v[k]->sequence_count = sequence_count; v[k]->pool_page_count = pool_page_count; }
 	}
@@ -359,23 +370,27 @@ int32_t SparkK3DispatchEnableIndex(SparkK3Dispatch *d)
 	K3LayerBuffers *b = d != 0 ? d->buffers_host : 0;
 	if ( b == 0 || d->indexed != 0u || d->kv_attached != 0u || d->tp_degree < 2u || d->mla_count == 0u || b->kv_shard.degree != d->tp_degree )
 		SPARK_FAIL(SPARK_K3_DISPATCH_ERR_ARGUMENT);
-	const uint64_t rows = d->attention_rows, chunk = rows < K3_DISPATCH_INDEX_CHUNK_ROWS ? rows : K3_DISPATCH_INDEX_CHUNK_ROWS;
-	const uint64_t stride = SparkKvShardGatherKeys(b->kv_shard, K3_MAX_CONTEXT), words = LmIndexSelectBitmapWords(K3_MAX_CONTEXT);
+	const uint64_t rows = d->attention_rows,
+		chunk = rows < K3_DISPATCH_INDEX_CHUNK_ROWS ? rows : K3_DISPATCH_INDEX_CHUNK_ROWS;
+	const uint64_t stride = SparkKvShardGatherKeys(b->kv_shard, K3_MAX_CONTEXT),
+		words = LmIndexSelectBitmapWords(K3_MAX_CONTEXT);
 	const uint64_t share = (chunk + d->tp_degree - 1u) / d->tp_degree;
 	const uint64_t sizes[] = {
-		rows * K3_INDEX_QUERY * sizeof(uint16_t), rows * K3_INDEX_DIM * sizeof(uint16_t), rows * K3_INDEX_HEADS * sizeof(uint16_t),
+		rows * K3_INDEX_QUERY * sizeof(uint16_t), rows * K3_INDEX_DIM * sizeof(uint16_t),
+			rows * K3_INDEX_HEADS * sizeof(uint16_t),
 		chunk * stride * sizeof(float), share * d->tp_degree * K3_INDEX_TOPK * sizeof(K3IndexCandidate),
 		(uint64_t)d->tp_degree * chunk * K3_INDEX_TOPK * sizeof(K3IndexCandidate), chunk * 2u * words * sizeof(uint32_t),
-		(rows + d->tp_degree) * K3_INDEX_TOPK * sizeof(uint32_t), sizeof(LmFrameError), share * K3_INDEX_TOPK * sizeof(uint32_t) };
+		(rows + d->tp_degree) * K3_INDEX_TOPK * sizeof(uint32_t), sizeof(LmFrameError),
+			share * K3_INDEX_TOPK * sizeof(uint32_t) };
 	uint8_t *carve[sizeof(sizes) / sizeof(sizes[0])];
 	uint64_t total = 0u;
 	for ( uint32_t i = 0u; i < sizeof(sizes) / sizeof(sizes[0]); i++ ) total += (sizes[i] + 255u) & ~(uint64_t)255u;
-	if ( SparkGpuMalloc((void **)&d->index_scratch, total) != SPARK_GPU_SUCCESS ||
+	if ( K3GpuMalloc(&d->index_scratch, total) != SPARK_GPU_SUCCESS ||
 		SparkGpuMemset(d->index_scratch, 0, total) != SPARK_GPU_SUCCESS ||
 		CudaStageAllocKvErrorN(&d->index_access_error_host, &d->index_access_error, d->mla_count) != SPARK_STATUS_OK ||
-		(d->index_cache = (LmKvView *)calloc((size_t)d->mla_count, sizeof(LmKvView))) == 0 )
+		(d->index_cache = (LmKvView *)k3_dispatch_alloc((size_t)d->mla_count, sizeof(LmKvView))) == 0 )
 	{
-		free(d->index_cache); d->index_cache = 0;
+		k3_dispatch_free(d->index_cache); d->index_cache = 0;
 		CudaStageFreeKvErrorN(&d->index_access_error_host, &d->index_access_error);
 		SparkGpuFree(d->index_scratch); d->index_scratch = 0; d->index_scratch_bytes = 0u;
 		SPARK_FAIL(SPARK_K3_DISPATCH_ERR_CUDA);
@@ -398,7 +413,8 @@ int32_t SparkK3DispatchResetSlot(SparkK3Dispatch *d, uint32_t slot, uint32_t tp_
 {
 	SparkK3SlotResetSpan spans[SPARK_K3_SLOT_RESET_SPANS_MAX];
 	if ( d == 0 || d->kda_state_pool == 0 ) SPARK_FAIL(SPARK_K3_DISPATCH_ERR_ARGUMENT);
-	const uint32_t count = SparkK3SlotResetSpans(d->kda_count, d->sequences, tp_degree, slot, spans, SPARK_K3_SLOT_RESET_SPANS_MAX);
+	const uint32_t count = SparkK3SlotResetSpans(d->kda_count, d->sequences, tp_degree, slot, spans,
+		SPARK_K3_SLOT_RESET_SPANS_MAX);
 	if ( count != d->kda_count * SPARK_K3_SLOT_POOLS ) SPARK_FAIL(SPARK_K3_DISPATCH_ERR_ARGUMENT);
 	uint8_t *pools[SPARK_K3_SLOT_POOLS] = { d->kda_state_pool, (uint8_t *)d->kda_q_window_pool,
 		(uint8_t *)d->kda_k_window_pool, (uint8_t *)d->kda_v_window_pool };
@@ -417,7 +433,7 @@ void SparkK3DispatchDestroy(SparkK3Dispatch *d)
 	for ( uint32_t i = 0u; i < sizeof(g) / sizeof(g[0]); ++i ) SparkGpuFree(g[i]);
 	CudaStageFreeKvErrorN(&d->access_error_host, &d->access_error);
 	CudaStageFreeKvErrorN(&d->index_access_error_host, &d->index_access_error);
-	for ( uint32_t i = 0u; i < sizeof(h) / sizeof(h[0]); ++i ) free(h[i]);
+	for ( uint32_t i = 0u; i < sizeof(h) / sizeof(h[0]); ++i ) k3_dispatch_free(h[i]);
 	memset(d, 0, sizeof(*d));
 }
 
@@ -452,26 +468,28 @@ static int32_t K3DispatchMhaPrepare(SparkK3Dispatch *d, const K3LayerWeights *ho
 	const uint64_t key_bytes = keys * K3_MHA_KEY_ELEMENTS * sizeof(uint16_t);
 	const uint64_t query_bytes = (uint64_t)d->attention_rows * K3_MLA_HEADS * K3_MHA_QK * sizeof(uint16_t);
 	SparkGpuSetDevice(d->device);
-	if ( SparkGpuMalloc((void **)&d->mha_keys, key_bytes) != SPARK_GPU_SUCCESS ||
-		SparkGpuMalloc((void **)&d->mha_query, query_bytes) != SPARK_GPU_SUCCESS )
+	if ( K3GpuMalloc(&d->mha_keys, key_bytes) != SPARK_GPU_SUCCESS ||
+		K3GpuMalloc(&d->mha_query, query_bytes) != SPARK_GPU_SUCCESS )
 	{
-		fprintf(stderr, "sparkpipe_k3: expanded MHA attention buffers (%llu local keys, %llu bytes) do not fit\n",
-			(unsigned long long)keys, (unsigned long long)(key_bytes + query_bytes));
+		fprintf(stderr, "sparkpipe_k3: expanded MHA attention buffers (%" PRIu64 " local keys, %" PRIu64 " bytes) do not fit\n",
+			(uint64_t)keys, (uint64_t)(key_bytes + query_bytes));
 		SparkGpuFree(d->mha_keys); d->mha_keys = 0; d->mha_query = 0;
 		SPARK_FAIL(SPARK_K3_DISPATCH_ERR_CUDA);
 	}
 	d->mha_bytes = key_bytes + query_bytes; b->shard_mha_keys = d->mha_keys;
 	b->shard_mha_keys_bytes = key_bytes; b->shard_mha_query_bf16 = d->mha_query;
-	fprintf(stderr, "sparkpipe_k3: expanded MHA attention on: %u latent layers, %llu local keys, %llu bytes\n",
-		latent, (unsigned long long)keys, (unsigned long long)d->mha_bytes);
+	fprintf(stderr, "sparkpipe_k3: expanded MHA attention on: %u latent layers, %" PRIu64 " local keys, %" PRIu64 " bytes\n",
+		latent, (uint64_t)keys, (uint64_t)d->mha_bytes);
 	return SPARK_K3_DISPATCH_OK;
 }
 
-int32_t SparkK3DispatchBindWeights(SparkK3Dispatch *d, SparkK3Pack *pack, SparkK3BoundLayer *bounds, uint32_t layer_count, SparkWeightdLazyPack *lazy)
+int32_t SparkK3DispatchBindWeights(SparkK3Dispatch *d, SparkK3Pack *pack, SparkK3BoundLayer *bounds,
+	uint32_t layer_count, SparkWeightdLazyPack *lazy)
 {
 	if ( d == 0 || pack == 0 || bounds == 0 || lazy == 0 || layer_count != d->layer_count ) SPARK_FAIL(SPARK_K3_DISPATCH_ERR_ARGUMENT);
-	K3LayerWeights *host = (K3LayerWeights *)calloc((size_t)layer_count, sizeof(K3LayerWeights));
+	K3LayerWeights *host = d->weights;
 	if ( host == 0 ) SPARK_FAIL(SPARK_K3_DISPATCH_ERR_CUDA);
+	memset(host, 0, (size_t)layer_count * sizeof(K3LayerWeights));
 	int32_t status = SPARK_K3_DISPATCH_OK;
 	for ( uint32_t off = 0u; off < layer_count && status == SPARK_K3_DISPATCH_OK; ++off )
 	{
@@ -486,8 +504,9 @@ int32_t SparkK3DispatchBindWeights(SparkK3Dispatch *d, SparkK3Pack *pack, SparkK
 			const SparkK3PackEntry *entry = SparkK3BoundEntry(bound, name);
 			if ( entry == 0 ) continue;
 			status = SparkWeightdLazyPackSlice(lazy, pack->payload_base + entry->payload_offset, entry->bytes, &payload);
-			if ( status != SPARK_K3_DISPATCH_OK ) { free(host); return status; }
-			if ( payload != 0 ) *(const void **)((char *)w + k3_weight_binds[i].offset) = payload;
+			if ( status != SPARK_K3_DISPATCH_OK ) { memset(host, 0,
+				(size_t)layer_count * sizeof(K3LayerWeights)); return status; }
+			if ( payload != 0 ) memcpy((char *)w + k3_weight_binds[i].offset, &payload, sizeof(payload));
 		}
 		w->expert_interleave = bound->layer_is_dense ? 0u : 1u;
 		w->expert_tile_k = 128u;
@@ -499,22 +518,22 @@ int32_t SparkK3DispatchBindWeights(SparkK3Dispatch *d, SparkK3Pack *pack, SparkK
 			if ( SparkK3PackLoadInterleaveTileK(pack, w1_name, &tile_k) == SPARK_STATUS_OK && (tile_k == 128u || tile_k == 32u) )
 				w->expert_tile_k = tile_k;
 		}
-		status = k3_require(bound, k3_required_every, (uint32_t)(sizeof(k3_required_every) / sizeof(k3_required_every[0])));
+		status = k3_require(bound, k3_req_every, (uint32_t)SPARK_K3_COUNT_OF(k3_req_every));
 		if ( status != SPARK_K3_DISPATCH_OK ) break;
 		if ( SparkK3LayerIsMla(d->first_layer + off) )
-			status = k3_require(bound, k3_required_mla, (uint32_t)(sizeof(k3_required_mla) / sizeof(k3_required_mla[0])));
+			status = k3_require(bound, k3_req_mla, (uint32_t)SPARK_K3_COUNT_OF(k3_req_mla));
 		else
 		{
-			status = k3_require(bound, k3_required_kda, (uint32_t)(sizeof(k3_required_kda) / sizeof(k3_required_kda[0])));
+			status = k3_require(bound, k3_req_kda, (uint32_t)SPARK_K3_COUNT_OF(k3_req_kda));
 			if ( status == SPARK_K3_DISPATCH_OK ) status = k3_require_whole_head_table(bound, "kda_decay_bias", (uint64_t)K3_KDA_QK_DIM * sizeof(float));
 			if ( status == SPARK_K3_DISPATCH_OK ) status = k3_require_whole_head_table(bound, "kda_head_log_scale", (uint64_t)K3_KDA_HEADS * sizeof(float));
 		}
 		if ( status != SPARK_K3_DISPATCH_OK ) break;
 		if ( bound->layer_is_dense )
-			status = k3_require(bound, k3_required_dense, (uint32_t)(sizeof(k3_required_dense) / sizeof(k3_required_dense[0])));
+			status = k3_require(bound, k3_req_dense, (uint32_t)SPARK_K3_COUNT_OF(k3_req_dense));
 		else
 		{
-			status = k3_require(bound, k3_required_moe, (uint32_t)(sizeof(k3_required_moe) / sizeof(k3_required_moe[0])));
+			status = k3_require(bound, k3_req_moe, (uint32_t)SPARK_K3_COUNT_OF(k3_req_moe));
 			if ( status == SPARK_K3_DISPATCH_OK ) status = k3_require_f32_table(bound, "router_bias", K3_EXPERTS);
 		}
 	}
@@ -522,28 +541,30 @@ int32_t SparkK3DispatchBindWeights(SparkK3Dispatch *d, SparkK3Pack *pack, SparkK
 	{
 		SparkK3ScratchWidths needs;
 		SparkK3PackEntry entry;
-		if ( (status = K3PackRankDims(pack, d->first_layer, layer_count, d->buffers)) != SPARK_K3_DISPATCH_OK ) { free(host); return status; }
+		if ( (status = K3PackRankDims(pack, d->first_layer, layer_count,
+			d->buffers)) != SPARK_K3_DISPATCH_OK ) { memset(host, 0, (size_t)layer_count * sizeof(K3LayerWeights)); return status; }
 		if ( (d->buffers->kda_qkvb_rows != 0u ? d->buffers->kda_heads_rank : (uint32_t)K3_KDA_HEADS) != d->kda_rank_heads )
 		{
 			fprintf(stderr, "sparkpipe_k3: pack KDA heads per rank %u != state pool heads per rank %u (tp_degree %u)\n",
 				d->buffers->kda_heads_rank, d->kda_rank_heads, d->tp_degree);
-			free(host); SPARK_FAIL(SPARK_K3_DISPATCH_ERR_BIND);
+			memset(host, 0, (size_t)layer_count * sizeof(K3LayerWeights)); SPARK_FAIL(SPARK_K3_DISPATCH_ERR_BIND);
 		}
 		K3ScratchWidthsFor(d->buffers, &needs);
-		if ( K3ScratchFits(&needs, &d->widths) == 0u ) { free(host); SPARK_FAIL(SPARK_K3_DISPATCH_ERR_BIND); }
+		if ( K3ScratchFits(&needs, &d->widths) == 0u ) { memset(host, 0,
+			(size_t)layer_count * sizeof(K3LayerWeights)); SPARK_FAIL(SPARK_K3_DISPATCH_ERR_BIND); }
 		d->buffers_host->attnres_out_weight = 0;
 		if ( SparkK3PackLoadEntry(pack, "model.attnres_out_weight", &entry) == 0 )
 		{
 			const void *slice = 0;
-			if ( (status = SparkWeightdLazyPackSlice(lazy, pack->payload_base + entry.payload_offset, entry.bytes, &slice)) != SPARK_K3_DISPATCH_OK )
-				{ free(host); return status; }
+			if ( (status = SparkWeightdLazyPackSlice(lazy, pack->payload_base + entry.payload_offset, entry.bytes,
+				&slice)) != SPARK_K3_DISPATCH_OK )
+				{ memset(host, 0, (size_t)layer_count * sizeof(K3LayerWeights)); return status; }
 			d->buffers_host->attnres_out_weight = slice;
 		}
 		d->buffers_host->router_bias = 0;
 		status = K3DispatchMhaPrepare(d, host, layer_count);
-		if ( status == SPARK_K3_DISPATCH_OK ) memcpy(d->weights, host, (size_t)layer_count * sizeof(K3LayerWeights));
 	}
-	free(host);
+	if ( status != SPARK_K3_DISPATCH_OK ) memset(host, 0, (size_t)layer_count * sizeof(K3LayerWeights));
 	return status;
 }
 
@@ -582,13 +603,16 @@ static uint32_t K3DispatchGatherHistory(SparkKvShard shard, uint32_t windows, ui
 	SparkKvShard last = shard;
 	uint32_t history = 0u;
 	last.rank = shard.degree - 1u;
-	while ( history + 1u < windows && SparkKvShardLocalPosition(last, (history + 1u) * window_keys - 1u) < first ) history++;
+	while ( history + 1u < windows && SparkKvShardLocalPosition(last,
+		(history + 1u) * window_keys - 1u) < first ) history++;
 	return history;
 }
 
-static int32_t K3DispatchAttachGatherPlan(const SparkK3Dispatch *d, K3LayerBuffers *b, uint32_t sequence, uint32_t context, uint32_t most, SparkGpuStream stream)
+static int32_t K3DispatchAttachGatherPlan(const SparkK3Dispatch *d, K3LayerBuffers *b, uint32_t sequence,
+	uint32_t context, uint32_t most, SparkGpuStream stream)
 {
-	if ( K3Skl2_k3_dispatch_gather_plan_32(1u, 1u, 1u, 0u, 1u, stream, d->gather_plan, d->sequences, sequence, context) != SPARK_GPU_SUCCESS )
+	if ( K3Skl2_k3_dispatch_gather_plan_32(1u, 1u, 1u, 0u, 1u, stream, d->gather_plan, d->sequences, sequence,
+		context) != SPARK_GPU_SUCCESS )
 		SPARK_FAIL(-1);
 	b->shard_gather_most_keys = most;
 	b->shard_gather_list = d->gather_plan;
@@ -607,8 +631,10 @@ static int32_t K3DispatchGatherPlan(SparkK3Dispatch *d, K3LayerBuffers *b, uint3
 	const uint64_t send_bytes = (uint64_t)degree * SparkK3KvShardPartialStride(d->attention_rows, degree) * sizeof(float);
 	const uint64_t running_bytes = (uint64_t)d->max_rows * SparkK3KvShardHeads(degree) * LM_LATENT_SHARD_RECORD_FLOATS(K3_KV_LORA_RANK) * sizeof(float);
 	const uint64_t window_keys = K3DispatchGatherWindowKeys(d->attention_rows, degree);
-	const uint64_t query_units = SparkK3KvShardQuerySequences(rows, degree), partial_units = SparkK3KvShardPartialSequences(rows, degree);
-	const uint64_t scatter_rounds = SparkTpMeshDirectChunks(query_units * K3_HIDDEN * degree, degree, SPARK_TP_MESH_OPERATION_ALL_GATHER, SPARK_WEIGHTD_MESH_SLOT_BYTES) +
+	const uint64_t query_units = SparkK3KvShardQuerySequences(rows, degree),
+		partial_units = SparkK3KvShardPartialSequences(rows, degree);
+	const uint64_t scatter_rounds = SparkTpMeshDirectChunks(query_units * K3_HIDDEN * degree, degree,
+		SPARK_TP_MESH_OPERATION_ALL_GATHER, SPARK_WEIGHTD_MESH_SLOT_BYTES) +
 		SparkTpMeshAllToAllChunks(partial_units * K3_HIDDEN, degree, SPARK_WEIGHTD_MESH_SLOT_BYTES);
 	b->shard_gather = b->shard_gather_expanded = b->shard_gather_passes = b->shard_gather_value_keys =
 		b->shard_gather_history = b->shard_gather_prefetched = b->shard_gather_prior_ctx = b->shard_gather_total_ctx = b->shard_gather_direct = 0u;
@@ -616,7 +642,8 @@ static int32_t K3DispatchGatherPlan(SparkK3Dispatch *d, K3LayerBuffers *b, uint3
 	const uint32_t prior_ctx = context > rows ? context - rows : 0u;
 	const uint32_t prior_most = prior_ctx != 0u ? SparkKvShardGatherKeys(b->kv_shard, prior_ctx) : 0u;
 	const uint64_t prior_units = prior_most != 0u ? ((uint64_t)prior_most * key_bytes + unit - 1u) / unit : 0u;
-	const uint64_t query_cap_bytes = (uint64_t)degree * SparkK3KvShardQueryStride(d->attention_rows, degree) * sizeof(uint16_t);
+	const uint64_t query_cap_bytes = (uint64_t)degree * SparkK3KvShardQueryStride(d->attention_rows,
+		degree) * sizeof(uint16_t);
 	const uint64_t recv_cap_bytes = b->shard_received_floats * sizeof(float);
 	const uint32_t heads = K3_RANK_DIM(b, mla_heads_rank, K3_MLA_HEADS), union_blocks = (rows + 7u) / 8u;
 	const uint64_t union_cap = 8u * K3_INDEX_TOPK;
@@ -626,7 +653,8 @@ static int32_t K3DispatchGatherPlan(SparkK3Dispatch *d, K3LayerBuffers *b, uint3
 		(uint64_t)context * key_bytes <= query_cap_bytes && prior_units * unit <= send_bytes &&
 		(uint64_t)degree * prior_units * unit <= recv_cap_bytes && (indexed == 0u || union_bytes <= recv_cap_bytes) )
 	{
-		const uint64_t gather_rounds = prior_units != 0u ? SparkTpMeshDirectChunks(prior_units * K3_HIDDEN * degree, degree, SPARK_TP_MESH_OPERATION_ALL_GATHER, SPARK_WEIGHTD_MESH_SLOT_BYTES) : 0u;
+		const uint64_t gather_rounds = prior_units != 0u ? SparkTpMeshDirectChunks(prior_units * K3_HIDDEN * degree,
+			degree, SPARK_TP_MESH_OPERATION_ALL_GATHER, SPARK_WEIGHTD_MESH_SLOT_BYTES) : 0u;
 		if ( prior_units != 0u && SparkKvShardExchangeCostNs(gather_rounds, (uint64_t)(degree - 1u) * prior_units * unit) >=
 			SparkKvShardExchangeCostNs(scatter_rounds, (uint64_t)(degree - 1u) * (query_units + partial_units) * unit) )
 			return 0;
@@ -668,7 +696,8 @@ static int32_t K3DispatchGatherPlan(SparkK3Dispatch *d, K3LayerBuffers *b, uint3
 			b->shard_gather_expanded = 1u; b->shard_gather_passes = (uint32_t)passes; b->shard_gather_value_keys = (uint32_t)window_keys;
 		}
 	}
-	const uint64_t gather_rounds = SparkTpMeshDirectChunks(units * K3_HIDDEN * degree, degree, SPARK_TP_MESH_OPERATION_ALL_GATHER, SPARK_WEIGHTD_MESH_SLOT_BYTES);
+	const uint64_t gather_rounds = SparkTpMeshDirectChunks(units * K3_HIDDEN * degree, degree,
+		SPARK_TP_MESH_OPERATION_ALL_GATHER, SPARK_WEIGHTD_MESH_SLOT_BYTES);
 	if ( rows <= d->attention_rows && SparkKvShardExchangeCostNs(gather_rounds, (uint64_t)(degree - 1u) * units * unit) >=
 		SparkKvShardExchangeCostNs(scatter_rounds, (uint64_t)(degree - 1u) * (query_units + partial_units) * unit) )
 		return 0;
@@ -683,7 +712,8 @@ static int32_t K3DispatchMhaPlan(SparkK3Dispatch *d, K3LayerBuffers *b, uint32_t
 	const SparkK3StepInput *in, SparkGpuStream stream)
 {
 	const uint32_t most = SparkKvShardGatherKeys(b->kv_shard, in->gather_context);
-	const uint64_t send_bytes = (uint64_t)b->kv_shard.degree * SparkK3KvShardPartialStride(d->attention_rows, b->kv_shard.degree) * sizeof(float);
+	const uint64_t send_bytes = (uint64_t)b->kv_shard.degree * SparkK3KvShardPartialStride(d->attention_rows,
+		b->kv_shard.degree) * sizeof(float);
 	if ( d->mha_keys == 0 || d->gather_plan == 0 || sequences != 1u || in->gather_sequence >= d->sequences ||
 		rows < K3_DISPATCH_MHA_MIN_ROWS || rows > d->attention_rows || in->gather_context < K3_DISPATCH_MHA_MIN_CONTEXT || most == 0u ||
 		(uint64_t)most * K3_MHA_KEY_ELEMENTS * sizeof(uint16_t) > b->shard_mha_keys_bytes ||
@@ -733,7 +763,8 @@ int32_t SparkK3DispatchStep(SparkK3Dispatch *d, const SparkK3StepInput *in, uint
 	{
 		const int32_t mha = d->indexed != 0u ? 0 : K3DispatchMhaPlan(d, b, rows, sequences, in, stream);
 		const int32_t gather = mha == 0 && (in->gather_context >= 512u || (in->gather_context != 0u && rows > d->attention_rows)) && sequences == 1u
-			? K3DispatchGatherPlan(d, b, rows, in->gather_sequence, in->gather_context, in->gather_first, d->indexed, stream) : 0;
+			? K3DispatchGatherPlan(d, b, rows, in->gather_sequence, in->gather_context, in->gather_first, d->indexed,
+				stream) : 0;
 		if ( mha < 0 || gather < 0 ) SPARK_FAIL(SPARK_K3_DISPATCH_ERR_CUDA);
 		if ( mha > 0 ) d->mla_mha_waves++;
 		else if ( gather > 0 ) d->mla_gather_waves++;
@@ -749,9 +780,11 @@ int32_t SparkK3DispatchStep(SparkK3Dispatch *d, const SparkK3StepInput *in, uint
 		d->pair_arrays != 0 && d->widths.latent == K3_ROUTED_EXPERT_HIDDEN && in->pair_rows < rows )
 	{
 		const uint32_t rows_a = in->pair_rows, rows_b = rows - in->pair_rows;
-		const uint32_t *row_begin = b->sequence_row_begin, *row_indices = b->sequence_row_indices, *dense_offset = b->dense_row_offset;
+		const uint32_t *row_begin = b->sequence_row_begin, *row_indices = b->sequence_row_indices,
+			*dense_offset = b->dense_row_offset;
 		uint32_t *dense_tiles = b->dense_tile_prefix;
-		if ( K3Skl2_k3_dispatch_pair_256((rows + 255u) / 256u, 1u, 1u, 0u, 1u, stream, d->pair_arrays, rows_a, rows_b) != SPARK_GPU_SUCCESS )
+		if ( K3Skl2_k3_dispatch_pair_256((rows + 255u) / 256u, 1u, 1u, 0u, 1u, stream, d->pair_arrays, rows_a,
+			rows_b) != SPARK_GPU_SUCCESS )
 			SPARK_FAIL(SPARK_K3_DISPATCH_ERR_CUDA);
 		K3DispatchPairView(d, b, d->pair_buffers, rows_a);
 		if ( K3PairReady(d->slice_state, b, d->pair_buffers, rows_a, rows_b) != 0u )
@@ -787,10 +820,10 @@ int32_t SparkK3DispatchEnableVerify(SparkK3Dispatch *d, uint32_t rows)
 	const uint64_t qk = layers_rows * heads * K3_KDA_KEY_DIM, v = layers_rows * heads * K3_KDA_VALUE_DIM;
 	const uint64_t bytes = 2u * qk * sizeof(uint16_t) + v * sizeof(uint16_t) + qk * sizeof(float) + layers_rows * heads * sizeof(float);
 	SparkGpuSetDevice(d->device);
-	if ( SparkGpuMalloc((void **)&d->replay_pool, bytes) != SPARK_GPU_SUCCESS )
+	if ( K3GpuMalloc(&d->replay_pool, bytes) != SPARK_GPU_SUCCESS )
 	{
 		d->replay_pool = 0;
-		fprintf(stderr, "sparkpipe_k3: verify replay buffers (%llu bytes for %u rows) do not fit\n", (unsigned long long)bytes, rows);
+		fprintf(stderr, "sparkpipe_k3: verify replay buffers (%" PRIu64 " bytes for %u rows) do not fit\n", (uint64_t)bytes, rows);
 		SPARK_FAIL(SPARK_K3_DISPATCH_ERR_CUDA);
 	}
 	K3SliceState *st = d->slice_state;
@@ -804,8 +837,10 @@ int32_t SparkK3DispatchEnableVerify(SparkK3Dispatch *d, uint32_t rows)
 	return SPARK_K3_DISPATCH_OK;
 }
 
-int32_t SparkK3DispatchKeep(SparkK3Dispatch *d, const uint32_t *sequence_row_begin, const uint32_t *sequence_row_indices,
-	const uint32_t *state_index, const uint32_t *kept, uint32_t sequences, uint32_t rows, uint32_t multiprocessors, SparkGpuStream stream)
+int32_t SparkK3DispatchKeep(SparkK3Dispatch *d, const uint32_t *sequence_row_begin,
+	const uint32_t *sequence_row_indices,
+	const uint32_t *state_index, const uint32_t *kept, uint32_t sequences, uint32_t rows, uint32_t multiprocessors,
+		SparkGpuStream stream)
 {
 	if ( d == 0 || d->replay_rows == 0u || rows == 0u || rows > d->replay_rows || sequences == 0u || sequences > d->sequences ||
 		sequence_row_begin == 0 || state_index == 0 || kept == 0 )

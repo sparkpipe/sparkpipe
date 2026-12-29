@@ -7,55 +7,55 @@
 #include "sparkpipe/spark_k3_resident_decode_stage_cuda.h"
 #include "sparkpipe/spark_pack_window.h"
 
-#define WF(field, name) { offsetof(K3LayerWeights, field), name }
+#define WF(f) { offsetof(K3LayerWeights, f), #f }
 static const struct SparkK3WeightBind
 {
 	size_t offset;
 	const char *name;
 } k3_weight_binds[] =
 {
-	WF(attn_norm_weight, "attn_norm_weight"),
-	WF(mlp_norm_weight, "mlp_norm_weight"),
-	WF(kda_qkv_beta_weight, "kda_qkv_beta_weight"),
-	WF(kda_decay_down_weight, "kda_decay_down_weight"),
-	WF(kda_q_conv_weight, "kda_q_conv_weight"),
-	WF(kda_k_conv_weight, "kda_k_conv_weight"),
-	WF(kda_v_conv_weight, "kda_v_conv_weight"),
-	WF(kda_decay_up_weight, "kda_decay_up_weight"),
-	WF(kda_decay_bias, "kda_decay_bias"),
-	WF(kda_head_log_scale, "kda_head_log_scale"),
-	WF(kda_gate_weight, "kda_gate_weight"),
-	WF(kda_out_norm_weight, "kda_out_norm_weight"),
-	WF(kda_out_weight, "kda_out_weight"),
-	WF(mla_q_down_weight, "mla_q_down_weight"),
-	WF(mla_q_norm_weight, "mla_q_norm_weight"),
-	WF(mla_q_up_weight, "mla_q_up_weight"),
-	WF(mla_kv_a_weight, "mla_kv_a_weight"),
-	WF(mla_kv_a_norm_weight, "mla_kv_a_norm_weight"),
-	WF(mla_kv_b_value_weight, "mla_kv_b_value_weight"),
-	WF(mla_q_b_weight, "mla_q_b_weight"),
-	WF(mla_kv_b_key_full_weight, "mla_kv_b_key_full_weight"),
-	WF(mla_kv_b_value_full_weight, "mla_kv_b_value_full_weight"),
-	WF(mla_gate_weight, "mla_gate_weight"),
-	WF(mla_out_weight, "mla_out_weight"),
-	WF(mla_index_query_weight, "mla_index_query_weight"),
-	WF(mla_index_key_weight, "mla_index_key_weight"),
-	WF(mla_index_head_weight, "mla_index_head_weight"),
-	WF(mla_index_norm_weight, "mla_index_norm_weight"),
-	WF(mla_index_norm_bias, "mla_index_norm_bias"),
-	WF(router_weight, "router_weight"),
-	WF(router_bias, "router_bias"),
-	WF(routed_down_weight, "routed_down_weight"),
-	WF(routed_up_weight, "routed_up_weight"),
-	WF(routed_norm_weight, "routed_norm_weight"),
-	WF(expert_w1_weight, "expert_w1_weight"),
-	WF(expert_w2_weight, "expert_w2_weight"),
-	WF(shared_w1_weight, "shared_w1_weight"),
-	WF(shared_w2_weight, "shared_w2_weight"),
-	WF(dense_gate_up_weight, "dense_gate_up_weight"),
-	WF(dense_down_weight, "dense_down_weight"),
-	WF(attnres_attn_weight, "attnres_attn_weight"),
-	WF(attnres_mlp_weight, "attnres_mlp_weight"),
+	WF(attn_norm_weight),
+	WF(mlp_norm_weight),
+	WF(kda_qkv_beta_weight),
+	WF(kda_decay_down_weight),
+	WF(kda_q_conv_weight),
+	WF(kda_k_conv_weight),
+	WF(kda_v_conv_weight),
+	WF(kda_decay_up_weight),
+	WF(kda_decay_bias),
+	WF(kda_head_log_scale),
+	WF(kda_gate_weight),
+	WF(kda_out_norm_weight),
+	WF(kda_out_weight),
+	WF(mla_q_down_weight),
+	WF(mla_q_norm_weight),
+	WF(mla_q_up_weight),
+	WF(mla_kv_a_weight),
+	WF(mla_kv_a_norm_weight),
+	WF(mla_kv_b_value_weight),
+	WF(mla_q_b_weight),
+	WF(mla_kv_b_key_full_weight),
+	WF(mla_kv_b_value_full_weight),
+	WF(mla_gate_weight),
+	WF(mla_out_weight),
+	WF(mla_index_query_weight),
+	WF(mla_index_key_weight),
+	WF(mla_index_head_weight),
+	WF(mla_index_norm_weight),
+	WF(mla_index_norm_bias),
+	WF(router_weight),
+	WF(router_bias),
+	WF(routed_down_weight),
+	WF(routed_up_weight),
+	WF(routed_norm_weight),
+	WF(expert_w1_weight),
+	WF(expert_w2_weight),
+	WF(shared_w1_weight),
+	WF(shared_w2_weight),
+	WF(dense_gate_up_weight),
+	WF(dense_down_weight),
+	WF(attnres_attn_weight),
+	WF(attnres_mlp_weight),
 };
 #undef WF
 
@@ -144,7 +144,7 @@ static inline int32_t SparkK3ShardRun(const SparkK3ShardReq *req, K3LayerWeights
 		rc = SparkK3LocateBind(req, entry, &ptr);
 		if ( rc != SPARK_K3_DISPATCH_OK )
 			return rc;
-		*(const void **)((char *)out + k3_weight_binds[i].offset) = ptr;
+		memcpy((char *)out + k3_weight_binds[i].offset, &ptr, sizeof(ptr));
 	}
 	return SPARK_K3_DISPATCH_OK;
 }

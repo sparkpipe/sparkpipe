@@ -1,3 +1,4 @@
+#include <inttypes.h>
 #pragma once
 
 #include <stdio.h>
@@ -112,15 +113,15 @@ static SparkK3RunnerTpContext *K3RunnerTpAcquire(SparkK3ModelState *st, K3LayerB
 	return ctx;
 }
 
-static void K3RunnerTpContextRelease(SparkK3RunnerTpContext *ctx)
+static void K3TpCtxRelease(SparkK3RunnerTpContext *ctx)
 {
 	ctx->pool_next = ctx->owner->tp_context_free_head;
 	ctx->owner->tp_context_free_head = ctx;
 }
 
-static void K3RunnerTpStepReset(SparkK3ModelState *st)
+static void K3TpStepReset(SparkK3ModelState *st)
 {
-	if ( st->pending_tp != 0 ) { K3RunnerTpContextRelease(st->pending_tp); st->pending_tp = 0; }
+	if ( st->pending_tp != 0 ) { K3TpCtxRelease(st->pending_tp); st->pending_tp = 0; }
 	st->tp_context_overflow = 0u;
 }
 
@@ -143,7 +144,7 @@ static void K3RunnerTpApply(SparkK3RunnerTpContext *tp)
 		b->pending_partial_add = fused;
 	else if ( K3PartialAdd(b, fused, tp->rows, tp->stream) != LM_LAUNCH_OK )
 		K3ModelFail(tp->owner);
-	K3RunnerTpContextRelease(tp);
+	K3TpCtxRelease(tp);
 }
 
 static void K3RunnerRound(SparkK3ModelState *state, SparkGpuStream stream, uint32_t rows,
@@ -221,7 +222,7 @@ static void K3RunnerGatherLatent(SparkK3ModelState *state, K3LayerBuffers *b, Sp
 		K3ModelFail(state);
 }
 
-static void K3RunnerRowShardTap(SparkK3ModelState *state, K3LayerBuffers *b, SparkGpuStream stream,
+static void K3RowShardTap(SparkK3ModelState *state, K3LayerBuffers *b, SparkGpuStream stream,
 	uint32_t rows, uint32_t layer, uint32_t row_offset, uint32_t share, uint32_t first, uint32_t count)
 {
 	const K3SliceState *slice = state->dispatch.slice_state;
@@ -268,7 +269,7 @@ static void K3RunnerRowShard(SparkK3ModelState *state, K3LayerBuffers *b, SparkG
 	K3RunnerRound(state, stream, share, state->row_share_device, landing, 0u, SPARK_TP_DEVICE_COLLECTIVE_OPERATION_ALL_GATHER, K3_RUNNER_STAGE_ALL);
 	if ( landing != b->hidden_bf16 && SparkGpuMemcpyAsync(b->hidden_bf16, landing, (size_t)rows * K3_HIDDEN * sizeof(uint16_t), SPARK_GPU_COPY_DEVICE_TO_DEVICE, stream) != SPARK_GPU_SUCCESS )
 		K3ModelFail(state);
-	if ( base == 1u ) K3RunnerRowShardTap(state, b, stream, rows, layer, row_offset, share, first, count);
+	if ( base == 1u ) K3RowShardTap(state, b, stream, rows, layer, row_offset, share, first, count);
 }
 
 static void K3RunnerLayerCollective(void *context, SparkDeviceQueue *stream_void, uint32_t layer, uint32_t phase)
@@ -364,14 +365,26 @@ static void K3RunnerLayerCollective(void *context, SparkDeviceQueue *stream_void
 	const uint32_t ep_fused = SparkTpMeshArEpilogueConsumed();
 	if ( stage == K3_RUNNER_STAGE_BEGIN )
 	{
-		if ( state->pending_tp != 0 ) { K3ModelFail(state); K3RunnerTpContextRelease(state->pending_tp); }
+		if ( state->pending_tp != 0 ) { K3ModelFail(state); K3TpCtxRelease(state->pending_tp); }
 		state->pending_tp = ctx;
 		return;
 	}
-	if ( ep_fused != 0u ) K3RunnerTpContextRelease(ctx);
+	if ( ep_fused != 0u ) K3TpCtxRelease(ctx);
 	else K3RunnerTpApply(ctx);
 }
 
+static inline void *k3_model_alloc(size_t n, size_t s) { return calloc(n, s); }
+static inline char *k3_model_dup_alloc(const char *s) { return strdup(s); }
+static inline void k3_model_free(void *x) { free(x); }
+static int32_t K3LoadExpertPair(SparkK3Pack *pack, uint32_t layer, SparkK3PackEntry w[2])
+{
+	char name[SPARK_K3_PACK_MAX_NAME_BYTES];
+	snprintf(name, sizeof(name), "model.layers.%u.expert_w1_weight", layer);
+	const int32_t h1 = SparkK3PackLoadEntry(pack, name, &w[0]) == SPARK_STATUS_OK;
+	snprintf(name, sizeof(name), "model.layers.%u.expert_w2_weight", layer);
+	const int32_t h2 = SparkK3PackLoadEntry(pack, name, &w[1]) == SPARK_STATUS_OK;
+	return h1 != h2 ? -1 : h1;
+}
 static SparkStatus K3ModelManifestCheck(void *model, const SparkWeightdManifest *manifest)
 {
 	SparkK3Pack *pack = &((SparkK3ModelState *)model)->module.pack;
@@ -379,14 +392,10 @@ static SparkStatus K3ModelManifestCheck(void *model, const SparkWeightdManifest 
 	if ( manifest->group_count == 0u || manifest->range_count < manifest->group_count ) SPARK_FAIL(SPARK_STATUS_PARSE_ERROR);
 	for ( uint32_t layer = pack->config.first_layer; layer < pack->config.first_layer + pack->config.layers; ++layer )
 	{
-		char name[SPARK_K3_PACK_MAX_NAME_BYTES];
 		SparkK3PackEntry w[2];
-		snprintf(name, sizeof(name), "model.layers.%u.expert_w1_weight", layer);
-		const int h1 = SparkK3PackLoadEntry(pack, name, &w[0]) == SPARK_STATUS_OK;
-		snprintf(name, sizeof(name), "model.layers.%u.expert_w2_weight", layer);
-		const int h2 = SparkK3PackLoadEntry(pack, name, &w[1]) == SPARK_STATUS_OK;
-		if ( h1 != h2 ) SPARK_FAIL(SPARK_STATUS_PARSE_ERROR);
-		if ( !h1 ) continue;
+		const int32_t hp = K3LoadExpertPair(pack, layer, w);
+		if ( hp < 0 ) SPARK_FAIL(SPARK_STATUS_PARSE_ERROR);
+		if ( hp == 0 ) continue;
 		if ( w[0].bytes % pack->config.experts != 0u || w[1].bytes % pack->config.experts != 0u ) SPARK_FAIL(SPARK_STATUS_PARSE_ERROR);
 		for ( uint32_t e = 0u; e < pack->config.experts; ++e )
 		{
@@ -437,8 +446,8 @@ static SparkStatus K3RunnerCreateDispatch(SparkK3ModelState *state, const SparkS
 	}
 	if ( SparkK3RankStateBytesFor(state->module.sizing.kda_layer_count, cfg->max_active_sequence_count, cfg->tp_degree, &sp) == 0u || sp.total > budget )
 	{
-		fprintf(stderr, "sparkpipe_k3: rank state %llu exceeds SPARK_K3_STATE_BUDGET_BYTES %llu or tp_degree %u is invalid (refused before allocation)\n",
-			(unsigned long long)sp.total, (unsigned long long)budget, cfg->tp_degree);
+		fprintf(stderr, "sparkpipe_k3: rank state %" PRIu64 " exceeds SPARK_K3_STATE_BUDGET_BYTES %" PRIu64 " or tp_degree %u is invalid (refused before allocation)\n",
+			(uint64_t)sp.total, (uint64_t)budget, cfg->tp_degree);
 		SPARK_FAIL(SPARK_STATUS_CAPACITY_EXCEEDED);
 	}
 	if ( SparkK3DispatchScratchWidths(&state->module.pack, state->module.sizing.first_layer, state->module.sizing.layer_count, cfg->tp_degree, &widths) != SPARK_K3_DISPATCH_OK )
@@ -449,15 +458,15 @@ static SparkStatus K3RunnerCreateDispatch(SparkK3ModelState *state, const SparkS
 		{ fprintf(stderr, "sparkpipe_k3: dispatch create failed tp_degree=%u\n", cfg->tp_degree); SPARK_FAIL(SPARK_STATUS_INTERNAL_ERROR); }
 	if ( SparkK3DispatchEnableVerify(&state->dispatch, SPARK_K3_SERVING_VERIFY_ROWS) != SPARK_K3_DISPATCH_OK )
 		SPARK_FAIL(SPARK_STATUS_CAPACITY_EXCEEDED);
-	fprintf(stderr, "sparkpipe_k3: verify replay rows=%u bytes=%llu\n", state->dispatch.replay_rows, (unsigned long long)state->dispatch.replay_bytes);
+	fprintf(stderr, "sparkpipe_k3: verify replay rows=%u bytes=%" PRIu64 "\n", state->dispatch.replay_rows, (uint64_t)state->dispatch.replay_bytes);
 	const uint64_t planned = state->dispatch.state_bytes.total + state->dispatch.scratch_bytes;
-	fprintf(stderr, "sparkpipe_k3: rank state planned=%llu budget=%llu kda_state=%llu kda_windows=%llu scratch=%llu sequences=%u kda_heads_per_rank=%u\n",
-		(unsigned long long)planned, (unsigned long long)budget, (unsigned long long)state->dispatch.state_bytes.kda_state,
-		(unsigned long long)state->dispatch.state_bytes.kda_windows, (unsigned long long)state->dispatch.scratch_bytes,
+	fprintf(stderr, "sparkpipe_k3: rank state planned=%" PRIu64 " budget=%" PRIu64 " kda_state=%" PRIu64 " kda_windows=%" PRIu64 " scratch=%" PRIu64 " sequences=%u kda_heads_per_rank=%u\n",
+		(uint64_t)planned, (uint64_t)budget, (uint64_t)state->dispatch.state_bytes.kda_state,
+		(uint64_t)state->dispatch.state_bytes.kda_windows, (uint64_t)state->dispatch.scratch_bytes,
 		cfg->max_active_sequence_count, state->dispatch.kda_rank_heads);
 	if ( planned > budget )
 	{
-		fprintf(stderr, "sparkpipe_k3: rank state %llu exceeds SPARK_K3_STATE_BUDGET_BYTES %llu (fail-closed)\n", (unsigned long long)planned, (unsigned long long)budget);
+		fprintf(stderr, "sparkpipe_k3: rank state %" PRIu64 " exceeds SPARK_K3_STATE_BUDGET_BYTES %" PRIu64 " (fail-closed)\n", (uint64_t)planned, (uint64_t)budget);
 		SparkK3DispatchDestroy(&state->dispatch);
 		SPARK_FAIL(SPARK_STATUS_CAPACITY_EXCEEDED);
 	}
@@ -497,16 +506,12 @@ static SparkStatus K3ModelExpertOffsets(SparkK3ModelState *st)
 	uint32_t count = 0u;
 	for ( uint32_t l = st->module.pack.config.first_layer; l < st->module.pack.config.first_layer + st->module.pack.config.layers; ++l )
 	{
-		SparkK3PackEntry w1, w2;
-		char name[SPARK_K3_PACK_MAX_NAME_BYTES];
-		snprintf(name, sizeof(name), "model.layers.%u.expert_w1_weight", l);
-		const int h1 = SparkK3PackLoadEntry(&st->module.pack, name, &w1) == SPARK_STATUS_OK;
-		snprintf(name, sizeof(name), "model.layers.%u.expert_w2_weight", l);
-		const int h2 = SparkK3PackLoadEntry(&st->module.pack, name, &w2) == SPARK_STATUS_OK;
-		if ( h1 != h2 ) SPARK_FAIL(SPARK_STATUS_PARSE_ERROR);
-		if ( !h1 ) continue;
-		st->layer_w1_offset[l] = st->module.pack.payload_base + w1.payload_offset;
-		st->layer_w2_offset[l] = st->module.pack.payload_base + w2.payload_offset;
+		SparkK3PackEntry w[2];
+		const int32_t hp = K3LoadExpertPair(&st->module.pack, l, w);
+		if ( hp < 0 ) SPARK_FAIL(SPARK_STATUS_PARSE_ERROR);
+		if ( hp == 0 ) continue;
+		st->layer_w1_offset[l] = st->module.pack.payload_base + w[0].payload_offset;
+		st->layer_w2_offset[l] = st->module.pack.payload_base + w[1].payload_offset;
 		count++;
 	}
 	if ( count == 0u ) SPARK_FAIL(SPARK_STATUS_PARSE_ERROR);
@@ -569,7 +574,7 @@ static SparkStatus K3ModelIndexer(SparkK3ModelState *state)
 	if ( indexed == 0u ) return SPARK_STATUS_OK;
 	if ( SparkK3DispatchEnableIndex(d) != SPARK_K3_DISPATCH_OK )
 		{ fprintf(stderr, "sparkpipe_k3: the indexer scratch could not be set up (tp_degree %u, %u MLA layers)\n", d->tp_degree, d->mla_count); SPARK_FAIL(SPARK_STATUS_INTERNAL_ERROR); }
-	fprintf(stderr, "sparkpipe_k3: MLA indexer on %u layers, top %u, index scratch %llu bytes\n", indexed, K3_INDEX_TOPK, (unsigned long long)d->index_scratch_bytes);
+	fprintf(stderr, "sparkpipe_k3: MLA indexer on %u layers, top %u, index scratch %" PRIu64 " bytes\n", indexed, K3_INDEX_TOPK, (uint64_t)d->index_scratch_bytes);
 	return SPARK_STATUS_OK;
 }
 
@@ -585,17 +590,17 @@ static void K3ModelClose(void *model)
 	for ( uint32_t i = 0u; i < sizeof(g) / sizeof(g[0]); ++i ) SparkGpuFree(g[i]);
 	for ( uint32_t i = 0u; i < sizeof(ss) / sizeof(ss[0]); ++i ) if ( ss[i] != 0 ) (void)SparkGpuStreamDestroy(ss[i]);
 	K3StreamedDestroy(st->streamed);
-	free(st->rank_pack_path);
+	k3_model_free(st->rank_pack_path);
 	if ( st->dispatch.buffers != 0 ) SparkK3DispatchDestroy(&st->dispatch);
 	SparkK3ModuleDestroy(&st->module);
-	free(st);
+	k3_model_free(st);
 }
 
 static SparkStatus K3ModelOpen(const SparkStageRunnerModelOpen *req, void **model, SparkStageRunnerModelGeometry *geom)
 {
 	const SparkStageRunnerConfiguration *cfg = req->configuration;
 	if ( cfg->stage_count != 1u && cfg->stage_count != 4u ) SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
-	SparkK3ModelState *st = (SparkK3ModelState *)calloc(1u, sizeof(SparkK3ModelState));
+	SparkK3ModelState *st = (SparkK3ModelState *)k3_model_alloc(1u, sizeof(SparkK3ModelState));
 	if ( st == 0 ) SPARK_FAIL(SPARK_STATUS_CAPACITY_EXCEEDED);
 	*model = st;
 	st->services = req->services; st->tp_degree = cfg->tp_degree; st->tp_rank = cfg->tp_rank;
@@ -605,7 +610,7 @@ static SparkStatus K3ModelOpen(const SparkStageRunnerModelOpen *req, void **mode
 	st->deferred = cfg->device_collective != 0 && cfg->device_collective->wait_mode == SPARK_TP_DEVICE_COLLECTIVE_WAIT_HARDWARE ? 1u : 0u;
 	st->layer_collective_override = cfg->layer_collective_override; st->layer_collective_context = cfg->layer_collective_context;
 	st->streamed_config = cfg->streamed_prefill; st->execution_stream = (SparkGpuStream)req->stream;
-	if ( st->streamed_config.node_rows != 0u && (cfg->rank_pack_path == 0 || (st->rank_pack_path = strdup(cfg->rank_pack_path)) == 0) )
+	if ( st->streamed_config.node_rows != 0u && (cfg->rank_pack_path == 0 || (st->rank_pack_path = k3_model_dup_alloc(cfg->rank_pack_path)) == 0) )
 		SPARK_FAIL(SPARK_STATUS_CAPACITY_EXCEEDED);
 	st->kv_page_bytes = cfg->kv_page_bytes != 0u ? cfg->kv_page_bytes : K3_GLOBAL_KV_PAGE_BYTES / (cfg->tp_degree > 1u ? cfg->tp_degree : 1u);
 	for ( uint32_t i = 0u; i < K3_RUNNER_TP_CONTEXT_POOL_DEPTH; ++i )
@@ -677,26 +682,29 @@ static SparkStatus K3ModelBind(void *model, SparkWeightdLazyPack *lazy_pack, Spa
 		st->fused_rows = (st->dispatch.attention_rows + st->tp_degree - 1u) / st->tp_degree * st->tp_degree;
 		const uint64_t fb = (uint64_t)SparkK3TpSequences((uint64_t)st->fused_rows * st->dispatch.widths.fused) * K3_HIDDEN * sizeof(uint16_t);
 		const uint64_t sb = (uint64_t)((max_rows + st->tp_degree - 1u) / st->tp_degree) * K3_HIDDEN * sizeof(uint16_t);
-		if ( SparkGpuMalloc((void **)&st->fused_device, fb) != SPARK_GPU_SUCCESS || SparkGpuMemset(st->fused_device, 0, fb) != SPARK_GPU_SUCCESS )
+		if ( K3GpuMalloc(&st->fused_device, fb) != SPARK_GPU_SUCCESS || SparkGpuMemset(st->fused_device, 0, fb) != SPARK_GPU_SUCCESS )
 			{ st->fused_device = 0; SPARK_FAIL(SPARK_STATUS_CAPACITY_EXCEEDED); }
-		if ( SparkGpuMalloc((void **)&st->row_share_device, sb) != SPARK_GPU_SUCCESS || SparkGpuMemset(st->row_share_device, 0, sb) != SPARK_GPU_SUCCESS )
+		if ( K3GpuMalloc(&st->row_share_device, sb) != SPARK_GPU_SUCCESS || SparkGpuMemset(st->row_share_device, 0, sb) != SPARK_GPU_SUCCESS )
 			{ st->row_share_device = 0; SPARK_FAIL(SPARK_STATUS_CAPACITY_EXCEEDED); }
 	}
-	const struct { void **dst; uint64_t bytes; } allocs[] = {
-		{ (void **)&st->route_expert, routes * sizeof(*st->route_expert) },
-		{ (void **)&st->route_packed_row, routes * sizeof(*st->route_packed_row) },
-		{ (void **)&st->route_source_token, routes * sizeof(*st->route_source_token) },
-		{ (void **)&st->route_weight, routes * sizeof(*st->route_weight) },
-		{ (void **)&st->group_row_offset, (uint64_t)(K3_EXPERTS + 1u) * sizeof(*st->group_row_offset) },
-		{ (void **)&st->group_tile_prefix_w1, (uint64_t)(K3_EXPERTS + 1u) * sizeof(*st->group_tile_prefix_w1) },
-		{ (void **)&st->group_tile_prefix_w2, (uint64_t)(K3_EXPERTS + 1u) * sizeof(*st->group_tile_prefix_w2) },
-		{ (void **)&st->dense_row_offset, 2u * sizeof(*st->dense_row_offset) },
-		{ (void **)&st->dense_tile_prefix, 2u * sizeof(*st->dense_tile_prefix) },
-		{ (void **)&st->kda_snapshots, st->dispatch.replay_rows != 0u ? LmDeltaRuleSnapshotBytes(st->dispatch.kda_rank_heads, K3_KDA_KEY_DIM, K3_KDA_VALUE_DIM) : 0u }
+	#define K3_GA(f, n) \
+	{ &st->f, (n) * sizeof(*st->f) }
+	const struct { void *dst; uint64_t bytes; } allocs[] = {
+		K3_GA(route_expert, routes ),
+		K3_GA(route_packed_row, routes ),
+		K3_GA(route_source_token, routes ),
+		K3_GA(route_weight, routes ),
+		K3_GA(group_row_offset, (uint64_t)(K3_EXPERTS + 1u) ),
+		K3_GA(group_tile_prefix_w1, (uint64_t)(K3_EXPERTS + 1u) ),
+		K3_GA(group_tile_prefix_w2, (uint64_t)(K3_EXPERTS + 1u) ),
+		K3_GA(dense_row_offset, 2u ),
+		K3_GA(dense_tile_prefix, 2u ),
+		{ &st->kda_snapshots, st->dispatch.replay_rows != 0u ? LmDeltaRuleSnapshotBytes(st->dispatch.kda_rank_heads, K3_KDA_KEY_DIM, K3_KDA_VALUE_DIM) : 0u }
 	};
 	for ( uint32_t i = 0u; i < sizeof(allocs) / sizeof(allocs[0]); ++i )
-		if ( allocs[i].bytes != 0u && SparkGpuMalloc(allocs[i].dst, allocs[i].bytes) != SPARK_GPU_SUCCESS )
+		if ( allocs[i].bytes != 0u && K3GpuMalloc(allocs[i].dst, (size_t)allocs[i].bytes) != SPARK_GPU_SUCCESS )
 			SPARK_FAIL(SPARK_STATUS_CAPACITY_EXCEEDED);
+	#undef K3_GA
 	st->lazy_pack = lazy_pack;
 	return (st->streamed_config.node_rows != 0u && st->streamed_config.expert_pool_cap_bytes == 0u) ? K3ModelCreateStreamed(st) : SPARK_STATUS_OK;
 }
@@ -761,7 +769,7 @@ static SparkStatus K3ModelStep(void *model, const SparkStageRunnerStep *step, Sp
 	b->state_loads = step->tree != 0u ? step->state_loads : 0; b->state_saves = step->tree != 0u ? step->state_saves : 0;
 	b->kda_snapshots = step->tree != 0u ? st->kda_snapshots : 0;
 	b->normed_ready = b->defer_partial_add = 0u; b->pending_partial_add = 0;
-	K3RunnerTpStepReset(st);
+	K3TpStepReset(st);
 	uint32_t gather_first = 0u;
 	if ( step->gather_context != 0u && step->host_positions != 0 && step->rows != 0u )
 	{
@@ -837,8 +845,8 @@ static const void *K3ModelProbeBuffers(void *model) { return ((SparkK3ModelState
 static void K3ModelReport(void *model, uint32_t rank)
 {
 	const SparkK3Dispatch *d = &((const SparkK3ModelState *)model)->dispatch;
-	fprintf(stderr, "K3-STEP-TIMING rank=%u mla_gather_waves=%llu mla_scatter_waves=%llu mla_mha_waves=%llu pair_waves=%llu\n", rank,
-		(unsigned long long)d->mla_gather_waves, (unsigned long long)d->mla_scatter_waves, (unsigned long long)d->mla_mha_waves, (unsigned long long)d->pair_waves);
+	fprintf(stderr, "K3-STEP-TIMING rank=%u mla_gather_waves=%" PRIu64 " mla_scatter_waves=%" PRIu64 " mla_mha_waves=%" PRIu64 " pair_waves=%" PRIu64 "\n", rank,
+		(uint64_t)d->mla_gather_waves, (uint64_t)d->mla_scatter_waves, (uint64_t)d->mla_mha_waves, (uint64_t)d->pair_waves);
 }
 
 static uint32_t K3ModelGraphKey(void *model, const SparkStageRunnerStep *s)

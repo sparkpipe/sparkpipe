@@ -22,95 +22,42 @@ static SparkStatus SparkK3BindResolve(SparkK3Pack *pack,
 	return(SPARK_STATUS_OK);
 }
 
-#define BIND_ONE(bound, pack, name) \
-	do { SparkStatus bind_status = SparkK3BindResolve((pack), (bound), (name)); \
-		if ( bind_status != SPARK_STATUS_OK ) return(bind_status); } while (0)
-
-static SparkStatus SparkK3BindBase(SparkK3Pack *pack,
-	SparkK3BoundLayer *bound)
+static SparkStatus SparkK3BindMany(SparkK3Pack *pack, SparkK3BoundLayer *b, const char *const *n, uint32_t c)
 {
-	BIND_ONE(bound, pack, "attn_norm_weight");
-	BIND_ONE(bound, pack, "attnres_attn_weight");
-	return(SPARK_STATUS_OK);
-}
-
-static SparkStatus SparkK3BindKda(SparkK3Pack *pack, SparkK3BoundLayer *bound)
-{
-	static const char *const names[] =
+	for ( uint32_t i = 0u; i < c; i++ )
 	{
-		"kda_qkv_beta_weight", "kda_q_conv_weight", "kda_k_conv_weight",
-		"kda_v_conv_weight", "kda_decay_down_weight", "kda_decay_up_weight",
-		"kda_decay_bias", "kda_head_log_scale", "kda_gate_weight",
-		"kda_out_norm_weight", "kda_out_weight"
-	};
-	for ( uint32_t i = 0u; i < sizeof(names) / sizeof(names[0]); i++ )
-		BIND_ONE(bound, pack, names[i]);
-	return(SPARK_STATUS_OK);
-}
-
-static SparkStatus SparkK3BindGroup(SparkK3Pack *pack, SparkK3BoundLayer *bound, const char *const *names,
-	uint32_t count)
-{
-	char full_name[SPARK_K3_PACK_MAX_NAME_BYTES];
-	SparkK3PackEntry probe;
-	uint32_t present = 0u;
-	for ( uint32_t i = 0u; i < count; i++ )
-	{
-		snprintf(full_name, sizeof(full_name), "%s%u.%s", K3_LAYER_PREFIX, bound->layer_index, names[i]);
-		present += SparkK3PackLoadEntry(pack, full_name, &probe) == SPARK_STATUS_OK ? 1u : 0u;
+		SparkStatus s = SparkK3BindResolve(pack, b, n[i]);
+		if ( s != SPARK_STATUS_OK )
+			return s;
 	}
-	if ( present != 0u && present != count )
+	return SPARK_STATUS_OK;
+}
+
+static SparkStatus SparkK3BindGroup(SparkK3Pack *pack, SparkK3BoundLayer *b, const char *const *n, uint32_t c)
+{
+	char full[SPARK_K3_PACK_MAX_NAME_BYTES];
+	SparkK3PackEntry probe;
+	uint32_t hit = 0u;
+	for ( uint32_t i = 0u; i < c; i++ )
+	{
+		snprintf(full, sizeof(full), "%s%u.%s", K3_LAYER_PREFIX, b->layer_index, n[i]);
+		hit += SparkK3PackLoadEntry(pack, full, &probe) == SPARK_STATUS_OK ? 1u : 0u;
+	}
+	if ( hit != 0u && hit != c )
 		SPARK_FAIL(SPARK_STATUS_VALIDATION_FAILED);
-	for ( uint32_t i = 0u; present != 0u && i < count; i++ )
-		BIND_ONE(bound, pack, names[i]);
-	return(SPARK_STATUS_OK);
+	return hit != 0u ? SparkK3BindMany(pack, b, n, c) : SPARK_STATUS_OK;
 }
 
-static SparkStatus SparkK3BindMla(SparkK3Pack *pack, SparkK3BoundLayer *bound)
+static SparkStatus SparkK3BindMla(SparkK3Pack *pack, SparkK3BoundLayer *b)
 {
-	static const char *const names[] =
-	{
-		"mla_q_down_weight", "mla_q_norm_weight", "mla_q_up_weight",
-		"mla_kv_a_weight", "mla_kv_a_norm_weight", "mla_kv_b_value_weight",
-		"mla_gate_weight", "mla_out_weight"
-	};
-	static const char *const expanded[] =
-	{
-		"mla_q_b_weight", "mla_kv_b_key_full_weight", "mla_kv_b_value_full_weight"
-	};
-	static const char *const indexer[] =
-	{
+	static const char *const exp[] = { "mla_q_b_weight", "mla_kv_b_key_full_weight", "mla_kv_b_value_full_weight" };
+	static const char *const idx[] = {
 		"mla_index_query_weight", "mla_index_key_weight", "mla_index_head_weight",
-		"mla_index_norm_weight", "mla_index_norm_bias"
-	};
-	SparkStatus status;
-	for ( uint32_t i = 0u; i < sizeof(names) / sizeof(names[0]); i++ )
-		BIND_ONE(bound, pack, names[i]);
-	status = SparkK3BindGroup(pack, bound, expanded, (uint32_t)(sizeof(expanded) / sizeof(expanded[0])));
-	if ( status != SPARK_STATUS_OK )
-		return(status);
-	return(SparkK3BindGroup(pack, bound, indexer, (uint32_t)(sizeof(indexer) / sizeof(indexer[0]))));
-}
-
-static SparkStatus SparkK3BindMoe(SparkK3Pack *pack, SparkK3BoundLayer *bound)
-{
-	static const char *const names[] =
-	{
-		"router_weight", "router_bias", "expert_w1_weight", "expert_w2_weight",
-		"shared_w1_weight", "shared_w2_weight", "routed_down_weight",
-		"routed_up_weight", "routed_norm_weight"
-	};
-	for ( uint32_t i = 0u; i < sizeof(names) / sizeof(names[0]); i++ )
-		BIND_ONE(bound, pack, names[i]);
-	return(SPARK_STATUS_OK);
-}
-
-static SparkStatus SparkK3BindDense(SparkK3Pack *pack,
-	SparkK3BoundLayer *bound)
-{
-	BIND_ONE(bound, pack, "dense_gate_up_weight");
-	BIND_ONE(bound, pack, "dense_down_weight");
-	return(SPARK_STATUS_OK);
+		"mla_index_norm_weight", "mla_index_norm_bias" };
+	SparkStatus s = SparkK3BindMany(pack, b, k3_req_mla, SPARK_K3_COUNT_OF(k3_req_mla));
+	if ( s == SPARK_STATUS_OK )
+		s = SparkK3BindGroup(pack, b, exp, SPARK_K3_COUNT_OF(exp));
+	return s == SPARK_STATUS_OK ? SparkK3BindGroup(pack, b, idx, SPARK_K3_COUNT_OF(idx)) : s;
 }
 
 SparkStatus SparkK3BindLayer(SparkK3Pack *pack, uint32_t layer_index,
@@ -125,20 +72,21 @@ SparkStatus SparkK3BindLayer(SparkK3Pack *pack, uint32_t layer_index,
 	bound->layer_index = layer_index;
 	bound->layer_is_gdn = !SparkK3LayerIsMla(layer_index);
 	bound->layer_is_dense = (layer_index == 0u);
-	status = SparkK3BindBase(pack, bound);
+	status = SparkK3BindMany(pack, bound, (const char *const[]){ "attn_norm_weight", "attnres_attn_weight" }, 2u);
 	if ( status != SPARK_STATUS_OK )
 		SPARK_RETURN(status);
 	if ( bound->layer_is_gdn )
-		status = SparkK3BindKda(pack, bound);
+		status = SparkK3BindMany(pack, bound, k3_req_kda, SPARK_K3_COUNT_OF(k3_req_kda));
 	else
 		status = SparkK3BindMla(pack, bound);
 	if ( status != SPARK_STATUS_OK )
 		SPARK_RETURN(status);
-	BIND_ONE(bound, pack, "mlp_norm_weight");
-	BIND_ONE(bound, pack, "attnres_mlp_weight");
+	status = SparkK3BindMany(pack, bound, (const char *const[]){ "mlp_norm_weight", "attnres_mlp_weight" }, 2u);
+	if ( status != SPARK_STATUS_OK )
+		SPARK_RETURN(status);
 	if ( bound->layer_is_dense )
-		return(SparkK3BindDense(pack, bound));
-	return(SparkK3BindMoe(pack, bound));
+		return(SparkK3BindMany(pack, bound, k3_req_dense, SPARK_K3_COUNT_OF(k3_req_dense)));
+	return(SparkK3BindMany(pack, bound, k3_req_moe, SPARK_K3_COUNT_OF(k3_req_moe)));
 }
 
 const SparkK3PackEntry *SparkK3BoundEntry(const SparkK3BoundLayer *bound,
