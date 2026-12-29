@@ -54,7 +54,8 @@ static inline bool SparkIndexerSlot(constant SparkIndexerParams &p, device const
 	device atomic_uint *error, uint row, thread ulong &slot)
 {
 	const uint index = position / p.page_slots;
-	const uint page = index < p.pages_per_sequence ? page_table[(ulong)sequence * p.pages_per_sequence + index] : p.pool_pages;
+	const uint ok = sequence < p.table_sequences && index < p.pages_per_sequence;
+	const uint page = ok ? page_table[(ulong)sequence * p.pages_per_sequence + index] : p.pool_pages;
 	if ( page >= p.pool_pages )
 	{
 		atomic_store_explicit(error, 1u + row, memory_order_relaxed);
@@ -788,7 +789,10 @@ kernel void spark_indexer_pool_keys(constant SparkIndexerParams &p [[buffer(0)]]
 	const uint d = group.x * group_size.x + tid, sequence = group.y, ratio = max(p.key_ratio, 1u), span = ratio - 1u;
 	if ( d >= p.head_dimension || sequence >= p.sequences || ratio > SPARK_INDEXER_KERNEL_MAX_RATIO )
 		return;
-	device ushort *slot = window + (ulong)state_index[sequence] * span * p.head_dimension;
+	const uint state_slot = state_index[sequence];
+	if ( state_slot >= p.state_slots )
+		return;
+	device ushort *slot = window + (ulong)state_slot * span * p.head_dimension;
 	float carried[SPARK_INDEXER_KERNEL_MAX_RATIO];
 	for ( uint e = 0u; e < span; e++ )
 		carried[e] = SparkMathBf16ToFloat(slot[(ulong)e * p.head_dimension + d]);

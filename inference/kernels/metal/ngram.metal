@@ -24,7 +24,10 @@ kernel void spark_ngram_hash(constant SparkNgramParams &p [[buffer(0)]], device 
 	}
 	const uint lane = lo;
 	const uint begin = row_begin[lane], position = positions[row], into_wave = row - begin;
-	device const int *carried = history + (ulong)state_index[lane] * p.history_stride;
+	const uint state_slot = state_index[lane];
+	if ( state_slot >= p.state_slots )
+		return;
+	device const int *carried = history + (ulong)state_slot * p.history_stride;
 	long tokens[SPARK_NGRAM_MAX_ORDERS + 1u];
 	bool blocked = false;
 	for ( uint shift = 0u; shift <= p.orders; shift++ )
@@ -138,7 +141,10 @@ kernel void spark_ngram_history(constant SparkNgramParams &p [[buffer(0)]], devi
 	if ( count == 0u )
 		return;
 	const uint into_wave = count - 1u;
-	device int *slot = history + (ulong)state_index[sequence] * p.history_stride;
+	const uint state_slot = state_index[sequence];
+	if ( state_slot >= p.state_slots )
+		return;
+	device int *slot = history + (ulong)state_slot * p.history_stride;
 	int carried[SPARK_NGRAM_MAX_ORDERS], updated[SPARK_NGRAM_MAX_ORDERS];
 	for ( uint shift = 0u; shift < p.orders; shift++ )
 		carried[shift] = slot[shift];

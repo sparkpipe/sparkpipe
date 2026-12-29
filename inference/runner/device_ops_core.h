@@ -13,6 +13,7 @@
 #define OPS_BND(t, m) {t, 0u, (m) | OPS_SKIP}
 #define OPS_OPT(p, fb, nb, m) {(p) ? *(p) : (fb), nb, (m) | ((p) ? 0u : OPS_SKIP)}
 #define OPS_CHK_IF(c, t, nb) {t, nb, (c) ? 0u : OPS_SKIP}
+#define OPS_SEQ_SLOTS(seq, tree) ((tree) ? 1ULL : 1ULL * (seq))
 
 static const char *const ops_skl2_files[2] = {"NormSkl2.skl2bin", "LinearSkl2.skl2bin"};
 static const struct
@@ -106,6 +107,12 @@ static SparkStatus OpsRefuse(const char *op, const char *reason)
 	return SPARK_STATUS_INVALID_ARGUMENT;
 }
 
+static uint32_t OpsCapSlots(SparkTensor t, uint64_t slot_bytes)
+{
+	const uint64_t n = slot_bytes ? t.bytes / slot_bytes : 0u;
+	return n > UINT32_MAX ? UINT32_MAX : (uint32_t)n;
+}
+
 static uint64_t OpsRowsBytes(uint32_t rows, uint32_t stride, uint32_t width, uint32_t elem)
 {
 	return (1ULL * (rows - 1u) * stride + width) * elem;
@@ -194,7 +201,20 @@ static SparkStatus OpsExec(SparkDeviceOps *ops, SparkDeviceQueue *q, const OpsGr
 
 static SparkStatus OpsLaunchRaw(SparkDeviceOps *o, SparkDeviceQueue *q, const SparkOpsCall *c)
 {
-	const OpsGrid g = {(SparkOpsKernel)c->u[0], c->u[1], c->u[2], c->u[3], c->u[4], c->u[5], c->p};
+	SparkCompressParams cw;
+	const void *pv = c->p;
+	if (c->u[0] == SPARK_OPS_KV_COMPRESS_WINDOW && c->p && c->u[6] >= 7u)
+	{
+		cw = *(const SparkCompressParams *)c->p;
+		const uint64_t sb = 4ULL * cw.state_stride;
+		if (!sb || c->binds[3].bytes < cw.sequences * sb || c->binds[4].bytes < 4ULL * cw.rows)
+			return OpsRefuse("kv_compress_window", "undersized state or positions");
+		if (c->binds[5].bytes < 4ULL * (cw.sequences + 1u) || c->binds[6].bytes < 4ULL * cw.sequences)
+			return OpsRefuse("kv_compress_window", "undersized sequence tables");
+		cw.state_slots = (uint32_t)(c->binds[3].bytes / sb > UINT32_MAX ? UINT32_MAX : c->binds[3].bytes / sb);
+		pv = &cw;
+	}
+	const OpsGrid g = {(SparkOpsKernel)c->u[0], c->u[1], c->u[2], c->u[3], c->u[4], c->u[5], pv};
 	return OpsLaunchGrid(o, q, &g, c->binds, c->u[6]);
 }
 

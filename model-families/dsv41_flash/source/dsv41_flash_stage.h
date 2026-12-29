@@ -38,6 +38,18 @@ static inline SparkStatus DfHostLaunch(SparkGpuStream st, SparkGpuHostFunction f
 #include "dsv41_flash_stage_plan.h"
 #include "dsv41_flash_stage_bind.h"
 
+static inline uint32_t DfDumpChunk(FILE *f, const void *buf, size_t elem, size_t cnt)
+{
+	return f != 0 && (!cnt || (buf != 0 && fwrite(buf, elem, cnt, f) == cnt));
+}
+
+static inline SparkStatus DfDumpFlush(FILE *f, uint32_t ok)
+{
+	if (!ok || !f || fflush(f) != 0 || ferror(f) != 0)
+		SPARK_FAIL(SPARK_STATUS_IO_ERROR);
+	return SPARK_STATUS_OK;
+}
+
 static SparkStatus D41DumpRows(D41ModelState *s, uint64_t layer_kind, const uint16_t *rows_bf16, uint64_t rows_w)
 {
 	uint32_t rows = DfHi(rows_w), width = DfLo(rows_w);
@@ -48,10 +60,8 @@ static SparkStatus D41DumpRows(D41ModelState *s, uint64_t layer_kind, const uint
 		DfSyncCopy(s->dump_streams, rows_bf16, (size_t)rows * width * sizeof(*rows_bf16),
 			SPARK_GPU_COPY_DEVICE_TO_HOST) != SPARK_GPU_SUCCESS)
 		SPARK_FAIL(SPARK_STATUS_IO_ERROR);
-	fwrite(h, sizeof(h), 1u, s->dump);
-	fwrite(s->dump_streams, sizeof(*s->dump_streams), (size_t)rows * width, s->dump);
-	fflush(s->dump);
-	return SPARK_STATUS_OK;
+	return DfDumpFlush(s->dump, DfDumpChunk(s->dump, h, sizeof(h), 1u) &&
+		DfDumpChunk(s->dump, s->dump_streams, sizeof(*s->dump_streams), (size_t)rows * width));
 }
 
 static SparkStatus D41DumpStep(D41ModelState *s)
@@ -71,10 +81,8 @@ static SparkStatus D41DumpStep(D41ModelState *s)
 			return SPARK_STATUS_IO_ERROR;
 		cur += cnts[i];
 	}
-	fwrite(h, sizeof(h), 1u, s->dump);
-	fwrite(host, sizeof(*host), (size_t)words, s->dump);
-	fflush(s->dump);
-	return SPARK_STATUS_OK;
+	return DfDumpFlush(s->dump, DfDumpChunk(s->dump, h, sizeof(h), 1u) &&
+		DfDumpChunk(s->dump, host, sizeof(*host), (size_t)words));
 }
 
 static uint32_t DfCollapseMx(const D41ModelState *s, const SparkStageRunnerStep *step, D41Part p)
@@ -322,18 +330,18 @@ static SparkStatus D41StageFinish(void *m, void *fv, uint32_t i)
 	D41Frame *f = (D41Frame *)fv;
 	DfSyncFrame(s, f);
 	uint32_t rows = f->current->rows;
-	uint64_t sb = (uint64_t)rows * D41K_HC * D41_HIDDEN * 2u;
+	size_t se = (size_t)rows * D41K_HC * D41_HIDDEN, re = (size_t)rows * D41_TOPK;
 	if (s->dump) {
 		uint32_t h[4] = {0x44344c44u, i, rows, D41_TOPK};
 		if (SparkGpuStreamSynchronize(f->stream) != SPARK_GPU_SUCCESS ||
-			DfSyncCopy(s->dump_streams, s->streams, (size_t)sb,
+			DfSyncCopy(s->dump_streams, s->streams, se * sizeof(*s->dump_streams),
 				SPARK_GPU_COPY_DEVICE_TO_HOST) != SPARK_GPU_SUCCESS)
 			SPARK_FAIL(SPARK_STATUS_IO_ERROR);
-		fwrite(h, sizeof(h), 1u, s->dump);
-		fwrite(s->dump_streams, 1u, (size_t)sb, s->dump);
-		fwrite(s->dump_routes, sizeof(*s->dump_routes), (size_t)rows * D41_TOPK, s->dump);
-		fwrite(s->dump_weights, sizeof(*s->dump_weights), (size_t)rows * D41_TOPK, s->dump);
-		fflush(s->dump);
+		uint32_t ok = DfDumpChunk(s->dump, h, sizeof(h), 1u) &&
+			DfDumpChunk(s->dump, s->dump_streams, sizeof(*s->dump_streams), se) &&
+			DfDumpChunk(s->dump, s->dump_routes, sizeof(*s->dump_routes), re) &&
+			DfDumpChunk(s->dump, s->dump_weights, sizeof(*s->dump_weights), re);
+		D41_TRY(DfDumpFlush(s->dump, ok));
 	}
 	return D41Launched();
 }

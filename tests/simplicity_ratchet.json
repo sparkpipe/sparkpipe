@@ -54,15 +54,6 @@
       "assign_in_cond": 0,
       "goto_count": 0
     },
-    "inference/runner/device_indexer.c": {
-      "max_nesting": 1,
-      "max_cognitive": 13,
-      "max_params": 13,
-      "max_bool_ops": 6,
-      "max_ternary_depth": 2,
-      "assign_in_cond": 0,
-      "goto_count": 0
-    },
     "inference/runner/device_stage_model.c": {
       "max_nesting": 3,
       "max_cognitive": 34,

@@ -214,6 +214,7 @@ typedef struct SparkHeadGateParams
 	uint32_t gate_head_stride;
 	uint32_t gate_offset;
 	uint32_t has_bias;
+	uint8_t pad[4];
 } SparkHeadGateParams;
 
 typedef struct SparkGemvParams
@@ -231,6 +232,7 @@ typedef struct SparkGemvParams
 	uint32_t route_divisor;
 	uint32_t scale_stride;
 	uint32_t scale_group;
+	uint8_t pad[4];
 } SparkGemvParams;
 
 typedef struct SparkConvParams
@@ -245,6 +247,7 @@ typedef struct SparkConvParams
 	uint32_t tree;
 	uint32_t swish_once;
 	uint32_t has_bias;
+	uint32_t state_slots;
 } SparkConvParams;
 
 typedef struct SparkDeltaParams
@@ -271,7 +274,7 @@ typedef struct SparkDeltaParams
 	uint32_t beta_mode;
 	float prenorm_epsilon;
 	uint32_t tree;
-	uint32_t pad;
+	uint32_t state_slots;
 } SparkDeltaParams;
 
 #define SPARK_DELTA_SNAPSHOT_MAX 8u
@@ -285,6 +288,7 @@ typedef struct SparkSsmParams
 	uint32_t rows, sequences, heads, head_dimension, state_dimension, groups;
 	uint32_t conv_stride, proj_stride, dt_offset, commit, tree;
 	float dt_min, dt_max, epsilon;
+	uint32_t state_slots;
 } SparkSsmParams;
 
 typedef struct SparkPosHeadScaleParams
@@ -305,7 +309,7 @@ typedef struct SparkKvParams
 	uint32_t pool_pages;
 	uint32_t value_dimension;
 	uint32_t skip;
-	uint32_t pad;
+	uint32_t table_sequences;
 } SparkKvParams;
 
 typedef struct SparkAttentionParams
@@ -339,6 +343,7 @@ typedef struct SparkAttentionParams
 	uint32_t gather_keys;
 	uint32_t gather_ratio;
 	uint32_t window_partitions;
+	uint32_t table_sequences;
 } SparkAttentionParams;
 
 typedef struct SparkSiluMulParams
@@ -387,14 +392,14 @@ typedef struct SparkLogprobParams
 	uint32_t rows;
 	uint32_t vocabulary;
 	uint32_t logit_stride;
-	uint32_t pad;
+	uint16_t pad[2];
 } SparkLogprobParams;
 
 typedef struct SparkStreamParams
 {
 	uint64_t words;
 	uint32_t groups;
-	uint32_t pad;
+	uint16_t pad[2];
 } SparkStreamParams;
 
 typedef struct SparkNgramParams
@@ -410,7 +415,7 @@ typedef struct SparkNgramParams
 	uint32_t head_dimension;
 	uint32_t commit;
 	uint32_t mapped;
-	uint32_t pad;
+	uint32_t state_slots;
 	uint64_t first_row;
 	uint64_t table_rows;
 } SparkNgramParams;
@@ -461,7 +466,8 @@ typedef struct SparkQdqParams
 	uint32_t input_stride;
 	uint32_t output_stride;
 	uint32_t format;
-	uint32_t pad[3];
+	uint64_t pad0;
+	uint32_t pad1;
 } SparkQdqParams;
 
 typedef struct SparkCompressParams
@@ -472,7 +478,7 @@ typedef struct SparkCompressParams
 	uint32_t ratio;
 	uint32_t state_stride;
 	uint32_t commit;
-	uint32_t mapped, overlap;
+	uint32_t mapped, overlap, state_slots;
 } SparkCompressParams;
 
 typedef struct SparkGateParams
@@ -482,7 +488,8 @@ typedef struct SparkGateParams
 	uint32_t width;
 	float epsilon;
 	float floor;
-	uint32_t pad[3];
+	uint64_t pad0;
+	uint32_t pad1;
 } SparkGateParams;
 
 #define SPARK_SAMPLE_THREADS 1024u
@@ -495,6 +502,7 @@ typedef struct SparkSampleParams
 	uint32_t vocabulary;
 	uint32_t logit_stride;
 	uint32_t logit_rows;
+	uint8_t pad[4];
 } SparkSampleParams;
 
 typedef struct SparkSampleRow
@@ -550,6 +558,8 @@ typedef struct SparkIndexerParams
 	uint32_t candidate_block;
 	uint32_t block_stride;
 	uint32_t round_bf16;
+	uint32_t state_slots;
+	uint32_t table_sequences;
 	float inverse_frequency[SPARK_KERNEL_ROPE_PAIRS];
 } SparkIndexerParams;
 

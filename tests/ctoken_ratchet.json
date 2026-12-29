@@ -54,15 +54,6 @@
       "max_line_chars": 150,
       "packed_lines": 0
     },
-    "inference/runner/device_indexer.c": {
-      "tokens": 2683,
-      "lines": 288,
-      "max_func_tokens": 293,
-      "max_func_lines": 25,
-      "long_lines": 38,
-      "max_line_chars": 156,
-      "packed_lines": 0
-    },
     "inference/runner/device_stage_model.c": {
       "tokens": 8143,
       "lines": 662,

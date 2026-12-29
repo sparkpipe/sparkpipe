@@ -8,11 +8,11 @@ using namespace mpp::tensor_ops;
 
 static_assert(SPARK_ATTENTION_BLOCK_KEYS == SPARK_MATH_FLASH_KEY_TILE, "prefill attention tiles keys as the shared flash walk does");
 
-static inline bool SparkKvPage(device const uint *page_table, uint pages_per_sequence, uint page_slots, uint pool_pages, uint sequence,
-	uint position, device atomic_uint *error, uint row, thread uint &page)
+static inline bool SparkKvPage(device const uint *page_table, uint table_sequences, uint pages_per_sequence, uint page_slots, uint pool_pages,
+	uint sequence, uint position, device atomic_uint *error, uint row, thread uint &page)
 {
-	const uint index = position / page_slots;
-	page = index < pages_per_sequence ? page_table[(ulong)sequence * pages_per_sequence + index] : pool_pages;
+	const uint index = position / page_slots, ok = sequence < table_sequences && index < pages_per_sequence;
+	page = ok ? page_table[(ulong)sequence * pages_per_sequence + index] : pool_pages;
 	if ( page < pool_pages )
 		return true;
 	atomic_store_explicit(error, 1u + row, memory_order_relaxed);
@@ -50,7 +50,7 @@ kernel void spark_kv_store_paged(constant SparkKvParams &p [[buffer(0)]], device
 	if ( SKIP && position == SPARK_KV_SKIP )
 		return;
 	uint page;
-	if ( !SparkKvPage(page_table, p.pages_per_sequence, p.page_slots, p.pool_pages, sequence_of_row[row], position, error, row, page) )
+	if ( !SparkKvPage(page_table, p.table_sequences, p.pages_per_sequence, p.page_slots, p.pool_pages, sequence_of_row[row], position, error, row, page) )
 		return;
 	const uint values = p.value_dimension != 0u ? p.value_dimension : p.head_dimension;
 	device ushort *slot = pool + ((ulong)page * p.page_slots + position % p.page_slots) * (p.kv_heads * (p.head_dimension + values));
@@ -77,8 +77,8 @@ kernel void spark_kv_move_paged(constant SparkKvParams &p [[buffer(0)]], device 
 	uint source_page, destination_page;
 	if ( source == destination )
 		return;
-	if ( !SparkKvPage(page_table, p.pages_per_sequence, p.page_slots, p.pool_pages, sequence_of_row[row], source, error, row, source_page) ||
-		!SparkKvPage(page_table, p.pages_per_sequence, p.page_slots, p.pool_pages, sequence_of_row[row], destination, error, row, destination_page) )
+	if ( !SparkKvPage(page_table, p.table_sequences, p.pages_per_sequence, p.page_slots, p.pool_pages, sequence_of_row[row], source, error, row, source_page) ||
+		!SparkKvPage(page_table, p.table_sequences, p.pages_per_sequence, p.page_slots, p.pool_pages, sequence_of_row[row], destination, error, row, destination_page) )
 		return;
 	const uint values = p.value_dimension != 0u ? p.value_dimension : p.head_dimension;
 	const uint slot_width = p.kv_heads * (p.head_dimension + values);
@@ -217,7 +217,7 @@ kernel void spark_attention_decode(constant SparkAttentionParams &p [[buffer(0)]
 			page = cached_page;
 		else
 		{
-			if ( !SparkKvPage(page_table, p.pages_per_sequence, p.page_slots, p.pool_pages, sequence, stored, error, row, page) )
+			if ( !SparkKvPage(page_table, p.table_sequences, p.pages_per_sequence, p.page_slots, p.pool_pages, sequence, stored, error, row, page) )
 			{
 				if ( lane == 0u )
 					shared_score[key - begin] = -INFINITY;
@@ -389,7 +389,7 @@ kernel void spark_attention_decode_gqa(constant SparkAttentionParams &p [[buffer
 				page = cached_page;
 			else
 			{
-				if ( !SparkKvPage(page_table, p.pages_per_sequence, p.page_slots, p.pool_pages, sequence, stored, error, row, page) )
+				if ( !SparkKvPage(page_table, p.table_sequences, p.pages_per_sequence, p.page_slots, p.pool_pages, sequence, stored, error, row, page) )
 				{
 					if ( lane == 0u )
 						for ( uint g = 0u; g < G; g++ )
@@ -827,7 +827,7 @@ kernel void spark_attention_prefill_blocks(constant SparkAttentionParams &p [[bu
 		const uint tile = SparkMathFlashTile(end, step);
 		const uint keys = min(SPARK_ATTENTION_BLOCK_KEYS, end - tile);
 		uint page;
-		if ( !SparkKvPage(page_table, p.pages_per_sequence, p.page_slots, p.pool_pages, sequence, tile, error, first_row, page) )
+		if ( !SparkKvPage(page_table, p.table_sequences, p.pages_per_sequence, p.page_slots, p.pool_pages, sequence, tile, error, first_row, page) )
 			continue;
 		device bfloat *slot = pool + ((ulong)page * p.page_slots + tile % p.page_slots) * slot_stride;
 		tensor<device bfloat, dextents<int32_t, 2>, tensor_inline> key_block(slot + kv_head * D, dextents<int32_t, 2>(D, keys),
