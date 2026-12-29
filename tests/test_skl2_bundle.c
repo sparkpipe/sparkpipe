@@ -28,6 +28,7 @@ static int g_lib_unloads = 0;
 static int g_kernel_creates = 0;
 static int g_kernel_destroys = 0;
 static int g_stream_syncs = 0;
+static int g_force_kernel_busy = 0;
 
 void SparkNvrmMemoryLibrarySet(const SparkNvrmMemoryImage *image)
 {
@@ -76,6 +77,8 @@ SparkStatus SparkDeviceKernelDestroy(SparkDeviceKernel *kernel)
 {
 	if ( kernel == NULL )
 		return SPARK_STATUS_INVALID_ARGUMENT;
+	if ( g_force_kernel_busy != 0 )
+		return SPARK_STATUS_BUSY;
 	free(kernel);
 	g_kernel_destroys++;
 	return SPARK_STATUS_OK;
@@ -275,18 +278,33 @@ int main(void)
 	assert(SparkNvrmBundleReloadAll(fake_stream) == SPARK_STATUS_TARGET_MISMATCH);
 	assert(SparkNvrmBundleSlotActive(slot_bad_arch) == NULL);
 
+	uint64_t gen_before_reset1 = SparkNvrmBundleGeneration();
 	SparkNvrmBundleRegistryReset();
+	uint64_t gen_after_reset1 = SparkNvrmBundleGeneration();
+	assert(gen_after_reset1 > gen_before_reset1 && gen_after_reset1 != 0u);
+	assert(SparkNvrmBundleAcquireEmbedded("BetaSkl2", "sm_121a", names_b, 2u, &r_key, &r_cubin, &r_cb, &r_man, &r_mb) == NULL);
 	assert(setenv(SPARK_NVRM_BUNDLE_OVERRIDE_ENV, ov_dir, 1) == 0);
 	assert(strcmp(SparkNvrmBundleOverrideDirGet(), ov_dir) == 0);
 	SparkNvrmBundle *emb_b = SparkNvrmBundleAcquireEmbedded("BetaSkl2", "sm_121a", names_b, 2u, &r_key, &r_cubin, &r_cb, &r_man, &r_mb);
 	assert(emb_b != NULL && r_cb == tmp_b2.cubin_bytes);
 	unsetenv(SPARK_NVRM_BUNDLE_OVERRIDE_ENV);
+	uint64_t gen_before_reset2 = SparkNvrmBundleGeneration();
 	SparkNvrmBundleRegistryReset();
+	assert(SparkNvrmBundleGeneration() > gen_before_reset2);
 	assert(r_cubin[0] == tmp_b2.cubin[0] && r_man[0] == tmp_b2.manifest[0]);
 	SparkNvrmBundle *by_key = SparkNvrmBundleAcquireByKey(r_key);
 	assert(by_key == emb_b);
 	SparkNvrmBundleRelease(by_key);
 	SparkNvrmBundleRelease(emb_b);
+
+	SparkNvrmBundle busy_b;
+	assert(SparkNvrmBundleLoad(b1_path, &busy_b) == SPARK_STATUS_OK);
+	g_force_kernel_busy = 1;
+	SparkNvrmBundleUnload(&busy_b);
+	assert(busy_b.kernels != NULL && busy_b.library != NULL && busy_b.container.cubin != NULL);
+	g_force_kernel_busy = 0;
+	SparkNvrmBundleUnload(&busy_b);
+	assert(busy_b.kernels == NULL && busy_b.library == NULL && busy_b.container.cubin == NULL);
 
 	assert(g_lib_loads == g_lib_unloads);
 	assert(g_kernel_creates == g_kernel_destroys);

@@ -511,12 +511,21 @@ static void *TestDraftBridgeStubMain(
                 (void)close(connection);
                 return 0;
             }
-            (void)usleep(SPARK_TEST_DRAFT_BRIDGE_SLOW_MS * 1000u);
+            (void)usleep(SPARK_TEST_DRAFT_BRIDGE_SLOW_MS * 500u);
             if (TestDraftBridgeStubWriteAll(
                     connection,
                     response + SPARK_DRAFT_BRIDGE_RESPONSE_HEADER_BYTES + 7u,
+                    16u) != 0)
+            {
+                (void)close(connection);
+                connection = -1;
+            }
+            (void)usleep(SPARK_TEST_DRAFT_BRIDGE_SLOW_MS * 500u);
+            if (connection >= 0 && TestDraftBridgeStubWriteAll(
+                    connection,
+                    response + SPARK_DRAFT_BRIDGE_RESPONSE_HEADER_BYTES + 23u,
                     response_bytes -
-                        (SPARK_DRAFT_BRIDGE_RESPONSE_HEADER_BYTES + 7u)) != 0)
+                        (SPARK_DRAFT_BRIDGE_RESPONSE_HEADER_BYTES + 23u)) != 0)
             {
                 (void)close(connection);
                 connection = -1;
