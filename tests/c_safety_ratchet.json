@@ -32,10 +32,6 @@
       "bare_int_types": 137,
       "hot_heap_allocs": 0
     },
-    "runtime/device/host/device_host.c": {
-      "bare_int_types": 22,
-      "hot_heap_allocs": 15
-    },
     "runtime/filesystem.c": {
       "bare_int_types": 0,
       "hot_heap_allocs": 3
@@ -71,14 +67,6 @@
     "tools/sparkpipe_pack.c": {
       "bare_int_types": 60,
       "hot_heap_allocs": 158
-    },
-    "tools/sparkpipe_pack_nemotron.h": {
-      "bare_int_types": 5,
-      "hot_heap_allocs": 50
-    },
-    "tools/sparkpipe_pack_qwen4.h": {
-      "bare_int_types": 3,
-      "hot_heap_allocs": 57
     }
   }
 }
