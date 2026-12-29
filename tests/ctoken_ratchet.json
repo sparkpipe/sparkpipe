@@ -27,15 +27,6 @@
       "max_line_chars": 150,
       "packed_lines": 0
     },
-    "model-families/hy4/source/hy4_stage.h": {
-      "tokens": 15907,
-      "lines": 971,
-      "max_func_tokens": 2109,
-      "max_func_lines": 97,
-      "long_lines": 224,
-      "max_line_chars": 459,
-      "packed_lines": 22
-    },
     "model-families/k3/source/k3_stage.h": {
       "tokens": 10855,
       "lines": 903,
@@ -62,15 +53,6 @@
       "long_lines": 323,
       "max_line_chars": 234,
       "packed_lines": 35
-    },
-    "model-families/k3/source/streamed.h": {
-      "tokens": 9394,
-      "lines": 610,
-      "max_func_tokens": 1928,
-      "max_func_lines": 87,
-      "long_lines": 147,
-      "max_line_chars": 279,
-      "packed_lines": 18
     },
     "node/draftd.c": {
       "tokens": 9147,
