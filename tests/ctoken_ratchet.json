@@ -360,15 +360,6 @@
       "max_line_chars": 855,
       "packed_lines": 1287
     },
-    "skl2/kernels/gigachat4.skl2": {
-      "tokens": 4052,
-      "lines": 259,
-      "max_func_tokens": 712,
-      "max_func_lines": 50,
-      "long_lines": 10,
-      "max_line_chars": 537,
-      "packed_lines": 43
-    },
     "skl2/kernels/head.skl2": {
       "tokens": 33316,
       "lines": 766,
@@ -414,15 +405,6 @@
       "max_line_chars": 778,
       "packed_lines": 365
     },
-    "skl2/kernels/mistral4.skl2": {
-      "tokens": 6137,
-      "lines": 371,
-      "max_func_tokens": 529,
-      "max_func_lines": 27,
-      "long_lines": 32,
-      "max_line_chars": 263,
-      "packed_lines": 80
-    },
     "skl2/kernels/mma_gemm.skl2": {
       "tokens": 46268,
       "lines": 1125,
@@ -449,33 +431,6 @@
       "long_lines": 401,
       "max_line_chars": 909,
       "packed_lines": 407
-    },
-    "skl2/kernels/muse_spark.skl2": {
-      "tokens": 11553,
-      "lines": 746,
-      "max_func_tokens": 809,
-      "max_func_lines": 57,
-      "long_lines": 24,
-      "max_line_chars": 160,
-      "packed_lines": 152
-    },
-    "skl2/kernels/nemotron_h.skl2": {
-      "tokens": 10219,
-      "lines": 754,
-      "max_func_tokens": 615,
-      "max_func_lines": 46,
-      "long_lines": 22,
-      "max_line_chars": 233,
-      "packed_lines": 98
-    },
-    "skl2/kernels/nemotron_sigma.skl2": {
-      "tokens": 4138,
-      "lines": 274,
-      "max_func_tokens": 748,
-      "max_func_lines": 42,
-      "long_lines": 10,
-      "max_line_chars": 196,
-      "packed_lines": 69
     },
     "skl2/kernels/norm_rope.skl2": {
       "tokens": 40073,
