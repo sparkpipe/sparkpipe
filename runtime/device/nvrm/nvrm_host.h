@@ -49,13 +49,17 @@ SparkStatus SparkNvrmHostOpen(
 	SparkNvrmHostWorker *worker,
 	const char *owner);
 void SparkNvrmHostClose(SparkNvrmGpu *gpu, SparkNvrmHostWorker *worker);
-SparkStatus SparkNvrmHostWork(
-	SparkNvrmGpu *gpu,
-	SparkNvrmChannel *channel,
-	SparkNvrmHostWorker *worker,
-	const SparkNvrmHostItem *item,
-	uint64_t *value,
-	const char *owner);
+typedef struct SparkNvrmHostReq {
+	SparkNvrmGpu *gpu;
+	SparkNvrmChannel *channel;
+	SparkNvrmHostWorker *worker;
+	const SparkNvrmHostItem *item;
+	uint64_t *value;
+	const char *owner;
+} SparkNvrmHostReq;
+SparkStatus SparkNvrmHostRun(const SparkNvrmHostReq *r);
+#define SparkNvrmHostWork(g, c, w, i, v, o) \
+	SparkNvrmHostRun(&(const SparkNvrmHostReq){ (g), (c), (w), (i), (v), (o) })
 void SparkNvrmHostQueue(SparkNvrmHostWorker *worker, const SparkNvrmHostItem *item);
 uint64_t SparkNvrmHostGate(const SparkNvrmHostWorker *worker, uint32_t done);
 
