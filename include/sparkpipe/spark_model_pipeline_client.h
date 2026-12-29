@@ -84,34 +84,53 @@ typedef struct SparkModelPipelineClientView {
 #define SPARK_MODEL_PIPELINE_CLIENT_VIEW_BYTES \
 	((uint32_t)sizeof(SparkModelPipelineClientView))
 
-SparkStatus SparkModelPipelineClientConnect(const SparkModelPipelineClientConfiguration *configuration,
+SparkStatus SparkPipeClientConnect(const SparkModelPipelineClientConfiguration *configuration,
 	SparkModelPipelineClient **pipeline_out);
-void SparkModelPipelineClientDestroy(SparkModelPipelineClient *pipeline);
-SparkStatus SparkModelPipelineClientSubmit(SparkModelPipelineClient *pipeline,
+void SparkPipeClientDestroy(SparkModelPipelineClient *pipeline);
+SparkStatus SparkPipeClientSubmit(SparkModelPipelineClient *pipeline,
 	const SparkModelServingSubmission *submission);
-uint64_t SparkModelPipelineClientControlGeneration(const SparkModelPipelineClient *pipeline);
-uint32_t SparkModelPipelineClientAllRanksReady(const SparkModelPipelineClient *pipeline);
-uint64_t SparkModelPipelineClientSessionFingerprint(const SparkModelPipelineClient *pipeline);
-uint64_t SparkModelPipelineClientSubmissionFloor(const SparkModelPipelineClient *pipeline);
-SparkStatus SparkModelPipelineClientRecover(SparkModelPipelineClient *pipeline);
-SparkStatus SparkModelPipelineClientProgress(SparkModelPipelineClient *pipeline,
+uint64_t SparkPipeClientCtrlGen(const SparkModelPipelineClient *pipeline);
+uint32_t SparkPipeClientReady(const SparkModelPipelineClient *pipeline);
+uint64_t SparkPipeClientFingerprint(const SparkModelPipelineClient *pipeline);
+uint64_t SparkPipeClientFloor(const SparkModelPipelineClient *pipeline);
+SparkStatus SparkPipeClientRecover(SparkModelPipelineClient *pipeline);
+SparkStatus SparkPipeClientProgress(SparkModelPipelineClient *pipeline,
     uint32_t maximum_message_count_per_rank);
-uint64_t SparkModelPipelineClientNextProgressNs(const SparkModelPipelineClient *pipeline);
-SparkStatus SparkModelPipelineClientGetPollDescriptors(const SparkModelPipelineClient *pipeline,
+uint64_t SparkPipeClientNextNs(const SparkModelPipelineClient *pipeline);
+SparkStatus SparkPipeClientPollFds(const SparkModelPipelineClient *pipeline,
 	SparkModelResidentClientPollDescriptor *descriptors, uint32_t descriptor_capacity, uint32_t *descriptor_count_out);
-SparkStatus SparkModelPipelineClientGetView(const SparkModelPipelineClient *pipeline,
+SparkStatus SparkPipeClientViewGet(const SparkModelPipelineClient *pipeline,
     SparkModelPipelineClientView *view);
-const SparkModelServingAdapterDescriptor *SparkModelPipelineClientGetAdapterDescriptor(
+const SparkModelServingAdapterDescriptor *SparkPipeClientAdapter(
 	const SparkModelPipelineClient *pipeline);
-SparkStatus SparkModelPipelineClientRequestStatus(SparkModelPipelineClient *pipeline);
-SparkStatus SparkModelPipelineClientCacheHint(
+SparkStatus SparkPipeClientAskStatus(SparkModelPipelineClient *pipeline);
+SparkStatus SparkPipeClientHint(
     SparkModelPipelineClient *pipeline,const SparkModelServingCacheIdentity *identity,uint32_t token_count);
-SparkStatus SparkModelPipelineClientCacheProbe(
+SparkStatus SparkPipeClientProbe(
     SparkModelPipelineClient *pipeline,const SparkModelServingCacheIdentity *identity,uint32_t token_count);
-SparkStatus SparkModelPipelineClientGetRankCacheProbe(
+SparkStatus SparkPipeClientRankProbe(
     const SparkModelPipelineClient *pipeline,uint32_t rank_index,SparkModelResidentCacheProbeReport *report);
-SparkStatus SparkModelPipelineClientGetRankStatus(const SparkModelPipelineClient *pipeline,
+SparkStatus SparkPipeClientRankStatus(const SparkModelPipelineClient *pipeline,
 	uint32_t rank_index, SparkModelResidentStatusReport *report);
+
+#define SparkModelPipelineClientConnect SparkPipeClientConnect
+#define SparkModelPipelineClientDestroy SparkPipeClientDestroy
+#define SparkModelPipelineClientSubmit SparkPipeClientSubmit
+#define SparkModelPipelineClientControlGeneration SparkPipeClientCtrlGen
+#define SparkModelPipelineClientAllRanksReady SparkPipeClientReady
+#define SparkModelPipelineClientSessionFingerprint SparkPipeClientFingerprint
+#define SparkModelPipelineClientSubmissionFloor SparkPipeClientFloor
+#define SparkModelPipelineClientRecover SparkPipeClientRecover
+#define SparkModelPipelineClientProgress SparkPipeClientProgress
+#define SparkModelPipelineClientNextProgressNs SparkPipeClientNextNs
+#define SparkModelPipelineClientGetPollDescriptors SparkPipeClientPollFds
+#define SparkModelPipelineClientGetView SparkPipeClientViewGet
+#define SparkModelPipelineClientGetAdapterDescriptor SparkPipeClientAdapter
+#define SparkModelPipelineClientRequestStatus SparkPipeClientAskStatus
+#define SparkModelPipelineClientCacheHint SparkPipeClientHint
+#define SparkModelPipelineClientCacheProbe SparkPipeClientProbe
+#define SparkModelPipelineClientGetRankCacheProbe SparkPipeClientRankProbe
+#define SparkModelPipelineClientGetRankStatus SparkPipeClientRankStatus
 
 #ifdef __cplusplus
 }

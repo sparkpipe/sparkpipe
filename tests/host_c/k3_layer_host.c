@@ -1,5 +1,7 @@
 #include "tests/host_c/h1_emu.h"
 #include "runtime/gemm.h"
+#undef LmGemmLaunchAsymmetricC
+#undef LmGemmWeightOnlyLaunchModeC
 #define LmGemmLaunchAsymmetricC H1RecordGemmLaunchAsymmetricC
 #define LmGemmWeightOnlyLaunchModeC H1RecordGemmWeightOnlyLaunchModeC
 #include "model-families/k3/source/layer.h"

@@ -180,20 +180,6 @@
       "max_func_name_words": 6,
       "sibling_collisions": 0
     },
-    "runtime/gemm.h": {
-      "long_func_names": 0,
-      "max_func_name_chars": 30,
-      "wordy_func_names": 3,
-      "max_func_name_words": 7,
-      "sibling_collisions": 0
-    },
-    "runtime/model_pipeline_client.c": {
-      "long_func_names": 10,
-      "max_func_name_chars": 46,
-      "wordy_func_names": 38,
-      "max_func_name_words": 8,
-      "sibling_collisions": 0
-    },
     "runtime/spark_weightd.c": {
       "long_func_names": 0,
       "max_func_name_chars": 36,
