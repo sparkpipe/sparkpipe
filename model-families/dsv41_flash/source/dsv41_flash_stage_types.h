@@ -7,6 +7,7 @@
 #include <stdarg.h>
 #include <stdbool.h>
 #include <stddef.h>
+#include <stdatomic.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -301,7 +302,7 @@ typedef struct D41ModelState {
 	SparkRowFile *engram_file[2];
 	D41EngramCall *engram_calls;
 	D41EngramAhead engram_ahead;
-	volatile uint32_t engram_failed;
+	_Atomic uint32_t engram_failed;
 	LmKvShardView latent_views[4], index_views[4];
 	SparkKvShard shard;
 

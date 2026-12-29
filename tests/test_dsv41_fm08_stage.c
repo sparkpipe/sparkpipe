@@ -97,10 +97,58 @@ static void TestDumpWriteFailures(void)
 	SparkGpuFree(d_str);
 }
 
+static uint64_t g_fm05_peer;
+static uint32_t g_fm05_round_cnt;
+
+static SparkStatus Fm05StageRound(void *ctx, SparkDeviceQueue *q, uint32_t op, uint32_t stg,
+		uint32_t rows, uint32_t w, const void *src, void *dst)
+{
+	(void)ctx; (void)q; (void)stg;
+	if (op != SPARK_TP_DEVICE_COLLECTIVE_OPERATION_ALL_REDUCE_MAX_U64 || rows != 1u || w != 1u)
+		return SPARK_STATUS_INVALID_ARGUMENT;
+	g_fm05_round_cnt++;
+	uint64_t v = *(const uint64_t *)src;
+	*(uint64_t *)dst = v > g_fm05_peer ? v : g_fm05_peer;
+	return SPARK_STATUS_OK;
+}
+
+static void TestFm05EngramStage(void)
+{
+	static D41ModelState st;
+	static D41EngramCall calls[8];
+	static int64_t ids[2u * D41_ENGRAM_COLUMNS + 2u];
+	SparkStageRunnerServices svc;
+	memset(&st, 0, sizeof(st));
+	memset(&svc, 0, sizeof(svc));
+	svc.round = Fm05StageRound;
+	st.base.max_rows = 2u;
+	st.base.services = &svc;
+	st.engram_calls = calls;
+	st.engram_ids_host = ids;
+	st.engram_ids = ids;
+	st.engram[0].table_rows = 8u;
+	ids[0] = 8;
+	Expect(DfEngramHostSync(&st, 0, 0u, 1u, 0u) == SPARK_STATUS_INTERNAL_ERROR &&
+		atomic_load_explicit(&st.engram_failed, memory_order_acquire) == 0u,
+		"FM-05 stage: out-of-range hash fails synchronously and clears atomic fault");
+	ids[0] = -1;
+	Expect(DfEngramHostSync(&st, 0, 0u, 1u, 0u) == SPARK_STATUS_INTERNAL_ERROR,
+		"FM-05 stage: negative hash fails synchronously");
+	Expect(DfCheckErrors(0) == SPARK_STATUS_INVALID_ARGUMENT, "FM-05 stage: null check");
+	atomic_store_explicit(&st.engram_failed, 1u, memory_order_release);
+	Expect(DfCheckErrors(&st) == SPARK_STATUS_IO_ERROR && DfCheckErrors(&st) == SPARK_STATUS_OK,
+		"FM-05 stage: DfCheckErrors drains sticky engram_failed atomically");
+	ids[0] = 0;
+	g_fm05_peer = 2ull;
+	Expect(DfEngramHostSync(&st, 0, 0u, 1u, 0u) == SPARK_STATUS_INTERNAL_ERROR && g_fm05_round_cnt > 0u,
+		"FM-05 stage: peer rank out-of-range fault propagates via ALL_REDUCE_MAX_U64");
+}
+
 int main(void)
 {
 	TestSiblingTruncation();
 	TestDumpWriteFailures();
+	TestFm05EngramStage();
 	if (g_fail != 0u)
 		return 1;
 	printf("PASS test_dsv41_fm08_stage\n");

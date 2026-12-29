@@ -183,39 +183,70 @@ typedef struct SparkK3Dispatch
 	int32_t device;
 } SparkK3Dispatch;
 
+static inline int32_t K3GpuMalloc(void *dst, size_t bytes)
+{
+	void *p = 0;
+	int32_t e = (int32_t)SparkGpuMalloc(&p, bytes);
+	if ( !e ) memcpy(dst, &p, sizeof(p));
+	return e;
+}
+
 #ifdef __cplusplus
 extern "C" {
 #endif
 
-int32_t SparkK3DispatchCreate(SparkK3Dispatch *d, const SparkK3PoolSizing *sizing,
-	uint32_t sequences, uint32_t max_rows, uint32_t attention_rows, uint32_t kv_pages_per_view,
-	uint64_t kv_page_bytes, uint32_t tp_degree, uint32_t tp_rank, const SparkK3ScratchWidths *widths, int32_t device);
+typedef struct SparkK3CreateArgs {
+	const SparkK3PoolSizing *sizing;
+	const SparkK3ScratchWidths *widths;
+	uint64_t kv_page_bytes;
+	uint32_t sequences, max_rows, attention_rows, kv_pages_per_view, tp_degree, tp_rank;
+	int32_t device;
+} SparkK3CreateArgs;
+
+typedef struct SparkK3KvAttachArgs {
+	uint8_t *pool, *index_pool;
+	uint64_t layer_stride_bytes, index_layer_stride_bytes;
+	const uint32_t *page_table;
+	uint32_t page_table_stride, pool_page_count, sequence_count;
+} SparkK3KvAttachArgs;
+
+typedef struct SparkK3StepCall {
+	const SparkK3StepInput *in;
+	uint32_t rows, sequences, commit, packed_rows, context, multiprocessors;
+	SparkGpuStream stream;
+} SparkK3StepCall;
+
+typedef struct SparkK3KeepCall {
+	const uint32_t *sequence_row_begin, *sequence_row_indices, *state_index, *kept;
+	uint32_t sequences, rows, multiprocessors;
+	SparkGpuStream stream;
+} SparkK3KeepCall;
+
+int32_t SparkK3DispatchCreate(SparkK3Dispatch *d, const SparkK3CreateArgs *a);
 int32_t SparkK3DispatchScratchWidths(SparkK3Pack *pack, uint32_t first_layer, uint32_t layer_count,
 	uint32_t tp_degree, SparkK3ScratchWidths *widths);
 void SparkK3DispatchDestroy(SparkK3Dispatch *d);
-int32_t SparkK3DispatchAttachKv(SparkK3Dispatch *d, uint8_t *pool, uint64_t layer_stride_bytes, uint8_t *index_pool,
-    uint64_t index_layer_stride_bytes,
-	const uint32_t *page_table, uint32_t page_table_stride, uint32_t pool_page_count, uint32_t sequence_count);
+int32_t SparkK3DispatchAttachKv(SparkK3Dispatch *d, const SparkK3KvAttachArgs *a);
 int32_t SparkK3DispatchEnableIndex(SparkK3Dispatch *d);
-int32_t SparkK3DispatchResetSlot(SparkK3Dispatch *d, uint32_t slot,
-	uint32_t tp_degree, SparkGpuStream stream);
-
+int32_t SparkK3DispatchResetSlot(SparkK3Dispatch *d, uint32_t slot, uint32_t tp_degree, SparkGpuStream stream);
 int32_t SparkK3DispatchBindWeights(SparkK3Dispatch *d, SparkK3Pack *pack,
-	SparkK3BoundLayer *bounds, uint32_t layer_count,
-	SparkWeightdLazyPack *lazy);
-
+	SparkK3BoundLayer *bounds, uint32_t layer_count, SparkWeightdLazyPack *lazy);
 int32_t SparkK3DispatchShardRows(SparkK3Dispatch *d, uint32_t rows);
-int32_t SparkK3DispatchStep(SparkK3Dispatch *d, const SparkK3StepInput *in,
-	uint32_t rows, uint32_t sequences, uint32_t commit, uint32_t packed_rows,
-	uint32_t context, uint32_t multiprocessors, SparkGpuStream stream);
+int32_t SparkK3DispatchStep(SparkK3Dispatch *d, const SparkK3StepCall *a);
 int32_t SparkK3DispatchEnableVerify(SparkK3Dispatch *d, uint32_t rows);
-int32_t SparkK3DispatchKeep(SparkK3Dispatch *d, const uint32_t *sequence_row_begin,
-    const uint32_t *sequence_row_indices,
-	const uint32_t *state_index, const uint32_t *kept, uint32_t sequences, uint32_t rows, uint32_t multiprocessors,
-	SparkGpuStream stream);
+int32_t SparkK3DispatchKeep(SparkK3Dispatch *d, const SparkK3KeepCall *a);
 
 #ifdef __cplusplus
 }
 #endif
 
 
+
+#define SparkK3DispatchCreate(d, sz, sq, mr, ar, kp, kb, td, tr, wd, dv) \
+	(SparkK3DispatchCreate)((d), &(const SparkK3CreateArgs){ (sz), (wd), (kb), (sq), (mr), (ar), (kp), (td), (tr), (dv) })
+#define SparkK3DispatchAttachKv(d, pl, ls, ip, ils, pt, pts, pc, sc) \
+	(SparkK3DispatchAttachKv)((d), &(const SparkK3KvAttachArgs){ (pl), (ip), (ls), (ils), (pt), (pts), (pc), (sc) })
+#define SparkK3DispatchStep(d, in, rw, sq, cm, pk, cx, mp, sm) \
+	(SparkK3DispatchStep)((d), &(const SparkK3StepCall){ (in), (rw), (sq), (cm), (pk), (cx), (mp), (sm) })
+#define SparkK3DispatchKeep(d, rb, ri, si, kp, sq, rw, mp, sm) \
+	(SparkK3DispatchKeep)((d), &(const SparkK3KeepCall){ (rb), (ri), (si), (kp), (sq), (rw), (mp), (sm) })

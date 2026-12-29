@@ -137,16 +137,16 @@ static SparkStatus DfExchCounts(D41ModelState *s, uint32_t routed, const uint8_t
 	D41_TRY(D41Round(s, ALL_GATHER, 1u, (uint32_t)(cb / 2u), s->exchange_count, s->exchange_counts));
 	D41ExchangeTotalsLaunchC(D41_TP, DfGridX(held ? 7u : 1u), s->cur_stream,
 		(const uint8_t *)s->exchange_counts, cb, held, s->exchange_totals);
-	if (D41Launched() != SPARK_STATUS_OK ||
+	if (D41Launched() ||
 		SparkGpuMemcpyAsync(s->exchange_totals_host, s->exchange_totals, tb,
-			SPARK_GPU_COPY_DEVICE_TO_HOST, s->cur_stream) != SPARK_GPU_SUCCESS ||
-		SparkGpuEventRecord(s->counts_ready, s->cur_stream) != SPARK_GPU_SUCCESS ||
-		SparkGpuEventSynchronize(s->counts_ready) != SPARK_GPU_SUCCESS)
+			SPARK_GPU_COPY_DEVICE_TO_HOST, s->cur_stream) ||
+		SparkGpuEventRecord(s->counts_ready, s->cur_stream) ||
+		SparkGpuEventSynchronize(s->counts_ready))
 		SPARK_FAIL(SPARK_STATUS_IO_ERROR);
 	return SPARK_STATUS_OK;
 }
 
-static void DfExchCommit(D41ModelState *s, const uint32_t *pair, uint32_t rows, uint32_t cap, uint32_t routed)
+static void DfExchCommit(D41ModelState *s, uint32_t *pair, uint32_t rows, uint32_t cap, uint32_t routed)
 {
 	uint32_t own = s->own_rows;
 	s->shuffle_rows = (own + D41_TP - 1u) / D41_TP;
@@ -225,7 +225,7 @@ static SparkStatus DfExchSend(D41ModelState *s, uint32_t index, uint32_t routed,
 		if (SparkGpuMemcpy2DAsync(s->exchange_quota, qr,
 				s->exchange_quota_host + (uint64_t)s->base.tp_rank * D41_EXPERTS,
 				(size_t)D41_TP * qr, qr, D41_BACKUP_COPIES,
-				SPARK_GPU_COPY_HOST_TO_DEVICE, s->cur_stream) != SPARK_GPU_SUCCESS)
+				SPARK_GPU_COPY_HOST_TO_DEVICE, s->cur_stream))
 			SPARK_FAIL(SPARK_STATUS_IO_ERROR);
 	}
 	D41ExchangeSlotsLaunchC(D41_TP, D41_BACKUP_COPIES, DfGridX(1u), s->cur_stream, s->route_expert, s->moe_rows,
@@ -321,7 +321,7 @@ static inline uint32_t DfMaxPos(const SparkStageRunnerStep *step, uint32_t *cont
 
 static SparkStatus D41StepReach(D41ModelState *s, const SparkStageRunnerStep *step)
 {
-	uint32_t unc = step->commit && step->rows > step->sequences && step->host_positions != 0, contig = 1u;
+	uint32_t unc = step->commit && step->rows > step->sequences && step->host_positions, contig = 1u;
 	uint32_t reach = (!step->tree && step->context && step->context < s->max_positions) ?
 		step->context : s->max_positions;
 	s->tail_target = 0u;
@@ -342,12 +342,12 @@ static SparkStatus D41StepReach(D41ModelState *s, const SparkStageRunnerStep *st
 		s->step_ratio2_stride = s->step_score_stride;
 	s->step_blocks = s->candidate_blocks && reach > D41_CANDIDATE_ROWS;
 	uint32_t tail_ok = unc && contig && step->sequences == 1u && step->rows > D41_TAIL_MIN_ROWS;
-	uint32_t tgt_ok = step->last_rows_only && !step->every_row_hidden && step->host_state_target != 0;
+	uint32_t tgt_ok = step->last_rows_only && !step->every_row_hidden && step->host_state_target;
 	if (tail_ok && tgt_ok && step->host_state_target[0] >= reach) {
 		s->tail_target = step->host_state_target[0];
 		s->tail_first_position = step->host_positions[0];
 	}
-	uint32_t loc_ok = !step->tree && !D41_WHOLE && step->host_positions != 0 && step->sequences == 1u;
+	uint32_t loc_ok = !step->tree && !D41_WHOLE && step->host_positions && step->sequences == 1u;
 	if (loc_ok && step->rows > SPARK_STAGE_RUNNER_GRAPH_ROWS && step->rows > D41_PAIR_RECORD_ROWS) {
 		uint32_t lr = DfMaxPos(step, 0);
 		if (lr <= s->max_positions)
@@ -420,12 +420,12 @@ static SparkStatus D41TailCompress(D41ModelState *s, const SparkStageRunnerStep 
 
 static uint32_t D41StageAccepts(const SparkStageRunnerConfiguration *c)
 {
-	return c->kv_pages_per_sequence != 0u && c->linear_weight_codec == SPARK_WEIGHT_CODEC_FP8_E4M3;
+	return c->kv_pages_per_sequence && c->linear_weight_codec == SPARK_WEIGHT_CODEC_FP8_E4M3;
 }
 
 static uint32_t DfRecurrentParts(const void *m, CudaStageRecurrent *p)
 {
-	const D41ModelState *s = (const D41ModelState *)m;
+	const D41ModelState *s = m;
 	p[0].pool = s->recurrent;
 	p[0].width = s->recurrent_bytes;
 	p[0].layers = 1u;
@@ -434,7 +434,7 @@ static uint32_t DfRecurrentParts(const void *m, CudaStageRecurrent *p)
 
 static uint32_t DfReportFields(const void *m, CudaStageReportField *f)
 {
-	const D41ModelState *s = (const D41ModelState *)m;
+	const D41ModelState *s = m;
 	const CudaStageReportField r[] = {
 		{"arena_bytes", s->base.arena_bytes},
 		{"fp8_side_bytes", s->fp8_side_bytes},
@@ -448,9 +448,13 @@ static uint32_t DfReportFields(const void *m, CudaStageReportField *f)
 
 static SparkStatus DfCheckErrors(void *m)
 {
-	const D41ModelState *s = (const D41ModelState *)m;
-	if (s->engram_failed)
-		return DfFail(SPARK_STATUS_IO_ERROR, "engram table read failed from %s", s->engram_path);
+	D41ModelState *s = m;
+	if (!s)
+		SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
+	uint32_t err = atomic_exchange_explicit(&s->engram_failed, 0u, memory_order_acq_rel);
+	if (err)
+		return DfFail(err == 2u ? SPARK_STATUS_INTERNAL_ERROR : SPARK_STATUS_IO_ERROR,
+			"engram table read failed (%u) from %s", err, s->engram_path);
 	return SparkGpuStageCheckErrors(m);
 }
 
@@ -469,8 +473,13 @@ static uint32_t DfPrefillWaves(const SparkStageRunnerStep *step)
 
 static SparkStatus D41StageBegin(void *m, const SparkStageRunnerStep *step, void *stream_v, void *frame_v)
 {
-	D41ModelState *s = (D41ModelState *)m;
-	D41Frame *f = (D41Frame *)frame_v;
+	D41ModelState *s = m;
+	D41Frame *f = frame_v;
+	if (!s || !step || !f || s->engram_pad < 0)
+		SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
+	if ((uint32_t)s->engram_pad >= D41_VOCAB || !step->sequences)
+		SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
+	atomic_store_explicit(&s->engram_failed, 0u, memory_order_release);
 	if (!step->rows || step->rows > s->base.max_rows || step->sequences > s->base.slots)
 		SPARK_FAIL(SPARK_STATUS_CAPACITY_EXCEEDED);
 	if (!s->base.kv_attached || !step->token_ids)
@@ -544,14 +553,14 @@ static SparkStatus DfBeginWave(D41ModelState *s, const SparkStageRunnerStep *ste
 	s->cur_stream = f->stream;
 	if (s->dump) {
 		SparkGpuCaptureStatus cap = SPARK_GPU_CAPTURE_STATUS_NONE;
-		if (SparkGpuStreamIsCapturing(f->stream, &cap) != SPARK_GPU_SUCCESS ||
+		if (SparkGpuStreamIsCapturing(f->stream, &cap) ||
 			cap != SPARK_GPU_CAPTURE_STATUS_NONE)
 			SPARK_FAIL(SPARK_STATUS_UNSUPPORTED);
 		D41_TRY(D41DumpStep(s));
 	}
 	s->row_invariant = !step->commit && step->sequences < D41_VERIFY_INVARIANT_SEQS;
 	D41_TRY(D41StepReach(s, step));
-	uint32_t tap_ok = !f->wave_split && s->tap_first_row != 0;
+	uint32_t tap_ok = !f->wave_split && s->tap_first_row;
 	if (tap_ok && s->tail_target && s->tap_reach < s->tail_target) {
 		uint32_t first = s->tail_target - s->tap_reach;
 		uint32_t delta = first > s->tail_first_position ? first - s->tail_first_position : 0u;
@@ -574,8 +583,8 @@ static SparkStatus DfBeginWave(D41ModelState *s, const SparkStageRunnerStep *ste
 
 static SparkStatus D41StageWave(void *m, void *fv, uint32_t *more)
 {
-	D41ModelState *s = (D41ModelState *)m;
-	D41Frame *f = (D41Frame *)fv;
+	D41ModelState *s = m;
+	D41Frame *f = fv;
 	if (!f->wave_split) {
 		if (f->wave_seq) {
 			*more = 0u;
@@ -703,7 +712,7 @@ static SparkStatus DfTransferTail(D41ModelState *s, D41Frame *f, uint32_t first,
 	if (!reown) {
 		SparkStatus st = D41StageCollapseNorm(s, f, index, D41_ATTENTION_PART);
 		s->cur_step = step;
-		if (st == SPARK_STATUS_OK)
+		if (!st)
 			st = D41Compress(s, &s->layers[index], index);
 		s->mx_valid = 0u;
 		s->compress_done = 1u;
@@ -728,8 +737,8 @@ static SparkStatus DfTransferTail(D41ModelState *s, D41Frame *f, uint32_t first,
 
 static SparkStatus DfLayerRows(void *m, void *fv, uint32_t index)
 {
-	D41ModelState *s = (D41ModelState *)m;
-	D41Frame *f = (D41Frame *)fv;
+	D41ModelState *s = m;
+	D41Frame *f = fv;
 	DfSyncFrame(s, f);
 	uint32_t first = DfTailFirst(s, index, f->step->rows);
 	if (s->tail_owned) {
@@ -748,7 +757,7 @@ static SparkStatus DfLayerRows(void *m, void *fv, uint32_t index)
 	if (handoff) {
 		st = D41StageCollapseNorm(s, f, index, D41_ATTENTION_PART);
 		s->cur_step = f->step;
-		if (st == SPARK_STATUS_OK)
+		if (!st)
 			st = D41Compress(s, &s->layers[index], index);
 		s->mx_valid = 0u;
 		s->compress_done = 1u;
@@ -759,7 +768,7 @@ static SparkStatus DfLayerRows(void *m, void *fv, uint32_t index)
 		st = D41TailCompress(s, f->step);
 		s->compress_done = 1u;
 	}
-	if (st == SPARK_STATUS_OK && first != f->shifted) {
+	if (!st && first != f->shifted) {
 		D41TailRebase(s, first - f->shifted);
 		f->shifted = first;
 		f->current = &f->tail;
@@ -771,15 +780,15 @@ static SparkStatus DfLayerRows(void *m, void *fv, uint32_t index)
 
 static uint32_t DfHasRows(const void *fv)
 {
-	return ((const D41Frame *)fv)->current->rows != 0u;
+	return ((const D41Frame *)fv)->current->rows;
 }
 
 static void DfLayerEnd(void *m, void *fv, uint32_t index, SparkStatus st)
 {
-	D41ModelState *s = (D41ModelState *)m;
-	const D41Frame *f = (const D41Frame *)fv;
+	D41ModelState *s = m;
+	const D41Frame *f = fv;
 	s->compress_done = 0u;
-	if (st != SPARK_STATUS_OK)
+	if (st)
 		fprintf(stderr, "sparkpipe_dsv41_flash: layer %u failed status=%d rows=%u sequences=%u tail_rows=%u\n",
 			index, (int32_t)st, f->step->rows, f->step->sequences, f->current->rows);
 	else if (s->base.services->layer_done)
@@ -791,21 +800,21 @@ static SparkStatus DfWaveCollapse(D41ModelState *s, const D41Frame *f)
 	uint32_t own = s->own_rows, rows = f->current->rows;
 	if (!own) {
 		if (rows && LmHcCollapse4C(1u, D41Blocks(D41_HIDDEN), rows, f->stream,
-				s->streams, s->pre_head, f->current->hidden_bf16, D41_HIDDEN) != SPARK_GPU_SUCCESS)
+				s->streams, s->pre_head, f->current->hidden_bf16, D41_HIDDEN))
 			return SPARK_STATUS_INTERNAL_ERROR;
 		return SPARK_STATUS_OK;
 	}
 	if (LmHcCollapse4C(1u, D41Blocks(D41_HIDDEN), own, f->stream,
 			s->streams + (uint64_t)s->own_first * D41K_HC * D41_HIDDEN,
-			s->pre_head + (uint64_t)s->own_first * D41K_HC, s->own_x, D41_HIDDEN) != SPARK_GPU_SUCCESS)
+			s->pre_head + (uint64_t)s->own_first * D41K_HC, s->own_x, D41_HIDDEN))
 		return SPARK_STATUS_INTERNAL_ERROR;
 	SparkStatus st = D41Launched();
-	if (st == SPARK_STATUS_OK)
+	if (!st)
 		st = CudaStageRound(&s->base, f->stream,
 			SPARK_TP_DEVICE_COLLECTIVE_OPERATION_ALL_GATHER, own, D41_HIDDEN, s->own_x, s->x);
-	if (st == SPARK_STATUS_OK && SparkGpuMemcpyAsync(f->current->hidden_bf16, s->x,
+	if (!st && SparkGpuMemcpyAsync(f->current->hidden_bf16, s->x,
 			(uint64_t)rows * D41_HIDDEN * sizeof(*s->x),
-			SPARK_GPU_COPY_DEVICE_TO_DEVICE, f->stream) != SPARK_GPU_SUCCESS)
+			SPARK_GPU_COPY_DEVICE_TO_DEVICE, f->stream))
 		st = SPARK_STATUS_INTERNAL_ERROR;
 	return st;
 }
@@ -813,7 +822,7 @@ static SparkStatus DfWaveCollapse(D41ModelState *s, const D41Frame *f)
 static SparkStatus DfEndWave(D41ModelState *s, D41Frame *f, SparkStatus st)
 {
 	DfSyncFrame(s, f);
-	if (st == SPARK_STATUS_OK)
+	if (!st)
 		st = DfWaveCollapse(s, f);
 	s->own_rows = 0u;
 	s->own_first = 0u;
@@ -825,7 +834,7 @@ static SparkStatus DfEndWave(D41ModelState *s, D41Frame *f, SparkStatus st)
 	s->block_mask = f->block_mask;
 	s->rope_sc_full = f->rope_sc_full;
 	s->rope_sc_compress = f->rope_sc_compress;
-	if (st != SPARK_STATUS_OK)
+	if (st)
 		SPARK_FAIL(st);
 	if (D41_ENGRAM_DISK)
 		D41NgramHistory(s, f->step, 0);
@@ -834,14 +843,14 @@ static SparkStatus DfEndWave(D41ModelState *s, D41Frame *f, SparkStatus st)
 
 static SparkStatus DfWaveEnd(void *m, void *fv)
 {
-	D41Frame *f = (D41Frame *)fv;
+	D41Frame *f = fv;
 	f->wave_active = 0u;
 	return DfEndWave((D41ModelState *)m, f, SPARK_STATUS_OK);
 }
 
 static SparkStatus D41StageEnd(void *m, void *fv, SparkStatus st)
 {
-	D41Frame *f = (D41Frame *)fv;
+	D41Frame *f = fv;
 	if (f->wave_active) {
 		f->wave_active = 0u;
 		return DfEndWave((D41ModelState *)m, f, st);
@@ -851,7 +860,7 @@ static SparkStatus D41StageEnd(void *m, void *fv, SparkStatus st)
 
 static SparkStatus D41StageEngram(void *m, void *fv, uint32_t w)
 {
-	D41ModelState *s = (D41ModelState *)m;
+	D41ModelState *s = m;
 	DfSyncFrame(s, (const D41Frame *)fv);
 	return D41EngramApply(s, w);
 }

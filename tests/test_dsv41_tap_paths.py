@@ -56,7 +56,7 @@ def functions(text):
     return result
 
 
-def run_fm08_c11_sanitizer() -> int:
+def run_fm08_c11_sanitizer(tp: int = 16) -> int:
     cc = os.environ.get("CC", "cc")
     subprocess.run(
         ["make", "-s", "build/skl2_dsv41_embedded.h", "build/skl2_norm_embedded.h",
@@ -72,7 +72,7 @@ def run_fm08_c11_sanitizer() -> int:
         has_san = subprocess.run([cc, "-std=c11", *san, str(probe_c), "-o", str(probe_b)], capture_output=True).returncode == 0
         cmd = [
             cc, "-std=c11", "-O1", "-g", "-Wall", "-Wextra", "-Werror", "-D_GNU_SOURCE",
-            "-DSPARKPIPE_SKL2_HOST_LAUNCH", "-DDSV41_FLASH_TP_DEGREE=16u", '-DDSV41_FLASH_CONTRACT_SHA256="0000"',
+            "-DSPARKPIPE_SKL2_HOST_LAUNCH", f"-DDSV41_FLASH_TP_DEGREE={tp}u", '-DDSV41_FLASH_CONTRACT_SHA256="0000"',
             *(san if has_san else []), "-I.", "-Ibuild", "-Iinclude", "-Isrc", "-Itests/cuda_stub",
             "-Imodules/dsv41_flash_resident_decode_stage/include", "-Imodel-families/dsv41_flash/source",
             "-Imodel-families/dsv41_flash/include", "-Imodel-families/common/include",
@@ -113,7 +113,7 @@ def main():
         print(f"FAIL {failure}")
     if failures:
         return 1
-    if run_fm08_c11_sanitizer() != 0:
+    if run_fm08_c11_sanitizer(16) != 0 or run_fm08_c11_sanitizer(8) != 0:
         return 1
     print(f"PASS dsv41 tap paths: tap_slab read only by {sorted(name for name in readers if name)}")
     return 0

@@ -4,7 +4,7 @@
 static SparkStatus D41DenseManifest(const struct SparkWeightdManifest *m, void *ctx)
 {
 	(void)ctx;
-	if (!m || m->range_count != 0u)
+	if (!m || m->range_count)
 		return DfFail(SPARK_STATUS_SCHEMA_ERROR, "expected zero-range .experts manifest");
 	return SPARK_STATUS_OK;
 }
@@ -14,7 +14,7 @@ static SparkStatus D41SliceEntry(SparkWeightdLazyPack *pack, const D41PackEntry 
 	uint64_t off = e->payload_offset, b = scale ? e->scale_bytes : e->payload_bytes;
 	if (scale)
 		off = e->scale_offset;
-	if (!b || SparkWeightdLazyPackSlice(pack, off, b, out) != SPARK_STATUS_OK || !*out)
+	if (!b || SparkWeightdLazyPackSlice(pack, off, b, out) || !*out)
 		SPARK_FAIL(SPARK_STATUS_PARSE_ERROR);
 	return SPARK_STATUS_OK;
 }
@@ -34,9 +34,9 @@ static inline uint64_t DfSl4(uint32_t rf, uint32_t rows, uint32_t cf, uint32_t c
 
 static uint32_t DfFp8GeomOk(const D41PackEntry *e, uint32_t rf, uint32_t cf, uint32_t rows, uint32_t cols)
 {
-	if (e->rows % D41_FP8_BLOCK != 0u || e->columns % D41_FP8_BLOCK != 0u || !rows || !cols)
+	if (e->rows % D41_FP8_BLOCK || e->columns % D41_FP8_BLOCK || !rows || !cols)
 		return 0u;
-	if (rf % D41_FP8_BLOCK != 0u || cf % D41_FP8_BLOCK != 0u || cols % D41_FP8_BLOCK != 0u)
+	if (rf % D41_FP8_BLOCK || cf % D41_FP8_BLOCK || cols % D41_FP8_BLOCK)
 		return 0u;
 	if (rf > e->rows || rows > e->rows - rf)
 		return 0u;
@@ -87,9 +87,9 @@ static SparkStatus DfFp8(DfBindCtx *b, uint32_t kind, D41Fp8Linear *out, uint64_
 {
 	const D41PackEntry *e = D41Find(b->s, kind, b->layer);
 	const void *ps[2] = {0, 0};
-	if (!e || D41SliceEntry(b->lp, e, 0u, &ps[0]) != SPARK_STATUS_OK ||
-		D41SliceEntry(b->lp, e, 1u, &ps[1]) != SPARK_STATUS_OK ||
-		DfFp8At(b, e, ps, out, rfc_nw) != SPARK_STATUS_OK)
+	if (!e || D41SliceEntry(b->lp, e, 0u, &ps[0]) ||
+		D41SliceEntry(b->lp, e, 1u, &ps[1]) ||
+		DfFp8At(b, e, ps, out, rfc_nw))
 		return DfFail(SPARK_STATUS_PARSE_ERROR, "layer %u kind %u invalid fp8 slice", b->layer, kind);
 	return SPARK_STATUS_OK;
 }
@@ -127,7 +127,7 @@ static SparkStatus DfBindLayerRaw(D41ModelState *s, SparkWeightdLazyPack *lp, ui
 			continue;
 		const D41PackEntry *e = D41Find(s, kDfRawBinds[t].kind, i);
 		const void *p = 0;
-		if (!e || D41SliceEntry(lp, e, kDfRawBinds[t].sc, &p) != SPARK_STATUS_OK)
+		if (!e || D41SliceEntry(lp, e, kDfRawBinds[t].sc, &p))
 			return DfFail(SPARK_STATUS_PARSE_ERROR, "layer %u missing tensor %u", i, kDfRawBinds[t].kind);
 		memcpy((uint8_t *)l + kDfRawBinds[t].off, &p, sizeof(p));
 	}
@@ -204,15 +204,15 @@ static SparkStatus df_init_engram_copy(D41ModelState *s, uint64_t off, uint64_t 
 	uint64_t ch = 32ull << 20;
 	uint8_t *bn = malloc((size_t)(b < ch ? b : ch));
 	SparkStatus st = bn ? SPARK_STATUS_OK : SPARK_STATUS_CAPACITY_EXCEEDED;
-	for (uint64_t d = 0u; d < b && st == SPARK_STATUS_OK; d += ch) {
+	for (uint64_t d = 0u; d < b && !st; d += ch) {
 		uint64_t pc = b - d < ch ? b - d : ch;
 		st = D41ReadFile(s->engram_path, off + d, bn, pc);
-		if (st == SPARK_STATUS_OK &&
-			DfSyncCopy(tgt + d, bn, (size_t)pc, SPARK_GPU_COPY_HOST_TO_DEVICE) != SPARK_GPU_SUCCESS)
+		if (!st &&
+			DfSyncCopy(tgt + d, bn, (size_t)pc, SPARK_GPU_COPY_HOST_TO_DEVICE))
 			st = SPARK_STATUS_IO_ERROR;
 	}
 	free(bn);
-	if (st != SPARK_STATUS_OK)
+	if (st)
 		SPARK_FAIL(st);
 	return SPARK_STATUS_OK;
 }
@@ -281,7 +281,7 @@ static SparkStatus DfOpenEngramRows(D41ModelState *s)
 		SparkRowFileOptions opt = {em->payload_offset, em->rows, D41_ENGRAM_HEAD_DIM,
 			D41_ENGRAM_CACHE_ROWS, D41_ENGRAM_READERS, 0u};
 		SparkStatus st = SparkRowFileOpen(s->engram_path, &opt, &s->engram_file[w]);
-		if (st != SPARK_STATUS_OK)
+		if (st)
 			return DfFail(st, "engram rows layer %u in %s open failed status=%d",
 				w == 0u ? 1u : 14u, s->engram_path, (int32_t)st);
 	}
@@ -295,7 +295,7 @@ static SparkStatus df_alloc_engram_bufs(D41ModelState *s)
 	s->engram_calls = calloc(2u * ((size_t)s->base.max_rows + 1u), sizeof(D41EngramCall));
 	if (!s->engram_calls)
 		SPARK_FAIL(SPARK_STATUS_CAPACITY_EXCEEDED);
-	D41_TRY(DfHostMap((void **)&s->engram_ids_host, (void **)&s->engram_ids, ids));
+	D41_TRY(DfHostMap((void **)&s->engram_ids_host, (void **)&s->engram_ids, ids + sizeof(uint64_t)));
 	D41_TRY(DfHostMap((void **)&s->engram_rows_host, (void **)&s->engram_rows, rows));
 	if (s->base.max_rows <= SPARK_STAGE_RUNNER_GRAPH_ROWS)
 		return SPARK_STATUS_OK;
@@ -306,7 +306,7 @@ static SparkStatus df_alloc_engram_bufs(D41ModelState *s)
 	pthread_mutex_init(&s->engram_ahead.lock, 0);
 	pthread_cond_init(&s->engram_ahead.wake, 0);
 	pthread_cond_init(&s->engram_ahead.done, 0);
-	if (pthread_create(&s->engram_ahead.thread, 0, D41EngramAheadWork, s) != 0)
+	if (pthread_create(&s->engram_ahead.thread, 0, D41EngramAheadWork, s))
 		SPARK_FAIL(SPARK_STATUS_CAPACITY_EXCEEDED);
 	s->engram_ahead.started = 1u;
 	return SPARK_STATUS_OK;
@@ -337,7 +337,7 @@ static SparkStatus DfInitBackupCells(D41ModelState *s, uint64_t g13, uint64_t g2
 	uint64_t cb = (uint64_t)D41_LOCAL_EXPERTS * (g13 + g2), tc = 0u, off = 0u;
 	for (uint32_t i = 0u; i < bl; ++i)
 		tc += D41BackupCopies(i);
-	if (SparkGpuMalloc((void **)&s->backup_cells, tc * cb) != SPARK_GPU_SUCCESS) {
+	if (SparkGpuMalloc((void **)&s->backup_cells, tc * cb)) {
 		s->backup_cells = 0;
 		return DfFail(SPARK_STATUS_CAPACITY_EXCEEDED, "failed allocating %" PRIu64 " backup bytes", tc * cb);
 	}
@@ -373,7 +373,7 @@ static SparkStatus DfPackLayerCells(D41ModelState *s, uint32_t i, uint8_t * cons
 		uint64_t bm = D41CellPackBytes(groups, rows[m], cols[m]), pb = (uint64_t)groups * rows[m] * cols[m] / 2u;
 		uint8_t *tgt = place[m];
 		if (tgt) {
-			if (DfSyncCopy(scratch, tgt, bm, SPARK_GPU_COPY_DEVICE_TO_DEVICE) != SPARK_GPU_SUCCESS ||
+			if (DfSyncCopy(scratch, tgt, bm, SPARK_GPU_COPY_DEVICE_TO_DEVICE) ||
 				D41CellPackMxfp4(scratch, scratch + pb, tgt, groups, rows[m], cols[m], 0) != LM_LAUNCH_OK)
 				SPARK_FAIL(SPARK_STATUS_INTERNAL_ERROR);
 		} else {
@@ -399,9 +399,9 @@ static uint32_t DfCellEntryOk(const D41PackEntry *e, uint32_t groups, uint32_t r
 }
 
 static SparkStatus DfScanCells(D41ModelState *s, SparkWeightdLazyPack *lp, uint8_t *place[][2],
-	const uint64_t bytes[2], uint64_t sep_inp[2])
+	uint64_t bytes[2], uint64_t sep_inp[2])
 {
-	const uint32_t kinds[2] = {SPARK_DSV41_FLASH_STAGEPACK_TENSOR_EXPERT_W13_SLICE,
+	uint32_t kinds[2] = {SPARK_DSV41_FLASH_STAGEPACK_TENSOR_EXPERT_W13_SLICE,
 		SPARK_DSV41_FLASH_STAGEPACK_TENSOR_EXPERT_W2_SLICE};
 	uint32_t whole = s->moe_whole, groups = whole ? D41_LOCAL_EXPERTS : D41_EXPERTS;
 	uint32_t rows[2];
@@ -443,15 +443,15 @@ static SparkStatus D41PackCells(D41ModelState *s, SparkWeightdLazyPack *lp)
 	if (!ok0 || !ok1)
 		return DfFail(SPARK_STATUS_CAPACITY_EXCEEDED, "failed allocating %" PRIu64 " cell bytes", si[0]);
 	SparkStatus st = SPARK_STATUS_OK;
-	for (uint32_t i = 0u; i < D41_LAYERS && st == SPARK_STATUS_OK; ++i)
+	for (uint32_t i = 0u; i < D41_LAYERS && !st; ++i)
 		st = DfPackLayerCells(s, i, place[i], scratch, &sep);
-	if (st == SPARK_STATUS_OK && D41_BACKUP_LAYERS != 0u && whole)
+	if (!st && D41_BACKUP_LAYERS && whole)
 		st = DfInitBackupCells(s, bytes[0] / groups, bytes[1] / groups);
-	if (SparkGpuDeviceSynchronize() != SPARK_GPU_SUCCESS && st == SPARK_STATUS_OK)
+	if (SparkGpuDeviceSynchronize() && !st)
 		st = SPARK_STATUS_INTERNAL_ERROR;
 	if (scratch)
 		SparkGpuFree(scratch);
-	if (st != SPARK_STATUS_OK)
+	if (st)
 		SPARK_FAIL(st);
 	fprintf(stderr, "DSV41-CELLS rank=%u experts=%s in_place_bytes=%" PRIu64 " separate_bytes=%" PRIu64 "\n",
 		s->base.tp_rank, whole ? "whole" : "slices", si[1], s->cells_bytes);
