@@ -5,6 +5,10 @@
 #define LmGemmLaunchAsymmetricC H1RecordGemmLaunchAsymmetricC
 #define LmGemmWeightOnlyLaunchModeC H1RecordGemmWeightOnlyLaunchModeC
 #include "model-families/k3/source/slice.h"
+#define K3LaunchSlice12(w, st, b, fl, lc, rw, sq, cm, pk, cx, mp, sm) \
+	K3LaunchSliceC(&(const K3StageArgs){ (w), (st), (b), 0, 0, 0, 0, (fl), (lc), (rw), 0u, (sq), (cm), (pk), (cx), (mp), (void *)(uintptr_t)(sm) })
+#define K3FoldAccepted12(w, st, b, fl, lc, sq, rb, ri, ac, sr, mp, sm) \
+	K3FoldAcceptedC(&(const K3StageArgs){ (w), (st), (b), 0, (rb), (ri), (ac), (fl), (lc), (sr), 0u, (sq), 0u, 0u, 0u, (mp), (void *)(uintptr_t)(sm) })
 
 #include <stdalign.h>
 #include <stdio.h>
@@ -225,7 +229,7 @@ int main(void)
 		state.tap_row_stride = 2u * K3_HIDDEN;
 		state.tap_active = 1u;
 		b.sequence_row_begin = 0;
-		status = K3LaunchSliceC(&weights[0], &state, &b, 0u, 1u, 1u, 1u, 1u, ROUTES, 1u, 1u, 0);
+		status = K3LaunchSlice12(&weights[0], &state, &b, 0u, 1u, 1u, 1u, 1u, ROUTES, 1u, 1u, 0);
 		if ( status != LM_LAUNCH_OK ) { printf("FAIL truth run %d\n", status); return 1; }
 		memcpy(truth_state, kda_state, sizeof(truth_state));
 		memcpy(truth_q, q_window, sizeof(truth_q));
@@ -242,12 +246,12 @@ int main(void)
 		memcpy(hidden, hidden_saved, sizeof(hidden_saved));
 		LmHostGemmReset();
 		b.sequence_row_begin = two_run;
-		status = K3LaunchSliceC(&weights[0], &state, &b, 0u, 1u, 2u, 1u, 0u, ROUTES, 1u, 1u, 0);
+		status = K3LaunchSlice12(&weights[0], &state, &b, 0u, 1u, 2u, 1u, 0u, ROUTES, 1u, 1u, 0);
 		if ( status != LM_LAUNCH_OK ) { printf("FAIL verify run %d\n", status); return 1; }
 		for ( byte = 0u; byte < sizeof(kda_state); ++byte )
 			if ( kda_state[byte] != 0u ) ++mismatch;
 		printf("verify_untouched %u\n", mismatch);
-		status = K3FoldAcceptedC(&weights[0], &state, &b, 0u, 1u, 1u, vbegin, 0, vcount, 2u, 1u, 0);
+		status = K3FoldAccepted12(&weights[0], &state, &b, 0u, 1u, 1u, vbegin, 0, vcount, 2u, 1u, 0);
 		if ( status != LM_LAUNCH_OK ) { printf("FAIL fold %d\n", status); return 1; }
 		mismatch = 0u;
 		for ( byte = 0u; byte < sizeof(kda_state); ++byte )
@@ -270,7 +274,7 @@ int main(void)
 	}
 	for ( layer = 0u; layer < SLICE_LAYERS; ++layer )
 	{
-		status = K3LaunchSliceC(&weights[layer], &state, &b, layer, 1u, ROWS, ROWS, 1u, ROUTES, 1u, 1u, 0);
+		status = K3LaunchSlice12(&weights[layer], &state, &b, layer, 1u, ROWS, ROWS, 1u, ROUTES, 1u, 1u, 0);
 		if ( status != LM_LAUNCH_OK )
 		{
 			printf("FAIL layer %u status %d\n", layer, (int)status);

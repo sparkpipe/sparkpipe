@@ -28,7 +28,7 @@ static SparkStatus DfCheckPackDir(const D41ModelState *s, const char *path)
 	};
 	uint32_t at = 0u;
 	int32_t chk = SparkDsv41FlashStagePackDirectoryCheck(&s->header, s->entries, &at);
-	if (chk == 0)
+	if (!chk)
 		return SPARK_STATUS_OK;
 	if (chk == SPARK_DSV41_FLASH_STAGEPACK_CHECK_GLOBALS)
 		return DfFail(SPARK_STATUS_SCHEMA_ERROR, "%s lacks embedding, final norm or head", path);
@@ -71,7 +71,7 @@ static uint64_t DfPlanPersistPrefix(D41ModelState *s, uint8_t *base)
 	uint64_t own_ok = D41_OWN_ROWS_MIN <= r ? 1u : 0u, ro_ok = ro * own_ok, nro_ok = (1u - ro) * own_ok;
 	uint64_t mx_ok = D41_MX_MIN_ROWS <= r ? 1u : 0u, hd2 = D41_HEAD_DIM * 2u;
 	uint64_t ob_n = nro_ok * D41_LAYERS * D41_TP * D41_HIDDEN * D41_WO_A_ROWS;
-	const uint64_t pa[] = {
+	uint64_t pa[] = {
 		r * D41K_HC * D41_HIDDEN * 2u, own_ok * r * D41K_HC * D41_HIDDEN * 2u, own_ok * r * D41K_HC * 4u,
 		own_ok * rp * D41_HIDDEN * 2u, own_ok * rp * D41_HIDDEN * 2u,
 		own_ok * rp * (D41_QLORA + D41_HEAD_DIM) * 2u,
@@ -92,7 +92,7 @@ static uint64_t DfPlanPersistMid(D41ModelState *s, uint8_t *base)
 	uint64_t off = DfPlanPersistPrefix(s, base);
 	uint64_t r = s->base.max_rows, sl = s->base.slots, hd2 = D41_HEAD_DIM * 2u;
 	uint64_t mix_r = r < 64u ? 5u * r : (320u > r ? 320u : r);
-	const uint64_t pm[] = {
+	uint64_t pm[] = {
 		r * D41_HIDDEN * 2u, r * D41_HIDDEN * 2u, r * hd2, r * hd2,
 		mix_r * LM_HC_SINKHORN_PARTIALS(D41K_HC) * 4u, r * 4u, 4u,
 		r * D41K_HC * 4u, r * D41K_HC * 4u, r * 64u, r * D41K_HC * 4u, r * 64u,
@@ -118,7 +118,7 @@ static uint64_t DfPlanPersistent(D41ModelState *s, uint8_t *base)
 	uint64_t arows = DfPlanAttnRows(s);
 	uint64_t mg_b = D41_TP * (s->moe_whole ? mg_r * D41_HIDDEN : r * D41_HIDDEN_SLICE) * 2u;
 	(void)routes;
-	const uint64_t pb[] = {
+	uint64_t pb[] = {
 		(uint64_t)D41_LAYERS * D41_VERIFY_ROWS * hd2,
 		(uint64_t)D41_PAIR_CACHES * D41_VERIFY_ROWS * D41_HEAD_DIM * 4u,
 		(uint64_t)D41_PAIR_CACHES * D41_VERIFY_ROWS * D41_HEAD_DIM * 4u,
@@ -152,7 +152,7 @@ static uint64_t DfPlanOverlayEngram(D41ModelState *s, uint8_t *ov)
 	uint64_t sparse = (D41_ROWS && !D41_ENGRAM_DISK && D41_OWN_ROWS_MIN <= r) ? 1u : 0u;
 	uint64_t omax = (r + D41_OWN_ROWS_STEP - 1u) / D41_OWN_ROWS_STEP * (D41_OWN_ROWS_STEP / D41_TP);
 	uint64_t es_b = sparse * D41_TP * omax * D41_ENGRAM_COLUMNS * D41K_ENGRAM_RECORD_BYTES;
-	const uint64_t eng[] = {
+	uint64_t eng[] = {
 		erows * D41_HIDDEN * 2u, es_b, es_b,
 		r * D41_ENGRAM_KV_ROWS * 2u, r * D41_ENGRAM_KV_LOCAL * 2u, r * D41_ENGRAM_KV_ROWS * 2u
 	};
@@ -171,7 +171,7 @@ static uint64_t DfPlanOverlayFront(D41ModelState *s, uint8_t *ov)
 	uint64_t wgm = wga > wgb ? wga : wgb, qg_w = D41_LOCAL_HEADS * D41_HEAD_DIM + D41_INDEX_PACK;
 	uint64_t gi_b = (wh * wgm + sp_only * r * 2u * D41_LOCAL_HEADS * D41_HEAD_DIM) * 2u;
 	uint64_t qg_b = D41_ROWS ? r * D41_INDEX_PACK * 2u : D41_TP * r * (wh * D41_INDEX_PACK + sp_only * qg_w) * 2u;
-	const uint64_t attn[] = {
+	uint64_t attn[] = {
 		r * D41_QLORA * 2u, r * D41_QLORA * 2u, DfPlanAttnRows(s) * qg_w * 2u, qg_b,
 		r * D41_INDEX_DIM * 2u, r * D41_LOCAL_INDEX_HEADS * D41_INDEX_DIM * 2u,
 		r * D41_INDEX_HEADS * D41_INDEX_DIM * 2u, r * D41_INDEX_HEADS * 2u,
@@ -194,7 +194,7 @@ static uint64_t D41StagePlan(void *m, uint8_t *base, uint32_t lane)
 	D41ModelState *s = (D41ModelState *)m;
 	(void)lane;
 	uint64_t r = s->base.max_rows, routes = r * D41_TOPK, mw = s->moe_whole ? D41_HIDDEN : D41_HIDDEN_SLICE;
-	const uint64_t moe[] = {
+	uint64_t moe[] = {
 		r * D41_EXPERTS * 4u, routes * 4u, routes * 4u, routes * 4u, s->moe_whole ? routes * 4u : 0u,
 		(D41_EXPERTS + 1u) * 4u, routes * 4u, routes * 4u, (D41_EXPERTS + 1u) * 4u, (D41_EXPERTS + 1u) * 4u,
 		s->moe_whole ? 0u : routes * 2u * D41_EXPERT_SLICE * 2u,
@@ -221,7 +221,7 @@ static SparkStatus D41ReadFile(const char *path, uint64_t off, void *tgt, uint64
 	SparkStatus st = (fseeko(f, (off_t)off, SEEK_SET) == 0 && fread(tgt, 1u, (size_t)bytes, f) == bytes) ?
 		SPARK_STATUS_OK : SPARK_STATUS_IO_ERROR;
 	fclose(f);
-	if (st != SPARK_STATUS_OK)
+	if (st)
 		SPARK_FAIL(st);
 	return SPARK_STATUS_OK;
 }
@@ -243,12 +243,12 @@ static SparkStatus D41Sibling(const char *p, const char *n, char *out, size_t ca
 	if (!p || !n || !out || !cap)
 		SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
 	const char *sl = strrchr(p, '/');
-	const size_t dl = sl ? (size_t)(sl - p) : 1u, nl = strlen(n);
+	size_t dl = sl ? (size_t)(sl - p) : 1u, nl = strlen(n);
 	if (dl > (size_t)INT32_MAX || dl >= cap || nl >= cap - dl - 1u) {
 		out[0] = '\0';
 		SPARK_FAIL(SPARK_STATUS_CAPACITY_EXCEEDED);
 	}
-	const int32_t rc = snprintf(out, cap, "%.*s/%s", (int32_t)dl, sl ? p : ".", n);
+	int32_t rc = snprintf(out, cap, "%.*s/%s", (int32_t)dl, sl ? p : ".", n);
 	if (rc < 0 || (size_t)rc >= cap) {
 		out[0] = '\0';
 		SPARK_FAIL(SPARK_STATUS_CAPACITY_EXCEEDED);
@@ -331,8 +331,8 @@ static uint32_t DfLoadPlacementIds(const char *path, uint16_t *ids)
 {
 	uint64_t tbl = (uint64_t)D41_LAYERS * D41_EXPERTS;
 	uint32_t head[5];
-	if (D41ReadFile(path, 0u, head, sizeof(head)) != SPARK_STATUS_OK ||
-		D41ReadFile(path, sizeof(head), ids, tbl * 2u) != SPARK_STATUS_OK)
+	if (D41ReadFile(path, 0u, head, sizeof(head)) ||
+		D41ReadFile(path, sizeof(head), ids, tbl * 2u))
 		return 0u;
 	if (head[0] != SPARK_DSV41_FLASH_EXPERT_PLACEMENT_MAGIC || head[1] != 1u)
 		return 0u;
@@ -373,7 +373,7 @@ static SparkStatus df_open_placement(D41ModelState *s, const char *pack_path)
 	}
 	for (uint64_t i = 0u; i < tbl; ++i)
 		ids[i] = (uint16_t)(i % D41_EXPERTS);
-	uint32_t placed = (s->header.flags & SPARK_DSV41_FLASH_STAGEPACK_FLAG_PLACED_EXPERTS) != 0u;
+	uint32_t placed = (s->header.flags & SPARK_DSV41_FLASH_STAGEPACK_FLAG_PLACED_EXPERTS);
 	uint32_t valid = DfReadPlacement(path, placed, ids, maps);
 	free(ids);
 	if (valid)
@@ -384,14 +384,14 @@ static SparkStatus df_open_placement(D41ModelState *s, const char *pack_path)
 			path, D41_TP, D41_LOCAL_EXPERTS);
 	}
 	SparkStatus st = SPARK_STATUS_OK;
-	if (SparkGpuMalloc((void **)&s->expert_owner, mb) != SPARK_GPU_SUCCESS ||
-		DfSyncCopy(s->expert_owner, maps, mb, SPARK_GPU_COPY_HOST_TO_DEVICE) != SPARK_GPU_SUCCESS)
+	if (SparkGpuMalloc((void **)&s->expert_owner, mb) ||
+		DfSyncCopy(s->expert_owner, maps, mb, SPARK_GPU_COPY_HOST_TO_DEVICE))
 		st = SPARK_STATUS_CAPACITY_EXCEEDED;
 	s->expert_slot = s->expert_owner + tbl;
 	s->expert_backup = s->expert_owner + 2u * tbl;
 	s->expert_group = s->expert_owner + (2u + D41_BACKUP_COPIES) * tbl;
 	free(maps);
-	if (st != SPARK_STATUS_OK)
+	if (st)
 		SPARK_FAIL(st);
 	return SPARK_STATUS_OK;
 }
@@ -407,9 +407,9 @@ static SparkStatus DfUploadEngramNums(D41ModelState *s, const uint64_t rows[2], 
 		e->table_rows = rows[w];
 		e->first_row = first;
 		e->local_rows = rem < part ? rem : part;
-		if (SparkGpuMalloc((void **)&e->multipliers, mul_b) != SPARK_GPU_SUCCESS ||
-			SparkGpuMalloc((void **)&e->primes, col_b) != SPARK_GPU_SUCCESS ||
-			SparkGpuMalloc((void **)&e->offsets, col_b) != SPARK_GPU_SUCCESS)
+		if (SparkGpuMalloc((void **)&e->multipliers, mul_b) ||
+			SparkGpuMalloc((void **)&e->primes, col_b) ||
+			SparkGpuMalloc((void **)&e->offsets, col_b))
 			SPARK_FAIL(SPARK_STATUS_CAPACITY_EXCEEDED);
 		if (DfSyncCopy(e->multipliers, num + w * D41_ENGRAM_MULTIPLIERS, mul_b, SPARK_GPU_COPY_HOST_TO_DEVICE) ||
 			DfSyncCopy(e->primes, num + 8u + w * D41_ENGRAM_COLUMNS, col_b, SPARK_GPU_COPY_HOST_TO_DEVICE) ||
@@ -431,19 +431,20 @@ static SparkStatus df_open_engram_tables(D41ModelState *s, const char *pack_path
 		D41ReadFile(path, sizeof(head), rows, sizeof(rows)) == SPARK_STATUS_OK &&
 		D41ReadFile(path, sizeof(head) + sizeof(rows), num, sizeof(num)) == SPARK_STATUS_OK;
 	uint32_t hd_ok = rd_ok && head[0] == D41_ENGRAM_TABLES_MAGIC && head[1] == 1u;
-	if (!hd_ok || head[2] != D41_VOCAB || head[3] != D41_ENGRAM_COLUMNS)
+	uint32_t lim_ok = head[4] < D41_VOCAB && rows[0] && rows[1];
+	if (!hd_ok || !lim_ok || head[2] != D41_VOCAB || head[3] != D41_ENGRAM_COLUMNS)
 		return DfFail(SPARK_STATUS_PARSE_ERROR, "%s is not the engram hash table file", path);
 	s->engram_pad = (int32_t)head[4];
 	int32_t *map = malloc(mb);
-	if (!map || D41ReadFile(path, sizeof(head) + sizeof(rows) + sizeof(num), map, mb) != SPARK_STATUS_OK) {
+	if (!map || D41ReadFile(path, sizeof(head) + sizeof(rows) + sizeof(num), map, mb)) {
 		free(map);
 		SPARK_FAIL(SPARK_STATUS_PARSE_ERROR);
 	}
 	SparkGpuError ge = SparkGpuMalloc((void **)&s->token_map, mb);
-	if (ge == SPARK_GPU_SUCCESS)
+	if (!ge)
 		ge = DfSyncCopy(s->token_map, map, mb, SPARK_GPU_COPY_HOST_TO_DEVICE);
 	free(map);
-	if (ge != SPARK_GPU_SUCCESS)
+	if (ge)
 		SPARK_FAIL(SPARK_STATUS_CAPACITY_EXCEEDED);
 	return DfUploadEngramNums(s, rows, num);
 }
@@ -453,7 +454,7 @@ static SparkStatus DfOpenEngramShard(D41ModelState *s, const char *pack_path)
 	char sha_path[1100];
 	D41PackHeader h = {0};
 	D41_TRY(D41Sibling(pack_path, "engram.spengram", s->engram_path, sizeof(s->engram_path)));
-	const int32_t sn = snprintf(sha_path, sizeof(sha_path), "%s.digest", s->engram_path);
+	int32_t sn = snprintf(sha_path, sizeof(sha_path), "%s.digest", s->engram_path);
 	if (sn < 0 || (size_t)sn >= sizeof(sha_path))
 		SPARK_FAIL(SPARK_STATUS_CAPACITY_EXCEEDED);
 	s->engram_bytes = D41FileBytes(s->engram_path);
@@ -465,15 +466,15 @@ static SparkStatus DfOpenEngramShard(D41ModelState *s, const char *pack_path)
 		fclose(f);
 	}
 	if (!s->engram_bytes || strlen(s->engram_sha256) != 64u ||
-		D41ReadFile(s->engram_path, 0u, &h, sizeof(h)) != SPARK_STATUS_OK || h.magic != 0x31474544u)
+		D41ReadFile(s->engram_path, 0u, &h, sizeof(h)) || h.magic != 0x31474544u)
 		return DfFail(SPARK_STATUS_NOT_FOUND, "engram shard %s or .digest missing", s->engram_path);
 	int32_t chk = SparkDsv41FlashEngramHeaderCheck(&h, &s->header, s->base.tp_rank, s->engram_bytes);
-	if (chk != 0 || D41ReadFile(s->engram_path, h.directory_offset, s->engram_entries,
-			sizeof(s->engram_entries)) != SPARK_STATUS_OK)
+	if (chk || D41ReadFile(s->engram_path, h.directory_offset, s->engram_entries,
+			sizeof(s->engram_entries)))
 		return DfFail(SPARK_STATUS_TARGET_MISMATCH, "engram shard %s mismatch rank %u/%u (check %d)",
 			s->engram_path, s->base.tp_rank, D41_TP, chk);
 	uint32_t at = 0u;
-	if (SparkDsv41FlashEngramDirectoryCheck(s->engram_entries, s->engram_bytes, &at) != 0)
+	if (SparkDsv41FlashEngramDirectoryCheck(s->engram_entries, s->engram_bytes, &at))
 		return DfFail(SPARK_STATUS_SCHEMA_ERROR, "engram shard %s entry %u invalid", s->engram_path, at);
 	return SPARK_STATUS_OK;
 }
@@ -560,8 +561,8 @@ static uint32_t DfCheckPackHeader(const D41PackHeader *h, uint32_t tp_rank, uint
 		h->directory_entry_bytes != sizeof(D41PackEntry) ||
 		h->codec_abi_version != SPARK_WEIGHT_CODEC_ABI_VERSION)
 		return 0u;
-	if ((h->flags & ~SPARK_DSV41_FLASH_STAGEPACK_KNOWN_FLAGS) != 0u || h->stage_count != 1u ||
-		h->stage_index != 0u || h->first_layer_index != 0u)
+	if ((h->flags & ~SPARK_DSV41_FLASH_STAGEPACK_KNOWN_FLAGS) || h->stage_count != 1u ||
+		h->stage_index || h->first_layer_index)
 		return 0u;
 	if (h->total_layer_count != D41_LAYERS || h->routed_expert_count != D41_EXPERTS ||
 		h->linear_weight_codec != SPARK_WEIGHT_CODEC_FP8_E4M3 ||
@@ -670,18 +671,18 @@ static SparkStatus df_init_configure(D41ModelState *s, const SparkStageRunnerCon
 	s->max_positions = c->kv_pages_per_sequence * D41_PAGE_TOKENS;
 	D41_TRY(df_init_dump(s));
 	uint64_t pb = D41FileBytes(c->rank_pack_path);
-	if (D41ReadFile(c->rank_pack_path, 0u, &s->header, sizeof(s->header)) != SPARK_STATUS_OK ||
+	if (D41ReadFile(c->rank_pack_path, 0u, &s->header, sizeof(s->header)) ||
 		!DfCheckPackHeader(&s->header, c->tp_rank, pb))
 		return DfFail(SPARK_STATUS_TARGET_MISMATCH, "%s invalid DSV4.1 pack for %u ranks",
 			c->rank_pack_path, D41_TP);
-	s->moe_whole = (s->header.flags & SPARK_DSV41_FLASH_STAGEPACK_FLAG_WHOLE_EXPERTS) != 0u;
+	s->moe_whole = (s->header.flags & SPARK_DSV41_FLASH_STAGEPACK_FLAG_WHOLE_EXPERTS);
 	if (s->moe_whole && !D41_WHOLE)
 		return DfFail(SPARK_STATUS_TARGET_MISMATCH, "%s whole experts unsupported on %u-rank sharded KV",
 			c->rank_pack_path, D41_TP);
 	int32_t idc = SparkDsv41FlashStagePackIdentityCheck(&s->header, DSV41_FLASH_CONTRACT_SHA256);
 	if (idc == SPARK_DSV41_FLASH_STAGEPACK_CHECK_CONTRACT)
 		idc = SparkDsv41FlashStagePackIdentityCheck(&s->header, SPARK_DSV41_FLASH_STAGEPACK_CONTRACT_1017_SHA256);
-	if (idc != 0)
+	if (idc)
 		return DfFail(SPARK_STATUS_TARGET_MISMATCH, "%s contract mismatch (%s, check %d)",
 			c->rank_pack_path, DSV41_FLASH_CONTRACT_SHA256, idc);
 	s->entries = malloc((size_t)s->header.tensor_count * sizeof(D41PackEntry));
@@ -694,7 +695,7 @@ static SparkStatus df_init_configure(D41ModelState *s, const SparkStageRunnerCon
 	D41_TRY(DfOpenEngramShard(s, c->rank_pack_path));
 	D41_TRY(df_open_placement(s, c->rank_pack_path));
 	if (SparkGpuMalloc(
-			(void **)&s->full_frequency, 2u * D41K_ROPE_PAIRS * sizeof(*s->full_frequency)) != SPARK_GPU_SUCCESS)
+			(void **)&s->full_frequency, 2u * D41K_ROPE_PAIRS * sizeof(*s->full_frequency)))
 		SPARK_FAIL(SPARK_STATUS_CAPACITY_EXCEEDED);
 	s->compress_frequency = s->full_frequency + D41K_ROPE_PAIRS;
 	D41_TRY(D41Frequencies(s->full_frequency));
