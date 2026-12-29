@@ -72,15 +72,6 @@
       "assign_in_cond": 0,
       "goto_count": 0
     },
-    "model-families/k3/source/bind.c": {
-      "max_nesting": 0,
-      "max_cognitive": 0,
-      "max_params": 12,
-      "max_bool_ops": 0,
-      "max_ternary_depth": 0,
-      "assign_in_cond": 0,
-      "goto_count": 0
-    },
     "model-families/k3/source/k3_resident_decode_stage_cuda.c": {
       "max_nesting": 3,
       "max_cognitive": 63,

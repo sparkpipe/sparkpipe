@@ -40,20 +40,6 @@
       "max_func_name_words": 6,
       "sibling_collisions": 1
     },
-    "model-families/dsv41_flash/include/sparkpipe/spark_dsv41_flash_stagepack.h": {
-      "long_func_names": 5,
-      "max_func_name_chars": 49,
-      "wordy_func_names": 25,
-      "max_func_name_words": 11,
-      "sibling_collisions": 0
-    },
-    "model-families/k3/source/k3_resident_decode_stage_cuda.c": {
-      "long_func_names": 0,
-      "max_func_name_chars": 28,
-      "wordy_func_names": 12,
-      "max_func_name_words": 6,
-      "sibling_collisions": 0
-    },
     "model-families/k3/source/layer.h": {
       "long_func_names": 0,
       "max_func_name_chars": 26,
@@ -80,13 +66,6 @@
       "max_func_name_chars": 43,
       "wordy_func_names": 71,
       "max_func_name_words": 8,
-      "sibling_collisions": 0
-    },
-    "runtime/device/nvrm/device_nvrm.c": {
-      "long_func_names": 0,
-      "max_func_name_chars": 37,
-      "wordy_func_names": 9,
-      "max_func_name_words": 7,
       "sibling_collisions": 0
     },
     "runtime/device/nvrm/spark_gpu_nvrm.c": {
@@ -227,13 +206,6 @@
       "max_func_name_chars": 26,
       "wordy_func_names": 12,
       "max_func_name_words": 9,
-      "sibling_collisions": 0
-    },
-    "tools/sparkpipe_pack.c": {
-      "long_func_names": 0,
-      "max_func_name_chars": 27,
-      "wordy_func_names": 23,
-      "max_func_name_words": 10,
       "sibling_collisions": 0
     }
   }
