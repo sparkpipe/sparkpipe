@@ -2,14 +2,6 @@
 
 #include "sparkpipe/spark_stage_runner_model.h"
 
-#ifdef __cplusplus
-extern "C" {
-#endif
-
-#if !defined(DSV41_FLASH_TP_DEGREE)
-#error "DSV41_FLASH_TP_DEGREE must name the rank count of this build: 16, 8 or 4"
-#endif
-
 #define SPARK_DSV41_FLASH_STAGE_TP_DEGREE DSV41_FLASH_TP_DEGREE
 #if defined(DSV41_FLASH_ROWS)
 #define SPARK_DSV41_FLASH_STAGE_KV_DEGREE 1u
@@ -28,7 +20,6 @@ extern "C" {
 #define SPARK_DSV41_FLASH_STAGE_RATIO1_CACHES 1u
 #define SPARK_DSV41_FLASH_STAGE_SHARD_GRAIN 8u
 #define SPARK_DSV41_FLASH_STAGE_A2A_HEADS 8u
-#define SPARK_DSV41_FLASH_STAGE_RECORD_FLOATS 514u
 #define SPARK_DSV41_FLASH_STAGE_ENGRAM_SPLIT_ROWS 16u
 #define SPARK_DSV41_FLASH_STAGE_MAX_POSITIONS 1048576u
 #define SPARK_DSV41_FLASH_STAGE_LANDING_KEYS(positions, ratio) \
@@ -41,7 +32,3 @@ extern "C" {
 
 const SparkStageRunnerModelInterface *SparkDsv41StageModel(void);
 #define SparkDsv41FlashStageModel SparkDsv41StageModel
-
-#ifdef __cplusplus
-}
-#endif

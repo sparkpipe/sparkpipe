@@ -1,8 +1,8 @@
 #include "sparkpipe/spark_inkling2_small_tp16_stage_model.h"
 
 #define INK2_TP SPARK_INKLING2_SMALL_TP16_STAGE_TP_DEGREE
-#define INK2_HIDDEN SPARK_INKLING2_SMALL_TP16_STAGE_HIDDEN
-#define INK2_LAYERS SPARK_INKLING2_SMALL_TP16_STAGE_LAYERS
+#define INK2_HIDDEN 4608u
+#define INK2_LAYERS 48u
 #define INK2_LOOP_START 0u
 #define INK2_LOOP_END 0u
 #define INK2_LOOP_PASSES 1u
@@ -14,7 +14,7 @@
 #define INK2_HEAD_DIM SPARK_INKLING2_SMALL_TP16_STAGE_HEAD_DIM
 #define INK2_EXPERTS 384u
 #define INK2_INTER 2304u
-#define INK2_PAGE_SLOTS SPARK_INKLING2_SMALL_TP16_STAGE_PAGE_SLOTS
+#define INK2_PAGE_SLOTS 64u
 #define INK2_QK_CLIP 22.627416997969522f
 #define INK2_REL_CLIP 8.0f
 #define INK2_LOGN_FLOOR 128000.0f
@@ -24,11 +24,9 @@
 
 #include "inkling2_stage.h"
 
-_Static_assert(INK2_KV_SLOT_BYTES == SPARK_INKLING2_SMALL_TP16_STAGE_SLOT_BYTES,
-	"KV slot is [K: 1 x 128][V: 1 x 128] bf16");
-_Static_assert(INK2_LOGICAL_LAYERS == SPARK_INKLING2_SMALL_TP16_STAGE_LAYERS,
-	"non-looped small uses 48 KV and conv layers");
+_Static_assert(INK2_KV_SLOT_BYTES == SPARK_INKLING2_SMALL_TP16_STAGE_SLOT_BYTES, "");
+_Static_assert(INK2_LOGICAL_LAYERS == 48u, "");
 
 SPARK_GPU_STAGE_DEFINE_INTERFACE(SparkInkling2SmallTp16StageModel, INK2_TAG, INK2_NAME, "official", Ink2Open,
-	Ink2Step, Ink2StepBegin,
-	Ink2StepLayer, Ink2StepEnd, Inkling2Frame, .lane = 0, .keep_rows = Ink2KeepRows, .tap_plan = Ink2TapPlan)
+	Ink2Step, Ink2StepBegin, Ink2StepLayer, Ink2StepEnd, Inkling2Frame,
+	.keep_rows = Ink2KeepRows, .tap_plan = Ink2TapPlan)

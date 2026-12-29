@@ -1,27 +1,11 @@
-#ifndef SPARKPIPE_SPARK_INKLING2_MINI_STAGE_MODEL_H
-#define SPARKPIPE_SPARK_INKLING2_MINI_STAGE_MODEL_H
+#pragma once
 
 #include "sparkpipe/spark_stage_runner_model.h"
 
-#ifdef __cplusplus
-extern "C" {
-#endif
-
-#define SPARK_INKLING2_MINI_STAGE_TP_DEGREE 1u
-#define SPARK_INKLING2_MINI_STAGE_PAGE_SLOTS 64u
-#define SPARK_INKLING2_MINI_STAGE_HIDDEN 2304u
-#define SPARK_INKLING2_MINI_STAGE_LAYERS 24u
-#define SPARK_INKLING2_MINI_STAGE_LOGICAL_LAYERS 48u
 #define SPARK_INKLING2_MINI_STAGE_KV_HEADS 8u
 #define SPARK_INKLING2_MINI_STAGE_HEAD_DIM 128u
 #define SPARK_INKLING2_MINI_STAGE_SLOT_BYTES (SPARK_INKLING2_MINI_STAGE_KV_HEADS * \
     SPARK_INKLING2_MINI_STAGE_HEAD_DIM * \
-    2u * 2u)
+    4u)
 
 const SparkStageRunnerModelInterface *SparkInkling2MiniStageModel(void);
-
-#ifdef __cplusplus
-}
-#endif
-
-#endif

@@ -1,15 +1,7 @@
-#ifndef SPARKPIPE_SPARK_LING3_STAGE_MODEL_H
-#define SPARKPIPE_SPARK_LING3_STAGE_MODEL_H
+#pragma once
 
 #include "sparkpipe/spark_stage_runner_model.h"
 
-#ifdef __cplusplus
-extern "C" {
-#endif
-
-#define SPARK_LING3_STAGE_TP_DEGREE 16u
-#define SPARK_LING3_STAGE_PAGE_SLOTS 64u
-#define SPARK_LING3_STAGE_VERIFY_ROWS 256u
 #if defined(LING31_FLASH) || defined(LINGSANTE31_FLASH) || defined(LINGSANTE31_FLASH_MXFP4)
 #define SPARK_LING3_STAGE_HIDDEN 4096u
 #define SPARK_LING3_STAGE_LAYERS 72u
@@ -27,9 +19,3 @@ extern "C" {
 #define SPARK_LING3_STAGE_KV_SLOT_BYTES ((SPARK_LING3_STAGE_LATENT + SPARK_LING3_STAGE_ROPE) * 2u)
 
 const SparkStageRunnerModelInterface *SparkLing3StageModel(void);
-
-#ifdef __cplusplus
-}
-#endif
-
-#endif
