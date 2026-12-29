@@ -9,15 +9,6 @@
     "max_stmts_per_line": 1
   },
   "files": {
-    "inference/kernels/dspark_draft_stage_common.h": {
-      "tokens": 14639,
-      "lines": 833,
-      "max_func_tokens": 746,
-      "max_func_lines": 25,
-      "long_lines": 202,
-      "max_line_chars": 493,
-      "packed_lines": 121
-    },
     "inference/runner/device_collective_tb5.c": {
       "tokens": 11788,
       "lines": 759,

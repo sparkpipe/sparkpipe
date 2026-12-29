@@ -4,10 +4,6 @@
     "hot_heap_allocs": 0
   },
   "files": {
-    "inference/kernels/dspark_draft_stage_common.h": {
-      "bare_int_types": 7,
-      "hot_heap_allocs": 15
-    },
     "inference/runner/device_collective_tb5.c": {
       "bare_int_types": 94,
       "hot_heap_allocs": 13
