@@ -9,15 +9,21 @@
 #include "sparkpipe/spark_k3_resident_decode_stage_cuda.h"
 #include "sparkpipe/spark_gpu.h"
 
-#define K3_SLICE_ASSERT(cond, msg) static_assert(cond, msg)
 
-#define K3_IS_KDA(layer) (K3_LAYER_KIND(layer) == LM_LAYER_RECURRENT)
-#define K3_IS_MLA(layer) (K3_LAYER_KIND(layer) == LM_LAYER_LATENT)
-#define K3_IS_ROUTED(layer) ((layer) >= K3_FIRST_ROUTED_LAYER)
-#define K3_IS_BOUNDARY(layer) (((layer) % K3_ATTNRES_BLOCK_SIZE) == 0u)
-#define K3_BANK(layer) ((layer) / K3_ATTNRES_BLOCK_SIZE)
-#define K3_ATTN_SOURCES(layer) ((((layer) - 1u) / K3_ATTNRES_BLOCK_SIZE) + 2u)
-#define K3_MLP_SOURCES(layer) (((layer) / K3_ATTNRES_BLOCK_SIZE) + 2u)
+#define K3_IS_KDA(layer) \
+	(K3_LAYER_KIND(layer) == LM_LAYER_RECURRENT)
+#define K3_IS_MLA(layer) \
+	(K3_LAYER_KIND(layer) == LM_LAYER_LATENT)
+#define K3_IS_ROUTED(layer) \
+	((layer) >= K3_FIRST_ROUTED_LAYER)
+#define K3_IS_BOUNDARY(layer) \
+	(((layer) % K3_ATTNRES_BLOCK_SIZE) == 0u)
+#define K3_BANK(layer) \
+	((layer) / K3_ATTNRES_BLOCK_SIZE)
+#define K3_ATTN_SOURCES(layer) \
+	((((layer) - 1u) / K3_ATTNRES_BLOCK_SIZE) + 2u)
+#define K3_MLP_SOURCES(layer) \
+	(((layer) / K3_ATTNRES_BLOCK_SIZE) + 2u)
 #define K3_OUT_SOURCES ((((K3_LAYERS) - 1u) / K3_ATTNRES_BLOCK_SIZE) + 2u)
 
 typedef struct K3SliceState
@@ -41,28 +47,24 @@ typedef struct K3SliceState
 	uint32_t fuse_shared_out;
 } K3SliceState;
 
-K3_SLICE_ASSERT(K3_KDA_LAYER_COUNT + K3_MLA_LAYER_COUNT == K3_LAYERS &&
+static_assert(K3_KDA_LAYER_COUNT + K3_MLA_LAYER_COUNT == K3_LAYERS &&
 	(90u - (90u / 4u)) == K3_KDA_LAYER_COUNT - 1u && ((K3_LAYERS - 1u) / 4u) == K3_MLA_LAYER_COUNT - 1u,
 	"k3 layer partition invariants");
 
 static inline void K3BindLayer(const K3LayerWeights *w, K3LayerBuffers *b)
 {
-#define K3_BF(f) b->f = w->f
-	K3_BF(attn_norm_weight); K3_BF(mlp_norm_weight); K3_BF(kda_qkv_beta_weight); K3_BF(kda_decay_down_weight);
-	K3_BF(kda_q_conv_weight); K3_BF(kda_k_conv_weight); K3_BF(kda_v_conv_weight); K3_BF(kda_decay_up_weight);
-	K3_BF(kda_decay_bias); K3_BF(kda_head_log_scale); K3_BF(kda_gate_weight); K3_BF(kda_out_norm_weight);
-	K3_BF(kda_out_weight); K3_BF(kda_out_scale); K3_BF(mla_q_down_weight); K3_BF(mla_q_down_scale);
-	K3_BF(mla_q_norm_weight); K3_BF(mla_q_up_weight); K3_BF(mla_q_up_scale); K3_BF(mla_kv_a_weight);
-	K3_BF(mla_kv_a_scale); K3_BF(mla_kv_a_norm_weight); K3_BF(mla_kv_b_value_weight); K3_BF(mla_q_b_weight);
-	K3_BF(mla_kv_b_key_full_weight); K3_BF(mla_kv_b_value_full_weight); K3_BF(mla_kv_b_scale); K3_BF(mla_gate_weight);
-	K3_BF(mla_out_weight); K3_BF(mla_out_scale); K3_BF(mla_index_query_weight); K3_BF(mla_index_key_weight);
-	K3_BF(mla_index_head_weight); K3_BF(mla_index_norm_weight); K3_BF(mla_index_norm_bias); K3_BF(router_weight);
-	K3_BF(router_bias); K3_BF(routed_down_weight); K3_BF(routed_down_scale); K3_BF(routed_up_weight);
-	K3_BF(routed_up_scale); K3_BF(routed_norm_weight); K3_BF(expert_w1_weight); K3_BF(expert_w2_weight);
-	K3_BF(expert_interleave); K3_BF(expert_tile_k); K3_BF(shared_w1_weight); K3_BF(shared_w1_scale);
-	K3_BF(shared_w2_weight); K3_BF(shared_w2_scale); K3_BF(dense_gate_up_weight); K3_BF(dense_gate_up_scale);
-	K3_BF(dense_down_weight); K3_BF(dense_down_scale); K3_BF(attnres_attn_weight); K3_BF(attnres_mlp_weight);
-#undef K3_BF
+	static_assert(offsetof(K3LayerWeights, router_bias) - offsetof(K3LayerWeights, attn_norm_weight) ==
+		offsetof(K3LayerBuffers, router_bias) - offsetof(K3LayerBuffers, attn_norm_weight), "k3 bind span 1");
+	static_assert(offsetof(K3LayerWeights, dense_down_scale) - offsetof(K3LayerWeights, routed_down_weight) ==
+		offsetof(K3LayerBuffers, dense_down_scale) - offsetof(K3LayerBuffers, routed_down_weight), "k3 bind span 2");
+	memcpy((char *)b + offsetof(K3LayerBuffers, attn_norm_weight),
+		(const char *)w + offsetof(K3LayerWeights, attn_norm_weight),
+		offsetof(K3LayerWeights, router_bias) + sizeof(w->router_bias) - offsetof(K3LayerWeights, attn_norm_weight));
+	memcpy((char *)b + offsetof(K3LayerBuffers, routed_down_weight),
+		(const char *)w + offsetof(K3LayerWeights, routed_down_weight),
+		offsetof(K3LayerWeights, dense_down_scale) + sizeof(w->dense_down_scale) - offsetof(K3LayerWeights, routed_down_weight));
+	b->attnres_attn_weight = w->attnres_attn_weight;
+	b->attnres_mlp_weight = w->attnres_mlp_weight;
 }
 
 static inline void K3BindLayerState(const K3SliceState *st, uint32_t layer, K3LayerBuffers *b)
@@ -370,7 +372,7 @@ static inline int32_t K3SchedMlp(K3SliceCtx *c, uint32_t layer)
 	return status;
 }
 
-static inline int32_t K3SchedPairMlaWindows(K3SliceCtx *c, uint32_t layer)
+static inline int32_t K3PairMlaWin(K3SliceCtx *c, uint32_t layer)
 {
 	K3LayerBuffers *a = c->buffers[K3_LANE_A], *b = c->buffers[K3_LANE_B];
 	const uint32_t rows_a = c->rows[K3_LANE_A], rows_b = c->rows[K3_LANE_B], windows = K3LayerMlaPasses(a), landing = a->shard_gather_windows > 1u ? 1u : 0u;
@@ -435,7 +437,9 @@ static inline int32_t K3LaunchSliceC(const K3LayerWeights *weights, const K3Slic
 	return first_layer + layer_count == K3_LAYERS ? K3CtxAttnRes(&c, K3_LANE_A, K3_ATTNRES_OUT, K3_OUT_SOURCES, K3_STREAM_MAIN) : K3CtxCopyRows(&c, K3_LANE_A, K3_STREAM_MAIN);
 }
 
-static inline int32_t K3LaunchSlicePairC(const K3LayerWeights *weights, const K3SliceState *state, K3LayerBuffers *a, K3LayerBuffers *b,
+#define K3_PAIR_DO(call) \
+	do { if ( status == LM_LAUNCH_OK ) status = (call); } while ( 0 )
+static inline int32_t K3RunSlicePair(const K3LayerWeights *weights, const K3SliceState *state, K3LayerBuffers *a, K3LayerBuffers *b,
 	uint32_t first_layer, uint32_t layer_count, uint32_t rows_a, uint32_t rows_b, uint32_t commit, uint32_t multiprocessors, SparkGpuStream stream)
 {
 	K3SliceCtx c;
@@ -448,7 +452,6 @@ static inline int32_t K3LaunchSlicePairC(const K3LayerWeights *weights, const K3
 	c.streams[K3_STREAM_B] = (SparkGpuStream)(uintptr_t)state->pair_stream_b;
 	const SparkGpuStream main = stream, sa = c.streams[K3_STREAM_A], sb = c.streams[K3_STREAM_B];
 	if ( K3PairReady(state, a, b, rows_a, rows_b) == 0u ) return LM_LAUNCH_ERR_SHAPE;
-#define K3_PAIR_DO(call) do { if ( status == LM_LAUNCH_OK ) status = (call); } while ( 0 )
 	K3_PAIR_DO(K3PairFence(state, sa, main));
 	K3_PAIR_DO(K3PairFence(state, sb, main));
 	for ( uint32_t off = 0u; off < layer_count && status == LM_LAUNCH_OK; ++off )
@@ -497,7 +500,7 @@ static inline int32_t K3LaunchSlicePairC(const K3LayerWeights *weights, const K3
 			}
 			else
 			{
-				K3_PAIR_DO(K3SchedPairMlaWindows(&c, layer));
+				K3_PAIR_DO(K3PairMlaWin(&c, layer));
 				K3_PAIR_DO(K3LayerMlaShardFinish(a, rows_a, sa)); K3_PAIR_DO(K3LayerMlaOutputC(a, rows_a, 0, 1u, multiprocessors, sa));
 				K3_PAIR_DO(K3PairFence(state, sb, sa));
 				K3_PAIR_DO(K3PairRound(state, K3CtxCollectiveLane(&c, K3_LANE_A), main, sa, sa, layer, row_shard, 0u));
@@ -559,11 +562,11 @@ static inline int32_t K3LaunchSlicePairC(const K3LayerWeights *weights, const K3
 	}
 	else { K3_PAIR_DO(K3CtxCopyRows(&c, K3_LANE_A, K3_STREAM_A)); K3_PAIR_DO(K3CtxCopyRows(&c, K3_LANE_B, K3_STREAM_B)); }
 	K3_PAIR_DO(K3PairFence(state, main, sa)); K3_PAIR_DO(K3PairFence(state, main, sb));
-#undef K3_PAIR_DO
 	return status;
 }
+#undef K3_PAIR_DO
 
-static inline int32_t K3LaunchSliceHalfC(const K3LayerWeights *weights, const K3SliceState *state, K3LayerBuffers *buffers,
+static inline int32_t K3RunSliceHalf(const K3LayerWeights *weights, const K3SliceState *state, K3LayerBuffers *buffers,
 	uint32_t layer, uint32_t phase, uint32_t rows, uint32_t sequences, uint32_t commit, uint32_t packed_rows,
 	uint32_t context, uint32_t multiprocessors, SparkGpuStream stream)
 {
