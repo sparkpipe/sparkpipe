@@ -1,9 +1,6 @@
 #include "sparkpipe/spark_muse_tp16_stage_model.h"
 #include "sparkpipe/spark_stage_serving_adapter.h"
 
-#ifndef MUSE_LINEAR_CODEC
-#define MUSE_LINEAR_CODEC SPARK_WEIGHT_CODEC_BF16
-#endif
 
 SPARK_STAGE_KV_SPLIT_FN(MuseKvLayout,
 	(uint64_t)64u * SPARK_MUSE_TP16_STAGE_SLIDING_SLOT_BYTES,

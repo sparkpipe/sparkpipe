@@ -228,13 +228,8 @@ static inline uint32_t SparkTpDirectStaged(SparkTpStagedSpec s)
     return s.rs == 1u && s.lr == 1u && SparkTpDirectLocalElems(s.n, s.d, s.op) <= cap ? 1u : 0u;
 }
 
-#ifdef __cplusplus
-#define SPARK_TP_STAGED_INIT(sb, ssb, d, n, op, rs, lr, sr) \
-    (SparkTpStagedSpec{(sb), (ssb), (n), (d), (op), (rs), (lr), (sr)})
-#else
 #define SPARK_TP_STAGED_INIT(sb, ssb, d, n, op, rs, lr, sr) \
     ((SparkTpStagedSpec){(sb), (ssb), (n), (d), (op), (rs), (lr), (sr)})
-#endif
 
 #define SparkTpMeshDirectStaged(sb, ssb, d, n, op, rs, lr, sr) \
     SparkTpDirectStaged(SPARK_TP_STAGED_INIT((sb), (ssb), (d), (n), (op), (rs), (lr), (sr)))

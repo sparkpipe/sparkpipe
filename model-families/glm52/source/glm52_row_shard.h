@@ -55,14 +55,8 @@ static inline SparkGpuError GlmRowShareNormRun(const GlmRowNormSpec *s, SparkGpu
 		s->reduced, own, s->weight, kept, s->normed, s->dimension, s->dimension, s->epsilon);
 }
 
-#ifdef __cplusplus
-#define GlmRowShareNormC(rf, rw, rd, rs, wt, kr, nm, dm, ep, st) \
-	([&]() { const GlmRowNormSpec sp_ = { (rf), (rw), (rd), (rs), (wt), (kr), (nm), (dm), (ep) }; \
-		return GlmRowShareNormRun(&sp_, (st)); }())
-#else
 #define GlmRowShareNormC(rf, rw, rd, rs, wt, kr, nm, dm, ep, st) \
 	GlmRowShareNormRun(&(const GlmRowNormSpec){ \
 		(rf), (rw), (rd), (rs), (wt), (kr), (nm), (dm), (ep) }, (st))
-#endif
 
 #endif

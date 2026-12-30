@@ -1,9 +1,6 @@
 #include "sparkpipe/spark_gemma4_31b_stage_model.h"
 #include "sparkpipe/spark_stage_serving_adapter.h"
 
-#ifndef GEMMA4_31B_LINEAR_CODEC
-#define GEMMA4_31B_LINEAR_CODEC SPARK_WEIGHT_CODEC_BF16
-#endif
 
 #define G4S_DEF(h, l, sl, fl, skv, sd, fkv, fd, fused, mid, prog) \
 	static void Gemma31bKvLayout(uint32_t r, uint32_t d, SparkStageKvConfiguration *kv) \

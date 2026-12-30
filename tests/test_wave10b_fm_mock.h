@@ -178,20 +178,11 @@ SparkGpuError SparkGpuMemset2DAsync(
 	return SPARK_GPU_SUCCESS;
 }
 
-struct SparkNvrmBundle *SparkNvrmBundleAcquireEmbedded(
-	const char *prefix, const char *arch, const char *const *names, uint32_t count,
-	const void **key_io, const uint8_t **cubin_io, uint64_t *cb_io,
-	const char **manifest_io, uint64_t *mb_io)
+struct SparkNvrmEmbeddedSpec;
+
+struct SparkNvrmBundle *SparkNvrmAcquireEmbedded(const struct SparkNvrmEmbeddedSpec *spec)
 {
-	(void)prefix;
-	(void)arch;
-	(void)names;
-	(void)count;
-	(void)key_io;
-	(void)cubin_io;
-	(void)cb_io;
-	(void)manifest_io;
-	(void)mb_io;
+	(void)spec;
 	return 0;
 }
 

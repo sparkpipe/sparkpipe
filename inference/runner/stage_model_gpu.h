@@ -453,7 +453,7 @@ static inline void GpuStageFillGeom(
 	g->kv_shard.grain = 1u;
 	if ( spec->recurrent_parts != 0 )
 	{
-		CudaStageRecurrent parts[CUDA_STAGE_MAX_RECURRENT];
+		CudaStageRecurrent parts[CUDA_STAGE_MAX_RECURRENT] = {{0, 0u, 0u}};
 		g->recurrent_bytes = CudaStageRecurrentBytes(parts, spec->recurrent_parts(state, parts));
 	}
 	g->head_norm_f32 = 1u;

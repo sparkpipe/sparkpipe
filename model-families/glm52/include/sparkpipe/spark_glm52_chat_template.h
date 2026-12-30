@@ -77,13 +77,8 @@ SparkStatus SparkGlmChatRenderSimple(
 #define SparkGlm52ChatTemplateBeginMessage SparkGlmChatBeginMsg
 #define SparkGlm52ChatTemplateEndMessage SparkGlmChatEndMsg
 #define SparkGlm52ChatTemplateFinish SparkGlmChatFinish
-#ifdef __cplusplus
-#define SparkGlm52ChatTemplateRenderSimple(wr, pr, pb, sp, sb, re, fl) \
-	SparkGlmChatRenderSimple((wr), SparkGlmChatSimpleReq{(pr), (pb), (sp), (sb), (re), (fl)})
-#else
 #define SparkGlm52ChatTemplateRenderSimple(wr, pr, pb, sp, sb, re, fl) \
 	SparkGlmChatRenderSimple((wr), (SparkGlmChatSimpleReq){(pr), (pb), (sp), (sb), (re), (fl)})
-#endif
 
 #ifdef __cplusplus
 }

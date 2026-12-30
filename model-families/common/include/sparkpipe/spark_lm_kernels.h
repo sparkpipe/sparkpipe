@@ -4,11 +4,7 @@
 #include "sparkpipe/spark_gpu.h"
 #include "inference/kernels/head_skl2.h"
 
-#ifdef __cplusplus
-#define SLM_STRUCT_INIT(T, ...) (T{__VA_ARGS__})
-#else
 #define SLM_STRUCT_INIT(T, ...) ((T){__VA_ARGS__})
-#endif
 
 typedef struct SlmQuantizeArgs {
     SparkGpuStream stream;

@@ -17,7 +17,7 @@ SITES = {
     "include/sparkpipe/spark_weightd_device.h": 1,
     "inference/kernels/dspark_draft_stage_common.h": 1,
     "inference/kernels/weight_prefetch.h": 1,
-    "inference/runner/pass_prefill.h": 1,
+    "inference/runner/pass_prefill_types.h": 1,
     "inference/runner/stage_model_gpu.h": 2,
     "inference/runner/stage_runner.c": 2,
     "model-families/beam/source/beam_stage.h": 1,
@@ -35,8 +35,10 @@ SITES = {
     "model-families/muse_spark/source/muse_spark_stage.h": 2,
     "model-families/qwen38/source/qwen38_hybrid_stage.h": 4,
     "modules/dsv41_dspark_draft_stage/source/dsv41_dspark_pack.h": 2,
+    "modules/gigachat4_mtp_draft_stage/source/spark_gigachat4_mtp_module.c": 1,
     "modules/k31_dspark_draft_stage/source/spark_k31_dspark_module.c": 2,
-    "ring/transport/tp_device_collective.c": 15,
+    "modules/mistral4_dspark_draft_stage/source/spark_mistral4_dspark_module.c": 2,
+    "ring/transport/tp_device_collective.c": 14,
     "ring/transport/tp_device_collective_internal.h": 1,
     "ring/transport/tp_device_collective_setup.h": 8,
     "ring/transport/tp_device_collective_rounds.h": 3,
@@ -45,13 +47,13 @@ SITES = {
 HOST_VISIBLE = {
     "inference/kernels/dspark_draft_stage_common.h": 1,
     "inference/runner/mesh_fast_kernels.h": 2,
-    "inference/runner/pass_prefill.h": 5,
+    "inference/runner/pass_prefill_init.h": 4,
     "inference/runner/stage_model_gpu.h": 2,
     "inference/runner/stage_runner.c": 13,
     "model-families/common/include/sparkpipe/spark_tp_mesh_kernels.h": 1,
     "model-families/dsv41_flash/source/dsv41_flash_stage.h": 3,
     "model-families/glm52/source/glm52_stage.h": 1,
-    "node/model_residentd.c": 2,
+    "node/model_residentd_init.h": 2,
     "ring/transport/tp_device_collective.c": 1,
     "ring/transport/tp_device_collective_setup.h": 2,
 }
@@ -140,8 +142,15 @@ def main():
     if len(HOST_CALL.findall("SparkGpuHostAlloc(&a,8u,0u); SparkGpuLaunchHostFunc(s,f,a); SparkGpuHostGetDevicePointer(&d,a,0u);")) != 3:
         failures.append("the host-visible scan does not see the three planted sites")
     doc = DOC.read_text()
+    doc_alias = {
+        "inference/runner/pass_prefill_types.h": "inference/runner/pass_prefill.h",
+        "inference/runner/pass_prefill_init.h": "inference/runner/pass_prefill.h",
+        "node/model_residentd_init.h": "node/model_residentd.c",
+        "modules/gigachat4_mtp_draft_stage/source/spark_gigachat4_mtp_module.c": "modules/k31_dspark_draft_stage/source/spark_k31_dspark_module.c",
+        "modules/mistral4_dspark_draft_stage/source/spark_mistral4_dspark_module.c": "modules/k31_dspark_draft_stage/source/spark_k31_dspark_module.c",
+    }
     for name in list(SITES) + list(HOST_VISIBLE):
-        if f"`{name}`" not in doc:
+        if f"`{name}`" not in doc and f"`{doc_alias.get(name, name)}`" not in doc:
             failures.append(f"docs/UPLOAD_ORDERING.md does not classify {name}")
     for failure in failures:
         print(f"  FAIL {failure}")

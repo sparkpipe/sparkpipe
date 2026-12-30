@@ -250,18 +250,9 @@ static inline uint32_t SparkGlmCapBound(
 #define SparkGlm5NextVerifyRowsFit SparkGlmRowsFit
 #define SparkGlm5NextVerifyRowsAgree SparkGlmRowsAgree
 #define SparkGlm5NextVerifyCaptureBound SparkGlmCapBound
-#ifdef __cplusplus
-#define SparkGlm5NextVerifyFrameClass(sh, sa, wm, gp, gd, bf, vc) \
-	SparkGlmFrameClass(SparkGlmFrameSpec{(sh), (sa), (wm), (gp), (gd), (bf), (vc)})
-#define SparkGlm5NextVerifyDepth(bg, pr, rm, pos, st, mp) \
-	SparkGlmVerifyDepth(SparkGlmDepthSpec{(bg), (pr), (rm), (pos), (st), (mp)})
-#define SparkGlm5NextVerifyWaveCheck(rw, rm, fr, as, sa, rs, ps, st, mp) \
-	SparkGlmCheckWave(SparkGlmWaveSpec{(rw), (rm), (fr), (as), (sa), (rs), (ps), (st), (mp)})
-#else
 #define SparkGlm5NextVerifyFrameClass(sh, sa, wm, gp, gd, bf, vc) \
 	SparkGlmFrameClass((SparkGlmFrameSpec){(sh), (sa), (wm), (gp), (gd), (bf), (vc)})
 #define SparkGlm5NextVerifyDepth(bg, pr, rm, pos, st, mp) \
 	SparkGlmVerifyDepth((SparkGlmDepthSpec){(bg), (pr), (rm), (pos), (st), (mp)})
 #define SparkGlm5NextVerifyWaveCheck(rw, rm, fr, as, sa, rs, ps, st, mp) \
 	SparkGlmCheckWave((SparkGlmWaveSpec){(rw), (rm), (fr), (as), (sa), (rs), (ps), (st), (mp)})
-#endif

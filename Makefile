@@ -2,7 +2,7 @@ CC ?= cc
 AR ?= ar
 
 CFLAGS ?= -std=c11 -Wall -Wextra -Werror -O3 -g -pthread
-CFLAGS += -D_GNU_SOURCE
+CFLAGS += -D_GNU_SOURCE -D_FILE_OFFSET_BITS=64
 CORE_INCLUDE_FLAGS := -I. -Iinclude -Isrc
 CUDA_STUB_INCLUDE_FLAGS := -Itests/cuda_stub -Imodel-families/common/include
 DEVICE_CORE_SOURCES := runtime/device/device.c runtime/device/program.c
@@ -419,6 +419,7 @@ SHELL_TESTS := \
 	tests/fuzz_system_loopback.sh \
 	tests/test_deploy_restart_scope.sh
 PYTHON_TESTS := \
+	tests/test_reg04_program_64k_bank.py \
 	tests/test_skl2_six_pillars_gate.py \
 	tests/test_skl2_order_reductions_cpu.py \
 	tests/test_tool_mediator_pillars.py tests/test_shadow_manager_tp4_t13.py \
@@ -1844,25 +1845,25 @@ define GEMMA4_DENSE_LINK
 	$(call adapter_module,$(4) -DGEMMA4_31B_CONTRACT_SHA256=\"$(5)\" -DGEMMA4_31B_TP_DEGREE=$(1) -DGEMMA4_31B_ADAPTER_ID=\"$(2)\" -DGEMMA4_31B_MODULE_TAG=\"$(3)\" -I. -Ibuild -Iinclude -Isrc -Imodules/gemma4_31b_resident_decode_stage/include -Imodel-families/gemma4/source -Imodel-families/gemma4/include -Imodel-families/common/include $(SHARED_LIBRARY_FLAGS) $(GEMMA4_31B_TP16_SOURCES) $(STAGE_RUNNER_OBJECT) runtime/json.c runtime/filesystem.c src/spark_status.c $(ADAPTER_LIBRARIES) $(CORE_LIBRARY) $(LDFLAGS) -ldl $(ADAPTER_DEVICE_LINK))
 endef
 build/libgemma4_31b_tp%_serving_adapter.$(SHARED_LIBRARY_EXT): $(GEMMA4_DENSE_ADAPTER_DEPS)
-	$(call GEMMA4_DENSE_LINK,$*u,gemma4_31b-tp$*,$(if $(filter 16,$*),gemma4_31b_stage,gemma4_31b_tp$*_stage),,$(GEMMA4_31B_TP16_CONTRACT_SHA256))
+	$(call GEMMA4_DENSE_LINK,$*u,gemma4_31b-tp$*,$(if $(filter 16,$*),gemma4_31b_stage,gemma4_31b_tp$*_stage),-DGEMMA4_31B_LINEAR_CODEC=SPARK_WEIGHT_CODEC_BF16,$(GEMMA4_31B_TP16_CONTRACT_SHA256))
 build/libgemma4_31b_fp8_tp%_serving_adapter.$(SHARED_LIBRARY_EXT): $(GEMMA4_DENSE_ADAPTER_DEPS)
 	$(call GEMMA4_DENSE_LINK,$*u,gemma4_31b-fp8-tp$*,gemma4_31b_fp8_tp$*_stage,-DGEMMA4_31B_LINEAR_CODEC=SPARK_WEIGHT_CODEC_FP8_E4M3,$(GEMMA4_31B_TP16_CONTRACT_SHA256))
 build/libgemma4_31b_nvfp4_tp%_serving_adapter.$(SHARED_LIBRARY_EXT): $(GEMMA4_DENSE_ADAPTER_DEPS)
 	$(call GEMMA4_DENSE_LINK,$*u,gemma4_31b-nvfp4-tp$*,gemma4_31b_nvfp4_tp$*_stage,-DGEMMA4_31B_LINEAR_CODEC=SPARK_WEIGHT_CODEC_NVFP4_E2M1,$(GEMMA4_31B_TP16_CONTRACT_SHA256))
 build/libgemma4_12b_tp%_serving_adapter.$(SHARED_LIBRARY_EXT): $(GEMMA4_DENSE_ADAPTER_DEPS)
-	$(call GEMMA4_DENSE_LINK,$*u,gemma4_12b-tp$*,gemma4_12b_tp$*_stage,-DGEMMA4_12B=1,$(GEMMA4_12B_CONTRACT_SHA256))
+	$(call GEMMA4_DENSE_LINK,$*u,gemma4_12b-tp$*,gemma4_12b_tp$*_stage,-DGEMMA4_12B=1 -DGEMMA4_31B_LINEAR_CODEC=SPARK_WEIGHT_CODEC_BF16,$(GEMMA4_12B_CONTRACT_SHA256))
 build/libgemma4_12b_fp8_tp%_serving_adapter.$(SHARED_LIBRARY_EXT): $(GEMMA4_DENSE_ADAPTER_DEPS)
 	$(call GEMMA4_DENSE_LINK,$*u,gemma4_12b-fp8-tp$*,gemma4_12b_fp8_tp$*_stage,-DGEMMA4_12B=1 -DGEMMA4_31B_LINEAR_CODEC=SPARK_WEIGHT_CODEC_FP8_E4M3,$(GEMMA4_12B_CONTRACT_SHA256))
 build/libgemma4_12b_nvfp4_tp%_serving_adapter.$(SHARED_LIBRARY_EXT): $(GEMMA4_DENSE_ADAPTER_DEPS)
 	$(call GEMMA4_DENSE_LINK,$*u,gemma4_12b-nvfp4-tp$*,gemma4_12b_nvfp4_tp$*_stage,-DGEMMA4_12B=1 -DGEMMA4_31B_LINEAR_CODEC=SPARK_WEIGHT_CODEC_NVFP4_E2M1,$(GEMMA4_12B_CONTRACT_SHA256))
 build/libdeepseek_prover_v2_7b_tp%_serving_adapter.$(SHARED_LIBRARY_EXT): $(GEMMA4_DENSE_ADAPTER_DEPS)
-	$(call GEMMA4_DENSE_LINK,$*u,deepseek_prover_v2_7b-tp$*,deepseek_prover_v2_7b_tp$*_stage,-DDEEPSEEK_PROVER_V2_7B=1,$(DEEPSEEK_PROVER_V2_7B_CONTRACT_SHA256))
+	$(call GEMMA4_DENSE_LINK,$*u,deepseek_prover_v2_7b-tp$*,deepseek_prover_v2_7b_tp$*_stage,-DDEEPSEEK_PROVER_V2_7B=1 -DGEMMA4_31B_LINEAR_CODEC=SPARK_WEIGHT_CODEC_BF16,$(DEEPSEEK_PROVER_V2_7B_CONTRACT_SHA256))
 build/libdeepseek_prover_v2_7b_fp8_tp%_serving_adapter.$(SHARED_LIBRARY_EXT): $(GEMMA4_DENSE_ADAPTER_DEPS)
 	$(call GEMMA4_DENSE_LINK,$*u,deepseek_prover_v2_7b-fp8-tp$*,deepseek_prover_v2_7b_fp8_tp$*_stage,-DDEEPSEEK_PROVER_V2_7B=1 -DGEMMA4_31B_LINEAR_CODEC=SPARK_WEIGHT_CODEC_FP8_E4M3,$(DEEPSEEK_PROVER_V2_7B_CONTRACT_SHA256))
 build/libdeepseek_prover_v2_7b_nvfp4_tp%_serving_adapter.$(SHARED_LIBRARY_EXT): $(GEMMA4_DENSE_ADAPTER_DEPS)
 	$(call GEMMA4_DENSE_LINK,$*u,deepseek_prover_v2_7b-nvfp4-tp$*,deepseek_prover_v2_7b_nvfp4_tp$*_stage,-DDEEPSEEK_PROVER_V2_7B=1 -DGEMMA4_31B_LINEAR_CODEC=SPARK_WEIGHT_CODEC_NVFP4_E2M1,$(DEEPSEEK_PROVER_V2_7B_CONTRACT_SHA256))
 build/libjoyai_vl_tp%_serving_adapter.$(SHARED_LIBRARY_EXT): $(GEMMA4_DENSE_ADAPTER_DEPS)
-	$(call GEMMA4_DENSE_LINK,$*u,joyai_vl-tp$*,joyai_vl_tp$*_stage,-DJOYAI_VL_INTERACTION=1,$(JOYAI_VL_CONTRACT_SHA256))
+	$(call GEMMA4_DENSE_LINK,$*u,joyai_vl-tp$*,joyai_vl_tp$*_stage,-DJOYAI_VL_INTERACTION=1 -DGEMMA4_31B_LINEAR_CODEC=SPARK_WEIGHT_CODEC_BF16,$(JOYAI_VL_CONTRACT_SHA256))
 build/libjoyai_vl_fp8_tp%_serving_adapter.$(SHARED_LIBRARY_EXT): $(GEMMA4_DENSE_ADAPTER_DEPS)
 	$(call GEMMA4_DENSE_LINK,$*u,joyai_vl-fp8-tp$*,joyai_vl_fp8_tp$*_stage,-DJOYAI_VL_INTERACTION=1 -DGEMMA4_31B_LINEAR_CODEC=SPARK_WEIGHT_CODEC_FP8_E4M3,$(JOYAI_VL_CONTRACT_SHA256))
 build/libjoyai_vl_nvfp4_tp%_serving_adapter.$(SHARED_LIBRARY_EXT): $(GEMMA4_DENSE_ADAPTER_DEPS)
@@ -1876,7 +1877,7 @@ define MUSE_LINK
 	$(call adapter_module,$(4) -DMUSE_TP16_CONTRACT_SHA256=\"$(MUSE_TP16_CONTRACT_SHA256)\" -DMUSE_TP_DEGREE=$(1) -DMUSE_ADAPTER_ID=\"$(2)\" -DMUSE_MODULE_TAG=\"$(3)\" -I. -Ibuild -Iinclude -Isrc -Imodules/muse_glimmer_tp16_resident_decode_stage/include -Imodel-families/gemma4/source -Imodel-families/gemma4/include -Imodel-families/common/include $(SHARED_LIBRARY_FLAGS) $(MUSE_TP16_SOURCES) $(STAGE_RUNNER_OBJECT) runtime/json.c runtime/filesystem.c src/spark_status.c $(ADAPTER_LIBRARIES) $(CORE_LIBRARY) $(LDFLAGS) -ldl $(ADAPTER_DEVICE_LINK))
 endef
 build/libmuse_glimmer_tp%_serving_adapter.$(SHARED_LIBRARY_EXT): $(MUSE_ADAPTER_DEPS)
-	$(call MUSE_LINK,$*u,muse_glimmer-tp$*,$(if $(filter 16,$*),muse_glimmer_stage,muse_glimmer_tp$*_stage),)
+	$(call MUSE_LINK,$*u,muse_glimmer-tp$*,$(if $(filter 16,$*),muse_glimmer_stage,muse_glimmer_tp$*_stage),-DMUSE_LINEAR_CODEC=SPARK_WEIGHT_CODEC_BF16)
 build/libmuse_glimmer_fp8_tp%_serving_adapter.$(SHARED_LIBRARY_EXT): $(MUSE_ADAPTER_DEPS)
 	$(call MUSE_LINK,$*u,muse_glimmer-fp8-tp$*,muse_glimmer_fp8_tp$*_stage,-DMUSE_LINEAR_CODEC=SPARK_WEIGHT_CODEC_FP8_E4M3)
 build/libmuse_glimmer_nvfp4_tp%_serving_adapter.$(SHARED_LIBRARY_EXT): $(MUSE_ADAPTER_DEPS)
@@ -1949,9 +1950,9 @@ define GEMMA4_26B_LINK
 	$(call adapter_module,$(4) -DGEMMA4_26B_CONTRACT_SHA256=\"$(GEMMA4_26B_TP16_CONTRACT_SHA256)\" -DGEMMA4_26B_TP_DEGREE=$(1) -DGEMMA4_26B_ADAPTER_ID=\"$(2)\" -DGEMMA4_26B_MODULE_TAG=\"$(3)\" -I. -Ibuild -Iinclude -Isrc -Imodules/gemma4_26b_resident_decode_stage/include -Imodel-families/gemma4/source -Imodel-families/gemma4/include -Imodel-families/common/include $(SHARED_LIBRARY_FLAGS) $(GEMMA4_26B_TP16_SOURCES) $(STAGE_RUNNER_OBJECT) runtime/json.c runtime/filesystem.c src/spark_status.c $(ADAPTER_LIBRARIES) $(CORE_LIBRARY) $(LDFLAGS) -ldl $(ADAPTER_DEVICE_LINK))
 endef
 build/libgemma4_26b_tp%_serving_adapter.$(SHARED_LIBRARY_EXT): $(GEMMA4_26B_ADAPTER_DEPS)
-	$(call GEMMA4_26B_LINK,$*u,gemma4_26b-tp$*,$(if $(filter 16,$*),gemma4_26b_stage,gemma4_26b_tp$*_stage),)
+	$(call GEMMA4_26B_LINK,$*u,gemma4_26b-tp$*,$(if $(filter 16,$*),gemma4_26b_stage,gemma4_26b_tp$*_stage),-DGEMMA4_26B_LINEAR_CODEC=SPARK_WEIGHT_CODEC_BF16 -DGEMMA4_26B_EXPERT_CODEC=SPARK_WEIGHT_CODEC_BF16)
 build/libgemma4_26b_nvfp4_tp%_serving_adapter.$(SHARED_LIBRARY_EXT): $(GEMMA4_26B_ADAPTER_DEPS)
-	$(call GEMMA4_26B_LINK,$*u,gemma4_26b-nvfp4-tp$*,gemma4_26b_nvfp4_tp$*_stage,-DGEMMA4_26B_EXPERT_CODEC=SPARK_WEIGHT_CODEC_NVFP4_E2M1)
+	$(call GEMMA4_26B_LINK,$*u,gemma4_26b-nvfp4-tp$*,gemma4_26b_nvfp4_tp$*_stage,-DGEMMA4_26B_LINEAR_CODEC=SPARK_WEIGHT_CODEC_BF16 -DGEMMA4_26B_EXPERT_CODEC=SPARK_WEIGHT_CODEC_NVFP4_E2M1)
 build/libgemma4_26b_all_nvfp4_tp%_serving_adapter.$(SHARED_LIBRARY_EXT): $(GEMMA4_26B_ADAPTER_DEPS)
 	$(call GEMMA4_26B_LINK,$*u,gemma4_26b-all-nvfp4-tp$*,gemma4_26b_all_nvfp4_tp$*_stage,-DGEMMA4_26B_LINEAR_CODEC=SPARK_WEIGHT_CODEC_NVFP4_E2M1 -DGEMMA4_26B_EXPERT_CODEC=SPARK_WEIGHT_CODEC_NVFP4_E2M1)
 
@@ -1992,13 +1993,13 @@ $(call adapter_module,$(13) -DGIGACHAT4_CONTRACT_SHA256=\"$(1)\" -DGIGACHAT4_MOD
 endef
 
 build/libgigachat4_37b_fp8_tp%_serving_adapter.$(SHARED_LIBRARY_EXT): $(GIGACHAT4_ADAPTER_DEPS) | build
-	$(call GIGACHAT4_ADAPTER_RECIPE,$(GIGACHAT4_37B_CONTRACT_SHA256),1b4ca599016a,SPARK_WEIGHT_CODEC_FP8_E4M3,gigachat4-37b-fp8-tp$*,ai-sage/GigaChat4-37B-A4B,gigachat4_37b_fp8_tp$*_stage,gigachat4_37b,SPARK_GIGACHAT4_37B_HIDDEN,SPARK_GIGACHAT4_37B_LAYERS,SPARK_GIGACHAT4_37B_FULL_LAYERS,SparkGigaChat437bTp16StageModel,$*u,)
+	$(call GIGACHAT4_ADAPTER_RECIPE,$(GIGACHAT4_37B_CONTRACT_SHA256),1b4ca599016a,SPARK_WEIGHT_CODEC_FP8_E4M3,gigachat4-37b-fp8-tp$*,ai-sage/GigaChat4-37B-A4B,gigachat4_37b_fp8_tp$*_stage,gigachat4_37b,SPARK_GIGACHAT4_37B_HIDDEN,SPARK_GIGACHAT4_37B_LAYERS,SPARK_GIGACHAT4_37B_FULL_LAYERS,SparkGigaChat437bTp16StageModel,$*u,-DGIGACHAT4_EXPERT_CODEC=SPARK_WEIGHT_CODEC_FP8_E4M3)
 build/libgigachat4_37b_fp8_nvfp4_tp%_serving_adapter.$(SHARED_LIBRARY_EXT): $(GIGACHAT4_ADAPTER_DEPS) | build
 	$(call GIGACHAT4_ADAPTER_RECIPE,$(GIGACHAT4_37B_CONTRACT_SHA256),1b4ca599016a,SPARK_WEIGHT_CODEC_FP8_E4M3,gigachat4-37b-fp8-nvfp4-tp$*,ai-sage/GigaChat4-37B-A4B,gigachat4_37b_fp8_nvfp4_tp$*_stage,gigachat4_37b,SPARK_GIGACHAT4_37B_HIDDEN,SPARK_GIGACHAT4_37B_LAYERS,SPARK_GIGACHAT4_37B_FULL_LAYERS,SparkGigaChat437bTp16StageModel,$*u,-DGIGACHAT4_EXPERT_CODEC=SPARK_WEIGHT_CODEC_NVFP4_E2M1)
 build/libgigachat4_37b_bf16_tp%_serving_adapter.$(SHARED_LIBRARY_EXT): $(GIGACHAT4_ADAPTER_DEPS) | build
-	$(call GIGACHAT4_ADAPTER_RECIPE,$(GIGACHAT4_37B_CONTRACT_SHA256),1d0e8225215d,SPARK_WEIGHT_CODEC_BF16,gigachat4-37b-bf16-tp$*,ai-sage/GigaChat4-37B-A4B-bf16,gigachat4_37b_bf16_tp$*_stage,gigachat4_37b,SPARK_GIGACHAT4_37B_HIDDEN,SPARK_GIGACHAT4_37B_LAYERS,SPARK_GIGACHAT4_37B_FULL_LAYERS,SparkGigaChat437bTp16StageModel,$*u,)
+	$(call GIGACHAT4_ADAPTER_RECIPE,$(GIGACHAT4_37B_CONTRACT_SHA256),1d0e8225215d,SPARK_WEIGHT_CODEC_BF16,gigachat4-37b-bf16-tp$*,ai-sage/GigaChat4-37B-A4B-bf16,gigachat4_37b_bf16_tp$*_stage,gigachat4_37b,SPARK_GIGACHAT4_37B_HIDDEN,SPARK_GIGACHAT4_37B_LAYERS,SPARK_GIGACHAT4_37B_FULL_LAYERS,SparkGigaChat437bTp16StageModel,$*u,-DGIGACHAT4_EXPERT_CODEC=SPARK_WEIGHT_CODEC_BF16)
 build/libgigachat4_708b_fp8_tp%_serving_adapter.$(SHARED_LIBRARY_EXT): $(GIGACHAT4_ADAPTER_DEPS) | build
-	$(call GIGACHAT4_ADAPTER_RECIPE,$(GIGACHAT4_708B_CONTRACT_SHA256),4606462222c9,SPARK_WEIGHT_CODEC_FP8_E4M3,gigachat4-708b-fp8-tp$*,ai-sage/GigaChat4-708B-A41B,gigachat4_708b_fp8_tp$*_stage,gigachat4_708b,SPARK_GIGACHAT4_708B_HIDDEN,SPARK_GIGACHAT4_708B_LAYERS,SPARK_GIGACHAT4_708B_FULL_LAYERS,SparkGigaChat4708bTp16StageModel,$*u,)
+	$(call GIGACHAT4_ADAPTER_RECIPE,$(GIGACHAT4_708B_CONTRACT_SHA256),4606462222c9,SPARK_WEIGHT_CODEC_FP8_E4M3,gigachat4-708b-fp8-tp$*,ai-sage/GigaChat4-708B-A41B,gigachat4_708b_fp8_tp$*_stage,gigachat4_708b,SPARK_GIGACHAT4_708B_HIDDEN,SPARK_GIGACHAT4_708B_LAYERS,SPARK_GIGACHAT4_708B_FULL_LAYERS,SparkGigaChat4708bTp16StageModel,$*u,-DGIGACHAT4_EXPERT_CODEC=SPARK_WEIGHT_CODEC_FP8_E4M3)
 
 BEAM_ADAPTER_DEPS := $(BEAM_TP16_SOURCES) $(BEAM_CONTRACT) $(SKL2_BEAM_EMBEDDED) modules/beam_tp16_resident_decode_stage/include/sparkpipe/spark_beam_tp16_stage_model.h model-families/beam/include/sparkpipe/spark_beam_model.h model-families/beam/source/beam_stage.h include/sparkpipe/spark_stage_runner.h include/sparkpipe/spark_stage_runner_model.h include/sparkpipe/spark_stage_serving_adapter.h $(CUDA_HEADER_DEPS) $(RUNTIME_LIBRARY) $(MODEL_COMMON_LIBRARY) $(CORE_LIBRARY)
 

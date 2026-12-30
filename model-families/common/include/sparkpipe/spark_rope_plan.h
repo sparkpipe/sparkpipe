@@ -133,13 +133,8 @@ static inline void SparkRopeBuildYarnRamp(float *table, SparkRopeRampSpec s)
     }
 }
 
-#ifdef __cplusplus
-#define SPARK_ROPE_RAMP_INIT(r, t, f, bf, bs, op) \
-    (SparkRopeRampSpec{(r), (t), (f), (bf), (bs), (op)})
-#else
 #define SPARK_ROPE_RAMP_INIT(r, t, f, bf, bs, op) \
     ((SparkRopeRampSpec){(r), (t), (f), (bf), (bs), (op)})
-#endif
 
 #define SparkRopeYarnRampTable(tbl, r, t, f, bf, bs, op) \
     SparkRopeBuildYarnRamp((tbl), SPARK_ROPE_RAMP_INIT((r), (t), (f), (bf), (bs), (op)))
