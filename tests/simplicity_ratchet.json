@@ -27,33 +27,6 @@
       "assign_in_cond": 0,
       "goto_count": 0
     },
-    "inference/runner/device_stage_model.c": {
-      "max_nesting": 3,
-      "max_cognitive": 34,
-      "max_params": 7,
-      "max_bool_ops": 14,
-      "max_ternary_depth": 1,
-      "assign_in_cond": 7,
-      "goto_count": 0
-    },
-    "node/draftd.c": {
-      "max_nesting": 3,
-      "max_cognitive": 31,
-      "max_params": 6,
-      "max_bool_ops": 11,
-      "max_ternary_depth": 1,
-      "assign_in_cond": 5,
-      "goto_count": 0
-    },
-    "node/model_batch.c": {
-      "max_nesting": 2,
-      "max_cognitive": 17,
-      "max_params": 5,
-      "max_bool_ops": 3,
-      "max_ternary_depth": 1,
-      "assign_in_cond": 0,
-      "goto_count": 0
-    },
     "node/weightd_mesh.c": {
       "max_nesting": 4,
       "max_cognitive": 59,
@@ -62,15 +35,6 @@
       "max_ternary_depth": 2,
       "assign_in_cond": 4,
       "goto_count": 3
-    },
-    "runtime/device/nvrm/device_nvrm.c": {
-      "max_nesting": 3,
-      "max_cognitive": 46,
-      "max_params": 7,
-      "max_bool_ops": 10,
-      "max_ternary_depth": 1,
-      "assign_in_cond": 14,
-      "goto_count": 0
     },
     "skl2/compiler_c/skl2_lex.c": {
       "max_nesting": 3,

@@ -69,6 +69,7 @@ typedef struct TestHook
 	uint32_t other_thread_copies;
 	pthread_t save_thread;
 	uint32_t track_threads;
+	uint32_t sleep_second_save;
 } TestHook;
 
 static SparkStageKvBinding BINDING;
@@ -78,7 +79,7 @@ static char LEDGER_PATH[96];
 static SparkStageKvConfiguration CONFIGURATION;
 static uint32_t POOL_SOURCE = SPARK_STAGE_KV_POOL_SOURCE_WEIGHTD;
 static uint64_t NEXT_ID = 1u;
-static TestHook HOOK = { PTHREAD_MUTEX_INITIALIZER, PTHREAD_COND_INITIALIZER, 0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u };
+static TestHook HOOK = { PTHREAD_MUTEX_INITIALIZER, PTHREAD_COND_INITIALIZER, 0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u };
 static atomic_uint ORDER;
 
 static cudaStream_t NativeStream(const SparkDeviceQueue *queue)
@@ -113,6 +114,15 @@ static void TestHookCopy(void *context,uint32_t asynchronous,cudaMemcpyKind kind
 		assert(pthread_cond_broadcast(&hook->condition) == 0);
 		while ( hook->release == 0u )
 			assert(pthread_cond_wait(&hook->condition,&hook->mutex) == 0);
+	}
+	if ( hook->sleep_second_save != 0u && hook->save_thread_copies == 2u )
+	{
+		delay.tv_sec = 0;
+		delay.tv_nsec = 300000000L;
+		hook->sleep_second_save = 0u;
+		assert(pthread_mutex_unlock(&hook->mutex) == 0);
+		(void)nanosleep(&delay,0);
+		return;
 	}
 	if ( (hook->sleep_kind_mask & KindBit(kind)) != 0u && hook->sleep_ns != 0u )
 	{
@@ -152,6 +162,7 @@ static void HookReset(void)
 	HOOK.save_thread_copies = 0u;
 	HOOK.other_thread_copies = 0u;
 	HOOK.track_threads = 0u;
+	HOOK.sleep_second_save = 0u;
 	assert(pthread_mutex_unlock(&HOOK.mutex) == 0);
 	spark_stub_cuda_reset_copy_calls();
 }
@@ -553,7 +564,9 @@ static void TestCopyOnWriteDuringAPark(void)
 	assert(resident == TEST_PHYSICAL - 1u);
 	HookReset();
 	assert(pthread_mutex_lock(&HOOK.mutex) == 0);
-	HOOK.block_sync = 1u;
+	HOOK.save_thread = BINDING.save_thread;
+	HOOK.track_threads = 1u;
+	HOOK.block_kind_mask = KindBit(cudaMemcpyDeviceToHost);
 	assert(pthread_mutex_unlock(&HOOK.mutex) == 0);
 	StepInit(&w,4u,1u,0u,8u);
 	status = StepAdmit(&w,SPARK_MODEL_DRIVER_ADMISSION_FLAG_CACHE_PREPARE);
@@ -2834,6 +2847,93 @@ static void TestRecurrentHighConcurrencyKeepAndStateOnlyRestore(void)
 	printf("high-concurrency keep limit and fast state-only restore: 20 active bound lanes keep every checkpoint across writes and staged bounce then trim to <= 16 on release, state-only restore skips .pages chain, and orphan .state fails fast: ok\n");
 }
 
+typedef struct Sd13IdleWaiter {
+	atomic_uint ready;
+	atomic_uint done;
+	int32_t rc;
+} Sd13IdleWaiter;
+
+static void *Sd13WaitSaveIdleMain(void *arg)
+{
+	Sd13IdleWaiter *w = (Sd13IdleWaiter *)arg;
+	struct timespec ts;
+#if defined(__APPLE__)
+	assert(clock_gettime(CLOCK_REALTIME, &ts) == 0);
+#else
+	assert(clock_gettime(CLOCK_MONOTONIC, &ts) == 0);
+#endif
+	ts.tv_nsec += 150000000L;
+	if ( ts.tv_nsec >= 1000000000L ) {
+		ts.tv_sec += 1;
+		ts.tv_nsec -= 1000000000L;
+	}
+	assert(pthread_mutex_lock(&BINDING.mutex) == 0);
+	atomic_store(&w->ready, 1u);
+	w->rc = (int32_t)pthread_cond_timedwait(&BINDING.save_idle, &BINDING.mutex, &ts);
+	assert(pthread_mutex_unlock(&BINDING.mutex) == 0);
+	atomic_store(&w->done, 1u);
+	return 0;
+}
+
+static void TestSd13MonotonicCondAndSaveIdleBroadcast(void)
+{
+	TestStep a, b, rd, rel_a, rel_b;
+	TestFinished fin_a = {0}, fin_b = {0};
+	Sd13IdleWaiter waiter = {0};
+	pthread_t th;
+	Open();
+	assert(SparkStageKvBindingHoldSaves(&BINDING, 1u) == SPARK_STATUS_OK);
+	StepInit(&a, 1u, 0u, 0u, 3u);
+	StepPublish(&a, 3u, 0x71u);
+	StepStart(&a);
+	FillPage(LanePage(0u, 0u), 0x51u);
+	assert(StepFinish(&a, SPARK_STATUS_OK, &fin_a) == SPARK_STATUS_OK);
+	assert(SparkStageKvBindingQuiesce(&BINDING, 1000000000ull) == SPARK_STATUS_OK);
+	StepInit(&rd, 3u, 1u, 3u, 4u);
+	StepPrefix(&rd, 3u, 0x71u);
+	assert(StepAdmit(&rd, SPARK_MODEL_DRIVER_ADMISSION_FLAG_CACHE_PREPARE) == SPARK_STATUS_OK);
+	assert(StepAdmit(&rd, SPARK_MODEL_DRIVER_ADMISSION_FLAG_CACHE_ABORT) == SPARK_STATUS_OK);
+	StepRelease(&rel_a, 1u, 0u);
+	assert(StepAdmit(&rel_a, 0u) == SPARK_STATUS_OK);
+	StepInit(&b, 2u, 1u, 0u, 3u);
+	StepPublish(&b, 3u, 0x72u);
+	StepStart(&b);
+	FillPage(LanePage(1u, 0u), 0x52u);
+	assert(StepFinish(&b, SPARK_STATUS_OK, &fin_b) == SPARK_STATUS_OK);
+	assert(SparkStageKvBindingQuiesce(&BINDING, 1000000000ull) == SPARK_STATUS_OK);
+	StepInit(&rd, 4u, 0u, 3u, 4u);
+	StepPrefix(&rd, 3u, 0x72u);
+	assert(StepAdmit(&rd, SPARK_MODEL_DRIVER_ADMISSION_FLAG_CACHE_PREPARE) == SPARK_STATUS_OK);
+	assert(StepAdmit(&rd, SPARK_MODEL_DRIVER_ADMISSION_FLAG_CACHE_ABORT) == SPARK_STATUS_OK);
+	StepRelease(&rel_b, 2u, 1u);
+	assert(StepAdmit(&rel_b, 0u) == SPARK_STATUS_OK);
+	assert(SparkKvPageCacheSavePending(&BINDING.page_cache) == 2u);
+	HookReset();
+	assert(pthread_mutex_lock(&HOOK.mutex) == 0);
+	HOOK.block_sync = 1u;
+	assert(pthread_mutex_unlock(&HOOK.mutex) == 0);
+	assert(SparkStageKvBindingHoldSaves(&BINDING, 0u) == SPARK_STATUS_OK);
+	HookWaitActive();
+	assert(SparkStageKvBindingQuiesce(&BINDING, 5000000ull) == SPARK_STATUS_BUSY);
+	assert(pthread_mutex_lock(&HOOK.mutex) == 0);
+	HOOK.sleep_second_save = 1u;
+	assert(pthread_mutex_unlock(&HOOK.mutex) == 0);
+	assert(pthread_create(&th, 0, Sd13WaitSaveIdleMain, &waiter) == 0);
+	while ( atomic_load(&waiter.ready) == 0u )
+		SleepMs(1u);
+	assert(pthread_mutex_lock(&BINDING.mutex) == 0);
+	assert(pthread_mutex_unlock(&BINDING.mutex) == 0);
+	SleepMs(10u);
+	assert(atomic_load(&waiter.done) == 0u);
+	HookRelease();
+	assert(pthread_join(th, 0) == 0);
+	assert(waiter.rc == 0);
+	assert(SparkStageKvBindingQuiesce(&BINDING, 2000000000ull) == SPARK_STATUS_OK);
+	HookReset();
+	Close();
+	printf("T-SD13 monotonic cond deadlines and save_idle broadcast: ok\n");
+}
+
 static void RunScenarios(void)
 {
 	if ( POOL_SOURCE == SPARK_STAGE_KV_POOL_SOURCE_WEIGHTD )
@@ -2882,6 +2982,7 @@ static void RunScenarios(void)
 	TestRecurrentRestoreSurvivesAbortAndActiveTrim();
 	TestRecurrentHighConcurrencyKeepAndStateOnlyRestore();
 	TestReleaseAfterFailedRun();
+	TestSd13MonotonicCondAndSaveIdleBroadcast();
 }
 
 int main(void)

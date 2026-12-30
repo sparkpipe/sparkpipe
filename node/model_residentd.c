@@ -284,7 +284,7 @@ static SparkStatus resd_build_poll_fds(
     resd_expire_cands(runtime, SparkMonotonicNs());
     memset(fds, 0, capacity * sizeof(fds[0]));
     fds[0].fd = runtime->listen_fd;
-    fds[0].events = resd_has_cand_slot(runtime) ? POLLIN : 0;
+    fds[0].events = resd_can_accept_cand(runtime) ? POLLIN : 0;
     pthread_mutex_lock(&runtime->mutex);
     fds[1].fd = cl_->fd;
     if (cl_->fd >= 0 && !cl_->close_after_output)

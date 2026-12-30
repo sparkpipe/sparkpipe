@@ -153,6 +153,31 @@ typedef struct SparkDeviceKeepTensors
 	SparkTensor move_destinations;
 } SparkDeviceKeepTensors;
 
+#define DEVICE_STAGE_ENTRY_ARGS \
+	SparkDeviceStage *stage, const char *name, const char *kind, \
+	uint64_t *offset, uint64_t *bytes, uint32_t *rows
+#define DEVICE_STAGE_TENSOR_ARGS \
+	SparkDeviceStage *stage, const SparkStageRunnerDeviceWeights *weights, \
+	const char *name, const char *kind, uint64_t expected_bytes, SparkTensor *tensor
+#define DEVICE_STAGE_LWEIGHT_ARGS \
+	SparkDeviceStage *stage, const SparkStageRunnerDeviceWeights *weights, \
+	uint32_t layer, const char *name, uint64_t rows, uint64_t columns, SparkDeviceWeight *weight
+#define DEVICE_STAGE_LTENSOR_ARGS \
+	SparkDeviceStage *stage, const SparkStageRunnerDeviceWeights *weights, \
+	uint32_t layer, const char *name, const char *kind, uint64_t expected_bytes, SparkTensor *tensor
+#define DEVICE_STAGE_GATHER_ARGS \
+	SparkDeviceStage *stage, SparkDeviceQueue *queue, SparkTensor local, \
+	SparkTensor gathered, SparkTensor rows, uint32_t count, uint32_t width
+#define DEVICE_STAGE_DUMP_ARGS \
+	SparkDeviceStage *stage, SparkDeviceQueue *queue, \
+	const SparkDeviceStepTensors *tensors, SparkTensor rows, uint32_t width, uint32_t layer
+#define DEVICE_STAGE_SIDEBAND_ARGS \
+	void *model, uint32_t to_buffer, const void *hidden, void *buffer, \
+	uint64_t bytes, uint32_t rows, SparkDeviceQueue *device_queue
+#define DEVICE_STAGE_RECCOPY_ARGS \
+	void *model, uint32_t to_buffer, uint32_t slot, void *buffer, \
+	uint64_t bytes, SparkDeviceQueue *device_queue
+
 SparkStatus SparkDeviceStageRefuse(
 	const SparkDeviceStage *stage, SparkStatus status, const char *what);
 SparkStatus SparkDeviceStageOpen(

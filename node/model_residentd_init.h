@@ -834,7 +834,7 @@ static void resd_destroy_runtime(
     resd_close_cand_fds(runtime);
     if (cfg && runtime->control_endpoint_kind == SPARK_MODEL_RESIDENT_ENDPOINT_KIND_UNIX &&
         cfg->socket_path)
-        unlink(cfg->socket_path);
+        (void)resd_unlink_stale_unix(cfg->socket_path);
     status = resd_quiesce_adapter(runtime);
     if (status) {
         fprintf(stderr, "model_residentd quiesce=%s; preserving live resources until process exit\n",
