@@ -72,15 +72,6 @@
       "max_line_chars": 566,
       "packed_lines": 449
     },
-    "skl2/kernels/indexer.skl2": {
-      "tokens": 30198,
-      "lines": 691,
-      "max_func_tokens": 886,
-      "max_func_lines": 24,
-      "long_lines": 331,
-      "max_line_chars": 668,
-      "packed_lines": 339
-    },
     "skl2/kernels/mma_gemm.skl2": {
       "tokens": 46268,
       "lines": 1125,
