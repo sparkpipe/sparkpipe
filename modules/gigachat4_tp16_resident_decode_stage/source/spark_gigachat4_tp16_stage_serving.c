@@ -1,9 +1,6 @@
 #include "sparkpipe/spark_gigachat4_tp16_stage_model.h"
 #include "sparkpipe/spark_stage_serving_adapter.h"
 
-#ifndef GIGACHAT4_EXPERT_CODEC
-#define GIGACHAT4_EXPERT_CODEC GIGACHAT4_WEIGHT_CODEC
-#endif
 
 static uint32_t Gc4CollectiveSeqs(uint32_t rows, uint32_t tp_degree)
 {

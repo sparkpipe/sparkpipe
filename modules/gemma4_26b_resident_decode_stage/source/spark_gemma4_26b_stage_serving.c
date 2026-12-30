@@ -1,12 +1,6 @@
 #include "sparkpipe/spark_gemma4_26b_stage_model.h"
 #include "sparkpipe/spark_stage_serving_adapter.h"
 
-#ifndef GEMMA4_26B_LINEAR_CODEC
-#define GEMMA4_26B_LINEAR_CODEC SPARK_WEIGHT_CODEC_BF16
-#endif
-#ifndef GEMMA4_26B_EXPERT_CODEC
-#define GEMMA4_26B_EXPERT_CODEC SPARK_WEIGHT_CODEC_BF16
-#endif
 
 SPARK_STAGE_KV_SPLIT_FN(Gemma26bKvLayout,
 	(uint64_t)64u * SPARK_GEMMA4_26B_STAGE_SLIDING_SLOT_BYTES,

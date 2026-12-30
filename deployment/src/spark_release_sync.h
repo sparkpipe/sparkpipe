@@ -6,9 +6,6 @@
 #if defined(__linux__)
 #include <sys/syscall.h>
 #endif
-#ifndef AT_FDCWD
-#define AT_FDCWD (-100)
-#endif
 
 #define REL_STREAM_CHUNK_BYTES 65536u
 
