@@ -285,7 +285,7 @@ static bool gc4_emit_norm(const Gc4Ctx *ctx, const char *src_pfx,
 
 static bool gc4_emit_lin(const Gc4Ctx *ctx, const Gc4LinSpec *sp)
 {
-	char wn[SP_NAME_CAP];
+	char wn[SP_NAME_CAP + 16u];
 	if (ctx->is_fp8) {
 		return SpE55EmitFp8(ctx->w, ctx->ckpt, sp->pfx, sp->dst,
 			sp->tot_r, sp->tot_c, sp->r0, sp->nr, sp->c0, sp->nc);

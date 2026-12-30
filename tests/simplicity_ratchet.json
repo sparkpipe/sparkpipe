@@ -233,24 +233,6 @@
       "max_ternary_depth": 2,
       "assign_in_cond": 0,
       "goto_count": 0
-    },
-    "tools/metal_stage_run.c": {
-      "max_nesting": 3,
-      "max_cognitive": 80,
-      "max_params": 9,
-      "max_bool_ops": 9,
-      "max_ternary_depth": 2,
-      "assign_in_cond": 4,
-      "goto_count": 0
-    },
-    "tools/sparkpipe_pack.c": {
-      "max_nesting": 5,
-      "max_cognitive": 119,
-      "max_params": 12,
-      "max_bool_ops": 13,
-      "max_ternary_depth": 2,
-      "assign_in_cond": 8,
-      "goto_count": 13
     }
   }
 }
