@@ -580,7 +580,7 @@ static bool NemFinalizeRank(SpRankWriter *w, const SpNemCfg *c, uint32_t tp, uin
 
 static void nem_ctx_destroy(NemPackCtx *ctx, bool ok)
 {
-    for (uint32_t r = 0u; r < ctx->tp && r < 16u; ++r) {
+    for (uint32_t r = 0u; r < ctx->tp && r < SP_MAX_TP_DEGREE; ++r) {
         if (!ctx->writers[r].skip && !ok)
             SpWriterCleanupPayload(&ctx->writers[r]);
         sp_writer_destroy(&ctx->writers[r]);

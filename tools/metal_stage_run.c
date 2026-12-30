@@ -539,6 +539,8 @@ static void ConfigureRunner(const RunOptions *opt, SparkDeviceStageRunnerConfig 
 		cfg->max_context = opt->prompt_tokens + opt->new_tokens + 1u;
 		cfg->state_budget_bytes = RUN_LADDER_STATE_BUDGET;
 	}
+	if (cfg->max_rows < cfg->head_rows)
+		cfg->max_rows = cfg->head_rows;
 	cfg->linear_weight_codec = SPARK_WEIGHT_CODEC_BF16;
 	cfg->verify_pack = opt->verify;
 	cfg->tp_degree = opt->tp_degree;
@@ -549,7 +551,10 @@ static int32_t SessionOpen(Session *s, const RunOptions *opt,
 	const SparkDeviceStageRunnerConfig *cfg, SparkDeviceStageRunnerInfo *info)
 {
 	memset(s, 0, sizeof(*s));
-	s->capacity = opt->prefill_rows;
+	uint32_t min_cap = (cfg != 0 && cfg->max_rows > cfg->sequences) ? cfg->max_rows : (cfg != 0 ? cfg->sequences : 0u);
+	if (opt->mode != 0 && strcmp(opt->mode, "pairs") == 0 && min_cap < 2u)
+		min_cap = 2u;
+	s->capacity = opt->prefill_rows > min_cap ? opt->prefill_rows : min_cap;
 	if (msr_arena_init(&s->arena, 0u) != 0 || msr_arena_init(&s->route_arena, 128ull << 20) != 0)
 		return 1;
 	uint32_t *slab = (uint32_t *)msr_arena_take(&s->arena, (size_t)s->capacity * 6u, sizeof(uint32_t));

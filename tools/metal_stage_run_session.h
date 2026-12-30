@@ -88,11 +88,12 @@ static inline void msr_arena_destroy(MsrArena *ar)
 
 static inline void *msr_arena_take(MsrArena *ar, size_t count, size_t elem_bytes)
 {
-	if (ar == 0 || count == 0u || elem_bytes == 0u || count > SIZE_MAX / elem_bytes)
+	const size_t n = count == 0u ? 1u : count;
+	if (ar == 0 || elem_bytes == 0u || n > SIZE_MAX / elem_bytes)
 		return 0;
 	if (ar->base == 0 && msr_arena_init(ar, 0u) != 0)
 		return 0;
-	const size_t bytes = count * elem_bytes;
+	const size_t bytes = n * elem_bytes;
 	const size_t aligned = (ar->used + 63u) & ~(size_t)63u;
 	if (aligned > ar->cap || bytes > ar->cap - aligned)
 		return 0;

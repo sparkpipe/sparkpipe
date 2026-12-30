@@ -47,7 +47,7 @@ typedef struct NemMoeSpec {
 typedef struct NemPackCtx {
     SpNemCfg cfg;
     SpCheckpoint ckpt;
-    SpRankWriter writers[16];
+    SpRankWriter writers[SP_MAX_TP_DEGREE];
     SpPackArena ar;
     uint32_t tp;
     int32_t only_rank;

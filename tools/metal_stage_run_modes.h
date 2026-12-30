@@ -144,6 +144,7 @@ static void WritePairJson(FILE *json, const SparkTokenPrompt * const pair[2],
 	uint32_t new_tokens, uint32_t * const gen[2], double sec_and_first[2])
 {
 	const double secs = sec_and_first[0];
+	const double rps = secs > 0.0 ? (2.0 * new_tokens / secs) : 0.0;
 	const uint32_t first_pair = sec_and_first[1] != 0.0 ? 1u : 0u;
 	for (uint32_t lane = 0u; lane < 2u; lane++) {
 		fprintf(json, "%s{\"name\":\"%s\",\"batched_with\":\"%s\",\"generated\":[",
@@ -152,10 +153,10 @@ static void WritePairJson(FILE *json, const SparkTokenPrompt * const pair[2],
 		for (uint32_t i = 0u; i < new_tokens; i++)
 			fprintf(json, "%s%u", i != 0u ? "," : "", gen[lane][i]);
 		fprintf(json, "],\"decode_steps\":%u,\"decode_seconds\":%.6f,\"rows_per_second\":%.4f}",
-			new_tokens, secs, 2.0 * new_tokens / secs);
+			new_tokens, secs, rps);
 	}
 	printf("pair %s + %s: %u two-row decode steps, %.3f rows/s\n",
-		pair[0]->name, pair[1]->name, new_tokens, 2.0 * new_tokens / secs);
+		pair[0]->name, pair[1]->name, new_tokens, rps);
 }
 
 static int32_t RunPair(Session *s, const RunOptions *opt,

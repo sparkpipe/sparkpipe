@@ -135,7 +135,7 @@ static inline void sp_heap_str_destroy(char *s)
 
 static inline bool sp_pack_tp_ok(uint32_t tp)
 {
-	return tp >= 1u && tp <= 16u && (tp & (tp - 1u)) == 0u;
+	return tp >= 1u && tp <= 64u && (tp & (tp - 1u)) == 0u;
 }
 
 static inline bool sp_pack_apply_flag(const char *flag, const char *val, SpPackCliCommon *c)
@@ -180,7 +180,7 @@ static inline bool sp_pack_parse_cli(int32_t argc, char **argv, const char *cmd,
 	const bool req_ok = c->source_dir != 0 && c->out_dir != 0 && name_ok;
 	if (!req_ok || !sp_pack_tp_ok(c->tp) || c->rank >= (int32_t)c->tp) {
 		fprintf(stderr, "usage: sparkpipe_pack %s --source <dir> --out <dir> "
-			"[--tp 1|2|4|8|16] [--rank R] [--name <prefix>]\n", cmd);
+			"[--tp 1|2|4|8|16|32|64] [--rank R] [--name <prefix>]\n", cmd);
 		return false;
 	}
 	return true;

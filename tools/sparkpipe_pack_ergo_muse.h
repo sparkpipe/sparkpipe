@@ -22,6 +22,8 @@ static bool SpErgoRowShard(const SpErgoShardReq *q)
 	uint16_t *buf = (uint16_t *)sp_pack_arena_take(&g_sp_core_ar, el * 2u, false);
 	bool ok = buf != 0;
 	for (uint32_t r = 0u; ok && r < q->tp; ++r) {
+		if (q->writers[r].skip)
+			continue;
 		for (size_t k = 0u; k < el; ++k)
 			buf[k] = SpToBf(SpLoadElementF32(q->raw, SP_DTYPE_F32, (size_t)r * el + k));
 		ok = SpWriterAppendEntry(&q->writers[r], q->out_name, "bf16", sh, 2u, buf, el * 2u, false, 0.0f);
@@ -45,11 +47,7 @@ static bool SpErgoShard(const SpErgoShardReq *q)
 {
 	if (q->raw == 0 || q->rows == 0u || q->cols == 0u)
 		return false;
-	uint32_t out_r = q->rows, out_c = q->cols;
-	if (q->transpose) {
-		out_r = q->cols;
-		out_c = q->rows;
-	}
+	const uint32_t out_r = q->transpose ? q->cols : q->rows, out_c = q->transpose ? q->rows : q->cols;
 	if ((q->mode == SP_SHARD_ROW && (out_r % q->tp) != 0u) ||
 		(q->mode == SP_SHARD_COL && (out_c % q->tp) != 0u))
 		return false;
@@ -60,10 +58,10 @@ static bool SpErgoShard(const SpErgoShardReq *q)
 	uint16_t *buf = (uint16_t *)sp_pack_arena_take(&g_sp_core_ar, el * 2u, false);
 	bool ok = buf != 0;
 	for (uint32_t r = 0u; ok && r < q->tp; ++r) {
-		const uint32_t r0 = q->mode == SP_SHARD_ROW ? r * nr : 0u;
-		const uint32_t c0 = q->mode == SP_SHARD_COL ? r * nc : 0u;
-		const uint32_t box[4] = { r0, nr, c0, nc };
-		SpErgoFillTile(q->raw, q->cols, box, q->transpose, buf);
+		const uint32_t box[4] = { r * (nr & (0u - (uint32_t)(q->mode == SP_SHARD_ROW))), nr,
+			r * (nc & (0u - (uint32_t)(q->mode == SP_SHARD_COL))), nc };
+		if (!q->writers[r].skip)
+			SpErgoFillTile(q->raw, q->cols, box, q->transpose, buf);
 		ok = SpWriterAppendEntry(&q->writers[r], q->out_name, "bf16", sh, 2u, buf, el * 2u, false, 0.0f);
 	}
 	sp_pack_arena_put(&g_sp_core_ar, buf);
@@ -258,12 +256,17 @@ static int32_t SpCmdPackErgo(int32_t argc, char **argv)
 	bool ok = writers != 0;
 	char stem[SP_NAME_CAP + 16];
 	snprintf(stem, sizeof(stem), "%s.mxfp4", cli.pack_name);
-	for (uint32_t r = 0u; ok && r < cli.tp; ++r)
-		ok = sp_writer_open_sp(&writers[r], cli.out_dir, stem, cli.tp, r);
+	for (uint32_t r = 0u; ok && r < cli.tp; ++r) {
+		if (cli.rank >= 0 && r != (uint32_t)cli.rank)
+			writers[r].skip = true;
+		else
+			ok = sp_writer_open_sp(&writers[r], cli.out_dir, stem, cli.tp, r);
+	}
 	for (size_t ti = 0u; ok && ti < ckpt.tensor_count; ++ti)
 		ok = SpErgoPackTensor(writers, cli.tp, &ckpt, &ckpt.tensors[ti]);
 	for (uint32_t r = 0u; writers != 0 && r < cli.tp; ++r)
-		ok = SpErgoCloseRank(&writers[r], cli.tp, r, ok);
+		if (!writers[r].skip)
+			ok = SpErgoCloseRank(&writers[r], cli.tp, r, ok);
 	sp_pack_arena_put(&g_sp_core_ar, writers);
 	sp_checkpoint_destroy(&ckpt);
 	return ok ? 0 : 1;
@@ -624,7 +627,7 @@ static bool SpMsPackRank(const SpCheckpoint *ckpt, const char *out_dir,
 static int32_t SpCmdPackMuseSpark(int32_t argc, char **argv)
 {
 	SpPackCliCommon cli = { 0 };
-	if (!sp_pack_parse_cli(argc, argv, "pack-muse-spark", "musespark", &cli))
+	if (!sp_pack_parse_cli(argc, argv, "pack-muse-spark", "musespark", &cli) || cli.tp > 16u)
 		return 2;
 	SpCheckpoint ckpt;
 	if (!SpCheckpointLoad(cli.source_dir, &ckpt))
