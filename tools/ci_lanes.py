@@ -133,6 +133,7 @@ FAST_TESTS = (
     "tests/test_upload_ordering_sites.py",
     "tests/test_ds4_spark_brickproof.py",
     "tests/test_node_baseline_audit.py",
+    "tests/test_audit1_sp02_03_05_07.py",
     "tests/test_run_1h_thermal_soak.py",
 )
 

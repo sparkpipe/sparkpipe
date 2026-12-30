@@ -233,14 +233,7 @@ static inline int32_t SparkGlmPackShape(SparkGlmPackShapeReq req, SparkGlm52Stag
 #define SparkGlm52StagePackTpShardsRows SparkGlmPackShardsRows
 #define SparkGlm52StagePackKindIsLinear SparkGlmPackIsLinear
 #define SparkGlm52StagePackGeometryGlm52 SparkGlmPackGeometry
-#ifdef __cplusplus
-#define SparkGlm52StagePackExpectedShapeFor(geo, tk, li, lc, ec, tp, sh) \
-    SparkGlmPackShapeFor((geo), SparkGlmPackShapeReq{(tk), (li), (lc), (ec), (tp)}, (sh))
-#define SparkGlm52StagePackExpectedShape(tk, li, lc, ec, tp, sh) \
-    SparkGlmPackShape(SparkGlmPackShapeReq{(tk), (li), (lc), (ec), (tp)}, (sh))
-#else
 #define SparkGlm52StagePackExpectedShapeFor(geo, tk, li, lc, ec, tp, sh) \
     SparkGlmPackShapeFor((geo), (SparkGlmPackShapeReq){(tk), (li), (lc), (ec), (tp)}, (sh))
 #define SparkGlm52StagePackExpectedShape(tk, li, lc, ec, tp, sh) \
     SparkGlmPackShape((SparkGlmPackShapeReq){(tk), (li), (lc), (ec), (tp)}, (sh))
-#endif

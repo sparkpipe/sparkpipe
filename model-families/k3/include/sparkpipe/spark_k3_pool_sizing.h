@@ -187,10 +187,5 @@ static inline uint32_t SparkK3ResetSpans(
 #define SparkK3PoolSizingForSlice SparkK3SlicePool
 #define SparkK3KdaRankLayoutFor SparkK3KdaLayout
 #define SparkK3RankStateBytesFor SparkK3StateBytes
-#ifdef __cplusplus
-#define SparkK3SlotResetSpans(kda_layers, seqs, tp_deg, slot_idx, spans_out, cap) \
-	SparkK3ResetSpans(SparkK3ResetSpec{(kda_layers), (seqs), (tp_deg), (slot_idx)}, (spans_out), (cap))
-#else
 #define SparkK3SlotResetSpans(kda_layers, seqs, tp_deg, slot_idx, spans_out, cap) \
 	SparkK3ResetSpans((SparkK3ResetSpec){(kda_layers), (seqs), (tp_deg), (slot_idx)}, (spans_out), (cap))
-#endif

@@ -58,6 +58,8 @@ size_t SparkNvrmOverrideCopy(char *out, size_t out_cap);
 SparkStatus SparkNvrmBundleRegisterPrefix(const char *prefix, const char *arch, const char *const *names,
 	uint32_t kernel_count, SparkNvrmBundleSlot **out_slot);
 SparkNvrmBundleSlot *SparkNvrmBundleFindPrefix(const char *prefix);
+#ifndef SPARK_NVRM_EMBEDDED_SPEC_DEFINED
+#define SPARK_NVRM_EMBEDDED_SPEC_DEFINED
 typedef struct SparkNvrmEmbeddedSpec
 {
 	const char *prefix;
@@ -70,6 +72,7 @@ typedef struct SparkNvrmEmbeddedSpec
 	const char **manifest_io;
 	uint64_t *manifest_bytes_io;
 } SparkNvrmEmbeddedSpec;
+#endif
 
 SparkNvrmBundle *SparkNvrmAcquireEmbedded(const SparkNvrmEmbeddedSpec *spec);
 SparkNvrmBundle *SparkNvrmAcquireKey(const void *key);
@@ -88,8 +91,10 @@ void SparkNvrmBundleRegistryReset(void);
 #define SparkNvrmBundleOverrideDirGet SparkNvrmOverrideGet
 #define SparkNvrmBundleAcquireByKey SparkNvrmAcquireKey
 #define SparkNvrmBundleAcquireForKernel SparkNvrmAcquireKernel
+#ifndef SparkNvrmBundleAcquireEmbedded
 #define SparkNvrmBundleAcquireEmbedded(pfx, arch, nms, cnt, key, cub, cb, man, mb) \
 	SparkNvrmAcquireEmbedded(&(const SparkNvrmEmbeddedSpec){ \
 		(pfx), (arch), (nms), (cnt), (key), (cub), (cb), (man), (mb) })
+#endif
 
 #endif

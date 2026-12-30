@@ -197,10 +197,5 @@ SPARK_GLM5_NEXT_KV_SHARD_FN uint32_t SparkGlmPlanRounds(
 #define SparkGlm5NextKvShardGatherSequences SparkGlmGatherSeqs
 #define SparkGlm5NextKvShardGatherStride SparkGlmGatherStride
 #define SparkGlm5NextKvShardGatherCapacity SparkGlmGatherCap
-#ifdef __cplusplus
-#define SparkGlm5NextKvShardPlanRounds(rows, deg, cap, keys, slot_b, plan_out) \
-	SparkGlmPlanRounds(SparkGlmShardPlanArgs{(rows), (deg), (cap), (keys), (slot_b)}, (plan_out))
-#else
 #define SparkGlm5NextKvShardPlanRounds(rows, deg, cap, keys, slot_b, plan_out) \
 	SparkGlmPlanRounds((SparkGlmShardPlanArgs){(rows), (deg), (cap), (keys), (slot_b)}, (plan_out))
-#endif
