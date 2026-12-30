@@ -82,15 +82,12 @@ typedef struct NvrmAllocation {
 } NvrmAllocation;
 
 typedef struct NvrmPatchedNode {
-	uint32_t node;
-	uint32_t place_begin;
-	uint32_t place_count;
+	uint32_t node, place_begin, place_count;
 	uint8_t has_grid;
 } NvrmPatchedNode;
 
 typedef struct NvrmOverlayCount {
-	uint32_t index;
-	uint32_t count;
+	uint32_t index, count;
 } NvrmOverlayCount;
 
 typedef struct NvrmImage {
@@ -104,23 +101,14 @@ typedef struct NvrmImage {
 	uint32_t patched_count;
 	uint32_t *place_order;
 	uint8_t *scratch;
-	uint32_t per_run;
-	uint32_t has_events;
-	uint32_t has_hosts;
-	uint32_t words;
-	uint64_t slots;
-	uint64_t segment;
-	uint64_t ring_stride;
-	uint32_t ring_count;
-	uint32_t ring_next;
-	uint64_t last_queue[NVRM_IMAGE_RINGS_MAX];
-	uint64_t last_sequence[NVRM_IMAGE_RINGS_MAX];
+	uint32_t per_run, has_events, has_hosts, words;
+	uint64_t slots, segment, ring_stride;
+	uint32_t ring_count, ring_next;
+	uint64_t last_queue[NVRM_IMAGE_RINGS_MAX], last_sequence[NVRM_IMAGE_RINGS_MAX];
 	SparkDeviceKernel *ops[2];
 	const SparkDeviceKernel **kernels;
 	NvrmOverlayCount *overlay_counts;
-	uint32_t overlay_count;
-	uint32_t latch;
-	uint32_t latch_count;
+	uint32_t overlay_count, latch, latch_count;
 	const char *name;
 } NvrmImage;
 
@@ -136,15 +124,12 @@ typedef struct NvrmQueue {
 	uint64_t ends[NVRM_SEQUENCES];
 	const SparkDeviceKernel *kernels[NVRM_SEQUENCES];
 	const NvrmImage *images[NVRM_SEQUENCES];
-	uint8_t image_rings[NVRM_SEQUENCES];
-	uint8_t operations[NVRM_SEQUENCES];
-	uint64_t recorded;
-	uint64_t completed;
+	uint8_t image_rings[NVRM_SEQUENCES], operations[NVRM_SEQUENCES];
+	uint64_t recorded, completed;
 	SparkNvrmMemory slots;
 	uint64_t slot_head;
 	SparkNvrmSegment slot_records[NVRM_SLOT_RECORDS];
-	uint32_t slot_first;
-	uint32_t slot_count;
+	uint32_t slot_first, slot_count;
 	uint64_t kernel_sequence;
 	char kernel[SPARK_DEVICE_KERNEL_NAME_LIMIT + 1u];
 	SparkDeviceQueue *queue;
@@ -173,8 +158,7 @@ typedef struct NvrmEvent {
 	uint32_t slot;
 	uint64_t address;
 	uint8_t *cpu;
-	uint64_t generation;
-	uint64_t queue_id;
+	uint64_t generation, queue_id;
 } NvrmEvent;
 
 typedef struct NvrmEventPool {
@@ -186,26 +170,21 @@ typedef struct NvrmEventPool {
 
 typedef struct NvrmShared {
 	SparkDeviceMemoryHandle id;
-	uint64_t bytes;
-	uint64_t maps;
+	uint64_t bytes, maps;
 	uint32_t handle;
-	uint32_t held;
-	uint32_t host;
+	uint8_t held, host;
 } NvrmShared;
 
 typedef struct NvrmSpan {
-	uint64_t address;
-	uint64_t bytes;
+	uint64_t address, bytes;
 	SparkDeviceMemoryHandle memory;
 	int32_t cpu_fd;
-	uint32_t device;
-	uint32_t writable;
+	uint32_t device, writable;
 } NvrmSpan;
 
 typedef struct NvrmSpans {
 	NvrmSpan *items;
-	uint32_t count;
-	uint32_t capacity;
+	uint32_t count, capacity;
 } NvrmSpans;
 
 static SparkNvrmGpu nvrm_gpu;
@@ -240,7 +219,7 @@ static inline void *NvrmPoolAcquire(NvrmPool *pool, uint32_t capacity, size_t it
 {
 	void *slot = 0;
 	pthread_mutex_lock(&nvrm_pool_lock);
-	if ( pool->free_head != 0 ) {
+	if ( pool->free_head ) {
 		slot = pool->free_head;
 		pool->free_head = pool->free_head->next;
 	} else if ( pool->used < capacity ) {
@@ -248,14 +227,14 @@ static inline void *NvrmPoolAcquire(NvrmPool *pool, uint32_t capacity, size_t it
 		pool->used++;
 	}
 	pthread_mutex_unlock(&nvrm_pool_lock);
-	if ( slot != 0 )
+	if ( slot )
 		memset(slot, 0, item_bytes);
 	return slot;
 }
 
 static inline void NvrmPoolRecycle(NvrmPool *pool, NvrmFreeLink *link)
 {
-	if ( link == 0 ) return;
+	if ( !link ) return;
 	pthread_mutex_lock(&nvrm_pool_lock);
 	link->next = pool->free_head;
 	pool->free_head = link;
@@ -265,18 +244,18 @@ static inline void NvrmPoolRecycle(NvrmPool *pool, NvrmFreeLink *link)
 static inline void *NvrmPageableAlloc(NvrmAllocation *nvrm, uint64_t bytes)
 {
 	void *block = 0;
-	if ( bytes == 0u || bytes > (uint64_t)SIZE_MAX ) return 0;
+	if ( !bytes || bytes > (uint64_t)SIZE_MAX ) return 0;
 	if ( bytes > NVRM_PAGEABLE_SMALL_BYTES )
 		return RegArenaAlloc(&nvrm->heap_arena, (size_t)bytes);
 	pthread_mutex_lock(&nvrm_pool_lock);
-	if ( nvrm_heap_free != 0 ) {
+	if ( nvrm_heap_free ) {
 		block = nvrm_heap_free;
 		nvrm_heap_free = nvrm_heap_free->next;
 	} else {
 		block = RegArenaAlloc(&nvrm_heap_arena, NVRM_PAGEABLE_SMALL_BYTES);
 	}
 	pthread_mutex_unlock(&nvrm_pool_lock);
-	if ( block != 0 )
+	if ( block )
 		memset(block, 0, (size_t)bytes);
 	return block;
 }
@@ -284,12 +263,12 @@ static inline void *NvrmPageableAlloc(NvrmAllocation *nvrm, uint64_t bytes)
 static inline void NvrmPageableFree(NvrmAllocation *nvrm)
 {
 	NvrmFreeLink *link;
-	if ( nvrm->heap_arena.head != 0 ) {
+	if ( nvrm->heap_arena.head ) {
 		RegArenaClear(&nvrm->heap_arena);
 		nvrm->heap = 0;
 		return;
 	}
-	if ( nvrm->heap == 0 ) return;
+	if ( !nvrm->heap ) return;
 	link = (NvrmFreeLink *)nvrm->heap;
 	pthread_mutex_lock(&nvrm_pool_lock);
 	link->next = nvrm_heap_free;
@@ -325,8 +304,8 @@ static SparkStatus NvrmBadArg(const char *op, const char *own, const char *msg)
 
 #define NVRM_TRY(call) \
 	do { \
-		const SparkStatus nvrm_status = (call); \
-		if ( nvrm_status != SPARK_STATUS_OK ) \
+		SparkStatus nvrm_status = (call); \
+		if ( nvrm_status ) \
 			SPARK_FAIL(nvrm_status); \
 	} while (0)
 
@@ -394,14 +373,14 @@ static SparkStatus NvrmSharedAdd(uint32_t handle, uint64_t bytes, uint32_t host,
 		nvrm_shared_count, sizeof(*nvrm_shared)) )
 		status = SparkDeviceRecordError(SPARK_STATUS_CAPACITY_EXCEEDED, operation, "", ENOMEM,
 			"out of host memory for the shared memory table");
-	if ( status == SPARK_STATUS_OK ) {
+	if ( !status ) {
 		NvrmShared *shared = &nvrm_shared[nvrm_shared_count++];
 		memset(shared, 0, sizeof(*shared));
 		shared->id = ++nvrm_shared_serial;
 		shared->handle = handle;
 		shared->bytes = bytes;
 		shared->held = 1u;
-		shared->host = host;
+		shared->host = (uint8_t)(host != 0u);
 		*memory = shared->id;
 	}
 	pthread_mutex_unlock(&nvrm_shared_lock);
@@ -410,8 +389,8 @@ static SparkStatus NvrmSharedAdd(uint32_t handle, uint64_t bytes, uint32_t host,
 
 static void NvrmSharedSettle(NvrmShared *shared)
 {
-	if ( shared->held != 0u || shared->maps != 0u ) return;
-	(void)SparkNvrmRmFree(&nvrm_gpu.rm,nvrm_gpu.device,shared->handle,"free");
+	if ( shared->held || shared->maps ) return;
+	SparkNvrmRmFree(&nvrm_gpu.rm,nvrm_gpu.device,shared->handle,"free");
 	*shared = nvrm_shared[--nvrm_shared_count];
 }
 
@@ -436,7 +415,7 @@ static uint32_t NvrmReservationHolds(uint64_t address, uint64_t bytes)
 	uint32_t index,held;
 	pthread_mutex_lock(&nvrm_shared_lock);
 	index = NvrmSpansFirstEnding(&nvrm_reservations,address);
-	held = bytes != 0u && address + bytes > address && index < nvrm_reservations.count &&
+	held = bytes && address + bytes > address && index < nvrm_reservations.count &&
 		nvrm_reservations.items[index].address <= address &&
 		address + bytes <= nvrm_reservations.items[index].address + nvrm_reservations.items[index].bytes ? 1u : 0u;
 	pthread_mutex_unlock(&nvrm_shared_lock);
@@ -450,18 +429,18 @@ static uint32_t NvrmMappingsSpan(uint64_t address, uint64_t bytes, uint32_t writ
 	pthread_mutex_lock(&nvrm_shared_lock);
 	index = NvrmSpansFirstEnding(&nvrm_mappings,address);
 	while ( index < nvrm_mappings.count && nvrm_mappings.items[index].address <= reached ) {
-		if ( reached >= address + bytes || (write != 0u && !nvrm_mappings.items[index].writable) ) break;
+		if ( reached >= address + bytes || (write && !nvrm_mappings.items[index].writable) ) break;
 		reached = nvrm_mappings.items[index].address + nvrm_mappings.items[index].bytes;
 		index++;
 	}
-	spanned = bytes != 0u && address + bytes > address && reached >= address + bytes ? 1u : 0u;
+	spanned = bytes && address + bytes > address && reached >= address + bytes ? 1u : 0u;
 	pthread_mutex_unlock(&nvrm_shared_lock);
 	return spanned;
 }
 
 SparkStatus SparkNvrmResourceCountsRead(SparkNvrmResourceCounts *counts)
 {
-	if ( counts == 0 )
+	if ( !counts )
 		return NvrmBadArg("resource_counts", "","needs an output");
 	memset(counts,0,sizeof(*counts));
 	pthread_mutex_lock(&nvrm_shared_lock);
@@ -484,15 +463,15 @@ SparkStatus SparkDeviceBackendMemoryCreate(SparkDeviceMemoryHandle *memory, uint
 {
 	uint32_t handle = 0u;
 	SparkStatus status;
-	if ( NvrmSharedAligned(bytes) == 0u )
+	if ( !NvrmSharedAligned(bytes) )
 		return NvrmBadArg("memory_create", owner,
 		"a shared allocation is a multiple of 2 MiB");
-	NVRM_TRY(nvrm_gpu.integrated != 0u ? SparkNvrmSystemAllocate(&nvrm_gpu,bytes,
+	NVRM_TRY(nvrm_gpu.integrated ? SparkNvrmSystemAllocate(&nvrm_gpu,bytes,
 		SparkNvrmSystemPageBytes(bytes),SPARK_NVRM_MEMORY_SYSTEM,&handle,owner) :
 		SparkNvrmVideoAllocate(&nvrm_gpu,bytes,SPARK_NVRM_HUGE_PAGE_BYTES,&handle,owner));
 	status = NvrmSharedAdd(handle,bytes,0u,memory,"memory_create");
-	if ( status != SPARK_STATUS_OK ) {
-		(void)SparkNvrmRmFree(&nvrm_gpu.rm,nvrm_gpu.device,handle,"free");
+	if ( status ) {
+		SparkNvrmRmFree(&nvrm_gpu.rm,nvrm_gpu.device,handle,"free");
 		SPARK_FAIL(status);
 	}
 	return SPARK_STATUS_OK;
@@ -503,7 +482,7 @@ SparkStatus SparkDeviceBackendMemoryRelease(SparkDeviceMemoryHandle memory)
 	NvrmShared *shared;
 	pthread_mutex_lock(&nvrm_shared_lock);
 	shared = NvrmSharedFind(memory);
-	if ( shared == 0 || shared->held == 0u ) {
+	if ( !shared || !shared->held ) {
 		pthread_mutex_unlock(&nvrm_shared_lock);
 		return NvrmBadArg("memory_release", "",
 		"not a live shared memory handle of this process");
@@ -520,7 +499,7 @@ SparkStatus SparkDeviceBackendMemoryExport(SparkDeviceMemoryHandle memory, int32
 	SparkStatus status;
 	pthread_mutex_lock(&nvrm_shared_lock);
 	shared = NvrmSharedFind(memory);
-	status = shared != 0 && shared->held != 0u ? SparkNvrmShareExport(&nvrm_gpu,shared->handle,fd,"") :
+	status = shared && shared->held ? SparkNvrmShareExport(&nvrm_gpu,shared->handle,fd,"") :
 		NvrmBadArg("memory_export", "",
 		"not a live shared memory handle of this process");
 	pthread_mutex_unlock(&nvrm_shared_lock);
@@ -533,12 +512,12 @@ SparkStatus SparkDeviceBackendMemoryImport(SparkDeviceMemoryHandle *memory, int3
 	uint64_t bytes = 0u;
 	SparkStatus status;
 	NVRM_TRY(SparkNvrmShareImport(&nvrm_gpu,fd,&handle,&bytes,owner));
-	status = NvrmSharedAligned(bytes) != 0u && bytes != 0u ? NvrmSharedAdd(handle,bytes,0u,memory,
+	status = NvrmSharedAligned(bytes) && bytes ? NvrmSharedAdd(handle,bytes,0u,memory,
 		"memory_import") :
 		NvrmBadArg("memory_import", owner,
 		"the descriptor's memory is not a whole number of 2 MiB pages");
-	if ( status != SPARK_STATUS_OK ) {
-		(void)SparkNvrmRmFree(&nvrm_gpu.rm,nvrm_gpu.device,handle,"free");
+	if ( status ) {
+		SparkNvrmRmFree(&nvrm_gpu.rm,nvrm_gpu.device,handle,"free");
 		SPARK_FAIL(status);
 	}
 	return SPARK_STATUS_OK;
@@ -548,14 +527,14 @@ SparkStatus NvrmMemCreateHost(SparkDeviceMemoryHandle *memory, uint64_t bytes, c
 {
 	uint32_t handle = 0u;
 	SparkStatus status;
-	if ( NvrmSharedAligned(bytes) == 0u )
+	if ( !NvrmSharedAligned(bytes) )
 		return NvrmBadArg("memory_create_host", owner,
 		"host memory is created in whole 2 MiB granules");
 	NVRM_TRY(SparkNvrmSystemAllocate(&nvrm_gpu,bytes,SparkNvrmWriteBackPageBytes(bytes),
 		SPARK_NVRM_MEMORY_SYSTEM_WRITE_BACK,&handle,owner));
 	status = NvrmSharedAdd(handle,bytes,1u,memory,"memory_create_host");
-	if ( status != SPARK_STATUS_OK ) {
-		(void)SparkNvrmRmFree(&nvrm_gpu.rm,nvrm_gpu.device,handle,"free");
+	if ( status ) {
+		SparkNvrmRmFree(&nvrm_gpu.rm,nvrm_gpu.device,handle,"free");
 		SPARK_FAIL(status);
 	}
 	return SPARK_STATUS_OK;
@@ -566,18 +545,18 @@ SparkStatus SparkDeviceBackendAddressReserve(SparkDeviceAddress *address, uint64
 	uint64_t reserved = 0u;
 	SparkStatus status;
 	uint32_t index;
-	if ( NvrmSharedAligned(bytes) == 0u )
+	if ( !NvrmSharedAligned(bytes) )
 		return NvrmBadArg("address_reserve", owner,
 		"a reservation is a multiple of 2 MiB");
 	NVRM_TRY(SparkNvrmVirtual(&nvrm_gpu,bytes,NVRM_SHARED_GRANULARITY,&reserved,owner));
 	pthread_mutex_lock(&nvrm_shared_lock);
 	status = NvrmSpansRoom(&nvrm_reservations,1u,"address_reserve");
-	if ( status == SPARK_STATUS_OK ) {
+	if ( !status ) {
 		index = NvrmSpansFirstEnding(&nvrm_reservations,reserved);
 		NvrmSpansInsert(&nvrm_reservations,index,reserved,bytes,0u);
 	}
 	pthread_mutex_unlock(&nvrm_shared_lock);
-	if ( status != SPARK_STATUS_OK ) {
+	if ( status ) {
 		SparkNvrmVirtualRelease(&nvrm_gpu,reserved,bytes);
 		SPARK_FAIL(status);
 	}
@@ -602,22 +581,24 @@ SparkStatus SparkDeviceBackendAddressRelease(SparkDeviceAddress address, uint64_
 		return SparkDeviceRecordError(SPARK_STATUS_BUSY,"address_release","",0,
 		"the reservation still holds a mapping");
 	}
+	const SparkDeviceMemoryHandle quar = nvrm_reservations.items[index].memory;
 	NvrmSpansRemove(&nvrm_reservations,index,1u);
 	pthread_mutex_unlock(&nvrm_shared_lock);
-	SparkNvrmVirtualRelease(&nvrm_gpu,address,bytes);
+	if ( !quar ) SparkNvrmVirtualRelease(&nvrm_gpu,address,bytes);
 	return SPARK_STATUS_OK;
 }
 
 static SparkStatus NvrmMapCheck(SparkDeviceAddress address, uint64_t bytes,
 		const NvrmShared *shared, uint64_t offset)
 {
-	const uint32_t reservation = NvrmSpansFirstEnding(&nvrm_reservations,address);
-	const uint32_t mapping = NvrmSpansFirstEnding(&nvrm_mappings,address);
-	if ( NvrmSharedAligned(address) == 0u || NvrmSharedAligned(bytes) == 0u ||
-		NvrmSharedAligned(offset) == 0u || address + bytes < address )
+	uint32_t reservation = NvrmSpansFirstEnding(&nvrm_reservations,address), mapping = NvrmSpansFirstEnding(&
+		nvrm_mappings,address);
+	if ( !NvrmSharedAligned(address) || !NvrmSharedAligned(bytes) ||
+		!NvrmSharedAligned(offset) || address + bytes < address )
 		return NvrmBadArg("memory_map", "",
 		"a mapping's address, size and offset are multiples of 2 MiB");
-	if ( reservation >= nvrm_reservations.count || nvrm_reservations.items[reservation].address > address ||
+	if ( reservation >= nvrm_reservations.count || nvrm_reservations.items[reservation].memory ||
+		nvrm_reservations.items[reservation].address > address ||
 		nvrm_reservations.items[reservation].address +
 		nvrm_reservations.items[reservation].bytes < address + bytes )
 		return NvrmBadArg("memory_map", "",
@@ -625,7 +606,7 @@ static SparkStatus NvrmMapCheck(SparkDeviceAddress address, uint64_t bytes,
 	if ( mapping < nvrm_mappings.count && nvrm_mappings.items[mapping].address < address + bytes )
 		return NvrmBadArg("memory_map", "",
 		"the range already holds a mapping");
-	if ( shared == 0 || shared->held == 0u )
+	if ( !shared || !shared->held )
 		return NvrmBadArg("memory_map", "",
 		"not a live shared memory handle of this process");
 	if ( offset > shared->bytes || bytes > shared->bytes - offset )
@@ -636,46 +617,50 @@ static SparkStatus NvrmMapCheck(SparkDeviceAddress address, uint64_t bytes,
 
 static void NvrmCpuUnmap(uint64_t address, uint64_t bytes, int32_t fd)
 {
-	SparkNvrmReserveCpu(&nvrm_gpu,address,bytes);
+	if ( SparkNvrmReserveCpu(&nvrm_gpu,address,bytes) ) {
+		uint32_t res = NvrmSpansFirstEnding(&nvrm_reservations,address);
+		if ( res < nvrm_reservations.count && nvrm_reservations.items[res].address <= address )
+			nvrm_reservations.items[res].memory = 1u;
+	}
 	close(fd);
 }
 
 static void NvrmMapRecord(uint64_t address, uint64_t bytes, SparkDeviceMemoryHandle mem, int32_t fd,
 		uint32_t access)
 {
-	const uint32_t idx = NvrmSpansFirstEnding(&nvrm_mappings, address);
+	uint32_t idx = NvrmSpansFirstEnding(&nvrm_mappings, address);
 	NvrmSpansInsert(&nvrm_mappings, idx, address, bytes, mem);
 	nvrm_mappings.items[idx].cpu_fd = fd;
-	nvrm_mappings.items[idx].device = (access & SPARK_DEVICE_ACCESS_DEVICE_READ) != 0u ? 1u : 0u;
-	nvrm_mappings.items[idx].writable = (access & SPARK_DEVICE_ACCESS_DEVICE_WRITE) != 0u ? 1u : 0u;
+	nvrm_mappings.items[idx].device = (access & SPARK_DEVICE_ACCESS_DEVICE_READ) ? 1u : 0u;
+	nvrm_mappings.items[idx].writable = (access & SPARK_DEVICE_ACCESS_DEVICE_WRITE) ? 1u : 0u;
 }
 
 SparkStatus SparkDeviceBackendMemoryMap(SparkDeviceAddress address, uint64_t bytes,
 		SparkDeviceMemoryHandle memory, uint64_t offset, uint32_t access)
 {
-	const uint32_t host = (access & (SPARK_DEVICE_ACCESS_HOST_READ |
+	uint32_t host = (access & (SPARK_DEVICE_ACCESS_HOST_READ |
 		SPARK_DEVICE_ACCESS_HOST_WRITE)) != 0u ? 1u : 0u;
-	const uint32_t device = (access & SPARK_DEVICE_ACCESS_DEVICE_READ) != 0u ? 1u : 0u;
+	uint32_t device = (access & SPARK_DEVICE_ACCESS_DEVICE_READ) ? 1u : 0u;
 	NvrmShared *shared;
 	SparkStatus status;
 	int32_t cpu_fd = -1;
 	pthread_mutex_lock(&nvrm_shared_lock);
 	shared = NvrmSharedFind(memory);
 	status = NvrmMapCheck(address,bytes,shared,offset);
-	if ( status == SPARK_STATUS_OK && host != 0u && shared->host == 0u )
+	if ( !status && host && !shared->host )
 		status = NvrmBadArg("memory_map", "",
 		"host access maps only host memory");
-	if ( status == SPARK_STATUS_OK && host != 0u )
+	if ( !status && host )
 		status = SparkNvrmSystemMapToCpu(&nvrm_gpu,shared->handle,offset,bytes,
-		(access & SPARK_DEVICE_ACCESS_HOST_WRITE) == 0u ? 1u : 0u,
+		!(access & SPARK_DEVICE_ACCESS_HOST_WRITE) ? 1u : 0u,
 			(void *)(uintptr_t)address,&cpu_fd,"memory_map");
-	if ( status == SPARK_STATUS_OK && device != 0u ) {
+	if ( !status && device ) {
 		status = SparkNvrmGpuMap(&nvrm_gpu,address,bytes,shared->handle,offset,
-		(access & SPARK_DEVICE_ACCESS_DEVICE_WRITE) == 0u ? 1u : 0u,"memory_map");
-		if ( status != SPARK_STATUS_OK && cpu_fd >= 0 )
+		!(access & SPARK_DEVICE_ACCESS_DEVICE_WRITE) ? 1u : 0u,"memory_map");
+		if ( status && cpu_fd >= 0 )
 			NvrmCpuUnmap(address,bytes,cpu_fd);
 	}
-	if ( status == SPARK_STATUS_OK ) {
+	if ( !status ) {
 		NvrmMapRecord(address, bytes, memory, cpu_fd, access);
 		shared->maps++;
 	}
@@ -685,7 +670,7 @@ SparkStatus SparkDeviceBackendMemoryMap(SparkDeviceAddress address, uint64_t byt
 
 SparkStatus SparkDeviceBackendMemoryUnmap(SparkDeviceAddress address, uint64_t bytes)
 {
-	const uint64_t end = address + bytes;
+	uint64_t end = address + bytes;
 	uint32_t first,last;
 	uint64_t reached = address;
 	pthread_mutex_lock(&nvrm_shared_lock);
@@ -702,8 +687,8 @@ SparkStatus SparkDeviceBackendMemoryUnmap(SparkDeviceAddress address, uint64_t b
 	for (uint32_t index = first; index < last; index++) {
 		const NvrmSpan *span = &nvrm_mappings.items[index];
 		NvrmShared *shared = NvrmSharedFind(span->memory);
-		if ( shared == 0 ) continue;
-		if ( span->device != 0u )
+		if ( !shared ) continue;
+		if ( span->device )
 			SparkNvrmGpuUnmap(&nvrm_gpu,span->address,span->bytes,shared->handle);
 		if ( span->cpu_fd >= 0 )
 			NvrmCpuUnmap(span->address,span->bytes,span->cpu_fd);

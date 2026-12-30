@@ -921,8 +921,42 @@ static void check_rw05_spine_direct_chunks_and_rw09_staged_fds(void)
     free(server);
 }
 
+static void check_rw05_ceiling_and_shared_spine_chunk(void)
+{
+    SparkWeightdServer *srv = calloc(1u, sizeof(*srv));
+    assert(srv != 0);
+    srv->config.device_bytes_max = 1024u;
+    srv->config.kv_reserve_bytes = 4096u;
+    assert(wd_arena_ceiling(srv) == 0u);
+    srv->arenas[0].lazy = 1u;
+    srv->arenas[0].refcount = 1u;
+    srv->arenas[0].preload_chunk_bytes = UINT64_MAX - 8u;
+    srv->arenas[0].expert_pool_bytes = 64u;
+    srv->arena_count = 1u;
+    uint64_t budget = 0u;
+    assert(wd_attached_arena_budget(srv, &budget) == 1u && budget == UINT64_MAX);
+    uint32_t next_c = 0u;
+    void *handles[2] = {0, 0};
+    srv->arenas[0].chunk_bytes = 4096u;
+    srv->arenas[0].chunk_count = 2u;
+    srv->arenas[0].chunk_handles = handles;
+    SparkWeightdSpan s0 = {.offset = 0u, .bytes = 1024u}, s1 = {.offset = 2048u, .bytes = 1024u};
+    assert(wd_count_spine_missing(&srv->arenas[0], &s0, &next_c) == 4096u);
+    assert(wd_count_spine_missing(&srv->arenas[0], &s1, &next_c) == 0u);
+    assert(wd_arena_chunk_ensure(srv, &srv->arenas[0], 2u, 2u) == SPARK_STATUS_INVALID_ARGUMENT);
+    srv->arenas[0].chunk_handles = 0;
+    srv->resident_bytes = 16u;
+    srv->arenas[0].preload_chunk_bytes = 0u;
+    srv->arenas[0].expert_pool_bytes = 0u;
+    srv->arenas[0].pool_committed_bytes = 64u;
+    wd_free_arena_slot(srv, 0u);
+    assert(srv->resident_bytes == 0u);
+    free(srv);
+}
+
 int main(void)
 {
+    check_rw05_ceiling_and_shared_spine_chunk();
     check_rw05_spine_direct_chunks_and_rw09_staged_fds();
     check_spine_spans_and_kv_pool_minimum_chunks();
     check_acquire_budget_no_victim();

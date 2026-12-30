@@ -31,14 +31,13 @@
 #define CHANNEL_TRY(call) \
 	do { \
 		SparkStatus channel_status = (call); \
-		if (channel_status != SPARK_STATUS_OK) \
+		if (channel_status) \
 			SPARK_FAIL(channel_status); \
 	} while (0)
 
 typedef struct ChannelTarget {
-	uint32_t group;
-	uint32_t share;
-	uint32_t compute;
+	uint32_t group, share;
+	uint8_t compute;
 } ChannelTarget;
 
 static int32_t ChannelMulRound(uint64_t a, uint64_t b, uint64_t unit, uint64_t *out)
@@ -120,23 +119,23 @@ static SparkStatus ChannelCreateIn(
 	channel->entries = SPARK_NVRM_CHANNEL_ENTRIES;
 	uint64_t control_bytes = (uint64_t)channel->entries * NVC96F_GP_ENTRY__SIZE + CHANNEL_USERD_BYTES;
 	SparkStatus st = SparkNvrmMemoryAllocate(gpu, control_bytes, control_kind, &channel->control, owner);
-	if (st == SPARK_STATUS_OK)
+	if (!st)
 		st = SparkNvrmMemoryAllocate(gpu, CHANNEL_NOTIFIER_BYTES, SPARK_NVRM_MEMORY_SYSTEM_UNCACHED,
 			&channel->notifier, owner);
-	if (st == SPARK_STATUS_OK)
+	if (!st)
 		st = SparkNvrmMemoryAllocate(gpu, SPARK_NVRM_PUSH_BYTES, SPARK_NVRM_MEMORY_HOST, &channel->push, owner);
-	if (st == SPARK_STATUS_OK)
+	if (!st)
 		st = SparkNvrmMemoryAllocate(gpu, CHANNEL_FENCE_BYTES, SPARK_NVRM_MEMORY_HOST, &channel->fence, owner);
-	if (st == SPARK_STATUS_OK) {
+	if (!st) {
 		ChannelTarget t = {compute ? gpu->channel_group : gpu->copy_group, compute ? gpu->context_share
 			: gpu->copy_share, compute};
 		st = ChannelObjects(gpu, channel, &t, owner);
 	}
-	if (st == SPARK_STATUS_OK && compute && gpu->channel_group_scheduled)
+	if (!st && compute && gpu->channel_group_scheduled)
 		st = ChannelBind(gpu, channel, owner);
-	if (st == SPARK_STATUS_OK && !compute && gpu->copy_group_scheduled)
+	if (!st && !compute && gpu->copy_group_scheduled)
 		st = ChannelCopyBind(gpu, channel, owner);
-	if (st != SPARK_STATUS_OK) {
+	if (st) {
 		SparkNvrmChannelDestroy(gpu, channel);
 		SPARK_FAIL(st);
 	}
@@ -302,7 +301,7 @@ static int32_t ChannelLocalGeometry(
 SparkStatus SparkNvrmEnsureLocalMemory(SparkNvrmGpu *gpu, uint32_t bytes_per_thread, const char *owner)
 {
 	SparkNvrmMemory grown;
-	uint64_t doubled = 2ull * gpu->local_bytes_per_thread;
+	uint64_t doubled = 2ull * (uint64_t)gpu->local_bytes_per_thread;
 	uint64_t wanted = bytes_per_thread > doubled ? bytes_per_thread : doubled;
 	uint64_t per_thread = 0u;
 	uint64_t per_tpc = 0u;

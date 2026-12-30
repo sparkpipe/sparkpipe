@@ -51,6 +51,15 @@ SparkStatus SparkAdmissionRequestFromFrame(uint32_t program_id,
     request->cache_lane_count = frame->cache_lane_count;
     request->cache_lanes = cache_lanes != 0 ? cache_lanes : frame->cache_lanes;
     request->residency = frame->residency;
+    if (request->cache_lanes != 0 && request->cache_lane_count != 0u) {
+        uint64_t id = frame->request_id != 0u ? frame->request_id : 1u;
+        uint64_t gen = frame->driver_dispatch_generation != 0u ? frame->driver_dispatch_generation : 1u;
+        request->submission_id = frame->driver_dispatch_cookie1 != 0u ? frame->driver_dispatch_cookie1 : id;
+        request->transaction_id = frame->driver_dispatch_cookie0 != 0u ? frame->driver_dispatch_cookie0 : id;
+        request->control_generation = gen;
+        request->request_generation = gen;
+        request->step_generation = frame->sequence_position + 1u != 0u ? frame->sequence_position + 1u : 1u;
+    }
     return SPARK_STATUS_OK;
 }
 

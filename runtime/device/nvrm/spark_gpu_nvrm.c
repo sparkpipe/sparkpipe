@@ -14,6 +14,11 @@
 
 static _Thread_local SparkGpuError g_err = SPARK_GPU_SUCCESS;
 static pthread_mutex_t gpu_mutex = PTHREAD_MUTEX_INITIALIZER;
+static SparkDeviceQueue *g_defq;
+static SparkDeviceBuffer g_stg;
+static pthread_mutex_t g_stgm = PTHREAD_MUTEX_INITIALIZER;
+static int32_t gpu_ordinal;
+
 static void *GpuPoolTakeLocked(void *fl, uint8_t *base, uint32_t *used, uint32_t cap, size_t sz)
 {
 	void *n = 0, *nx = 0;
@@ -25,9 +30,6 @@ static void *GpuPoolTakeLocked(void *fl, uint8_t *base, uint32_t *used, uint32_t
 	if ( n ) memset(n,0,sz);
 	return n;
 }
-static SparkDeviceQueue *g_defq;
-static SparkDeviceBuffer g_stg;
-static pthread_mutex_t g_stgm = PTHREAD_MUTEX_INITIALIZER;
 
 static SparkGpuError GpuFromStatus(SparkStatus status)
 {
@@ -46,11 +48,8 @@ static SparkGpuError GpuFromStatus(SparkStatus status)
 	}
 }
 
-static SparkGpuError GpuRecord(SparkStatus status)
-{
-	g_err = GpuFromStatus(status);
-	return g_err;
-}
+static SparkGpuError GpuRecord(SparkStatus status) { g_err = GpuFromStatus(status);
+	 return g_err; }
 
 #define GPU_FAIL(st) SPARK_FAIL(GpuRecord(st))
 #define GPU_REFUSE_IN(op, st, tx) do { SparkDeviceRecordError((st),(op),GPU_OWNER,0,(tx)); GPU_FAIL(st); } while (0)
@@ -64,35 +63,26 @@ static SparkGpuError GpuRecord(SparkStatus status)
 	g_err = SPARK_GPU_ERROR_INVALID_DEVICE; \
 	SPARK_FAIL(SPARK_GPU_ERROR_INVALID_DEVICE); } while (0)
 #define GPU_TRY(c) do { SparkStatus gs_ = (c); if ( gs_ != SPARK_STATUS_OK ) GPU_FAIL(gs_); } while (0)
-
-static int32_t gpu_ordinal;
+#define NVRM_GPU_FRONT_ABI(sym, sig, expr) SparkGpuError sym sig { return (expr); }
 
 static SparkStatus GpuReady(void)
 {
-	SparkDeviceConfiguration cfg;
-	SparkStatus status = SPARK_STATUS_OK;
-	if ( SparkDeviceGetProperties() != 0 ) return SPARK_STATUS_OK;
+	SparkDeviceConfiguration cfg = {0};
+	SparkStatus st = SPARK_STATUS_OK;
+	if ( SparkDeviceGetProperties() ) return SPARK_STATUS_OK;
 	GPU_LOCK();
-	if ( SparkDeviceGetProperties() == 0 ) {
-		memset(&cfg,0,sizeof(cfg));
+	if ( !SparkDeviceGetProperties() ) {
 		cfg.ordinal = (uint32_t)gpu_ordinal;
-		status = SparkDeviceInitialize(&cfg);
+		st = SparkDeviceInitialize(&cfg);
 	}
 	GPU_UNLOCK();
-	return status;
+	return st;
 }
 
-SparkGpuError SparkGpuGetLastError(void)
-{
-	SparkGpuError error = g_err;
-	g_err = SPARK_GPU_SUCCESS;
-	return error;
-}
-
-SparkGpuError SparkGpuPeekAtLastError(void)
-{
-	return g_err;
-}
+SparkGpuError SparkGpuGetLastError(void) { SparkGpuError e = g_err;
+	 g_err = SPARK_GPU_SUCCESS;
+	 return e; }
+NVRM_GPU_FRONT_ABI(SparkGpuPeekAtLastError, (void), g_err)
 
 const char *SparkGpuGetErrorString(SparkGpuError error)
 {
@@ -109,16 +99,12 @@ const char *SparkGpuGetErrorString(SparkGpuError error)
 
 SparkGpuError SparkNvrmGpuDefaultStream(SparkGpuStream *stream)
 {
-	SparkStatus status = GpuReady();
-	if ( status != SPARK_STATUS_OK )
-		GPU_FAIL(status);
+	GPU_TRY(GpuReady());
 	GPU_LOCK();
-	if ( !g_defq )
-		status = SparkDeviceQueueCreate(&g_defq,"default stream");
+	SparkStatus st = g_defq ? SPARK_STATUS_OK : SparkDeviceQueueCreate(&g_defq,"default stream");
 	*stream = g_defq;
 	GPU_UNLOCK();
-	if ( status != SPARK_STATUS_OK )
-		GPU_FAIL(status);
+	GPU_TRY(st);
 	return SPARK_GPU_SUCCESS;
 }
 
@@ -138,21 +124,18 @@ typedef struct GpuEmbeddedBundle {
 static GpuEmbeddedBundle *g_emb, gpu_emb_pool[GPU_EMB_POOL_MAX], *gpu_emb_free;
 static SparkDeviceKernel *gpu_emb_kerns[GPU_EMB_KERN_MAX];
 static uint64_t gpu_emb_launches[GPU_EMB_KERN_MAX];
-static uint32_t gpu_emb_pool_used, gpu_emb_kern_used;
+static uint32_t gpu_emb_pool_used, gpu_emb_kern_used, g_emb_exit;
 static uint64_t g_emb_gen = 1u;
-static uint32_t g_emb_exit;
 static void GpuZeroBuffersRelease(void);
 
 static void GpuEmbeddedStatsDump(void)
 {
-	GpuEmbeddedBundle *bundle;
-	if ( SparkNvrmOverlayStatsEnabled() == 0u ) return;
+	if ( !SparkNvrmOverlayStatsEnabled() ) return;
 	GPU_LOCK();
-	for (bundle = g_emb; bundle; bundle = bundle->next)
-		for (uint32_t i = 0u; i < bundle->count; i++) {
-			uint64_t n = __atomic_load_n(&bundle->launches[i],__ATOMIC_ACQUIRE);
-			if ( n )
-				fprintf(stderr,"nvrm: skl2-native stats: kernel=%s launches=%" PRIu64 "\n",bundle->names[i],n);
+	for ( GpuEmbeddedBundle *b = g_emb; b; b = b->next )
+		for ( uint32_t i = 0u; i < b->count; i++ ) {
+			uint64_t n = __atomic_load_n(&b->launches[i],__ATOMIC_ACQUIRE);
+			if ( n ) fprintf(stderr,"nvrm: skl2-native stats: kernel=%s launches=%" PRIu64 "\n",b->names[i],n);
 		}
 	fflush(stderr);
 	GPU_UNLOCK();
@@ -164,22 +147,19 @@ static uint32_t GpuEmbDrop(GpuEmbeddedBundle *b, SparkStatus *st)
 	for ( uint32_t i = 0u; i < b->count; i++ )
 		if ( b->kernels[i] ) {
 			SparkStatus s = SparkDeviceKernelDestroy(b->kernels[i]);
-			if ( s == SPARK_STATUS_OK ) b->kernels[i] = 0;
-			else {
-				busy++;
-				if ( *st == SPARK_STATUS_OK ) *st = s;
-			}
+			if ( !s ) b->kernels[i] = 0;
+			else { busy++;
+				 if ( !*st ) *st = s; }
 		}
 	if ( !busy && b->library ) {
 		SparkStatus s = SparkDeviceLibraryUnload(b->library);
-		if ( s == SPARK_STATUS_OK ) b->library = 0;
-		else {
-			busy++;
-			if ( *st == SPARK_STATUS_OK ) *st = s;
-		}
+		if ( !s ) b->library = 0;
+		else { busy++;
+			 if ( !*st ) *st = s; }
 	}
 	return busy;
 }
+
 static SparkStatus GpuEmbeddedRelease(void)
 {
 	SparkStatus st = SPARK_STATUS_OK;
@@ -188,82 +168,70 @@ static SparkStatus GpuEmbeddedRelease(void)
 	__atomic_add_fetch(&g_emb_gen,1u,__ATOMIC_ACQ_REL);
 	while ( *lk ) {
 		GpuEmbeddedBundle *b = *lk;
-		if ( !GpuEmbDrop(b,&st) ) {
-			*lk = b->next;
-			b->next = gpu_emb_free;
-			gpu_emb_free = b;
-		}
+		if ( !GpuEmbDrop(b,&st) ) { *lk = b->next;
+			 b->next = gpu_emb_free;
+			 gpu_emb_free = b; }
 		else lk = &b->next;
 	}
-	if ( !g_emb ) {
-		gpu_emb_pool_used = 0u;
-		gpu_emb_kern_used = 0u;
-		gpu_emb_free = 0;
-	}
+	if ( !g_emb ) { gpu_emb_pool_used = 0u;
+		 gpu_emb_kern_used = 0u;
+		 gpu_emb_free = 0; }
 	GPU_UNLOCK();
 	return st;
 }
 
-static SparkStatus GpuSyncAllForBundle(uint64_t timeout_ns) { return SparkDeviceGetProperties() != 0 ?
-	SparkDeviceSynchronize(timeout_ns) : SPARK_STATUS_OK; }
+static SparkStatus GpuSyncAllForBundle(uint64_t ns) { return SparkDeviceGetProperties() ?
+	SparkDeviceSynchronize(ns) : SPARK_STATUS_OK; }
 static void GpuEmbeddedInvalidate(void) { (void)GpuEmbeddedRelease(); }
 __attribute__((constructor)) static void GpuBundleHooksInit(void) { SparkNvrmBundleSetHooks(GpuSyncAllForBundle,
 	GpuEmbeddedInvalidate); }
 
 SparkGpuError SparkNvrmGpuRelease(void)
 {
-	SparkStatus status = SPARK_STATUS_OK;
+	SparkStatus st = SPARK_STATUS_OK;
 	GpuZeroBuffersRelease();
 	GPU_LOCK();
-	if ( g_defq && (status = SparkDeviceQueueDestroy(g_defq)) == SPARK_STATUS_OK )
-		g_defq = 0;
+	if ( g_defq ) {
+		st = SparkDeviceQueueDestroy(g_defq);
+		if ( !st ) g_defq = 0;
+	}
 	GPU_UNLOCK();
-	if ( status == SPARK_STATUS_OK )
-		status = GpuEmbeddedRelease();
-	if ( status == SPARK_STATUS_OK )
-		status = SparkNvrmRegisteredRelease();
+	if ( !st ) st = GpuEmbeddedRelease();
+	if ( !st ) st = SparkNvrmRegisteredRelease();
 	pthread_mutex_lock(&g_stgm);
-	if ( status == SPARK_STATUS_OK && g_stg.bytes )
-		status = SparkDeviceFree(&g_stg);
+	if ( !st && g_stg.bytes ) st = SparkDeviceFree(&g_stg);
 	pthread_mutex_unlock(&g_stgm);
-	if ( status != SPARK_STATUS_OK )
-		GPU_FAIL(status);
+	GPU_TRY(st);
 	return SPARK_GPU_SUCCESS;
 }
 
-static SparkGpuError GpuLayoutAgrees(const SparkDeviceKernel *kernel, const SparkDeviceParameter *layout, uint32_t
-	count, uint32_t bytes,
-	const char *name)
+static SparkGpuError GpuLayoutAgrees(const SparkDeviceKernel *kernel, const SparkDeviceParameter *layout,
+	uint32_t count, uint32_t bytes, const char *name)
 {
 	const SparkDeviceKernelInfo *info = &kernel->info;
 	char text[256];
-	uint32_t index;
 	if ( info->parameter_count != count || info->parameter_bytes != bytes ) {
-		snprintf(text,sizeof(text),"%.48s: the host passes %u parameters in %u bytes, the kernel takes %u in %u",name,
-			count,bytes,info->parameter_count,
-			info->parameter_bytes);
+		snprintf(text,sizeof(text),"%.48s: the host passes %u parameters in %u bytes, the kernel takes %u in %u",
+			name,count,bytes,info->parameter_count,info->parameter_bytes);
 		GPU_REFUSE(SPARK_STATUS_INVALID_ARGUMENT,text);
 	}
-	for (index = 0u; index < count; index++)
-		if ( info->parameters[index].offset != layout[index].offset || info->parameters[index].bytes !=
-			layout[index].bytes ) {
-			snprintf(text,sizeof(text),"%.48s: parameter %u is %u bytes at %u on the host, %u bytes at %u in the "
-				"kernel",name,index,layout[index].bytes,
-				layout[index].offset,info->parameters[index].bytes,info->parameters[index].offset);
+	for ( uint32_t i = 0u; i < count; i++ ) {
+		const SparkDeviceParameter *kp = info->parameters + i, *hp = layout + i;
+		if ( kp->offset != hp->offset || kp->bytes != hp->bytes ) {
+			snprintf(text,sizeof(text),"%.48s: parameter %u is %u bytes at %u on the host, %u bytes at %u in the kernel",
+				name,i,hp->bytes,hp->offset,kp->bytes,kp->offset);
 			GPU_REFUSE(SPARK_STATUS_INVALID_ARGUMENT,text);
 		}
+	}
 	return SPARK_GPU_SUCCESS;
 }
 
 #define GPU_LAUNCH_CACHE_SIZE 256u
-
-typedef struct GpuLaunchCacheEntry {
-	const void *function;
-	SparkDeviceKernel *kernel;
-	const char *name;
-	uint64_t generation;
-} GpuLaunchCacheEntry;
-
+typedef struct { const void *function;
+	 SparkDeviceKernel *kernel;
+	 const char *name;
+	 uint64_t generation;
+	 	} GpuLaunchCacheEntry;
 static _Thread_local GpuLaunchCacheEntry g_lcache[GPU_LAUNCH_CACHE_SIZE];
 
 typedef struct {
@@ -275,17 +243,24 @@ typedef struct {
 	uint32_t cl, dep, n, nb;
 } GpuCall;
 
+static uint32_t GpuCallBad(const GpuCall *c)
+{
+	if ( !c->g || !c->b || c->sh > UINT32_MAX ) return 1u;
+	return c->n && (!c->ly || !c->p);
+}
+
 static SparkGpuError GpuLaunchKernel(SparkDeviceKernel *k, const char *nm, const GpuCall *c)
 {
 	SparkGpuError e = GpuLayoutAgrees(k,c->ly,c->n,c->nb,nm);
 	SparkGpuStream s = c->s;
-	if ( e != SPARK_GPU_SUCCESS || (!s && (e = SparkNvrmGpuDefaultStream(&s)) != SPARK_GPU_SUCCESS) ) SPARK_FAIL(e);
+	if ( !e && !s ) e = SparkNvrmGpuDefaultStream(&s);
+	if ( e ) SPARK_FAIL(e);
 	SparkDeviceLaunch l = {
 		.groups = { c->g[0], c->g[1], c->g[2] }, .threads = { c->b[0], c->b[1], c->b[2] },
-		.cluster = { c->cl, c->cl ? 1u : 0u, c->cl ? 1u : 0u }, .shared_bytes = (uint32_t)c->sh,
-		.constants = c->nb ? c->p : 0, .constant_bytes = c->nb, .dependent = c->dep ? 1u : 0u
+		.cluster = { c->cl, !!c->cl, !!c->cl }, .shared_bytes = (uint32_t)c->sh,
+		.constants = c->nb ? c->p : 0, .constant_bytes = c->nb, .dependent = !!c->dep
 	};
-	if ( SparkDeviceKernelLaunch(s,k,&l) != SPARK_STATUS_OK ) GPU_FAIL(SparkDeviceLastError()->status);
+	if ( SparkDeviceKernelLaunch(s,k,&l)  ) GPU_FAIL(SparkDeviceLastError()->status);
 	return SPARK_GPU_SUCCESS;
 }
 
@@ -295,7 +270,7 @@ static SparkGpuError GpuLaunch(const void *fn, const GpuCall *c)
 	const char *nm = 0;
 	uint64_t gen = SparkNvrmRegisteredGeneration();
 	GpuLaunchCacheEntry *ce = &g_lcache[(uint32_t)(((uint64_t)(uintptr_t)fn * UINT64_C(0x9e3779b97f4a7c15)) >> 56)];
-	if ( !c->g || !c->b || (c->n && (!c->ly || !c->p)) || c->sh > UINT32_MAX )
+	if ( GpuCallBad(c) )
 		GPU_REFUSE(SPARK_STATUS_INVALID_ARGUMENT,
 			"a hosted launch needs its grid, its block, its parameters and at most 4 GiB of shared memory");
 	if ( ce->generation == gen && ce->function == fn && ce->kernel && SparkDeviceGetProperties() ) {
@@ -306,22 +281,20 @@ static SparkGpuError GpuLaunch(const void *fn, const GpuCall *c)
 			GPU_TRY(SparkNvrmRegisteredName(fn,&nm));
 			GPU_TRY(GpuReady());
 		}
-		if ( SparkNvrmRegisteredResolve(fn,&nm,&k) != SPARK_STATUS_OK ) GPU_FAIL(SparkDeviceLastError()->status);
+		if ( SparkNvrmRegisteredResolve(fn,&nm,&k)  ) GPU_FAIL(SparkDeviceLastError()->status);
 		*ce = (GpuLaunchCacheEntry){ fn, k, nm, SparkNvrmRegisteredGeneration() };
 	}
 	return GpuLaunchKernel(k,nm,c);
 }
 
-SparkGpuError SparkNvrmLaunchPacked(const void *fn, const uint32_t g[3], const uint32_t b[3], size_t sh,
-	SparkGpuStream s, const void *p, const SparkDeviceParameter *ly, uint32_t n, uint32_t nb)
-{ return GpuLaunch(fn,&(const GpuCall){ g, b, sh, s, p, ly, 0u, 0u, n, nb }); }
+static SparkGpuError GpuLaunchClust(const void *fn, const GpuCall *c)
+{
+	if ( !c->cl ) GPU_REFUSE(SPARK_STATUS_INVALID_ARGUMENT,
+		"a cluster launch names a cluster of at least one block");
+	return GpuLaunch(fn,c);
+}
 
-SparkGpuError SparkNvrmLaunchDependent(const void *fn, const uint32_t g[3], const uint32_t b[3], size_t sh,
-	SparkGpuStream s, const void *p, const SparkDeviceParameter *ly, uint32_t n, uint32_t nb)
-{ return GpuLaunch(fn,&(const GpuCall){ g, b, sh, s, p, ly, 0u, 1u, n, nb }); }
-
-SparkGpuError SparkNvrmLaunchPointers(const void *fn, const uint32_t g[3], const uint32_t b[3], uint32_t dep, size_t
-	sh, SparkGpuStream s, void **args)
+static SparkGpuError GpuLaunchPtrs(const void *fn, GpuCall *c, void **args)
 {
 	SparkDeviceKernel *k = 0;
 	SparkDeviceKernelInfo info;
@@ -329,146 +302,157 @@ SparkGpuError SparkNvrmLaunchPointers(const void *fn, const uint32_t g[3], const
 	static _Thread_local _Alignas(64) uint8_t pk[32768];
 	GPU_TRY(SparkNvrmRegisteredName(fn,&nm));
 	GPU_TRY(GpuReady());
-	if ( SparkNvrmRegisteredKernel(fn,&k) != SPARK_STATUS_OK || SparkDeviceKernelGetInfo(k,&info) != SPARK_STATUS_OK )
+	if ( SparkNvrmRegisteredKernel(fn,&k)  || SparkDeviceKernelGetInfo(k,&info)  )
 		GPU_FAIL(SparkDeviceLastError()->status);
 	if ( info.parameter_count && !args ) GPU_REFUSE(SPARK_STATUS_INVALID_ARGUMENT,
 		"a hosted launch needs its arguments");
 	if ( info.parameter_bytes > sizeof(pk) ) GPU_REFUSE(SPARK_STATUS_INVALID_ARGUMENT,
 		"kernel arguments exceed constant bank capacity");
 	if ( info.parameter_bytes ) memset(pk,0,info.parameter_bytes);
-	for ( uint32_t i = 0u; i < info.parameter_count; i++ ) memcpy(pk + info.parameters[i].offset,args[i],
-		info.parameters[i].bytes);
-	return GpuLaunch(fn,&(const GpuCall){ g, b, sh, s, pk, info.parameters, 0u, dep, info.parameter_count,
-		info.parameter_bytes });
+	for ( uint32_t i = 0u; i < info.parameter_count; i++ )
+		memcpy(pk + info.parameters[i].offset,args[i],info.parameters[i].bytes);
+	c->p = pk;
+	c->ly = info.parameters;
+	c->n = info.parameter_count;
+	c->nb = info.parameter_bytes;
+	return GpuLaunch(fn,c);
 }
 
-SparkGpuError SparkNvrmLaunchCluster(const void *fn, const uint32_t g[3], const uint32_t b[3], uint32_t cl, uint32_t
-	dep, size_t sh, SparkGpuStream s, const void *p, const SparkDeviceParameter *ly, uint32_t n, uint32_t nb)
-{
-	if ( !cl ) GPU_REFUSE(SPARK_STATUS_INVALID_ARGUMENT,"a cluster launch names a cluster of at least one block");
-	return GpuLaunch(fn,&(const GpuCall){ g, b, sh, s, p, ly, cl, dep, n, nb });
-}
+NVRM_GPU_FRONT_ABI(SparkNvrmLaunchPacked, (const void *fn, const uint32_t g[3], const uint32_t b[3], size_t sh,
+	SparkGpuStream s, const void *p, const SparkDeviceParameter *ly, uint32_t n, uint32_t nb),
+	GpuLaunch(fn,&(const GpuCall){ g, b, sh, s, p, ly, 0u, 0u, n, nb }))
+NVRM_GPU_FRONT_ABI(SparkNvrmLaunchDependent, (const void *fn, const uint32_t g[3], const uint32_t b[3], size_t sh,
+	SparkGpuStream s, const void *p, const SparkDeviceParameter *ly, uint32_t n, uint32_t nb),
+	GpuLaunch(fn,&(const GpuCall){ g, b, sh, s, p, ly, 0u, 1u, n, nb }))
+NVRM_GPU_FRONT_ABI(SparkNvrmLaunchPointers, (const void *fn, const uint32_t g[3], const uint32_t b[3], uint32_t dep,
+	size_t sh, SparkGpuStream s, void **args),
+	GpuLaunchPtrs(fn,&(GpuCall){ g, b, sh, s, 0, 0, 0u, dep, 0u, 0u },args))
+NVRM_GPU_FRONT_ABI(SparkNvrmLaunchCluster, (const void *fn, const uint32_t g[3], const uint32_t b[3], uint32_t cl,
+	uint32_t dep, size_t sh, SparkGpuStream s, const void *p, const SparkDeviceParameter *ly, uint32_t n,
+		uint32_t nb),
+	GpuLaunchClust(fn,&(const GpuCall){ g, b, sh, s, p, ly, cl, dep, n, nb }))
 
-typedef struct GpuEmbeddedCache {
-	const void *key;
-	GpuEmbeddedBundle *bundle;
-	uint64_t generation;
-} GpuEmbeddedCache;
-
+typedef struct { const void *key;
+	 GpuEmbeddedBundle *bundle;
+	 uint64_t generation;
+	 	} GpuEmbeddedCache;
 static _Thread_local GpuEmbeddedCache g_emb_tls;
 
-static SparkStatus GpuEmbeddedLoad(const void *key, uint64_t generation, const uint8_t *cubin, uint64_t cubin_bytes,
-	const char *manifest,
-	uint64_t manifest_bytes, const char *const *names, uint32_t count, GpuEmbeddedBundle **out)
+typedef struct {
+	const void *key;
+	SparkNvrmMemoryImage img;
+	const char *const *names;
+	uint32_t count, kidx;
+} GpuEmbSpec;
+
+static SparkStatus GpuEmbeddedLoad(const GpuEmbSpec *sp, uint64_t gen, GpuEmbeddedBundle **out)
 {
-	GpuEmbeddedBundle *bundle;
-	SparkNvrmMemoryImage img = { cubin, cubin_bytes, manifest, manifest_bytes };
-	SparkStatus status = GpuReady();
-	if ( status != SPARK_STATUS_OK ) return status;
+	GpuEmbeddedBundle *b;
+	SparkStatus st = GpuReady();
+	if ( st != SPARK_STATUS_OK ) return st;
 	GPU_LOCK();
-	for (bundle = g_emb; bundle; bundle = bundle->next)
-		if ( bundle->key == key && bundle->generation == generation ) {
-			*out = bundle;
-			GPU_UNLOCK();
-			return SPARK_STATUS_OK;
-		}
-	bundle = count <= GPU_EMB_KERN_MAX - gpu_emb_kern_used ? (GpuEmbeddedBundle *)GpuPoolTakeLocked(
-		&gpu_emb_free,(uint8_t *)gpu_emb_pool,&gpu_emb_pool_used,GPU_EMB_POOL_MAX,sizeof(*bundle)) : 0;
-	if ( !bundle ) {
+	for ( b = g_emb; b; b = b->next )
+		if ( b->key == sp->key && b->generation == gen ) { *out = b;
+			 GPU_UNLOCK();
+			 return SPARK_STATUS_OK; }
+	b = sp->count <= GPU_EMB_KERN_MAX - gpu_emb_kern_used ? (GpuEmbeddedBundle *)GpuPoolTakeLocked(
+		&gpu_emb_free,(uint8_t *)gpu_emb_pool,&gpu_emb_pool_used,GPU_EMB_POOL_MAX,sizeof(*b)) : 0;
+	if ( !b ) {
 		GPU_UNLOCK();
 		return SparkDeviceRecordError(SPARK_STATUS_CAPACITY_EXCEEDED,"library_load",GPU_OWNER,0,
 			"out of host memory for embedded skl2 bundle");
 	}
-	bundle->kernels = &gpu_emb_kerns[gpu_emb_kern_used];
-	bundle->launches = &gpu_emb_launches[gpu_emb_kern_used];
-	memset(bundle->kernels,0,count * sizeof(*bundle->kernels));
-	memset(bundle->launches,0,count * sizeof(*bundle->launches));
-	gpu_emb_kern_used += count;
-	bundle->key = key;
-	bundle->generation = generation;
-	bundle->names = names;
-	bundle->count = count;
-	SparkNvrmMemoryLibrarySet(&img);
-	status = SparkDeviceLibraryLoad(&bundle->library,"memory:skl2","skl2 embedded");
+	b->kernels = &gpu_emb_kerns[gpu_emb_kern_used];
+	b->launches = &gpu_emb_launches[gpu_emb_kern_used];
+	memset(b->kernels,0,sp->count * sizeof(*b->kernels));
+	memset(b->launches,0,sp->count * sizeof(*b->launches));
+	gpu_emb_kern_used += sp->count;
+	b->key = sp->key;
+		 b->generation = gen;
+		 b->names = sp->names;
+		 b->count = sp->count;
+	SparkNvrmMemoryLibrarySet(&sp->img);
+	st = SparkDeviceLibraryLoad(&b->library,"memory:skl2","skl2 embedded");
 	SparkNvrmMemoryLibrarySet(0);
-	for (uint32_t i = 0u; status == SPARK_STATUS_OK && i < count; i++)
-		status = SparkDeviceKernelCreate(&bundle->kernels[i],bundle->library,names[i]);
-	if ( status != SPARK_STATUS_OK ) {
+	for ( uint32_t i = 0u; !st && i < sp->count; i++ )
+		st = SparkDeviceKernelCreate(&b->kernels[i],b->library,sp->names[i]);
+	if ( st ) {
 		SparkStatus ign = SPARK_STATUS_OK;
-		GpuEmbDrop(bundle,&ign);
-		gpu_emb_kern_used -= count;
-		bundle->next = gpu_emb_free;
-		gpu_emb_free = bundle;
+		GpuEmbDrop(b,&ign);
+		gpu_emb_kern_used -= sp->count;
+		b->next = gpu_emb_free;
+			 gpu_emb_free = b;
 		GPU_UNLOCK();
-		return status;
+		return st;
 	}
-	if ( !g_emb_exit ) {
-		atexit(GpuEmbeddedStatsDump);
-		g_emb_exit = 1u;
-	}
-	bundle->next = g_emb;
-	g_emb = bundle;
-	*out = bundle;
+	if ( !g_emb_exit ) { atexit(GpuEmbeddedStatsDump);
+		 g_emb_exit = 1u; }
+	b->next = g_emb;
+		 g_emb = b;
+		 *out = b;
 	GPU_UNLOCK();
 	return SPARK_STATUS_OK;
 }
 
-SparkGpuError SparkNvrmLaunchEmbedded(const void *bundle_key, const uint8_t *cubin, uint64_t cubin_bytes, const char
-	*manifest,
-	uint64_t manifest_bytes, const char *const *names, uint32_t kernel_count, uint32_t kernel_index,
-	const uint32_t grid[3],
-	const uint32_t block[3], uint32_t dependent, size_t shared_bytes, SparkGpuStream stream, const void *parameters,
-	const SparkDeviceParameter *layout, uint32_t count, uint32_t bytes)
+static uint32_t GpuEmbBad(const GpuEmbSpec *sp, const GpuCall *c)
 {
-	uint64_t generation;
-	GpuEmbeddedBundle *bundle = 0;
-	SparkNvrmBundle *ovb;
-	SparkGpuError error;
-	GpuCall call = { grid, block, shared_bytes, stream, parameters, layout, 0u, dependent, count, bytes };
-	if ( !bundle_key || !cubin || !manifest || !names || kernel_index >= kernel_count || !grid || !block ||
-		(count && (!layout || !parameters)) || shared_bytes > UINT32_MAX )
+	if ( !sp->key || !sp->img.cubin || !sp->img.manifest ) return 1u;
+	if ( !sp->names || sp->kidx >= sp->count ) return 1u;
+	return GpuCallBad(c);
+}
+
+static uint32_t GpuEmbCached(const void *key, uint64_t gen)
+{
+	if ( g_emb_tls.generation != gen || g_emb_tls.key != key ) return 0u;
+	return g_emb_tls.bundle && SparkDeviceGetProperties();
+}
+
+static SparkGpuError GpuLaunchEmbed(const GpuEmbSpec *sp, const GpuCall *call)
+{
+	if ( GpuEmbBad(sp,call) )
 		GPU_REFUSE(SPARK_STATUS_INVALID_ARGUMENT,
 			"an embedded skl2 launch needs a valid bundle, kernel index, grid, block and parameters");
-	if ( (ovb = SparkNvrmBundleAcquireByKey(bundle_key)) != 0 ) {
-		SparkDeviceKernel *kernel = SparkNvrmBundleKernel(ovb,names[kernel_index]);
-		if ( !kernel ) {
+	SparkNvrmBundle *ovb = SparkNvrmBundleAcquireByKey(sp->key);
+	if ( ovb ) {
+		SparkDeviceKernel *k = SparkNvrmBundleKernel(ovb,sp->names[sp->kidx]);
+		if ( !k ) {
 			SparkNvrmBundleRelease(ovb);
 			GPU_REFUSE(SPARK_STATUS_NOT_FOUND,"the active skl2 bundle does not contain the requested kernel");
 		}
-		error = GpuLaunchKernel(kernel,names[kernel_index],&call);
+		SparkGpuError e = GpuLaunchKernel(k,sp->names[sp->kidx],call);
 		SparkNvrmBundleRelease(ovb);
-		return error;
+		return e;
 	}
-	generation = __atomic_load_n(&g_emb_gen,__ATOMIC_ACQUIRE);
-	if ( g_emb_tls.generation == generation && g_emb_tls.key == bundle_key && g_emb_tls.bundle &&
-		SparkDeviceGetProperties() != 0 )
-		bundle = g_emb_tls.bundle;
-	else {
-		GPU_TRY(GpuEmbeddedLoad(bundle_key,generation,cubin,cubin_bytes,manifest,manifest_bytes,names,kernel_count,
-			&bundle));
-		g_emb_tls.key = bundle_key;
-		g_emb_tls.bundle = bundle;
-		g_emb_tls.generation = generation;
+	uint64_t gen = __atomic_load_n(&g_emb_gen,__ATOMIC_ACQUIRE);
+	GpuEmbeddedBundle *b = GpuEmbCached(sp->key,gen) ? g_emb_tls.bundle : 0;
+	if ( !b ) {
+		GPU_TRY(GpuEmbeddedLoad(sp,gen,&b));
+		g_emb_tls = (GpuEmbeddedCache){ sp->key, b, gen };
 	}
-	if ( (error = GpuLaunchKernel(bundle->kernels[kernel_index],names[kernel_index],&call)) != SPARK_GPU_SUCCESS )
-		return error;
-	if ( SparkNvrmOverlayStatsEnabled() != 0u )
-		__atomic_add_fetch(&bundle->launches[kernel_index],1u,__ATOMIC_RELAXED);
-	return SPARK_GPU_SUCCESS;
+	SparkGpuError e = GpuLaunchKernel(b->kernels[sp->kidx],sp->names[sp->kidx],call);
+	if ( !e && SparkNvrmOverlayStatsEnabled() )
+		__atomic_add_fetch(&b->launches[sp->kidx],1u,__ATOMIC_RELAXED);
+	return e;
 }
 
-SparkGpuError SparkNvrmSharedMemoryOptIn(const void *function, uint32_t shared_bytes)
+NVRM_GPU_FRONT_ABI(SparkNvrmLaunchEmbedded, (const void *key, const uint8_t *cubin, uint64_t cb, const char *man,
+	uint64_t mb, const char *const *names, uint32_t kcnt, uint32_t kidx, const uint32_t g[3], const uint32_t b[3],
+	uint32_t dep, size_t sh, SparkGpuStream s, const void *p, const SparkDeviceParameter *ly, uint32_t n,
+		uint32_t nb),
+	GpuLaunchEmbed(&(const GpuEmbSpec){ key, { cubin, cb, man, mb }, names, kcnt, kidx },
+		&(const GpuCall){ g, b, sh, s, p, ly, 0u, dep, n, nb }))
+
+static SparkGpuError GpuSharedOptIn(const void *function, uint32_t shared_bytes)
 {
-	const SparkDeviceProperties *properties = SparkDeviceGetProperties();
+	const SparkDeviceProperties *prop = SparkDeviceGetProperties();
 	const char *name = 0;
-	if ( !properties )
-		GPU_REFUSE(SPARK_STATUS_INVALID_ARGUMENT,"shared memory is granted on an initialized device");
-	if ( SparkNvrmRegisteredName(function,&name) != SPARK_STATUS_OK )
-		GPU_FAIL(SparkDeviceLastError()->status);
-	if ( shared_bytes > properties->max_shared_bytes )
+	if ( !prop ) GPU_REFUSE(SPARK_STATUS_INVALID_ARGUMENT,"shared memory is granted on an initialized device");
+	if ( SparkNvrmRegisteredName(function,&name)  ) GPU_FAIL(SparkDeviceLastError()->status);
+	if ( shared_bytes > prop->max_shared_bytes )
 		GPU_REFUSE(SPARK_STATUS_UNSUPPORTED,"the kernel asks for more group-shared memory than the device has");
 	return SPARK_GPU_SUCCESS;
 }
+NVRM_GPU_FRONT_ABI(SparkNvrmSharedMemoryOptIn, (const void *fn, uint32_t sh), GpuSharedOptIn(fn,sh))
 
 #define GPU_STAGING_BYTES (8ull << 20)
 #define GPU_MEMINFO_PATH "/proc/meminfo"
@@ -483,6 +467,7 @@ typedef struct GpuAllocation {
 #define GPU_ALLOC_MAX 16384u
 static GpuAllocation *g_allocs, gpu_alloc_pool[GPU_ALLOC_MAX], *gpu_alloc_free;
 static uint32_t gpu_alloc_used;
+
 static void *GpuPoolTake(void *fl, void *base, uint32_t *used, uint32_t cap, size_t sz)
 {
 	GPU_LOCK();
@@ -503,357 +488,361 @@ static void GpuPoolPut(void *fl, void *n)
 	GPU_ALLOC_MAX,sizeof(GpuAllocation)))
 #define GpuNodePut(e) GpuPoolPut(&gpu_alloc_free,(e))
 
-static SparkGpuError GpuStream(SparkGpuStream *stream)
-{
-	if ( *stream ) return SPARK_GPU_SUCCESS;
-	return SparkNvrmGpuDefaultStream(stream);
-}
+static SparkGpuError GpuStream(SparkGpuStream *s) { return *s ? SPARK_GPU_SUCCESS : SparkNvrmGpuDefaultStream(s); }
 
-static SparkGpuError GpuAllocReg(void **out, void *host, size_t bytes, SparkDeviceSpace sp, uint32_t acc, const char
-	*op, const char *ow)
+typedef struct { void *host;
+	 size_t bytes;
+	 SparkDeviceSpace sp;
+	 uint32_t acc;
+	 const char *op, *ow;
+	 	} GpuAllocSpec;
+
+static SparkGpuError GpuAllocReg(void **out, const GpuAllocSpec *s)
 {
-	GpuAllocation *e;
-	SparkStatus st;
 	GPU_TRY(GpuReady());
-	if ( !(e = GpuNodeTake()) ) GPU_REFUSE_IN(op,SPARK_STATUS_CAPACITY_EXCEEDED,
-		"out of host memory for the allocation table");
-	st = host ? SparkDeviceRegister(&e->buffer,host,bytes,acc,ow) : SparkDeviceAllocate(&e->buffer,sp,bytes,ow);
-	if ( st != SPARK_STATUS_OK ) {
-		GpuNodePut(e);
-		GPU_FAIL(st);
-	}
-	e->host = host;
-	e->registered = host ? 1u : 0u;
+	GpuAllocation *e = GpuNodeTake();
+	if ( !e ) GPU_REFUSE_IN(s->op,SPARK_STATUS_CAPACITY_EXCEEDED,"out of host memory for the allocation table");
+	SparkStatus st = s->host ? SparkDeviceRegister(&e->buffer,s->host,s->bytes,s->acc,s->ow)
+		: SparkDeviceAllocate(&e->buffer,s->sp,s->bytes,s->ow);
+	if ( st ) { GpuNodePut(e);
+		 GPU_FAIL(st); }
+	e->host = s->host;
+	e->registered = !!s->host;
 	GPU_LOCK();
-	 e->next = g_allocs;
-	 g_allocs = e;
-	 GPU_UNLOCK();
+		 e->next = g_allocs;
+		 g_allocs = e;
+		 GPU_UNLOCK();
 	if ( out ) *out = e->buffer.host ? e->buffer.host : (void *)(uintptr_t)e->buffer.device;
 	return SPARK_GPU_SUCCESS;
 }
+
 static SparkGpuError GpuAllocate(void **p, size_t n, SparkDeviceSpace sp, const char *ow)
 {
 	if ( !p || !n ) GPU_ARG("allocate","an allocation needs an output and a size");
-	return GpuAllocReg(p,0,n,sp,0u,"allocate",ow);
+	return GpuAllocReg(p,&(const GpuAllocSpec){ 0, n, sp, 0u, "allocate", ow });
 }
 
 static GpuAllocation *GpuTake(const void *pointer, uint32_t registered)
 {
-	GpuAllocation **link;
-	for (link = &g_allocs; *link; link = &(*link)->next) {
-		GpuAllocation *entry = *link;
-		const void *key = registered ? entry->host : (entry->buffer.host ? entry->buffer.host : (const void *)(
-			uintptr_t)entry->buffer.device);
-		if ( entry->registered == registered && key == pointer ) {
-			*link = entry->next;
-			return entry;
-		}
+	for ( GpuAllocation **link = &g_allocs; *link; link = &(*link)->next ) {
+		GpuAllocation *e = *link;
+		const void *key = registered ? e->host : (e->buffer.host ? e->buffer.host :
+			(const void *)(uintptr_t)e->buffer.device);
+		if ( e->registered == registered && key == pointer ) { *link = e->next;
+			 return e; }
 	}
 	return 0;
 }
 
 static SparkGpuError GpuRelease(const void *pointer, uint32_t registered, const char *operation)
 {
-	GpuAllocation *entry;
-	SparkStatus status;
 	if ( !pointer ) return SPARK_GPU_SUCCESS;
 	GPU_TRY(SparkDeviceSynchronize(SPARK_DEVICE_WAIT_FOREVER));
 	GPU_LOCK();
-	entry = GpuTake(pointer,registered);
-	GPU_UNLOCK();
-	if ( !entry )
-		GPU_REFUSE_IN(operation,SPARK_STATUS_INVALID_ARGUMENT,
-			"the pointer is not one this front allocated or registered");
-	status = SparkDeviceFree(&entry->buffer);
-	if ( status != SPARK_STATUS_OK ) {
+		 GpuAllocation *entry = GpuTake(pointer,registered);
+		 GPU_UNLOCK();
+	if ( !entry ) GPU_REFUSE_IN(operation,SPARK_STATUS_INVALID_ARGUMENT,
+		"the pointer is not one this front allocated or registered");
+	SparkStatus st = SparkDeviceFree(&entry->buffer);
+	if ( st ) {
 		GPU_LOCK();
-		entry->next = g_allocs;
-		g_allocs = entry;
-		GPU_UNLOCK();
-		GPU_FAIL(status);
+			 entry->next = g_allocs;
+			 g_allocs = entry;
+			 GPU_UNLOCK();
+		GPU_FAIL(st);
 	}
 	GpuNodePut(entry);
 	return SPARK_GPU_SUCCESS;
 }
 
-SparkGpuError SparkGpuMalloc(void **pointer, size_t bytes)
+SparkGpuError SparkGpuMalloc(void **p, size_t n) { return GpuAllocate(p,n,SPARK_DEVICE_SPACE_DEVICE_PRIVATE,
+	"gpu malloc"); }
+SparkGpuError SparkGpuMallocManaged(void **p, size_t n, uint32_t fl)
 {
-	return GpuAllocate(pointer,bytes,SPARK_DEVICE_SPACE_DEVICE_PRIVATE,"gpu malloc");
+	if ( fl != SPARK_GPU_MEM_ATTACH_GLOBAL ) GPU_UNSUP("allocate","managed memory is attached globally only");
+	return GpuAllocate(p,n,SPARK_DEVICE_SPACE_SHARED_COHERENT,"gpu managed");
 }
-
-SparkGpuError SparkGpuMallocManaged(void **pointer, size_t bytes, uint32_t flags)
+SparkGpuError SparkGpuMallocHost(void **p, size_t n) { return GpuAllocate(p,n,SPARK_DEVICE_SPACE_HOST_PINNED,
+	"gpu host"); }
+SparkGpuError SparkGpuHostAlloc(void **p, size_t n, uint32_t fl)
 {
-	if ( flags != SPARK_GPU_MEM_ATTACH_GLOBAL )
-		GPU_UNSUP("allocate","managed memory is attached globally only");
-	return GpuAllocate(pointer,bytes,SPARK_DEVICE_SPACE_SHARED_COHERENT,"gpu managed");
-}
-
-SparkGpuError SparkGpuMallocHost(void **pointer, size_t bytes)
-{
-	return GpuAllocate(pointer,bytes,SPARK_DEVICE_SPACE_HOST_PINNED,"gpu host");
-}
-
-SparkGpuError SparkGpuHostAlloc(void **pointer, size_t bytes, uint32_t flags)
-{
-	if ( (flags & ~(SPARK_GPU_HOST_ALLOC_PORTABLE | SPARK_GPU_HOST_ALLOC_MAPPED)) != 0u )
+	if ( fl & ~(SPARK_GPU_HOST_ALLOC_PORTABLE | SPARK_GPU_HOST_ALLOC_MAPPED) )
 		GPU_UNSUP("allocate","host allocations take only the portable and mapped flags");
-	return GpuAllocate(pointer,bytes,SPARK_DEVICE_SPACE_HOST_PINNED,"gpu host");
+	return GpuAllocate(p,n,SPARK_DEVICE_SPACE_HOST_PINNED,"gpu host");
 }
-
 SparkGpuError SparkGpuHostRegister(void *hp, size_t n, uint32_t fl)
 {
 	uint32_t ok = SPARK_GPU_HOST_REGISTER_PORTABLE | SPARK_GPU_HOST_REGISTER_MAPPED |
 		SPARK_GPU_HOST_REGISTER_READ_ONLY;
-	uint32_t ac = (fl & SPARK_GPU_HOST_REGISTER_READ_ONLY) ? SPARK_DEVICE_ACCESS_DEVICE_READ : (
-		SPARK_DEVICE_ACCESS_DEVICE_READ | SPARK_DEVICE_ACCESS_DEVICE_WRITE);
-	if ( !hp || !n || (fl & ~ok) ) GPU_ARG("register",
-		"a registration needs host memory, a size and only the portable, mapped or read-only flags");
-	return GpuAllocReg(0,hp,n,0,ac,"register","gpu register");
+	uint32_t ac = (fl & SPARK_GPU_HOST_REGISTER_READ_ONLY) ? SPARK_DEVICE_ACCESS_DEVICE_READ
+		: (SPARK_DEVICE_ACCESS_DEVICE_READ | SPARK_DEVICE_ACCESS_DEVICE_WRITE);
+	if ( !hp || !n || (fl & ~ok) )
+		GPU_ARG("register","a registration needs host memory, a size and only the portable, mapped or read-only flags");
+	return GpuAllocReg(0,&(const GpuAllocSpec){ hp, n, 0, ac, "register", "gpu register" });
 }
-
-SparkGpuError SparkGpuHostUnregister(void *host_pointer)
-{
-	return GpuRelease(host_pointer,1u,"unregister");
-}
-
-SparkGpuError SparkGpuFree(void *pointer)
-{
-	return GpuRelease(pointer,0u,"free");
-}
-
-SparkGpuError SparkGpuFreeHost(void *pointer)
-{
-	return GpuRelease(pointer,0u,"free");
-}
+SparkGpuError SparkGpuHostUnregister(void *hp) { return GpuRelease(hp,1u,"unregister"); }
+SparkGpuError SparkGpuFree(void *p) { return GpuRelease(p,0u,"free"); }
+SparkGpuError SparkGpuFreeHost(void *p) { return GpuRelease(p,0u,"free"); }
 
 static uint32_t GpuRegisteredRange(const void *pointer, uint64_t bytes, SparkDeviceRange *range)
 {
-	GpuAllocation *entry;
 	uint32_t found = 0u;
 	GPU_LOCK();
-	for (entry = g_allocs; entry && !found; entry = entry->next)
-		if ( entry->registered && (const uint8_t *)pointer >= (const uint8_t *)entry->host ) {
-			uint64_t offset = (uint64_t)((const uint8_t *)pointer - (const uint8_t *)entry->host);
-			if ( offset < entry->buffer.bytes && bytes <= entry->buffer.bytes - offset ) {
-				range->buffer = &entry->buffer;
-				range->offset = offset;
-				found = 1u;
+	for ( GpuAllocation *e = g_allocs; e && !found; e = e->next )
+		if ( e->registered && (const uint8_t *)pointer >= (const uint8_t *)e->host ) {
+			uint64_t off = (uint64_t)((const uint8_t *)pointer - (const uint8_t *)e->host);
+			if ( off < e->buffer.bytes && bytes <= e->buffer.bytes - off ) {
+				range->buffer = &e->buffer;
+					 range->offset = off;
+					 found = 1u;
 			}
 		}
 	GPU_UNLOCK();
 	return found;
 }
 
-static uint32_t GpuRange(const void *pointer, uint64_t bytes, SparkDeviceRange *range)
+static uint32_t GpuRange(const void *p, uint64_t b, SparkDeviceRange *r)
 {
-	if ( !pointer ) return 0u;
-	if ( SparkDeviceResolve((SparkDeviceAddress)(uintptr_t)pointer,bytes,range) == SPARK_STATUS_OK )
-		return 1u;
-	return GpuRegisteredRange(pointer,bytes,range);
+	if ( !p ) return 0u;
+	return !SparkDeviceResolve((SparkDeviceAddress)(uintptr_t)p,b,r) ? 1u : GpuRegisteredRange(p,b,r);
 }
 
-SparkGpuError SparkGpuHostGetDevicePointer(void **device_pointer, void *host_pointer, uint32_t flags)
+static SparkGpuError GpuHostDevPtr(void **dp, void *hp, uint32_t flags)
 {
-	SparkDeviceRange range;
-	SparkDeviceAddress address = 0u;
-	if ( !device_pointer || flags )
-		GPU_ARG("host_address","a device pointer lookup needs an output and no flags");
+	SparkDeviceRange r;
+	SparkDeviceAddress addr = 0u;
+	if ( !dp || flags ) GPU_ARG("host_address","a device pointer lookup needs an output and no flags");
 	GPU_TRY(GpuReady());
-	if ( GpuRange(host_pointer,1u,&range) == 0u )
-		GPU_ARG("host_address","the host pointer is not in memory this front allocated or registered");
-	GPU_TRY(SparkDeviceAddressOf(range,1u,&address));
-	*device_pointer = (void *)(uintptr_t)address;
+	if ( !GpuRange(hp,1u,&r) ) GPU_ARG("host_address",
+		"the host pointer is not in memory this front allocated or registered");
+	GPU_TRY(SparkDeviceAddressOf(r,1u,&addr));
+	*dp = (void *)(uintptr_t)addr;
 	return SPARK_GPU_SUCCESS;
 }
+NVRM_GPU_FRONT_ABI(SparkGpuHostGetDevicePointer, (void **dp, void *hp, uint32_t fl), GpuHostDevPtr(dp,hp,fl))
 
-static SparkDeviceRange GpuAt(SparkDeviceRange range, uint64_t offset)
-{
-	range.offset += offset;
-	return range;
-}
-
+static SparkDeviceRange GpuAt(SparkDeviceRange r, uint64_t off) { r.offset += off;
+	 return r; }
 static SparkStatus GpuStaging(void)
 {
-	if ( g_stg.bytes ) return SPARK_STATUS_OK;
-	return SparkDeviceAllocate(&g_stg,SPARK_DEVICE_SPACE_HOST_PINNED,GPU_STAGING_BYTES,"gpu staging");
+	return g_stg.bytes ? SPARK_STATUS_OK : SparkDeviceAllocate(&g_stg,SPARK_DEVICE_SPACE_HOST_PINNED,
+		GPU_STAGING_BYTES,"gpu staging");
 }
 
-static uint32_t GpuDeviceSide(const void *p, uint32_t kn, const SparkDeviceRange *r, SparkDeviceAddressKind kd,
-	uint64_t b, SparkDeviceAddress *a)
+typedef struct {
+	void *ptr;
+	SparkDeviceRange rng;
+	SparkDeviceAddress addr;
+	SparkDeviceAddressKind kind;
+	uint32_t known, dev;
+} GpuEnd;
+
+typedef struct {
+	SparkGpuStream s;
+	GpuEnd dst, src;
+	uint64_t bytes;
+	SparkDeviceAddress bnc;
+	uint32_t mapped, h2d;
+} GpuXfer;
+
+static void GpuEndInit(GpuEnd *e, const void *p, uint64_t bytes)
 {
-	if ( kd == SPARK_DEVICE_ADDRESS_MAPPED ) {
-		*a = (SparkDeviceAddress)(uintptr_t)p;
-		return 1u;
-	}
-	return kn && SparkDeviceAddressOf(*r,b,a) == SPARK_STATUS_OK ? 1u : 0u;
+	e->ptr = (void *)p;
+	e->addr = 0u;
+	e->known = GpuRange(p,bytes,&e->rng);
+	e->kind = e->known ? SPARK_DEVICE_ADDRESS_BUFFER : SparkDeviceAddressLookup((SparkDeviceAddress)(uintptr_t)p,
+		bytes);
+	if ( e->kind == SPARK_DEVICE_ADDRESS_MAPPED ) { e->addr = (SparkDeviceAddress)(uintptr_t)p;
+		 e->dev = 1u; }
+	else e->dev = e->known && !SparkDeviceAddressOf(e->rng,bytes,&e->addr) ;
 }
-static SparkStatus GpuStageChunk(SparkGpuStream s, void *dst, const SparkDeviceRange *to, SparkDeviceAddress ta,
-	const void *src, const SparkDeviceRange *from, SparkDeviceAddress fa, SparkDeviceAddress bnc,
-	uint64_t d, uint64_t n, uint32_t mapped, uint32_t h2d)
+
+static SparkStatus GpuStageChunk(const GpuXfer *x, uint64_t d, uint64_t n)
 {
 	SparkDeviceRange stg = { &g_stg, 0u };
-	if ( h2d ) memcpy(g_stg.host,(const uint8_t *)src + d,n);
 	SparkStatus st;
-	if ( mapped ) st = SparkDeviceCopyAddresses(s,h2d ? ta + d : bnc,h2d ? bnc : fa + d,n);
-	else st = SparkDeviceCopy(s,h2d ? GpuAt(*to,d) : stg,h2d ? stg : GpuAt(*from,d),n);
-	if ( st == SPARK_STATUS_OK ) st = SparkDeviceQueueWait(s,SPARK_DEVICE_WAIT_FOREVER);
-	if ( st == SPARK_STATUS_OK && !h2d ) memcpy((uint8_t *)dst + d,g_stg.host,n);
+	if ( x->h2d ) memcpy(g_stg.host,(const uint8_t *)x->src.ptr + d,n);
+	if ( x->mapped ) {
+		SparkDeviceAddress da = x->h2d ? x->dst.addr + d : x->bnc;
+		SparkDeviceAddress sa = x->h2d ? x->bnc : x->src.addr + d;
+		st = SparkDeviceCopyAddresses(x->s,da,sa,n);
+	} else {
+		SparkDeviceRange dr = x->h2d ? GpuAt(x->dst.rng,d) : stg;
+		SparkDeviceRange sr = x->h2d ? stg : GpuAt(x->src.rng,d);
+		st = SparkDeviceCopy(x->s,dr,sr,n);
+	}
+	if ( !st ) st = SparkDeviceQueueWait(x->s,SPARK_DEVICE_WAIT_FOREVER);
+	if ( !st && !x->h2d ) memcpy((uint8_t *)x->dst.ptr + d,g_stg.host,n);
 	return st;
 }
-static SparkStatus GpuStageCopy(SparkGpuStream s, void *dst, const SparkDeviceRange *to, SparkDeviceAddress ta,
-	uint32_t td,
-	const void *src, const SparkDeviceRange *from, SparkDeviceAddress fa, uint32_t fd, uint64_t bytes, uint32_t mapped)
+
+static SparkStatus GpuStageCopy(GpuXfer *x)
 {
-	if ( mapped && td && fd ) return SparkDeviceCopyAddresses(s,ta,fa,bytes);
+	if ( x->mapped && x->dst.dev && x->src.dev ) return SparkDeviceCopyAddresses(x->s,x->dst.addr,x->src.addr,
+		x->bytes);
 	pthread_mutex_lock(&g_stgm);
 	SparkStatus st = GpuStaging();
 	SparkDeviceRange stg = { &g_stg, 0u };
-	SparkDeviceAddress bnc = 0u;
-	if ( st == SPARK_STATUS_OK && mapped ) st = SparkDeviceAddressOf(stg,GPU_STAGING_BYTES,&bnc);
-	uint32_t h2d = mapped ? td : (to != 0);
-	for ( uint64_t d = 0u; st == SPARK_STATUS_OK && d < bytes; d += GPU_STAGING_BYTES )
-		st = GpuStageChunk(s,dst,to,ta,src,from,fa,bnc,d,bytes - d < GPU_STAGING_BYTES ? bytes - d : GPU_STAGING_BYTES,
-			mapped,h2d);
+	x->bnc = 0u;
+	if ( !st && x->mapped ) st = SparkDeviceAddressOf(stg,GPU_STAGING_BYTES,&x->bnc);
+	x->h2d = x->mapped ? x->dst.dev : x->dst.known;
+	for ( uint64_t d = 0u; !st && d < x->bytes; d += GPU_STAGING_BYTES )
+		st = GpuStageChunk(x,d,x->bytes - d < GPU_STAGING_BYTES ? x->bytes - d : GPU_STAGING_BYTES);
 	pthread_mutex_unlock(&g_stgm);
 	return st;
 }
 
-static SparkGpuError GpuCopy(void *destination, const void *source, size_t bytes, SparkGpuCopyKind kind,
-	SparkGpuStream stream)
+static SparkGpuError GpuCopyRun(GpuXfer *x)
 {
-	SparkDeviceRange to,from;
-	SparkDeviceAddressKind dkd,skd;
-	SparkDeviceAddress taddr = 0u,faddr = 0u;
-	uint32_t dk,sk;
-	if ( kind < SPARK_GPU_COPY_HOST_TO_HOST || kind > SPARK_GPU_COPY_DEFAULT || (bytes && (!destination || !source)) )
-		GPU_ARG("copy","a copy needs a known kind and both pointers");
-	if ( !bytes ) return SPARK_GPU_SUCCESS;
-	GPU_TRY(GpuReady());
-	if ( GpuStream(&stream) != SPARK_GPU_SUCCESS ) SPARK_FAIL(g_err);
-	dk = GpuRange(destination,bytes,&to);
-	sk = GpuRange(source,bytes,&from);
-	dkd = dk ? SPARK_DEVICE_ADDRESS_BUFFER : SparkDeviceAddressLookup((SparkDeviceAddress)(uintptr_t)destination,
-		bytes);
-	skd = sk ? SPARK_DEVICE_ADDRESS_BUFFER : SparkDeviceAddressLookup((SparkDeviceAddress)(uintptr_t)source,bytes);
-	if ( dkd == SPARK_DEVICE_ADDRESS_UNKNOWN || skd == SPARK_DEVICE_ADDRESS_UNKNOWN )
-		GPU_ARG("copy","an address in the device range lies in no buffer and no mapping");
-	if ( dk && sk )
-		GPU_TRY(SparkDeviceCopy(stream,to,from,bytes));
-	else if ( stream->recording ) {
-		stream->recording->broken = 1u;
-		GPU_UNSUP("copy","stream capture copies only allocated or registered GPU-addressable memory");
-	} else if ( dkd == SPARK_DEVICE_ADDRESS_MAPPED || skd == SPARK_DEVICE_ADDRESS_MAPPED ) {
-		uint32_t to_device = GpuDeviceSide(destination,dk,&to,dkd,bytes,&taddr);
-		uint32_t from_device = GpuDeviceSide(source,sk,&from,skd,bytes,&faddr);
-		GPU_TRY(GpuStageCopy(stream,destination,0,taddr,to_device,source,0,faddr,from_device,bytes,1u));
-	} else if ( dk || sk )
-		GPU_TRY(GpuStageCopy(stream,destination,dk ? &to : 0,0u,0u,source,sk ? &from : 0,0u,0u,bytes,0u));
-	else {
-		GPU_TRY(SparkDeviceQueueWait(stream,SPARK_DEVICE_WAIT_FOREVER));
-		memmove(destination,source,bytes);
+	if ( x->dst.known && x->src.known ) {
+		GPU_TRY(SparkDeviceCopy(x->s,x->dst.rng,x->src.rng,x->bytes));
+		return SPARK_GPU_SUCCESS;
 	}
+	if ( x->s->recording ) {
+		x->s->recording->broken = 1u;
+		GPU_UNSUP("copy","stream capture copies only allocated or registered GPU-addressable memory");
+	}
+	x->mapped = (x->dst.kind == SPARK_DEVICE_ADDRESS_MAPPED || x->src.kind == SPARK_DEVICE_ADDRESS_MAPPED) ;
+	if ( x->mapped || x->dst.known || x->src.known ) {
+		GPU_TRY(GpuStageCopy(x));
+		return SPARK_GPU_SUCCESS;
+	}
+	GPU_TRY(SparkDeviceQueueWait(x->s,SPARK_DEVICE_WAIT_FOREVER));
+	memmove(x->dst.ptr,x->src.ptr,x->bytes);
 	return SPARK_GPU_SUCCESS;
 }
 
-SparkGpuError SparkGpuMemcpyAsync(void *destination, const void *source, size_t bytes, SparkGpuCopyKind kind,
-	SparkGpuStream stream)
+static SparkGpuError GpuCopy(void *dst, const void *src, size_t bytes, SparkGpuCopyKind kind, SparkGpuStream stream)
 {
-	return GpuCopy(destination,source,bytes,kind,stream);
+	if ( kind < SPARK_GPU_COPY_HOST_TO_HOST || kind > SPARK_GPU_COPY_DEFAULT )
+		GPU_ARG("copy","a copy needs a known kind and both pointers");
+	if ( bytes && (!dst || !src) )
+		GPU_ARG("copy","a copy needs a known kind and both pointers");
+	if ( !bytes ) return SPARK_GPU_SUCCESS;
+	GPU_TRY(GpuReady());
+	if ( GpuStream(&stream)  ) SPARK_FAIL(g_err);
+	GpuXfer x = { .s = stream, .bytes = bytes };
+	GpuEndInit(&x.dst,dst,bytes);
+	GpuEndInit(&x.src,src,bytes);
+	if ( x.dst.kind == SPARK_DEVICE_ADDRESS_UNKNOWN || x.src.kind == SPARK_DEVICE_ADDRESS_UNKNOWN )
+		GPU_ARG("copy","an address in the device range lies in no buffer and no mapping");
+	return GpuCopyRun(&x);
 }
+
+SparkGpuError SparkGpuMemcpyAsync(void *dst, const void *src, size_t n, SparkGpuCopyKind k, SparkGpuStream s)
+{ return GpuCopy(dst,src,n,k,s); }
 
 static SparkGpuError GpuSyncDef(SparkGpuError e)
 {
 	SparkGpuStream s = 0;
-	return (e == SPARK_GPU_SUCCESS && (e = SparkNvrmGpuDefaultStream(&s)) == SPARK_GPU_SUCCESS) ?
-		SparkGpuStreamSynchronize(s) : e;
+	if ( e ) return e;
+	e = SparkNvrmGpuDefaultStream(&s);
+	return !e ? SparkGpuStreamSynchronize(s) : e;
 }
-SparkGpuError SparkGpuMemcpy(void *dst, const void *src, size_t n, SparkGpuCopyKind k) { return GpuSyncDef(GpuCopy(
-	dst,src,n,k,0)); }
+SparkGpuError SparkGpuMemcpy(void *dst, const void *src, size_t n,
+	SparkGpuCopyKind k) { return GpuSyncDef(GpuCopy(dst,src,n,k,0)); }
 
-SparkGpuError SparkGpuMemcpy2DAsync(void *destination, size_t dpitch, const void *source, size_t spitch, size_t
-	width, size_t height,
-	SparkGpuCopyKind kind, SparkGpuStream stream)
+static uint32_t GpuSpan2DOverflow(size_t pitch, size_t w, size_t h, size_t *flat)
 {
-	size_t row;
-	if ( width > dpitch || width > spitch )
-		GPU_ARG("copy","a 2D copy's width exceeds a pitch");
-	if ( width == dpitch && width == spitch )
-		return GpuCopy(destination,source,width * height,kind,stream);
-	for (row = 0u; row < height; row++) {
-		SparkGpuError error = GpuCopy((uint8_t *)destination + row * dpitch,(const uint8_t *)source + row * spitch,width,
-			kind,stream);
-		if ( error != SPARK_GPU_SUCCESS ) SPARK_FAIL(error);
+	size_t tail = 0u;
+	if ( __builtin_mul_overflow(w,h,flat) ) return 1u;
+	if ( h <= 1u || !w ) return 0u;
+	return __builtin_mul_overflow(h - 1u,pitch,&tail) || __builtin_add_overflow(tail,w,&tail);
+}
+
+typedef struct { void *dst;
+	 size_t dp;
+	 const void *src;
+	 size_t sp, w, h;
+	 SparkGpuCopyKind k;
+	 SparkGpuStream s;
+	 	} GpuCopy2DSpec;
+
+static SparkGpuError GpuCopy2D(const GpuCopy2DSpec *c)
+{
+	size_t w = c->w, h = c->h, dp = c->dp, sp = c->sp, flat = 0u;
+	if ( w > dp || w > sp ) GPU_ARG("copy","a 2D copy's width exceeds a pitch");
+	if ( GpuSpan2DOverflow(dp,w,h,&flat) || GpuSpan2DOverflow(sp,w,h,&flat) )
+		GPU_ARG("copy","a 2D copy span overflows size_t");
+	if ( !w || !h || (w == dp && w == sp) ) return GpuCopy(c->dst,c->src,flat,c->k,c->s);
+	for ( size_t r = 0u; r < h; r++ ) {
+		SparkGpuError e = GpuCopy((uint8_t *)c->dst + r * dp,(const uint8_t *)c->src + r * sp,w,c->k,c->s);
+		if ( e ) SPARK_FAIL(e);
 	}
 	return SPARK_GPU_SUCCESS;
 }
+NVRM_GPU_FRONT_ABI(SparkGpuMemcpy2DAsync, (void *dst, size_t dp, const void *src, size_t sp, size_t w, size_t h,
+	SparkGpuCopyKind k, SparkGpuStream s), GpuCopy2D(&(const GpuCopy2DSpec){ dst, dp, src, sp, w, h, k, s }))
 
 static SparkGpuError GpuFill(void *destination, int32_t value, size_t bytes, SparkGpuStream stream)
 {
 	SparkDeviceRange to;
 	if ( !bytes ) return SPARK_GPU_SUCCESS;
 	GPU_TRY(GpuReady());
-	if ( GpuStream(&stream) != SPARK_GPU_SUCCESS ) SPARK_FAIL(g_err);
-	if ( GpuRange(destination,bytes,&to) == 0u ) {
-		if ( stream->recording )
-			stream->recording->broken = 1u;
+	if ( GpuStream(&stream)  ) SPARK_FAIL(g_err);
+	if ( !GpuRange(destination,bytes,&to) ) {
+		if ( stream->recording ) stream->recording->broken = 1u;
 		GPU_ARG("fill","a fill needs memory this front allocated or registered");
 	}
 	GPU_TRY(SparkDeviceFill(stream,to,(uint8_t)value,bytes));
 	return SPARK_GPU_SUCCESS;
 }
 
-SparkGpuError SparkGpuMemsetAsync(void *destination, int32_t value, size_t bytes, SparkGpuStream stream)
-{
-	return GpuFill(destination,value,bytes,stream);
-}
-
+SparkGpuError SparkGpuMemsetAsync(void *dst, int32_t v, size_t n, SparkGpuStream s) { return GpuFill(dst,v,n,s); }
 SparkGpuError SparkGpuMemset(void *dst, int32_t v, size_t n) { return GpuSyncDef(GpuFill(dst,v,n,0)); }
 
-SparkGpuError SparkGpuMemset2DAsync(void *destination, size_t pitch, int32_t value, size_t width, size_t height,
-	SparkGpuStream stream)
+typedef struct { void *dst;
+	 size_t pitch, w, h;
+	 int32_t val;
+	 SparkGpuStream s;
+	 	} GpuFill2DSpec;
+
+static SparkGpuError GpuFill2D(const GpuFill2DSpec *f)
 {
-	size_t row;
-	if ( width > pitch )
-		GPU_ARG("fill","a 2D fill's width exceeds its pitch");
-	if ( width == pitch ) return GpuFill(destination,value,width * height,stream);
-	for (row = 0u; row < height; row++) {
-		SparkGpuError error = GpuFill((uint8_t *)destination + row * pitch,value,width,stream);
-		if ( error != SPARK_GPU_SUCCESS ) SPARK_FAIL(error);
+	size_t w = f->w, h = f->h, p = f->pitch, flat = 0u;
+	if ( w > p ) GPU_ARG("fill","a 2D fill's width exceeds its pitch");
+	if ( GpuSpan2DOverflow(p,w,h,&flat) ) GPU_ARG("fill","a 2D fill span overflows size_t");
+	if ( !w || !h || w == p ) return GpuFill(f->dst,f->val,flat,f->s);
+	for ( size_t r = 0u; r < h; r++ ) {
+		SparkGpuError e = GpuFill((uint8_t *)f->dst + r * p,f->val,w,f->s);
+		if ( e ) SPARK_FAIL(e);
 	}
 	return SPARK_GPU_SUCCESS;
 }
+NVRM_GPU_FRONT_ABI(SparkGpuMemset2DAsync, (void *dst, size_t pitch, int32_t val, size_t w, size_t h,
+	SparkGpuStream s),
+	GpuFill2D(&(const GpuFill2DSpec){ dst, pitch, w, h, val, s }))
 
-SparkGpuError SparkGpuStreamCreateWithFlags(SparkGpuStream *stream, uint32_t flags)
+static SparkGpuError GpuStreamFlags(SparkGpuStream *stream, uint32_t flags)
 {
 	if ( !stream || flags != SPARK_GPU_STREAM_NON_BLOCKING )
 		GPU_UNSUP("queue_create",
-			"streams are non-blocking: the hosted runtime has no legacy default stream to synchronise a blocking stream "
-				"with");
+			"streams are non-blocking: the hosted runtime has no legacy default stream to synchronise a blocking stream with");
 	GPU_TRY(GpuReady());
 	GPU_TRY(SparkDeviceQueueCreate(stream,"gpu stream"));
 	return SPARK_GPU_SUCCESS;
 }
+NVRM_GPU_FRONT_ABI(SparkGpuStreamCreateWithFlags, (SparkGpuStream *s, uint32_t fl), GpuStreamFlags(s,fl))
 
-SparkGpuError SparkGpuStreamCreateWithPriority(SparkGpuStream *stream, uint32_t flags, int32_t priority)
+static SparkGpuError GpuStreamPrio(SparkGpuStream *stream, uint32_t flags, int32_t priority)
 {
-	if ( priority )
-		GPU_UNSUP("queue_create","the device has one stream priority, 0: the range is 0 to 0");
-	return SparkGpuStreamCreateWithFlags(stream,flags);
+	if ( priority ) GPU_UNSUP("queue_create","the device has one stream priority, 0: the range is 0 to 0");
+	return GpuStreamFlags(stream,flags);
 }
+NVRM_GPU_FRONT_ABI(SparkGpuStreamCreateWithPriority, (SparkGpuStream *s, uint32_t fl, int32_t pr), GpuStreamPrio(s,
+	fl,pr))
 
-SparkGpuError SparkGpuDeviceGetStreamPriorityRange(int32_t *lo_p, int32_t *hi_p)
+static SparkGpuError GpuPrioRange(int32_t *lo, int32_t *hi)
 {
-	if ( lo_p )
-		*lo_p = 0;
-	if ( hi_p )
-		*hi_p = 0;
+	if ( lo ) *lo = 0;
+	if ( hi ) *hi = 0;
 	return SPARK_GPU_SUCCESS;
 }
+NVRM_GPU_FRONT_ABI(SparkGpuDeviceGetStreamPriorityRange, (int32_t *lo, int32_t *hi), GpuPrioRange(lo,hi))
 
 SparkGpuError SparkGpuStreamDestroy(SparkGpuStream stream)
 {
-	if ( !stream )
-		GPU_ARG("queue_destroy","the default stream is not destroyed");
+	if ( !stream ) GPU_ARG("queue_destroy","the default stream is not destroyed");
 	GPU_TRY(SparkDeviceQueueWait(stream,SPARK_DEVICE_WAIT_FOREVER));
 	GPU_TRY(SparkDeviceQueueDestroy(stream));
 	return SPARK_GPU_SUCCESS;
@@ -861,104 +850,108 @@ SparkGpuError SparkGpuStreamDestroy(SparkGpuStream stream)
 
 SparkGpuError SparkGpuStreamSynchronize(SparkGpuStream stream)
 {
-	if ( GpuStream(&stream) != SPARK_GPU_SUCCESS ) SPARK_FAIL(g_err);
+	if ( GpuStream(&stream)  ) SPARK_FAIL(g_err);
 	GPU_TRY(SparkDeviceQueueWait(stream,SPARK_DEVICE_WAIT_FOREVER));
 	return SPARK_GPU_SUCCESS;
 }
 
 SparkGpuError SparkGpuStreamQuery(SparkGpuStream stream)
 {
-	SparkStatus status;
-	if ( GpuStream(&stream) != SPARK_GPU_SUCCESS ) SPARK_FAIL(g_err);
-	status = SparkDeviceQueueQuery(stream);
-	if ( status == SPARK_STATUS_PENDING ) return SPARK_GPU_ERROR_NOT_READY;
-	if ( status != SPARK_STATUS_OK )
-		GPU_FAIL(status);
+	if ( GpuStream(&stream)  ) SPARK_FAIL(g_err);
+	SparkStatus st = SparkDeviceQueueQuery(stream);
+	if ( st == SPARK_STATUS_PENDING ) return SPARK_GPU_ERROR_NOT_READY;
+	GPU_TRY(st);
 	return SPARK_GPU_SUCCESS;
 }
 
 SparkGpuError SparkGpuStreamWaitEvent(SparkGpuStream stream, SparkGpuEvent event, uint32_t flags)
 {
-	if ( flags )
-		GPU_ARG("queue_wait_event","a stream waits on an event with no flags");
-	if ( GpuStream(&stream) != SPARK_GPU_SUCCESS ) SPARK_FAIL(g_err);
+	if ( flags ) GPU_ARG("queue_wait_event","a stream waits on an event with no flags");
+	if ( GpuStream(&stream)  ) SPARK_FAIL(g_err);
 	GPU_TRY(SparkDeviceQueueWaitEvent(stream,event));
 	return SPARK_GPU_SUCCESS;
 }
 
-SparkGpuError SparkGpuEventCreateWithFlags(SparkGpuEvent *event, uint32_t flags)
+static SparkGpuError GpuEventFlags(SparkGpuEvent *event, uint32_t flags)
 {
-	if ( !event || (flags & ~SPARK_GPU_EVENT_DISABLE_TIMING) != 0u )
+	if ( !event || (flags & ~SPARK_GPU_EVENT_DISABLE_TIMING) )
 		GPU_ARG("event_create","an event needs an output and only the disable-timing flag");
 	GPU_TRY(GpuReady());
 	GPU_TRY(SparkDeviceEventCreate(event));
 	return SPARK_GPU_SUCCESS;
 }
+NVRM_GPU_FRONT_ABI(SparkGpuEventCreateWithFlags, (SparkGpuEvent *ev, uint32_t fl), GpuEventFlags(ev,fl))
 
 #include "runtime/device/nvrm/spark_gpu_nvrm_state.h"
-SparkGpuError SparkGpuOccupancyMaxActiveBlocksPerMultiprocessor(int32_t *blocks, const void *function, int32_t
-	block_threads, size_t shared_bytes)
+
+static SparkGpuError GpuOccBlocks(int32_t *blocks, const void *function, int32_t threads, size_t shared_bytes)
 {
 	SparkNvrmOccupancyLimits limits;
 	SparkDeviceKernel *kernel = 0;
-	uint32_t registers = 0u,stack = 0u,shared = 0u;
-	if ( !blocks || block_threads <= 0 || shared_bytes > UINT32_MAX )
+	uint32_t regs = 0u, stack = 0u, sh = 0u;
+	if ( !blocks || threads <= 0 || shared_bytes > UINT32_MAX )
 		GPU_ARG("occupancy",
 			"an occupancy query needs an output, a positive block size and at most 4 GiB of shared memory");
 	GPU_TRY(GpuReady());
 	GPU_TRY(SparkNvrmRegisteredKernel(function,&kernel));
-	GPU_TRY(SparkNvrmKernelResources(kernel,&registers,&stack,&shared));
-	if ( SparkNvrmOccupancyLimitsOf(&limits) == 0 )
-		GPU_ARG("occupancy","the device reported no per-multiprocessor limits");
-	*blocks = (uint64_t)shared + shared_bytes <= UINT32_MAX ? (int32_t)SparkNvrmOccupancy(&limits,(
-		uint32_t)block_threads,registers,shared + (uint32_t)shared_bytes) : 0;
+	GPU_TRY(SparkNvrmKernelResources(kernel,&regs,&stack,&sh));
+	if ( !SparkNvrmOccupancyLimitsOf(&limits) ) GPU_ARG("occupancy",
+		"the device reported no per-multiprocessor limits");
+	*blocks = (uint64_t)sh + shared_bytes <= UINT32_MAX
+		? (int32_t)SparkNvrmOccupancy(&limits,(uint32_t)threads,regs,sh + (uint32_t)shared_bytes) : 0;
 	return SPARK_GPU_SUCCESS;
 }
+NVRM_GPU_FRONT_ABI(SparkGpuOccupancyMaxActiveBlocksPerMultiprocessor,
+	(int32_t *b, const void *fn, int32_t th, size_t sh), GpuOccBlocks(b,fn,th,sh))
 
-SparkGpuError SparkGpuLaunchArgs(const void *bundle_key, const uint8_t *cubin, uint64_t cubin_bytes,
-	const char *manifest, uint64_t manifest_bytes, const char *const *names, uint32_t kernel_count,
-	uint32_t kernel_index, uint32_t gx, uint32_t gy, uint32_t gz, uint32_t bx, uint32_t by, uint32_t bz,
-	uint32_t dependent, size_t shared_bytes, SparkGpuStream stream, const SparkGpuArg *args, uint32_t arg_count)
+static SparkGpuError GpuLaunchArgList(const GpuEmbSpec *sp, GpuCall *call, const SparkGpuArg *args, uint32_t acnt)
 {
-	const uint32_t grid[3] = { gx, gy, gz }, block[3] = { bx, by, bz };
 	SparkDeviceParameter layout[64];
 	_Alignas(64) uint8_t packed[4096];
-	uint32_t offset = 0u;
-	if ( arg_count > 64u || (arg_count && !args) ) return SPARK_GPU_ERROR_INVALID_VALUE;
-	for ( uint32_t i = 0u; i < arg_count; i++ ) {
-		uint32_t al = args[i].align ? (uint32_t)args[i].align : 1u;
-		if ( !args[i].ext && args[i].bytes > sizeof(args[i].v) ) return SPARK_GPU_ERROR_INVALID_VALUE;
-		offset = (offset + al - 1u) / al * al;
-		if ( offset + args[i].bytes > sizeof(packed) ) return SPARK_GPU_ERROR_INVALID_VALUE;
-		layout[i].offset = offset;
-		 layout[i].bytes = args[i].bytes;
-		 layout[i].align = al;
-		memcpy(packed + offset,args[i].ext ? args[i].ext : (const void *)&args[i].v,args[i].bytes);
-		offset += args[i].bytes;
+	uint32_t off = 0u;
+	if ( acnt > 64u || (acnt && !args) ) return SPARK_GPU_ERROR_INVALID_VALUE;
+	for ( uint32_t i = 0u; i < acnt; i++ ) {
+		const SparkGpuArg *a = args + i;
+		uint32_t al = a->align ? a->align : 1u, nb = a->bytes;
+		if ( !a->ext && nb > sizeof(a->v) ) return SPARK_GPU_ERROR_INVALID_VALUE;
+		off = (off + al - 1u) / al * al;
+		if ( off + nb > sizeof(packed) ) return SPARK_GPU_ERROR_INVALID_VALUE;
+		layout[i] = (SparkDeviceParameter){ off, nb, al };
+		memcpy(packed + off,a->ext ? a->ext : &a->v,nb);
+		off += nb;
 	}
-	return SparkNvrmLaunchEmbedded(bundle_key,cubin,cubin_bytes,manifest,manifest_bytes,names,kernel_count,
-		kernel_index,grid,block,dependent,shared_bytes,stream,packed,layout,arg_count,offset);
+	call->p = packed;
+		 call->ly = layout;
+		 call->n = acnt;
+		 call->nb = off;
+	return GpuLaunchEmbed(sp,call);
 }
+NVRM_GPU_FRONT_ABI(SparkGpuLaunchArgs, (const void *key, const uint8_t *cubin, uint64_t cb, const char *man,
+	uint64_t mb, const char *const *names, uint32_t kcnt, uint32_t kidx, uint32_t gx, uint32_t gy, uint32_t gz,
+	uint32_t bx, uint32_t by, uint32_t bz, uint32_t dep, size_t sh, SparkGpuStream s, const SparkGpuArg *args,
+		uint32_t acnt),
+	GpuLaunchArgList(&(const GpuEmbSpec){ key, { cubin, cb, man, mb }, names, kcnt, kidx },
+		&(GpuCall){ (const uint32_t[3]){ gx, gy, gz }, (const uint32_t[3]){ bx, by, bz }, sh, s, 0, 0, 0u, dep, 0u,
+			0u },
+		args,acnt))
 
 typedef struct { const void *key;
- uint64_t gen;
- size_t bytes;
- void *ptr;
- } GpuZeroBuf;
+	 uint64_t gen;
+	 size_t bytes;
+	 void *ptr;
+	 	} GpuZeroBuf;
 static GpuZeroBuf g_zbuf[16u];
 static uint32_t g_zcnt;
 
 static void GpuZeroBuffersRelease(void)
 {
 	void *ptrs[16u];
-	uint32_t count = 0u;
+	uint32_t cnt = 0u;
 	GPU_LOCK();
-	for ( uint32_t i = 0u; i < g_zcnt; i++ )
-		ptrs[count++] = g_zbuf[i].ptr;
+	for ( uint32_t i = 0u; i < g_zcnt; i++ ) ptrs[cnt++] = g_zbuf[i].ptr;
 	g_zcnt = 0u;
 	GPU_UNLOCK();
-	for ( uint32_t i = 0u; i < count; i++ )
-		SparkGpuFree(ptrs[i]);
+	for ( uint32_t i = 0u; i < cnt; i++ ) SparkGpuFree(ptrs[i]);
 }
 
 static void *GpuZeroFind(const void *key, uint64_t gen, size_t bytes)
@@ -967,26 +960,23 @@ static void *GpuZeroFind(const void *key, uint64_t gen, size_t bytes)
 		if ( g_zbuf[i].key == key && g_zbuf[i].gen == gen && g_zbuf[i].bytes >= bytes ) return g_zbuf[i].ptr;
 	return 0;
 }
+
 void *SparkGpuContextZeroBuffer(const void *key, size_t bytes)
 {
 	uint64_t gen = __atomic_load_n(&g_emb_gen,__ATOMIC_ACQUIRE);
 	void *ptr = 0, *ex;
-	if ( !key || !bytes || GpuReady() != SPARK_STATUS_OK ) return 0;
+	if ( !key || !bytes || GpuReady()  ) return 0;
+	GPU_LOCK();
+		 ex = GpuZeroFind(key,gen,bytes);
+		 GPU_UNLOCK();
+	if ( ex || SparkGpuMalloc(&ptr,bytes)  ) return ex;
+	if ( SparkGpuMemset(ptr,0,bytes)  ) { SparkGpuFree(ptr);
+		 return 0; }
 	GPU_LOCK();
 	ex = GpuZeroFind(key,gen,bytes);
-	GPU_UNLOCK();
-	if ( ex || SparkGpuMalloc(&ptr,bytes) != SPARK_GPU_SUCCESS ) return ex;
-	if ( SparkGpuMemset(ptr,0,bytes) != SPARK_GPU_SUCCESS ) {
-		SparkGpuFree(ptr);
-		return 0;
-	}
-	GPU_LOCK();
-	ex = GpuZeroFind(key,gen,bytes);
-	if ( !ex && g_zcnt < 16u ) {
-		g_zbuf[g_zcnt++] = (GpuZeroBuf){ key, gen, bytes, ptr };
-		ptr = 0;
-		ex = g_zbuf[g_zcnt - 1u].ptr;
-	}
+	if ( !ex && g_zcnt < 16u ) { g_zbuf[g_zcnt++] = (GpuZeroBuf){ key, gen, bytes, ptr };
+		 ptr = 0;
+		 ex = g_zbuf[g_zcnt - 1u].ptr; }
 	GPU_UNLOCK();
 	if ( ptr ) SparkGpuFree(ptr);
 	return ex;

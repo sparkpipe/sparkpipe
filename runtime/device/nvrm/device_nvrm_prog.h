@@ -3,7 +3,8 @@
 static uint32_t NvrmSlotFree(const NvrmQueue *nvrm, uint64_t start, uint64_t end)
 {
 	uint64_t tail;
-	if ( nvrm->slot_count == 0u ) return 1u;
+	if ( end <= start || start > nvrm->slots.bytes || end - start > nvrm->slots.bytes - start ) return 0u;
+	if ( !nvrm->slot_count ) return 1u;
 	if ( nvrm->slot_count == NVRM_SLOT_RECORDS ) return 0u;
 	tail = nvrm->slot_records[nvrm->slot_first].start;
 	if ( tail < nvrm->slot_head ) return start >= nvrm->slot_head || end <= tail ? 1u : 0u;
@@ -14,17 +15,20 @@ static uint32_t NvrmSlotFree(const NvrmQueue *nvrm, uint64_t start, uint64_t end
 static SparkStatus NvrmSlot(NvrmQueue *nvrm, uint32_t bytes, const char *owner, uint64_t *start)
 {
 	uint64_t completed;
-	if ( nvrm->slots.bytes == 0u )
+	if ( !bytes || bytes > NVRM_SLOT_RING_BYTES )
+		return SparkDeviceRecordError(SPARK_STATUS_CAPACITY_EXCEEDED,"kernel_launch",owner,0,
+			"launch slot exceeds 16 MiB ring");
+	if ( !nvrm->slots.bytes )
 		NVRM_TRY(SparkNvrmMemoryAllocate(&nvrm_gpu,NVRM_SLOT_RING_BYTES,
 		SparkNvrmLaunchControlKind(&nvrm_gpu),&nvrm->slots,owner));
 	*start = nvrm->slot_head + bytes <= nvrm->slots.bytes ? nvrm->slot_head : 0u;
-	if ( NvrmSlotFree(nvrm,*start,*start + bytes) != 0u ) return SPARK_STATUS_OK;
+	if ( NvrmSlotFree(nvrm,*start,*start + bytes) ) return SPARK_STATUS_OK;
 	completed = SparkNvrmChannelCompleted(&nvrm->channel);
-	while ( nvrm->slot_count != 0u && nvrm->slot_records[nvrm->slot_first].value <= completed ) {
+	while ( nvrm->slot_count && nvrm->slot_records[nvrm->slot_first].value <= completed ) {
 		nvrm->slot_first = (nvrm->slot_first + 1u) % NVRM_SLOT_RECORDS;
 		nvrm->slot_count--;
 	}
-	while ( NvrmSlotFree(nvrm,*start,*start + bytes) == 0u ) {
+	while ( !NvrmSlotFree(nvrm,*start,*start + bytes) ) {
 		NVRM_TRY(NvrmWaitChannel(nvrm->queue->id,&nvrm->channel,nvrm->slot_records[nvrm->slot_first].value,
 		"kernel_launch"));
 		nvrm->slot_first = (nvrm->slot_first + 1u) % NVRM_SLOT_RECORDS;
@@ -76,7 +80,7 @@ static SparkStatus NvrmLaunchSubmit(SparkDeviceQueue *queue, const SparkDeviceKe
 	NvrmQueue *nvrm = (NvrmQueue *)queue->backend;
 	const NvrmKernel *compiled = (const NvrmKernel *)kernel->backend;
 	SparkNvrmLaunchRequest request;
-	const uint32_t bytes = SparkNvrmLaunchSlotBytes(compiled->kernel);
+	uint32_t bytes = SparkNvrmLaunchSlotBytes(compiled->kernel);
 	uint64_t value = 0u,start = 0u;
 	memset(&request,0,sizeof(request));
 	NVRM_TRY(NvrmSlot(nvrm,bytes,queue->owner,&start));
@@ -86,7 +90,7 @@ static SparkStatus NvrmLaunchSubmit(SparkDeviceQueue *queue, const SparkDeviceKe
 	NvrmLaunchRequestFill(kernel,launch,&request);
 	NVRM_TRY(SparkNvrmLaunch(&nvrm_gpu,NvrmOn(nvrm,&nvrm->channel),&compiled->library->program,&request,
 		&value,queue->owner));
-	if ( SparkNvrmOverlayStatsEnabled() != 0u &&
+	if ( SparkNvrmOverlayStatsEnabled() &&
 		compiled->overlay_index >= 0 ) SparkNvrmOverlayRecord((uint32_t)compiled->overlay_index,1u,0u);
 	NvrmSlotTaken(nvrm,start,bytes,value);
 	memcpy(nvrm->kernel,kernel->name,sizeof(nvrm->kernel));
@@ -98,7 +102,7 @@ SparkStatus SparkDeviceBackendKernelLaunch(SparkDeviceQueue *queue, const SparkD
 		const SparkDeviceLaunch *launch, SparkDeviceAllocation *const *allocations)
 {
 	(void)allocations;
-	if ( launch->binding_count != 0u ) return NvrmBindingsRefused(kernel,"kernel_launch");
+	if ( launch->binding_count ) return NvrmBindingsRefused(kernel,"kernel_launch");
 	NVRM_TRY(NvrmRoom(queue,"kernel_launch"));
 	return NvrmLaunchSubmit(queue,kernel,launch,NVRM_OPERATION_LAUNCH);
 }
@@ -114,7 +118,7 @@ uint32_t SparkDeviceBackendProgramNative(void) { return 0u; }
 
 SparkStatus SparkDeviceBackendProgramReplay(SparkDeviceQueue *queue)
 {
-	const SparkStatus s = SparkDeviceRecordError(SPARK_STATUS_UNSUPPORTED, "program_run", queue->owner, 0,
+	SparkStatus s = SparkDeviceRecordError(SPARK_STATUS_UNSUPPORTED, "program_run", queue->owner, 0,
 		"the nvrm backend runs programs from their prebuilt segments, "
 		"never by replaying their operations one by one");
 	SPARK_FAIL(s);
@@ -147,7 +151,7 @@ static void NvrmImageFree(NvrmImage *image)
 	SparkDeviceProgramOpRelease(image->ops[0]);
 	SparkDeviceProgramOpRelease(image->ops[1]);
 	SparkNvrmLatchRangeGive(image->latch, image->latch_count);
-	if ( image->memory.bytes != 0u )
+	if ( image->memory.bytes )
 		SparkNvrmMemoryRelease(&nvrm_gpu, &image->memory);
 	RegArenaClear(&image->arena);
 	NvrmPoolRecycle(&nvrm_image_pool, &image->free_link);
@@ -159,8 +163,8 @@ static SparkStatus NvrmImageDescribe(NvrmImage *image, uint32_t ring,
 	const SparkDeviceKernel *kernel = image->kernels[node];
 	const NvrmKernel *compiled = (const NvrmKernel *)kernel->backend;
 	const SparkNvrmStep *step = &image->steps[node];
-	const uint64_t base = (uint64_t)ring * image->ring_stride;
-	const uint32_t latch_base = image->latch + ring * image->step_count;
+	uint64_t base = (uint64_t)ring * image->ring_stride;
+	uint32_t latch_base = image->latch + ring * image->step_count;
 	SparkNvrmLaunchRequest request;
 	memset(&request,0,sizeof(request));
 	NvrmLaunchRequestFill(kernel,launch,&request);
@@ -168,15 +172,15 @@ static SparkStatus NvrmImageDescribe(NvrmImage *image, uint32_t ring,
 	request.slot = image->memory.cpu + base + image->slots + step->slot;
 	request.slot_address = image->memory.address + base + image->slots + step->slot;
 	request.slot_bytes = step->slot_bytes;
-	const uint32_t need_release = (node + 1u == image->step_count ||
+	uint32_t need_release = (node + 1u == image->step_count ||
 		image->steps[node + 1u].kind != SPARK_NVRM_STEP_LAUNCH) ? 1u : 0u;
-	const uint32_t next_latched = (node + 1u < image->step_count &&
+	uint32_t next_latched = (node + 1u < image->step_count &&
 		image->steps[node + 1u].chained == SPARK_NVRM_CHAIN_LATCH) ? 1u : 0u;
-	if ( need_release != 0u ) {
+	if ( need_release ) {
 		request.release_address = image->memory.address + base;
 		request.release_payload = (uint64_t)node + 1u;
 	}
-	request.latch_arrive = next_latched != 0u ? latch_base + node : 0u;
+	request.latch_arrive = next_latched ? latch_base + node : 0u;
 	request.latch_wait = step->chained == SPARK_NVRM_CHAIN_LATCH ? latch_base + node - 1u : 0u;
 	if ( node + 1u < image->step_count && image->steps[node + 1u].chained == SPARK_NVRM_CHAIN_QMD )
 		request.next_qmd_address = image->memory.address + base + image->slots + image->steps[node + 1u].slot;
@@ -185,14 +189,14 @@ static SparkStatus NvrmImageDescribe(NvrmImage *image, uint32_t ring,
 
 static SparkStatus NvrmImageRefuse(const SparkDeviceProgram *program, const char *text)
 {
-	const SparkStatus status = SparkDeviceRecordError(SPARK_STATUS_UNSUPPORTED,"program_finish",
+	SparkStatus status = SparkDeviceRecordError(SPARK_STATUS_UNSUPPORTED,"program_finish",
 		program->name,0,text);
 	SPARK_FAIL(status);
 }
 
 static uint32_t NvrmOpAddressable(const SparkDeviceBuffer *buffer)
 {
-	return buffer->device != 0u && buffer->space != SPARK_DEVICE_SPACE_HOST_PAGEABLE ? 1u : 0u;
+	return buffer->device && buffer->space != SPARK_DEVICE_SPACE_HOST_PAGEABLE ? 1u : 0u;
 }
 
 static SparkStatus NvrmOpRefuse(const SparkDeviceProgram *program, uint32_t index, const char *problem)
@@ -216,7 +220,7 @@ static SparkStatus NvrmOpRefuse(const SparkDeviceProgram *program, uint32_t inde
 static SparkStatus NvrmOpLaunchValues(const uint64_t values[3], const SparkDeviceKernel *kernel,
 	SparkDeviceLaunch *launch, uint8_t *block)
 {
-	const uint64_t groups = (values[2] + NVRM_OP_BLOCK_BYTES - 1u) / NVRM_OP_BLOCK_BYTES;
+	uint64_t groups = (values[2] + NVRM_OP_BLOCK_BYTES - 1u) / NVRM_OP_BLOCK_BYTES;
 	if ( !kernel->info.parameters || kernel->info.parameter_count != 3u ||
 		kernel->info.parameter_bytes > NVRM_OP_PARAMETER_BYTES )
 		return SparkDeviceRecordError(SPARK_STATUS_TARGET_MISMATCH, "program_finish", kernel->name, 0,
@@ -230,7 +234,7 @@ static SparkStatus NvrmOpLaunchValues(const uint64_t values[3], const SparkDevic
 		memcpy(block + p->offset, &values[i], p->bytes);
 	}
 	memset(launch, 0, sizeof(*launch));
-	launch->groups.x = (uint32_t)(groups == 0u ? 1u : groups < NVRM_OP_GROUPS_MAX ? groups : NVRM_OP_GROUPS_MAX);
+	launch->groups.x = (uint32_t)(!groups ? 1u : groups < NVRM_OP_GROUPS_MAX ? groups : NVRM_OP_GROUPS_MAX);
 	launch->groups.y = 1u;
 	launch->groups.z = 1u;
 	launch->threads.x = NVRM_OP_THREADS;
@@ -258,24 +262,24 @@ static SparkStatus NvrmDeviceMemOp(SparkDeviceQueue *queue, uint32_t op, uint64_
 	uint64_t bytes)
 {
 	NvrmQueue *nvrm = (NvrmQueue *)queue->backend;
-	SparkDeviceKernel *kernel = (nvrm_gpu.integrated != 0u && bytes != 0u) ? SparkDeviceProgramOpHold(op, 0) : 0;
+	SparkDeviceKernel *kernel = (nvrm_gpu.integrated && bytes) ? SparkDeviceProgramOpHold(op, 0) : 0;
 	SparkStatus status = SPARK_STATUS_UNSUPPORTED;
-	if ( kernel != 0 ) {
+	if ( kernel ) {
 		SparkDeviceLaunch launch;
 		uint8_t block[NVRM_OP_PARAMETER_BYTES];
 		const uint64_t vals[3] = { dst, src_or_val, bytes };
 		status = NvrmOpLaunchValues(vals, kernel, &launch, block);
-		if ( status == SPARK_STATUS_OK )
+		if ( !status )
 			status = NvrmLaunchSubmit(queue, kernel, &launch,
 				op == SPARK_DEVICE_PROGRAM_OP_COPY ? NVRM_OPERATION_COPY : NVRM_OPERATION_FILL);
 		SparkDeviceProgramOpRelease(kernel);
-		if ( status == SPARK_STATUS_OK ) return SPARK_STATUS_OK;
+		if ( !status ) return SPARK_STATUS_OK;
 		if ( status != SPARK_STATUS_UNSUPPORTED ) SPARK_FAIL(status);
 	}
 	status = op == SPARK_DEVICE_PROGRAM_OP_COPY
 		? SparkNvrmCopy(&nvrm_gpu, NvrmOn(nvrm, &nvrm->copy), dst, src_or_val, bytes, 0, queue->owner)
 		: SparkNvrmFill(&nvrm_gpu, NvrmOn(nvrm, &nvrm->copy), dst, (uint8_t)src_or_val, bytes, 0, queue->owner);
-	if ( status != SPARK_STATUS_OK ) SPARK_FAIL(status);
+	if ( status ) SPARK_FAIL(status);
 	NvrmEnd(queue, op == SPARK_DEVICE_PROGRAM_OP_COPY ? NVRM_OPERATION_COPY : NVRM_OPERATION_FILL, 0);
 	return SPARK_STATUS_OK;
 }
@@ -298,7 +302,7 @@ static SparkStatus NvrmImageCopyStep(NvrmImage *image, const SparkDeviceProgram 
 {
 	const SparkDeviceNode *node = &program->nodes[idx];
 	SparkNvrmStep *step = &image->steps[idx];
-	const uint32_t op = node->kind == SPARK_DEVICE_NODE_COPY ? SPARK_DEVICE_PROGRAM_OP_COPY :
+	uint32_t op = node->kind == SPARK_DEVICE_NODE_COPY ? SPARK_DEVICE_PROGRAM_OP_COPY :
 		SPARK_DEVICE_PROGRAM_OP_FILL;
 	const char *failure = 0;
 	char problem[SPARK_DEVICE_ERROR_TEXT_BYTES];
@@ -306,8 +310,8 @@ static SparkStatus NvrmImageCopyStep(NvrmImage *image, const SparkDeviceProgram 
 		!NvrmOpAddressable(&node->buffers[1])) )
 		return NvrmOpRefuse(program, idx,
 			"a program on nvrm copies and fills only memory the GPU addresses, not pageable host memory");
-	if ( image->ops[op] == 0 ) image->ops[op] = SparkDeviceProgramOpHold(op, &failure);
-	if ( image->ops[op] == 0 ) {
+	if ( !image->ops[op] ) image->ops[op] = SparkDeviceProgramOpHold(op, &failure);
+	if ( !image->ops[op] ) {
 		snprintf(problem, sizeof(problem),
 			"a program on nvrm runs its copies and fills with the program copy kernels: %.120s", failure);
 		return NvrmOpRefuse(program, idx, problem);
@@ -318,7 +322,10 @@ static SparkStatus NvrmImageCopyStep(NvrmImage *image, const SparkDeviceProgram 
 	step->slot = *slots;
 	step->slot_bytes = SparkNvrmLaunchSlotBytes(((const NvrmKernel *)image->ops[op]->backend)->kernel);
 	step->name = image->ops[op]->name;
-	*slots += step->slot_bytes;
+	if ( !step->slot_bytes || step->slot_bytes > NVRM_SLOT_RING_BYTES ||
+		__builtin_add_overflow(*slots, (uint64_t)step->slot_bytes, slots) )
+		return SparkDeviceRecordError(SPARK_STATUS_CAPACITY_EXCEEDED,"program_finish","",0,
+			"launch slot exceeds 16 MiB ring");
 	return SPARK_STATUS_OK;
 }
 
@@ -332,11 +339,11 @@ static SparkStatus NvrmImageMarkStep(NvrmImage *image, const SparkDeviceNode *no
 		return SPARK_STATUS_OK;
 	}
 	const NvrmEvent *ev = (const NvrmEvent *)node->event->backend;
-	const uint32_t rec = node->kind == SPARK_DEVICE_NODE_RECORD ? 1u : 0u;
-	step->kind = rec != 0u ? SPARK_NVRM_STEP_RECORD : SPARK_NVRM_STEP_AWAIT;
-	step->address = rec != 0u ? ev->address + SPARK_NVRM_MARK_TIME_OFFSET : ev->address;
+	uint32_t rec = node->kind == SPARK_DEVICE_NODE_RECORD ? 1u : 0u;
+	step->kind = rec ? SPARK_NVRM_STEP_RECORD : SPARK_NVRM_STEP_AWAIT;
+	step->address = rec ? ev->address + SPARK_NVRM_MARK_TIME_OFFSET : ev->address;
 	step->second_address = ev->address;
-	step->name = rec != 0u ? "an event record" : "an event wait";
+	step->name = rec ? "an event record" : "an event wait";
 	image->has_events = 1u;
 	return SPARK_STATUS_OK;
 }
@@ -351,16 +358,19 @@ static SparkStatus NvrmImageNodeStep(NvrmImage *image, const SparkDeviceProgram 
 		return NvrmImageCopyStep(image, program, idx, slots);
 	if ( node->kind == SPARK_DEVICE_NODE_LAUNCH ) {
 		const NvrmKernel *c = (const NvrmKernel *)node->kernel->backend;
-		if ( node->launch.binding_count != 0u ) return NvrmBindingsRefused(node->kernel, "program_finish");
+		if ( node->launch.binding_count ) return NvrmBindingsRefused(node->kernel, "program_finish");
 		image->kernels[idx] = node->kernel;
-		if ( SparkNvrmOverlayStatsEnabled() != 0u && c->overlay_index >= 0 )
+		if ( SparkNvrmOverlayStatsEnabled() && c->overlay_index >= 0 )
 			NvrmImageOverlayAdd(image, (uint32_t)c->overlay_index);
 		step->kind = SPARK_NVRM_STEP_LAUNCH;
-		step->dependent = node->launch.dependent != 0u ? 1u : 0u;
+		step->dependent = node->launch.dependent ? 1u : 0u;
 		step->slot = *slots;
 		step->slot_bytes = SparkNvrmLaunchSlotBytes(c->kernel);
 		step->name = node->kernel->name;
-		*slots += step->slot_bytes;
+		if ( !step->slot_bytes || step->slot_bytes > NVRM_SLOT_RING_BYTES ||
+			__builtin_add_overflow(*slots, (uint64_t)step->slot_bytes, slots) )
+			return SparkDeviceRecordError(SPARK_STATUS_CAPACITY_EXCEEDED,"program_finish","",0,
+				"launch slot exceeds 16 MiB ring");
 		return SPARK_STATUS_OK;
 	}
 	return NvrmImageMarkStep(image, node, step);
@@ -375,9 +385,9 @@ static SparkStatus NvrmImageLayout(NvrmImage *image, const SparkDeviceProgram *p
 	SparkNvrmImageChain(image->steps, program->node_count, SparkNvrmLatchSegment());
 	for ( uint32_t pl = 0u; pl < program->place_count; pl++ ) {
 		const SparkDevicePlace *it = &program->places[pl];
-		const uint32_t is_g = (it->target >= SPARK_DEVICE_PROGRAM_TARGET_GRID_X &&
+		uint32_t is_g = (it->target >= SPARK_DEVICE_PROGRAM_TARGET_GRID_X &&
 			it->target <= SPARK_DEVICE_PROGRAM_TARGET_GRID_Z) ? 1u : 0u;
-		if ( image->patched_count == 0u || image->patched[image->patched_count - 1u].node != it->node ) {
+		if ( !image->patched_count || image->patched[image->patched_count - 1u].node != it->node ) {
 			image->patched[image->patched_count++] = (NvrmPatchedNode){ it->node, pl, 1u, is_g };
 		} else {
 			NvrmPatchedNode *pn = &image->patched[image->patched_count - 1u];
@@ -386,7 +396,7 @@ static SparkStatus NvrmImageLayout(NvrmImage *image, const SparkDeviceProgram *p
 		}
 		image->place_order[pl] = pl;
 	}
-	if ( image->patched_count != 0u ) image->per_run = 1u;
+	if ( image->patched_count ) image->per_run = 1u;
 	image->slots = SPARK_NVRM_IMAGE_SEMAPHORE_BYTES;
 	image->segment = (image->slots + slots +
 		SPARK_NVRM_QMD_ALIGN - 1u) / SPARK_NVRM_QMD_ALIGN * SPARK_NVRM_QMD_ALIGN;
@@ -397,9 +407,9 @@ static SparkStatus NvrmImageLayout(NvrmImage *image, const SparkDeviceProgram *p
 static void *NvrmImageZeros(NvrmImage *im, size_t count, size_t item_bytes)
 {
 	void *ptr;
-	if ( count == 0u || item_bytes == 0u || count > SIZE_MAX / item_bytes ) return 0;
+	if ( !count || !item_bytes || count > SIZE_MAX / item_bytes ) return 0;
 	ptr = RegArenaAlloc(&im->arena, count * item_bytes);
-	if ( ptr != 0 )
+	if ( ptr )
 		memset(ptr, 0, count * item_bytes);
 	return ptr;
 }
@@ -407,8 +417,8 @@ static void *NvrmImageZeros(NvrmImage *im, size_t count, size_t item_bytes)
 static NvrmImage *NvrmImageAlloc(const SparkDeviceProgram *p)
 {
 	NvrmImage *im = (NvrmImage *)NvrmPoolAcquire(&nvrm_image_pool, NVRM_IMAGE_POOL_MAX, sizeof(*im));
-	if ( im == 0 ) return 0;
-	if ( p->node_count != 0u ) {
+	if ( !im ) return 0;
+	if ( p->node_count ) {
 		im->steps = (SparkNvrmStep *)NvrmImageZeros(im, p->node_count, sizeof(*im->steps));
 		im->kernels = (const SparkDeviceKernel **)NvrmImageZeros(im, p->node_count, sizeof(*im->kernels));
 		if ( !im->steps || !im->kernels ) {
@@ -416,7 +426,7 @@ static NvrmImage *NvrmImageAlloc(const SparkDeviceProgram *p)
 			return 0;
 		}
 	}
-	if ( p->place_count != 0u ) {
+	if ( p->place_count ) {
 		im->patched = (NvrmPatchedNode *)NvrmImageZeros(im, p->place_count, sizeof(*im->patched));
 		im->place_order = (uint32_t *)NvrmImageZeros(im, p->place_count, sizeof(*im->place_order));
 		if ( !im->patched || !im->place_order ) {
@@ -424,7 +434,7 @@ static NvrmImage *NvrmImageAlloc(const SparkDeviceProgram *p)
 			return 0;
 		}
 	}
-	if ( p->scratch_bytes != 0u ) {
+	if ( p->scratch_bytes ) {
 		im->scratch = (uint8_t *)NvrmImageZeros(im, 1u, p->scratch_bytes);
 		if ( !im->scratch ) {
 			NvrmImageFree(im);
@@ -436,7 +446,7 @@ static NvrmImage *NvrmImageAlloc(const SparkDeviceProgram *p)
 
 static SparkStatus NvrmImageWriteRing(NvrmImage *image, uint32_t ring, const SparkDeviceProgram *program)
 {
-	const uint64_t base = (uint64_t)ring * image->ring_stride;
+	uint64_t base = (uint64_t)ring * image->ring_stride;
 	for ( uint32_t idx = 0u; idx < image->step_count; idx++ ) {
 		uint8_t block[NVRM_OP_PARAMETER_BYTES];
 		SparkDeviceLaunch launch;
@@ -460,34 +470,34 @@ SparkStatus SparkDeviceBackendProgramCompile(SparkDeviceQueue *queue, SparkDevic
 	NvrmImage *image = NvrmImageAlloc(program);
 	SparkStatus st;
 	(void)queue;
-	if ( image == 0 )
+	if ( !image )
 		return SparkDeviceRecordError(SPARK_STATUS_CAPACITY_EXCEEDED, "program_finish", program->name, 0,
 			"out of host memory for the program's image");
 	image->step_count = program->node_count;
 	image->name = program->name;
 	st = NvrmImageLayout(image, program);
-	const uint64_t sb = image->segment + (uint64_t)image->words * sizeof(uint32_t);
+	uint64_t sb = image->segment + (uint64_t)image->words * sizeof(uint32_t);
 	image->ring_stride = (sb + SPARK_NVRM_QMD_ALIGN - 1u) / SPARK_NVRM_QMD_ALIGN * SPARK_NVRM_QMD_ALIGN;
-	image->ring_count = image->per_run != 0u && image->ring_stride <= NVRM_IMAGE_DOUBLE_LIMIT ?
+	image->ring_count = image->per_run && image->ring_stride <= NVRM_IMAGE_DOUBLE_LIMIT ?
 		NVRM_IMAGE_RINGS_MAX : 1u;
-	if ( st == SPARK_STATUS_OK && image->words > SPARK_NVRM_SEGMENT_WORDS_MAX )
+	if ( !st && image->words > SPARK_NVRM_SEGMENT_WORDS_MAX )
 		st = NvrmImageRefuse(program, "the program's segment is over the 2^21 - 1 words one submission holds");
-	if ( st == SPARK_STATUS_OK ) {
+	if ( !st ) {
 		st = SparkNvrmMemoryAllocate(&nvrm_gpu, (uint64_t)image->ring_count * image->ring_stride,
 			SparkNvrmLaunchControlKind(&nvrm_gpu), &image->memory, program->name);
-		if ( st != SPARK_STATUS_OK && image->ring_count > 1u ) {
+		if ( st && image->ring_count > 1u ) {
 			image->ring_count = 1u;
 			st = SparkNvrmMemoryAllocate(&nvrm_gpu, image->ring_stride, SparkNvrmLaunchControlKind(&nvrm_gpu),
 				&image->memory, program->name);
 		}
 	}
-	if ( st == SPARK_STATUS_OK ) {
+	if ( !st ) {
 		st = SparkNvrmLatchRangeTake(image->ring_count * image->step_count, &image->latch, program->name);
-		if ( st == SPARK_STATUS_OK ) image->latch_count = image->ring_count * image->step_count;
+		if ( !st ) image->latch_count = image->ring_count * image->step_count;
 	}
-	for ( uint32_t r = 0u; st == SPARK_STATUS_OK && r < image->ring_count; r++ )
+	for ( uint32_t r = 0u; !st && r < image->ring_count; r++ )
 		st = NvrmImageWriteRing(image, r, program);
-	if ( st != SPARK_STATUS_OK ) {
+	if ( st ) {
 		NvrmImageFree(image);
 		SPARK_FAIL(st);
 	}
@@ -499,8 +509,8 @@ SparkStatus SparkDeviceBackendProgramCompile(SparkDeviceQueue *queue, SparkDevic
 static SparkStatus NvrmImageSettle(const NvrmImage *image, uint32_t ring, SparkDeviceQueue *current)
 {
 	NvrmQueue *last;
-	if ( image->last_queue[ring] == 0u ) return SPARK_STATUS_OK;
-	if ( current != 0 && image->last_queue[ring] == current->id ) {
+	if ( !image->last_queue[ring] ) return SPARK_STATUS_OK;
+	if ( current && image->last_queue[ring] == current->id ) {
 		last = (NvrmQueue *)current->backend;
 		if ( NvrmCompletedSequence(last) >= image->last_sequence[ring] ) return SPARK_STATUS_OK;
 		return SparkDeviceBackendQueueWait(current,image->last_sequence[ring],SPARK_DEVICE_WAIT_FOREVER);
@@ -508,7 +518,7 @@ static SparkStatus NvrmImageSettle(const NvrmImage *image, uint32_t ring, SparkD
 	pthread_mutex_lock(&nvrm_queues_lock);
 	last = NvrmListedLocked(image->last_queue[ring]);
 	pthread_mutex_unlock(&nvrm_queues_lock);
-	if ( last == 0 || NvrmCompletedSequence(last) >= image->last_sequence[ring] ) return SPARK_STATUS_OK;
+	if ( !last || NvrmCompletedSequence(last) >= image->last_sequence[ring] ) return SPARK_STATUS_OK;
 	return SparkDeviceBackendQueueWait(last->queue,image->last_sequence[ring],SPARK_DEVICE_WAIT_FOREVER);
 }
 
@@ -522,7 +532,7 @@ static void NvrmImagePatchConstants(NvrmImage *image, uint32_t ring,
 		compiled->kernel->parameter_offset;
 	uint32_t index;
 	for ( index = 0u; index < patched->place_count; index++ ) {
-		const uint32_t place_index = image->place_order[patched->place_begin + index];
+		uint32_t place_index = image->place_order[patched->place_begin + index];
 		const SparkDevicePlace *place = &program->places[place_index];
 		memcpy(params + place->offset,&values[place_index],place->bytes);
 	}
@@ -578,11 +588,11 @@ static void NvrmImageHosts(NvrmImage *image, uint32_t ring, const SparkNvrmHostW
 static SparkStatus NvrmImagePrepRun(NvrmImage *im, uint32_t ring, const SparkDeviceProgram *p, SparkDeviceQueue *q,
 	const uint64_t *vals)
 {
-	if ( im->per_run != 0u || im->last_queue[ring] != q->id )
+	if ( im->per_run || im->last_queue[ring] != q->id )
 		NVRM_TRY(NvrmImageSettle(im, ring, q));
 	for ( uint32_t i = 0u; i < im->patched_count; i++ ) {
 		const NvrmPatchedNode *pn = &im->patched[i];
-		if ( pn->has_grid == 0u ) {
+		if ( !pn->has_grid ) {
 			NvrmImagePatchConstants(im, ring, p, pn, vals);
 		} else {
 			SparkDeviceLaunch launch = p->nodes[pn->node].launch;
@@ -590,15 +600,15 @@ static SparkStatus NvrmImagePrepRun(NvrmImage *im, uint32_t ring, const SparkDev
 			NVRM_TRY(NvrmImageDescribe(im, ring, p, pn->node, &launch));
 		}
 	}
-	if ( im->has_events != 0u ) NvrmImageEvents(p, im, ring);
-	if ( im->has_hosts != 0u ) NvrmImageHosts(im, ring, &((NvrmQueue *)q->backend)->worker);
+	if ( im->has_events ) NvrmImageEvents(p, im, ring);
+	if ( im->has_hosts ) NvrmImageHosts(im, ring, &((NvrmQueue *)q->backend)->worker);
 	return SPARK_STATUS_OK;
 }
 
 static void NvrmImagePostRun(const SparkDeviceProgram *p, NvrmImage *im, SparkDeviceQueue *q, uint32_t ring)
 {
 	NvrmQueue *nvrm = (NvrmQueue *)q->backend;
-	if ( im->has_hosts != 0u || im->has_events != 0u ) {
+	if ( im->has_hosts || im->has_events ) {
 		for ( uint32_t i = 0u; i < im->step_count; i++ )
 			if ( im->steps[i].kind == SPARK_NVRM_STEP_HOST ) {
 				SparkNvrmHostItem it = { .kind = SPARK_NVRM_HOST_CALL, .function = p->nodes[i].function,
@@ -626,21 +636,21 @@ SparkStatus SparkDeviceBackendProgramRun(SparkDeviceProgram *program, SparkDevic
 {
 	NvrmQueue *nvrm = (NvrmQueue *)queue->backend;
 	NvrmImage *im = (NvrmImage *)program->backend;
-	const uint32_t ring = im->ring_next;
-	const uint64_t base = (uint64_t)ring * im->ring_stride;
+	uint32_t ring = im->ring_next;
+	uint64_t base = (uint64_t)ring * im->ring_stride;
 	NVRM_TRY(NvrmRoom(queue, "program_run"));
 	NVRM_TRY(NvrmImagePrepRun(im, ring, program, queue, values));
 	SparkNvrmChannel *ch = NvrmOn(nvrm, &nvrm->channel);
-	const uint64_t bound = ch->local_address;
+	uint64_t bound = ch->local_address;
 	SparkStatus st = SparkNvrmOpBegin(ch, SPARK_NVRM_ENGINE_COMPUTE, queue->owner);
-	if ( st == SPARK_STATUS_OK ) st = SparkNvrmBindLocalMemory(&nvrm_gpu, ch, queue->owner);
-	if ( st == SPARK_STATUS_OK )
+	if ( !st ) st = SparkNvrmBindLocalMemory(&nvrm_gpu, ch, queue->owner);
+	if ( !st )
 		st = SparkNvrmSubmitSegment(&nvrm_gpu, ch, im->memory.address + base + im->segment, im->words,
 			im->memory.address + base, im->step_count, queue->owner);
-	if ( st != SPARK_STATUS_OK ) {
+	if ( st ) {
 		SparkNvrmOpAbandon(ch);
 		ch->local_address = bound;
-		if ( im->has_events != 0u ) NvrmImageEventsUndo(program, im);
+		if ( im->has_events ) NvrmImageEventsUndo(program, im);
 		SPARK_FAIL(st);
 	}
 	NvrmImagePostRun(program, im, queue, ring);
@@ -649,7 +659,7 @@ SparkStatus SparkDeviceBackendProgramRun(SparkDeviceProgram *program, SparkDevic
 
 void SparkDeviceBackendProgramRelease(SparkDeviceProgram *program)
 {
-	if ( program->backend != 0 ) NvrmImageFree((NvrmImage *)program->backend);
+	if ( program->backend ) NvrmImageFree((NvrmImage *)program->backend);
 	program->backend = 0;
 	program->compiled = 0u;
 }

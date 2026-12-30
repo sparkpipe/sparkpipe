@@ -341,14 +341,16 @@ void SparkNvrmVirtualRelease(SparkNvrmGpu *gpu, uint64_t address, uint64_t bytes
 	pthread_mutex_unlock(&address_lock);
 }
 
-void SparkNvrmReserveCpu(SparkNvrmGpu *gpu, uint64_t address, uint64_t bytes)
+SparkStatus SparkNvrmReserveCpu(SparkNvrmGpu *gpu, uint64_t address, uint64_t bytes)
 {
 	(void)gpu;
 	if (!bytes)
-		return;
+		return SPARK_STATUS_OK;
 	if (mmap((void *)(uintptr_t)address, bytes, PROT_NONE, ADDRESS_RESERVE_FLAGS | MAP_FIXED, -1, 0) == MAP_FAILED) {
 		address_quarantine_tls = address;
 		fprintf(stderr, "nvrm: failed to re-reserve cpu range [0x%" PRIx64 ", 0x%" PRIx64 "): %s\n",
 			address, address + bytes, strerror(errno));
+		return SPARK_STATUS_IO_ERROR;
 	}
+	return SPARK_STATUS_OK;
 }

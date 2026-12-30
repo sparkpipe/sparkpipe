@@ -370,7 +370,8 @@ SparkGpuError SparkGpuFuncGetAttributes(SparkGpuFunctionAttributes *attributes, 
 	*attributes = (SparkGpuFunctionAttributes){
 		.maxThreadsPerBlock = (int32_t)info.max_threads, .numRegs = (int32_t)registers,
 		.sharedSizeBytes = info.static_shared_bytes, .localSizeBytes = stack,
-		.maxDynamicSharedSizeBytes = (int32_t)(SparkDeviceGetProperties()->max_shared_bytes - info.static_shared_bytes)
+		.maxDynamicSharedSizeBytes = SparkDeviceGetProperties()->max_shared_bytes > info.static_shared_bytes ?
+			(int32_t)(SparkDeviceGetProperties()->max_shared_bytes - info.static_shared_bytes) : 0
 	};
 	return SPARK_GPU_SUCCESS;
 }

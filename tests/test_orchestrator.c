@@ -262,8 +262,19 @@ static void SparkTestOrchestratorRw03(void)
     remove(c_path);
 }
 
+static void test_rw03_slab_overflow(void)
+{
+    SparkOrchestrator *orch = 0;
+    SparkOrchestratorConfiguration cfg = {
+        .node_capacity = UINT32_MAX, .driver_capacity = UINT32_MAX,
+        .route_capacity = UINT32_MAX, .route_endpoint_capacity = UINT32_MAX
+    };
+    assert(SparkCreateOrchestrator(&cfg, &orch) == SPARK_STATUS_INVALID_ARGUMENT && orch == 0);
+}
+
 int main(void)
 {
+    test_rw03_slab_overflow();
     SparkTestOrchestratorRw03();
 #ifdef SPARK_TEST_ORCHESTRATOR_RW03_ONLY
     return 0;

@@ -29,8 +29,8 @@ typedef struct RmCheckedOp {
 
 static uint64_t RmNumber(uint32_t number, uint32_t bytes)
 {
-	return (RM_IOCTL_READ_WRITE << 30) | ((uint64_t)bytes << 16) |
-		((uint64_t)NV_IOCTL_MAGIC << 8) | number;
+	return (RM_IOCTL_READ_WRITE << 30) | (((uint64_t)bytes & 0x3fffull) << 16) |
+		((uint64_t)NV_IOCTL_MAGIC << 8) | ((uint64_t)number & 0xffull);
 }
 
 static int32_t RmCall(int32_t fd, uint64_t request, void *parameters)
@@ -38,8 +38,8 @@ static int32_t RmCall(int32_t fd, uint64_t request, void *parameters)
 	int32_t result;
 	do {
 		result = ioctl(fd, request, parameters);
-	} while (result != 0 && errno == EINTR);
-	return result != 0 ? errno : 0;
+	} while (result && errno == EINTR);
+	return result ? errno : 0;
 }
 
 SparkStatus SparkNvrmRmIoctlCall(
@@ -60,15 +60,14 @@ SparkStatus SparkNvrmRmIoctlCall(
 		error = RmCall(op->fd,
 			RmNumber(NV_ESC_IOCTL_XFER_CMD, (uint32_t)sizeof(transfer)), &transfer);
 	}
-	if (error == 0) {
+	if (!error)
 		return SPARK_STATUS_OK;
-	}
 	snprintf(text, sizeof(text),
 		"ioctl %#x of the open kernel module failed: %s", op->number, strerror(error));
 	{
-		const SparkStatus code = error == ENOMEM
+		SparkStatus code = error == ENOMEM
 			? SPARK_STATUS_CAPACITY_EXCEEDED : SPARK_STATUS_IO_ERROR;
-		const SparkStatus status = SparkDeviceRecordError(code, operation, owner, error, text);
+		SparkStatus status = SparkDeviceRecordError(code, operation, owner, error, text);
 		SPARK_FAIL(status);
 	}
 }
@@ -92,16 +91,14 @@ SparkStatus SparkNvrmRmStatus(uint32_t rm_status, const char *operation, const c
 {
 	SparkStatus status = SPARK_STATUS_IO_ERROR;
 	char text[128];
-	if (rm_status == NV_OK) {
+	if (rm_status == NV_OK)
 		return SPARK_STATUS_OK;
-	}
 	if (rm_status == NV_ERR_NO_MEMORY || rm_status == NV_ERR_INSUFFICIENT_RESOURCES) {
 		status = SPARK_STATUS_CAPACITY_EXCEEDED;
 	} else if (rm_status == NV_ERR_NOT_SUPPORTED || rm_status == NV_ERR_INVALID_CLASS) {
 		status = SPARK_STATUS_UNSUPPORTED;
-	} else if (RmStatusIsInvalidArg(rm_status) != 0u) {
+	} else if (RmStatusIsInvalidArg(rm_status))
 		status = SPARK_STATUS_INVALID_ARGUMENT;
-	}
 	snprintf(text, sizeof(text), "the open kernel module answered %s (%#x)",
 		SparkNvrmRmStatusText(rm_status), rm_status);
 	status = SparkDeviceRecordError(status, operation, owner, (int32_t)rm_status, text);
@@ -113,9 +110,8 @@ static SparkStatus RmOpenNode(const char *path, int32_t *fd, const char *owner)
 	char text[96];
 	SparkStatus status;
 	*fd = open(path, O_RDWR | O_CLOEXEC);
-	if (*fd >= 0) {
+	if (*fd >= 0)
 		return SPARK_STATUS_OK;
-	}
 	snprintf(text, sizeof(text), "cannot open %s: %s", path, strerror(errno));
 	status = SparkDeviceRecordError(
 		errno == ENOENT ? SPARK_STATUS_NOT_FOUND : SPARK_STATUS_IO_ERROR,
@@ -132,21 +128,20 @@ static SparkStatus RmCheckVersion(SparkNvrmRm *rm, const char *owner)
 	uint64_t ver_req = RmNumber(NV_ESC_CHECK_VERSION_STR, (uint32_t)sizeof(check));
 	check.cmd = NV_RM_API_VERSION_CMD_STRICT;
 	snprintf(check.versionString, sizeof(check.versionString), "%s", SPARK_NVRM_MODULE_VERSION);
-	if (RmCall(rm->control, ver_req, &check) == 0) {
+	if (!RmCall(rm->control, ver_req, &check)) {
 		snprintf(rm->loaded_version, sizeof(rm->loaded_version), "%s", SPARK_NVRM_MODULE_VERSION);
 		return SPARK_STATUS_OK;
 	}
 	memset(&check, 0, sizeof(check));
 	check.cmd = NV_RM_API_VERSION_CMD_QUERY;
-	if (RmCall(rm->control, ver_req, &check) == 0 && check.versionString[0] != '\0') {
+	if (!RmCall(rm->control, ver_req, &check) && check.versionString[0] != '\0') {
 		int32_t max_len = (int32_t)(sizeof(rm->loaded_version) - 1u);
 		snprintf(rm->loaded_version, sizeof(rm->loaded_version), "%.*s", max_len, check.versionString);
-		if (major > 1u && strncmp(rm->loaded_version, SPARK_NVRM_MODULE_VERSION, major) == 0) {
+		if (major > 1u && !strncmp(rm->loaded_version, SPARK_NVRM_MODULE_VERSION, major)) {
 			check.cmd = NV_RM_API_VERSION_CMD_STRICT;
 			check.reply = 0u;
-			if (RmCall(rm->control, ver_req, &check) == 0) {
+			if (!RmCall(rm->control, ver_req, &check))
 				return SPARK_STATUS_OK;
-			}
 		}
 	} else {
 		snprintf(rm->loaded_version, sizeof(rm->loaded_version), "%s", "an unknown version");
@@ -165,23 +160,20 @@ SparkStatus SparkNvrmRmOpen(SparkNvrmRm *rm, const char *owner)
 	rm->control = -1;
 	rm->uvm = -1;
 	status = RmOpenNode(RM_CONTROL_DEVICE, &rm->control, owner);
-	if (status == SPARK_STATUS_OK) {
+	if (!status)
 		status = RmCheckVersion(rm, owner);
-	}
-	if (status == SPARK_STATUS_OK) {
+	if (!status)
 		status = RmOpenNode(RM_UVM_DEVICE, &rm->uvm, owner);
-	}
-	if (status == SPARK_STATUS_OK) {
+	if (!status) {
 		memset(&root, 0, sizeof(root));
 		root.hClass = NV01_ROOT_CLIENT;
 		status = SparkNvrmRmIoctl(
 			rm->control, NV_ESC_RM_ALLOC, &root, (uint32_t)sizeof(root), "initialize", owner);
-		if (status == SPARK_STATUS_OK) {
+		if (!status)
 			status = SparkNvrmRmStatus(root.status, "initialize", owner);
-		}
 		rm->client = root.hObjectNew;
 	}
-	if (status != SPARK_STATUS_OK) {
+	if (status) {
 		SparkNvrmRmClose(rm);
 		SPARK_FAIL(status);
 	}
@@ -190,19 +182,17 @@ SparkStatus SparkNvrmRmOpen(SparkNvrmRm *rm, const char *owner)
 
 void SparkNvrmRmClose(SparkNvrmRm *rm)
 {
-	if (rm->client != 0u) {
+	if (rm->client) {
 		NVOS00_PARAMETERS release;
 		memset(&release, 0, sizeof(release));
 		release.hRoot = rm->client;
 		release.hObjectOld = rm->client;
 		(void)RmCall(rm->control, RmNumber(NV_ESC_RM_FREE, (uint32_t)sizeof(release)), &release);
 	}
-	if (rm->uvm >= 0) {
+	if (rm->uvm >= 0)
 		close(rm->uvm);
-	}
-	if (rm->control >= 0) {
+	if (rm->control >= 0)
 		close(rm->control);
-	}
 	rm->client = 0u;
 	rm->uvm = -1;
 	rm->control = -1;
@@ -216,12 +206,10 @@ static SparkStatus RmCheckedIoctl(
 {
 	SparkStatus status = SparkNvrmRmIoctl(
 		rm->control, op->escape, op->packet, op->bytes, operation, owner);
-	if (status == SPARK_STATUS_OK) {
+	if (!status)
 		status = SparkNvrmRmStatus(*op->rm_status_field, operation, owner);
-	}
-	if (status != SPARK_STATUS_OK) {
+	if (status)
 		SPARK_FAIL(status);
-	}
 	return SPARK_STATUS_OK;
 }
 
@@ -242,9 +230,8 @@ SparkStatus SparkNvrmRmAllocObj(
 	snprintf(operation, sizeof(operation), "alloc class %#x", op->class_number);
 	const RmCheckedOp req = { NV_ESC_RM_ALLOC, &made, (uint32_t)sizeof(made), &made.status };
 	status = RmCheckedIoctl(rm, &req, operation, owner);
-	if (status != SPARK_STATUS_OK) {
+	if (status)
 		return status;
-	}
 	*op->handle = made.hObjectNew;
 	__atomic_add_fetch(&rm->objects, 1u, __ATOMIC_ACQ_REL);
 	return SPARK_STATUS_OK;
@@ -262,9 +249,8 @@ SparkStatus SparkNvrmRmFree(SparkNvrmRm *rm, uint32_t parent, uint32_t handle, c
 		NV_ESC_RM_FREE, &release, (uint32_t)sizeof(release), &release.status
 	};
 	status = RmCheckedIoctl(rm, &req, "free", owner);
-	if (status != SPARK_STATUS_OK) {
+	if (status)
 		return status;
-	}
 	__atomic_sub_fetch(&rm->objects, 1u, __ATOMIC_ACQ_REL);
 	return SPARK_STATUS_OK;
 }
@@ -297,17 +283,20 @@ SparkStatus SparkNvrmRmUvmCall(
 {
 	char text[96];
 	int32_t error;
-	(void)op->bytes;
+	if (!rm || !op || !op->parameters || !op->rm_status)
+		SPARK_FAIL(SparkDeviceRecordError(SPARK_STATUS_INVALID_ARGUMENT, operation, owner, 0, "invalid uvm packet"));
+	if (!op->bytes || op->bytes > (1u << 20))
+		SPARK_FAIL(SparkDeviceRecordError(SPARK_STATUS_INVALID_ARGUMENT, operation, owner, 0, "invalid uvm size"));
 	error = RmCall(op->fd >= 0 ? op->fd : rm->uvm, (uint64_t)op->command, op->parameters);
-	if (error != 0) {
+	if (error) {
 		snprintf(text, sizeof(text),
 			"unified memory ioctl %u failed: %s", op->command, strerror(error));
-		const SparkStatus status = SparkDeviceRecordError(
+		SparkStatus status = SparkDeviceRecordError(
 			SPARK_STATUS_IO_ERROR, operation, owner, error, text);
 		SPARK_FAIL(status);
 	}
 	if (*op->rm_status != NV_OK) {
-		const SparkStatus status = SparkNvrmRmStatus(*op->rm_status, operation, owner);
+		SparkStatus status = SparkNvrmRmStatus(*op->rm_status, operation, owner);
 		SPARK_FAIL(status);
 	}
 	return SPARK_STATUS_OK;
@@ -315,18 +304,17 @@ SparkStatus SparkNvrmRmUvmCall(
 
 SparkStatus SparkNvrmRmOpenDevice(SparkNvrmRm *rm, uint32_t minor, int32_t *fd, const char *owner)
 {
-	nv_ioctl_register_fd_t registration;
+	nv_ioctl_register_fd_t registration = {0};
 	char path[32];
 	SparkStatus status;
 	snprintf(path, sizeof(path), "/dev/nvidia%u", minor);
 	status = RmOpenNode(path, fd, owner);
-	if (status != SPARK_STATUS_OK) {
+	if (status)
 		SPARK_FAIL(status);
-	}
 	registration.ctl_fd = rm->control;
 	status = SparkNvrmRmIoctl(
 		*fd, NV_ESC_REGISTER_FD, &registration, (uint32_t)sizeof(registration), "initialize", owner);
-	if (status != SPARK_STATUS_OK) {
+	if (status) {
 		close(*fd);
 		*fd = -1;
 		SPARK_FAIL(status);
