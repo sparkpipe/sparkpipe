@@ -179,24 +179,6 @@
       "long_lines": 109,
       "max_line_chars": 392,
       "packed_lines": 96
-    },
-    "tools/metal_stage_run.c": {
-      "tokens": 13357,
-      "lines": 1401,
-      "max_func_tokens": 1327,
-      "max_func_lines": 136,
-      "long_lines": 92,
-      "max_line_chars": 519,
-      "packed_lines": 6
-    },
-    "tools/sparkpipe_pack.c": {
-      "tokens": 30626,
-      "lines": 3117,
-      "max_func_tokens": 1788,
-      "max_func_lines": 128,
-      "long_lines": 118,
-      "max_line_chars": 447,
-      "packed_lines": 116
     }
   }
 }

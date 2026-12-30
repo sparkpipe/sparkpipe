@@ -47,14 +47,6 @@
     "skl2/compiler_c/sklc_codegen.c": {
       "bare_int_types": 813,
       "hot_heap_allocs": 0
-    },
-    "tools/metal_stage_run.c": {
-      "bare_int_types": 28,
-      "hot_heap_allocs": 67
-    },
-    "tools/sparkpipe_pack.c": {
-      "bare_int_types": 60,
-      "hot_heap_allocs": 158
     }
   }
 }
