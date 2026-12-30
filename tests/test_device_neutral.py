@@ -120,7 +120,7 @@ def is_gpu_stage(relative):
     parts = relative_parts(relative)
     if len(parts) >= 3 and parts[0] == "model-families" and parts[2] == "source":
         return True
-    return relative in ("inference/runner/stage_model_gpu.h", "inference/runner/pass_keys.h", "inference/runner/pass_prefill.h")
+    return relative in ("inference/runner/stage_model_gpu.h", "inference/runner/pass_keys.h", "inference/runner/pass_prefill.h", "inference/runner/pass_prefill_round.h")
 
 
 def scan_file(relative, text):

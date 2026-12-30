@@ -419,6 +419,7 @@ SHELL_TESTS := \
 	tests/fuzz_system_loopback.sh \
 	tests/test_deploy_restart_scope.sh
 PYTHON_TESTS := \
+	tests/test_reg04_program_64k_bank.py \
 	tests/test_skl2_six_pillars_gate.py \
 	tests/test_skl2_order_reductions_cpu.py \
 	tests/test_tool_mediator_pillars.py tests/test_shadow_manager_tp4_t13.py \
