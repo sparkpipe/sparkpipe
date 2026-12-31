@@ -1,6 +1,5 @@
 import "stdlib/codecs.skl2";
 import "stdlib/math.skl2";
-
 @export macro rope_pair_packed(raw_pair, pos_f, inv_freq, pr, out_pair) {
     reg u32 _rp = raw_pair;
     reg f32 ang_ = pos_f * u32_as_f32(ldg32_persist(ptr_add(inv_freq, pr, 4)));
@@ -9,7 +8,6 @@ import "stdlib/math.skl2";
     rope_rotate_pair_f32(bf16_lo(_rp), bf16_hi(_rp), ang_, 0, lo_, hi_);
     out_pair = pack_bf16x2(lo_, hi_);
 }
-
 @export macro set_u64_quad(arr, v0, v1, v2, v3) {
     lin_set_quad(arr, v0, v1, v2, v3 + 0);
 }

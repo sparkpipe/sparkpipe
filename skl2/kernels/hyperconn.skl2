@@ -3,61 +3,45 @@ import "stdlib/hc_sinkhorn_ops.skl2";
 import "stdlib/hc_post_ops.skl2";
 import "stdlib/hc_hy4_ops.skl2";
 instantiate hc_inject_norm_tpl<1, 1, 64> as hc_inject_norm_256_w2048;
-instantiate hc_inject_norm_tpl<1, 2,
-    80> as hc_inject_norm_256_w4096;
+instantiate hc_inject_norm_tpl<1, 2, 80> as hc_inject_norm_256_w4096;
 instantiate hc_inject_norm_tpl<1, 4, 40> as hc_inject_norm_256_w8192;
 instantiate hc_inject_norm_tpl<0, 1, 64> as hc_group_rmsnorm_256_w2048;
-instantiate hc_inject_norm_tpl<0, 2,
-    80> as hc_group_rmsnorm_256_w4096;
+instantiate hc_inject_norm_tpl<0, 2, 80> as hc_group_rmsnorm_256_w4096;
 instantiate hc_inject_norm_tpl<0, 4, 96> as hc_group_rmsnorm_256_w8192;
 instantiate hc_tk5_tpl<256, 1, 40> as hc_down_gate_inject_skinny_t256_r1;
-instantiate hc_tk5_tpl<256, 4,
-    40> as hc_down_gate_inject_skinny_t256_r4;
+instantiate hc_tk5_tpl<256, 4, 40> as hc_down_gate_inject_skinny_t256_r4;
 instantiate hc_tk5_tpl<256, 8, 40> as hc_down_gate_inject_skinny_t256_r8;
 instantiate hc_tk5_tpl<128, 1, 40> as hc_down_gate_inject_skinny_t128_r1;
-instantiate hc_tk5_tpl<128, 4,
-    40> as hc_down_gate_inject_skinny_t128_r4;
+instantiate hc_tk5_tpl<128, 4, 40> as hc_down_gate_inject_skinny_t128_r4;
 instantiate hc_tk5_tpl<128, 8, 40> as hc_down_gate_inject_skinny_t128_r8;
 instantiate hc_tk5_tpl<32, 1, 40> as hc_down_gate_inject_skinny_t32_r1;
-instantiate hc_tk5_tpl<32, 4,
-    40> as hc_down_gate_inject_skinny_t32_r4;
+instantiate hc_tk5_tpl<32, 4, 40> as hc_down_gate_inject_skinny_t32_r4;
 instantiate hc_tk5_tpl<32, 8, 40> as hc_down_gate_inject_skinny_t32_r8;
 instantiate hc_up_mix_skinny_tpl<1, 8, 40> as hc_up_mix_skinny_r1_l8;
-instantiate hc_up_mix_skinny_tpl<1, 16,
-    40> as hc_up_mix_skinny_r1_l16;
+instantiate hc_up_mix_skinny_tpl<1, 16, 40> as hc_up_mix_skinny_r1_l16;
 instantiate hc_up_mix_skinny_tpl<1, 32, 40> as hc_up_mix_skinny_r1_l32;
 instantiate hc_up_mix_skinny_tpl<4, 8, 40> as hc_up_mix_skinny_r4_l8;
-instantiate hc_up_mix_skinny_tpl<4, 16,
-    40> as hc_up_mix_skinny_r4_l16;
+instantiate hc_up_mix_skinny_tpl<4, 16, 40> as hc_up_mix_skinny_r4_l16;
 instantiate hc_up_mix_skinny_tpl<4, 32, 40> as hc_up_mix_skinny_r4_l32;
 instantiate hc_vec_op_tpl<0> as hc_mix_vec_256;
 instantiate hc_vec_op_tpl<1> as hc_inject_weights_vec_256;
 instantiate hc_tk6_tpl<1, 40> as ple_key_query_gate_norm_256_w2048;
 instantiate hc_tk6_tpl<2, 40> as ple_key_query_gate_norm_256_w4096;
 instantiate hc_tk6_tpl<4, 64> as ple_key_query_gate_norm_256_w8192;
-instantiate hc_sinkhorn_mix_norm_tpl<0, 128, 1,
-    56> as d41_hc_mix_norm_r1_128;
+instantiate hc_sinkhorn_mix_norm_tpl<0, 128, 1, 56> as d41_hc_mix_norm_r1_128;
 instantiate hc_sinkhorn_mix_norm_tpl<0, 128, 8, 56> as d41_hc_mix_norm_r8_128;
-instantiate hc_sinkhorn_mix_norm_tpl<1, 256, 4,
-    48> as d41_hc_mix_norm_staged_r4_256;
-instantiate hc_sinkhorn_mix_norm_tpl<1, 256, 8,
-        48> as d41_hc_mix_norm_staged_r8_256;
-instantiate hc_sinkhorn_mix_norm_tpl<1, 256, 16,
-            48> as d41_hc_mix_norm_staged_r16_256;
-instantiate hc_sinkhorn_mix_norm_tpl<2, 256, 1,
-    48> as d41_hc_mix_norm_ksplit_r1_256;
-instantiate hc_sinkhorn_mix_norm_tpl<2, 256, 4,
-        48> as d41_hc_mix_norm_ksplit_r4_256;
-instantiate hc_sinkhorn_mix_norm_tpl<2, 256, 8,
-            48> as d41_hc_mix_norm_ksplit_r8_256;
-instantiate hc_sinkhorn_mix_norm_tpl<2, 256, 16,
-                48> as d41_hc_mix_norm_ksplit_r16_256;
+instantiate hc_sinkhorn_mix_norm_tpl<1, 256, 4, 48> as d41_hc_mix_norm_staged_r4_256;
+instantiate hc_sinkhorn_mix_norm_tpl<1, 256, 8, 48> as d41_hc_mix_norm_staged_r8_256;
+instantiate hc_sinkhorn_mix_norm_tpl<1, 256, 16, 48> as d41_hc_mix_norm_staged_r16_256;
+instantiate hc_sinkhorn_mix_norm_tpl<2, 256, 1, 48> as d41_hc_mix_norm_ksplit_r1_256;
+instantiate hc_sinkhorn_mix_norm_tpl<2, 256, 4, 48> as d41_hc_mix_norm_ksplit_r4_256;
+instantiate hc_sinkhorn_mix_norm_tpl<2, 256, 8, 48> as d41_hc_mix_norm_ksplit_r8_256;
+instantiate hc_sinkhorn_mix_norm_tpl<2, 256, 16, 48> as d41_hc_mix_norm_ksplit_r16_256;
 instantiate hc_post4_fused_tpl<1> as d41_hc_post_fused_m1_256;
 instantiate hc_post4_fused_tpl<2> as d41_hc_post_fused_m2_256;
 instantiate hc_post4_fused_tpl<3> as d41_hc_post_fused_m3_256;
 instantiate hc_multi_dot24_tpl<4096, 0> as g5n_hc_multi_dot24_plain;
-instantiate hc_multi_dot24_tpl<4096,
-    1> as g5n_hc_multi_dot24_fuse_post;
+instantiate hc_multi_dot24_tpl<4096, 1> as g5n_hc_multi_dot24_fuse_post;
 instantiate hc_finish_norm_tpl<0> as motif_hc_finish_norm_256;
 instantiate hc_finish_norm_tpl<1> as g5n_hc_finish_norm_256;
 instantiate hc_post4_vec_tpl<0> as motif_hc_post_inplace_256;
@@ -66,22 +50,18 @@ instantiate hy4_hc_elem_tpl<0> as hy4_hc_expand_256;
 instantiate hy4_hc_elem_tpl<1> as hy4_hc_post_256;
 instantiate hy4_hc_elem_tpl<2> as hc_inject_256;
 instantiate hc_tk7_tpl<0, 0, 40> as hy4_hc_post_dot_small_p0;
-instantiate hc_tk7_tpl<1, 0,
-    40> as hy4_hc_post_dot_small_p1;
+instantiate hc_tk7_tpl<1, 0, 40> as hy4_hc_post_dot_small_p1;
 instantiate hc_tk7_tpl<0, 1, 40> as hy4_hc_post_dot_tile_p0;
-instantiate hc_tk7_tpl<1, 1,
-    40> as hy4_hc_post_dot_tile_p1;
+instantiate hc_tk7_tpl<1, 1, 40> as hy4_hc_post_dot_tile_p1;
 instantiate hy4_hc_mix_tpl<0, 40> as hy4_hc_fused_single_pass_p0;
-instantiate hy4_hc_mix_tpl<1,
-    40> as hy4_hc_fused_single_pass_p1;
+instantiate hy4_hc_mix_tpl<1, 40> as hy4_hc_fused_single_pass_p1;
 instantiate hy4_hc_mix_tpl<2, 48> as hy4_hc_mix_norm_256;
 instantiate hc_tk8_tpl<1> as draft_ds41_collapse_rms_qdq_256;
 instantiate hc_tk8_tpl<0> as draft_ds41_collapse_rms_256;
 instantiate hc_post_scalar4_tpl<0> as draft_ds41_hc_post_256;
 instantiate hc_post_scalar4_tpl<1> as hc_post_bf16_4_256;
 instantiate hc_stream_util_tpl<0, 32> as hc_expand_streams_256;
-instantiate hc_stream_util_tpl<1,
-    48> as hc_streams_mean_256;
+instantiate hc_stream_util_tpl<1, 48> as hc_streams_mean_256;
 instantiate hc_elem1d_tpl<0> as hc_gate_256;
 instantiate hc_elem1d_tpl<1> as hc_add_256;
 instantiate hc_tk9_tpl<0> as hc_sinkhorn_row_4_32;

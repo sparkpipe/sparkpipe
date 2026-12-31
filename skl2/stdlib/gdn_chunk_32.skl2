@@ -1,5 +1,4 @@
 import "stdlib/math.skl2";
-
 macro gdn_lo_accum_po(K_BLOCKS, base_k, s, p, o) {
     unroll (kb_ = 0..K_BLOCKS) {
         reg u32x4 ah_;

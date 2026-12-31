@@ -1,61 +1,62 @@
+import "stdlib/mem_tile_ops.skl2";
 import "stdlib/moemma_ling_ops.skl2";
-@export macro moemma_hy_sc_load(IS_FP8, sc_base, c, out_sc) {
+macro moemma_hy_sc_load(IS_FP8, sc_base, c, out_sc) {
     if constexpr (IS_FP8 == 1) {
-        out_sc = u32_as_f32(ldg32_persist(ptr_add(sc_base, c >> 3, 4)));
+        read_real(sc_base, c >> 3, out_sc);
     }
     else {
-        out_sc = ue8m0_to_f32(ldg8_persist(ptr_add(sc_base, c >> 1, 1)));
+        decode_exp(sc_base, c >> 1, out_sc);
     }
 }
 macro moemma_hy_fp_rows(CFG, ptrs, srow, crd, acc) {
-    reg u32x4 vw_ = ldg128_stream(ptr_add(ptrs[0], crd.z, 16));
+    reg u32x4 vw_;
+    stream_vec(ptrs[0], crd.z, vw_);
     reg f32 sc_ = 0.0f;
-    moemma_hy_sc_load(((CFG >> 4) & 1), ptrs[1], crd.z, sc_);
+    moemma_hy_sc_load(CFG >> 4 & 1, ptrs[1], crd.z, sc_);
     unroll (r_ = 0..4) {
         if (r_ < crd.w) {
-            reg u32 sr_ = ((CFG & 1) == 1) ? srow[r_] : (crd.x + r_);
-            fp8_dot_regs(acc[r_], sc_, vw_, ptr_add(ptrs[2], sr_ * crd.y, 32), crd.z);
+            fp8_dot_regs(acc[r_], sc_, vw_, ptr_add(ptrs[2], ((CFG & 1) == 1 ? srow[r_] : crd.x + r_) * crd.y,
+                32), crd.z);
         }
     }
 }
 macro moemma_hy_fast_up_col(IS_FP8, ptrs, srow, crd, limit) {
+    reg u32 crd_1 = crd[1];
+    reg u32 crd_5 = crd[5];
     ureg u32 rb = crd[0] * crd[4] + crd[3];
     ureg u64 p1[3];
-    p1[0] = ptr_add(ptrs[0], rb * crd[5], 16);
-    p1[1] = ptr_add(ptrs[1], rb * crd[6], (IS_FP8 == 1) ? 4 : 1);
-    p1[2] = ptrs[4];
+    seed_trio(ptr_add(ptrs[0], rb * crd_5, 16), ptr_add(ptrs[1], rb * crd[6], IS_FP8 == 1 ? 4 : 1), ptrs[4], p1);
     ureg u64 p3[3];
-    p3[0] = ptr_add(ptrs[2], rb * crd[5], 16);
-    p3[1] = ptr_add(ptrs[3], rb * crd[6], (IS_FP8 == 1) ? 4 : 1);
-    p3[2] = ptrs[4];
-    reg f32 g0[4];
-    reg f32 u0[4];
+    seed_trio(ptr_add(ptrs[2], rb * crd_5, 16), ptr_add(ptrs[3], rb * crd[6], IS_FP8 == 1 ? 4 : 1), ptrs[4], p3);
+    reg f32x4 g0;
+    reg f32x4 u0;
     moemma_zero_flt(4, g0);
     moemma_zero_flt(4, u0);
-    for (reg u32 c = crd[7]; c < crd[5]; c += 32) {
-        moemma_hy_fp_rows((IS_FP8 << 4) | 1, p1, srow, pack_u32x4(crd[1], crd[5], c, crd[2]), g0);
-        moemma_hy_fp_rows((IS_FP8 << 4) | 1, p3, srow, pack_u32x4(crd[1], crd[5], c, crd[2]), u0);
+    for (u32 c = crd[7]; c < crd_5; c += 32) {
+        moemma_hy_fp_rows(IS_FP8 << 4 | 1, p1, srow, pack_u32x4(crd_1, crd_5, c, crd[2]), g0);
+        moemma_hy_fp_rows(IS_FP8 << 4 | 1, p3, srow, pack_u32x4(crd_1, crd_5, c, crd[2]), u0);
     }
     unroll (r = 0..4) {
         if (r < crd[2]) {
             warp_sum_down(g0[r]);
             warp_sum_down(u0[r]);
             if (crd[7] == 0) {
-                reg f32 wt = u32_as_f32(ldg32_persist(ptr_add(ptrs[5], crd[1] + r, 4)));
+                reg f32 wt;
+                read_real(ptrs[5], crd_1 + r, wt);
                 reg f32 v0 = 0.0f;
                 moemma_lim_swiglu(1, g0[r], u0[r], pack_f32x4(limit, wt, 0.0f, 0.0f), v0);
-                stg16(ptr_add(ptrs[7], (crd[1] + r) * crd[4] + crd[3], 2), f32_to_bf16(v0));
+                cast_half(ptrs[7], (crd_1 + r) * crd[4] + crd[3], v0);
             }
         }
     }
 }
 macro moemma_hy_fast_down_fin(LANES, out_p, fc, a0, a1) {
     unroll (r = 0..4) {
-        if (r < fc[1]) {
+        if (r < fc.y) {
             lanes_reduce_sum(LANES, a0[r]);
             lanes_reduce_sum(LANES, a1[r]);
-            reg u64 op = ptr_add(out_p, (fc[0] + r) * fc[3] + fc[2], 2);
-            if (fc[4] == 0 && fc[5] != 0) {
+            reg u64 op = ptr_add(out_p, (fc.x + r) * fc.w + fc.z, 2);
+            if (fc[4] == 0 && fc[5]) {
                 stg32(op, pack_bf16x2(a0[r], a1[r]));
             }
             else if (fc[4] == 0) {
@@ -68,28 +69,24 @@ macro moemma_hy_fast_down_col(IS_FP8, LANES, ptrs, crd) {
     reg u32 dmy[1];
     dmy[0] = 0;
     reg u32 cc_ = crd[3];
-    reg u32 v0_ = (crd[9] != 0 && cc_ < crd[4]) ? 1 : 0;
-    reg u32 h1_ = (v0_ != 0 && cc_ + 1 < crd[4]) ? 1 : 0;
-    reg u32 rb = crd[0] * crd[4] + ((v0_ != 0) ? cc_ : crd[8]);
+    reg u32 v0_ = crd[9] && cc_ < crd[4] ? 1 : 0;
+    reg u32 h1_ = v0_ && cc_ + 1 < crd[4] ? 1 : 0;
+    reg u32 rb = crd[0] * crd[4] + (v0_ ? cc_ : crd[8]);
     reg u64 p0[3];
-    p0[0] = ptr_add(ptrs[0], rb * crd[5], 16);
-    p0[1] = ptr_add(ptrs[1], rb * crd[6], (IS_FP8 == 1) ? 4 : 1);
-    p0[2] = ptrs[4];
+    seed_trio(ptr_add(ptrs[0], rb * crd[5], 16), ptr_add(ptrs[1], rb * crd[6], IS_FP8 == 1 ? 4 : 1), ptrs[4], p0);
     reg u64 p1[3];
-    p1[0] = ptr_add(p0[0], h1_ * crd[5], 16);
-    p1[1] = ptr_add(p0[1], h1_ * crd[6], (IS_FP8 == 1) ? 4 : 1);
-    p1[2] = ptrs[4];
-    reg f32 a0[4];
-    reg f32 a1[4];
+    seed_trio(ptr_add(p0[0], h1_ * crd[5], 16), ptr_add(p0[1], h1_ * crd[6], IS_FP8 == 1 ? 4 : 1), ptrs[4], p1);
+    reg f32x4 a0;
+    reg f32x4 a1;
     moemma_zero_flt(4, a0);
     moemma_zero_flt(4, a1);
-    for (reg u32 c = crd[7]; c < crd[5]; c += LANES) {
+    for (u32 c = crd[7]; c < crd[5]; c += LANES) {
         moemma_hy_fp_rows(IS_FP8 << 4, p0, dmy, pack_u32x4(crd[1], crd[5], c, crd[2]), a0);
         moemma_hy_fp_rows(IS_FP8 << 4, p1, dmy, pack_u32x4(crd[1], crd[5], c, crd[2]), a1);
     }
-    reg u32 fc[6];
-    moemma_set_p4(crd[1], crd[2], cc_, crd[4], fc);
-    fc[4] = crd[7] | (1 - v0_);
+    reg u32x8 fc;
+    put_quad(crd[1], crd[2], cc_, crd[4], fc);
+    fc[4] = crd[7] | 1 - v0_;
     fc[5] = h1_;
     moemma_hy_fast_down_fin(LANES, ptrs[7], fc, a0, a1);
 }
@@ -101,16 +98,15 @@ macro moemma_hy_fast_down_col(IS_FP8, LANES, ptrs, crd) {
     shared u32 s_prefix[65];
     acqbulk();
     reg u32 tid = tid_x();
-    reg u32 grp = tid >> (4 + (LANES >> 5));
-    reg u32 sub = tid & (LANES - 1);
+    reg u32 grp = tid >> 4 + (LANES >> 5);
+    reg u32 sub = tid & LANES - 1;
     moemma_prefix_smem(s_prefix, group_row_offset, local_experts, tid);
-    ureg u32 n_blocks = (IS_W13 == 1) ? ((n_dim + 7) >> 3) : ((LANES == 32) ? ((n_dim + 15) >> 4) : ((n_dim
-        + 31) >> 5));
+    ureg u32 n_blocks = IS_W13 == 1 ? n_dim + 7 >> 3 : LANES == 32 ? n_dim + 15 >> 4 : n_dim + 31 >> 5;
     ureg u32 total_tiles = lds32(s_prefix, local_experts) * n_blocks;
     ureg u32 chunks = k_dim >> 4;
-    ureg u32 sc_str = k_dim >> (5 + (IS_FP8 << 1));
+    ureg u32 sc_str = k_dim >> 5 + (IS_FP8 << 1);
     ureg u64 ptrs[8];
-    moemma_set_p4(w1, s1, w1, s1, ptrs);
+    put_quad(w1, s1, w1, s1, ptrs);
     ptrs[4] = act;
     ptrs[5] = act;
     ptrs[6] = act;
@@ -127,9 +123,9 @@ macro moemma_hy_fast_down_col(IS_FP8, LANES, ptrs, crd) {
         u32_divmod(tile, n_blocks, cid_r, nb_r);
         ureg u32 cid = shfl_idx(cid_r, 0);
         ureg u32 nb = shfl_idx(nb_r, 0);
-        reg u32 col0 = (IS_W13 == 1) ? (((nb << 2) + grp) << 1) : ((nb * (128 / LANES) + grp) << 2);
-        ureg u32 wcol0 = (IS_W13 == 1 || LANES == 32) ? (((nb << 2) + warp_id()) << ((IS_W13 == 1) ? 1 : 2))
-            : ((nb * (128 / LANES) + (warp_id() << 1)) << 2);
+        reg u32 col0 = IS_W13 == 1 ? (nb << 2) + grp << 1 : nb * (128 / LANES) + grp << 2;
+        ureg u32 wcol0 = IS_W13 == 1 || LANES == 32 ? (nb << 2) + warp_id() << (IS_W13 == 1 ? 1 : 2) : nb
+            * (128 / LANES) + (warp_id() << 1) << 2;
         if (wcol0 < n_dim) {
             reg u32 dv[3];
             moemma_rg_tile(s_prefix, group_row_offset, local_experts, cid, dv);
@@ -162,7 +158,7 @@ macro moemma_hy_fast_down_col(IS_FP8, LANES, ptrs, crd) {
                 }
             }
             else {
-                crd[9] = (col0 < n_dim) ? 1 : 0;
+                crd[9] = col0 < n_dim ? 1 : 0;
                 crd[8] = crd[9] * col0 + (1 - crd[9]) * wcol0;
                 for (ureg u32 cp_ = 0; cp_ < 2; cp_ += 1) {
                     crd[3] = col0 + (cp_ << 1);
@@ -173,38 +169,34 @@ macro moemma_hy_fast_down_col(IS_FP8, LANES, ptrs, crd) {
     }
     preexit();
 }
-macro moemma_hy_fp_one(IS_FP8, ws_ap, c, acc) {
-    reg u32x4 vw_ = ldg128_stream(ptr_add(ws_ap[0], c, 16));
-    reg f32 sc_ = 0.0f;
-    moemma_hy_sc_load(IS_FP8, ws_ap[1], c, sc_);
-    fp8_dot_regs(acc, sc_, vw_, ws_ap[2], c);
-}
 macro moemma_hy_small_kstep(CFG, ptrs, crd, tot) {
-    reg u32 mul_[4];
-    moemma_set_p4(0, crd[3], crd[4] << 1, crd[5] * 3, mul_);
+    reg u32x4 mul_;
+    put_quad(0, crd[3], crd[4] << 1, crd[5] * 3, mul_);
     reg u64 wp_[4];
     reg u64 sp_[4];
     unroll (i_ = 0..4) {
         wp_[i_] = ptr_add(ptrs[0], (crd[0] + mul_[i_]) * crd[1], 16);
-        sp_[i_] = ptr_add(ptrs[1], (crd[0] + mul_[i_]) * crd[2], ((((CFG >> 8) & 1) == 1) ? 4 : 1));
+        sp_[i_] = ptr_add(ptrs[1], (crd[0] + mul_[i_]) * crd[2], (CFG >> 8 & 1) == 1 ? 4 : 1);
     }
-    reg f32 a[4];
+    reg f32x4 a;
     moemma_zero_flt(4, a);
-    for (reg u32 c = crd[6]; c < crd[1]; c += (CFG & 63)) {
+    for (u32 c = crd[6]; c < crd[1]; c += CFG & 63) {
         unroll (i_ = 0..4) {
-            reg u64 p_[3];
-            p_[0] = wp_[i_];
-            p_[1] = sp_[i_];
-            p_[2] = ptrs[2];
-            moemma_hy_fp_one(((CFG >> 8) & 1), p_, c, a[i_]);
+            reg u64 val_1 = sp_[i_];
+            reg u64 val_2 = ptrs[2];
+            reg u32x4 vw_;
+            stream_vec(wp_[i_], c, vw_);
+            reg f32 sc_ = 0.0f;
+            moemma_hy_sc_load(CFG >> 8 & 1, val_1, c, sc_);
+            fp8_dot_regs(a[i_], sc_, vw_, val_2, c);
         }
     }
     unroll (i_ = 0..4) {
-        lanes_reduce_sum((CFG & 63), a[i_]);
+        lanes_reduce_sum(CFG & 63, a[i_]);
     }
     if (crd[6] == 0) {
         unroll (i_ = 0..4) {
-            tot[i_] = tot[i_] + bf16_lo(f32_to_bf16(a[i_]));
+            tot[i_] += bf16_lo(f32_to_bf16(a[i_]));
         }
     }
 }
@@ -224,23 +216,23 @@ macro moemma_hy_small_kstep(CFG, ptrs, crd, tot) {
         moemma_stage_row_idx(rp, s_exp, s_pr, s_cnt, pack_u32x4(row * top_k, top_k, local_experts, 0));
     }
     barrier();
-    reg u32 grp = tid >> (4 + (LANES >> 5));
-    reg u32 sub = tid & (LANES - 1);
-    reg u32 col0 = (ctaid_x() * (128 / LANES) + grp) << 2;
-    ureg u32 wcol0 = (ctaid_x() * (128 / LANES) + (warp_id() << (5 - (4 + (LANES >> 5))))) << 2;
+    reg u32 grp = tid >> 4 + (LANES >> 5);
+    reg u32 sub = tid & LANES - 1;
+    reg u32 col0 = ctaid_x() * (128 / LANES) + grp << 2;
+    ureg u32 wcol0 = ctaid_x() * (128 / LANES) + (warp_id() << 5 - (4 + (LANES >> 5))) << 2;
     if (wcol0 >= n_dim) {
         preexit();
         return;
     }
-    reg u32 c0 = (col0 < n_dim) ? col0 : wcol0;
+    reg u32 c0 = col0 < n_dim ? col0 : wcol0;
     ureg u32 count = lds32(s_cnt, 0);
-    reg u32 h1 = (col0 + 1 < n_dim) ? 1 : 0;
-    reg u32 h2 = (col0 + 2 < n_dim) ? 1 : 0;
-    reg u32 h3 = (col0 + 3 < n_dim) ? 1 : 0;
+    reg u32 h1 = col0 + 1 < n_dim ? 1 : 0;
+    reg u32 h2 = col0 + 2 < n_dim ? 1 : 0;
+    reg u32 h3 = col0 + 3 < n_dim ? 1 : 0;
     reg f32 tot[4];
     moemma_zero_flt(4, tot);
     ureg u32 chunks = k_dim >> 4;
-    ureg u32 sc_str = k_dim >> (5 + (IS_FP8 << 1));
+    ureg u32 sc_str = k_dim >> 5 + (IS_FP8 << 1);
     reg u64 ptrs[3];
     ptrs[0] = w2;
     ptrs[1] = s2;
@@ -254,12 +246,12 @@ macro moemma_hy_small_kstep(CFG, ptrs, crd, tot) {
     for (ureg u32 k = 0; k < count; k += 1) {
         ptrs[2] = ptr_add(act, lds32(s_pr, k) * chunks, 32);
         crd[0] = lds32(s_exp, k) * n_dim + c0;
-        moemma_hy_small_kstep((IS_FP8 << 8) | LANES, ptrs, crd, tot);
+        moemma_hy_small_kstep(IS_FP8 << 8 | LANES, ptrs, crd, tot);
     }
     if (sub == 0 && col0 < n_dim) {
         reg u64 shp = ptr_add(shared_buf, row * n_dim + col0, 2);
         reg u64 outp = ptr_add(out_bf16, row * n_dim + col0, 2);
-        if (h3 != 0) {
+        if (h3) {
             reg u32x2 sh = ldg64_stream(shp);
             moemma_store_quad_col(outp, pack_u32x4(h1, h2, h3, 0), pack_f32x4(tot[0] + bf16_lo(sh[0]), tot[1]
                 + bf16_hi(sh[0]), tot[2] + bf16_lo(sh[1]), tot[3] + bf16_hi(sh[1])));
@@ -268,10 +260,10 @@ macro moemma_hy_small_kstep(CFG, ptrs, crd, tot) {
             reg f32 s0v = bf16_lo(ldg16_stream(shp));
             reg f32 s1v = 0.0f;
             reg f32 s2v = 0.0f;
-            if (h1 != 0) {
+            if (h1) {
                 s1v = bf16_lo(ldg16_stream(ptr_add(shp, 1, 2)));
             }
-            if (h2 != 0) {
+            if (h2) {
                 s2v = bf16_lo(ldg16_stream(ptr_add(shp, 2, 2)));
             }
             moemma_store_quad_col(outp, pack_u32x4(h1, h2, h3, 0), pack_f32x4(tot[0] + s0v, tot[1] + s1v,

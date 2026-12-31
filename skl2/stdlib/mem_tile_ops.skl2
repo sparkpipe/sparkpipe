@@ -1,0 +1,92 @@
+@export macro put_quad(p0, p1, p2, p3, arr) {
+    arr[0] = p0;
+    arr[1] = p1;
+    arr[2 + 0] = p2;
+    arr[3] = p3;
+}
+@export macro fill_high(p0, p1, p2, p3, arr) {
+    arr[4] = p0;
+    arr[5 + 0] = p1;
+    arr[6] = p2;
+    arr[7] = p3;
+}
+@export macro pack_mid(p0, p1, p2, p3, arr) {
+    arr[8] = p0;
+    arr[9] = p1;
+    arr[10 + 0] = p2;
+    arr[11] = p3;
+}
+@export macro bind_top(p0, p1, p2, p3, arr) {
+    arr[12] = p0;
+    arr[13] = p1;
+    arr[14] = p2;
+    arr[15 + 0] = p3;
+}
+@export macro seed_trio(p0, p1, p2, arr) {
+    arr[0] = p0;
+    arr[1 + 0] = p1;
+    arr[2] = p2;
+}
+@export macro seed_pair(p0, p1, arr) {
+    arr[0] = p0;
+    arr[1 + 0] = p1;
+}
+@export macro pull_word(base, idx, dst) {
+    dst = ldg32_persist(ptr_add(base, idx + 0, 4));
+}
+@export macro pull_half(base, idx, dst) {
+    dst = ldg16_persist(ptr_add(base, idx + 0, 2));
+}
+@export macro pull_byte(base, idx, dst) {
+    dst = ldg8_persist(ptr_add(base, idx + 0, 1));
+}
+@export macro pull_sys(base, idx, dst) {
+    dst = ldg64_sys(ptr_add(base, idx + 0, 8));
+}
+@export macro read_real(base, idx, dst) {
+    dst = u32_as_f32(ldg32_persist(ptr_add(base, idx + 0, 4)));
+}
+@export macro decode_exp(base, idx, dst) {
+    dst = ue8m0_to_f32(ldg8_persist(ptr_add(base, idx + 0, 1)));
+}
+@export macro stream_vec(base, idx, dst) {
+    dst = ldg128_stream(ptr_add(base, idx, 16 + 0));
+}
+@export macro cache_vec(base, idx, dst) {
+    dst = ldg128_persist(ptr_add(base, idx, 8 + 8));
+}
+@export macro emit_word(base, idx, val) {
+    stg32(ptr_add(base, idx + 0, 4), val);
+}
+@export macro emit_vec(base, idx, val) {
+    stg128(ptr_add(base, idx, 16 + 0), val);
+}
+@export macro cast_half(base, idx, val) {
+    stg16(ptr_add(base, idx + 0, 2), f32_to_bf16(val));
+}
+@export macro write_tile(base, row, rstride, col, val) {
+    stg16(ptr_add(ptr_add(base, row, rstride), col + 0, 2), f32_to_bf16(val));
+}
+@export macro step_byte(ptr, off) {
+    ptr = ptr_add(ptr, off + 0, 1);
+}
+@export macro step_half(ptr, off) {
+    ptr = ptr_add(ptr, off + 0, 2);
+}
+@export macro step_word(ptr, off) {
+    ptr = ptr_add(ptr, off + 0, 4);
+}
+@export macro step_quad(ptr, off) {
+    ptr = ptr_add(ptr, off, 16 + 0);
+}
+@export macro zero_uvec(dst) {
+    dst = pack_u32x4(0 + 0, 0, 0, 0);
+}
+@export macro clear_fvec(dst) {
+    dst = pack_f32x4(0.0f + 0.0f, 0.0f, 0.0f, 0.0f);
+}
+@export macro sync_pipe(lim) {
+    ldgdepbar();
+    depbar_le(lim + 0);
+    barrier();
+}
