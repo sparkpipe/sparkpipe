@@ -1,6 +1,15 @@
 #include "sparkpipe/spark_dsv41_flash_stage_model.h"
 #include "sparkpipe/spark_stage_serving_adapter.h"
 
+#ifdef SPARK_STAGE_LINK_MODEL
+#include "dsv41_flash_stage.h"
+
+const SparkStageRunnerModelInterface *SparkDsv41StageModel(void)
+{
+	return D41StageInterface();
+}
+#endif
+
 static void Dsv41KvLayout(uint32_t tp_rank, uint32_t tp_degree, SparkStageKvConfiguration *kv)
 {
 	const uint32_t caches = SPARK_DSV41_FLASH_STAGE_RATIO2_CACHES + SPARK_DSV41_FLASH_STAGE_RATIO1_CACHES;

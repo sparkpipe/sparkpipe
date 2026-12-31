@@ -6,6 +6,7 @@
 
 #include "sparkpipe/spark_sha256.h"
 #include "runtime/device/nvrm/nvrm_names.h"
+#include "runtime/device/nvrm/nvrm_rm.h"
 
 #define NAMES_MANGLED_PREFIX "_Z"
 #define NAMES_MANGLED_PREFIX_BYTES (sizeof(NAMES_MANGLED_PREFIX) - 1u)
@@ -51,4 +52,24 @@ void SparkNvrmShortName(const char *name, char short_name[SPARK_NVRM_SHORT_NAME_
 	(void)SparkSha256Bytes((const uint8_t *)name,strlen(name),digest);
 	snprintf(short_name,SPARK_NVRM_SHORT_NAME_BYTES,"%.*s_%.*s",
 		(int32_t)length,base,(int32_t)SPARK_NVRM_SHORT_DIGEST_DIGITS,digest);
+}
+
+
+typedef struct RmStatusName {
+	uint32_t code;
+	const char *name;
+} RmStatusName;
+
+#define NV_STATUS_CODE(name, code, string) {(code), #name},
+static const RmStatusName rm_status_names[] = {
+#include "nvstatuscodes.h"
+};
+#undef NV_STATUS_CODE
+
+const char *SparkNvrmRmStatusText(uint32_t rm_status)
+{
+	size_t index;
+	for (index = 0u; index < sizeof(rm_status_names) / sizeof(rm_status_names[0]); index++)
+		if ( rm_status_names[index].code == rm_status ) return(rm_status_names[index].name);
+	return("an unlisted status");
 }

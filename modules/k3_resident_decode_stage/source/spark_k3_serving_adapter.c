@@ -6,6 +6,15 @@
 #include "sparkpipe/spark_k3_tp_sequences.h"
 #include "sparkpipe/spark_stage_serving_adapter.h"
 
+#ifdef SPARK_STAGE_LINK_MODEL
+#include "model-families/k3/source/k3_stage.h"
+
+const SparkStageRunnerModelInterface *SparkK3StageModel(void)
+{
+	return &spark_k3_stage_model;
+}
+#endif
+
 #if SPARK_K3_SERVING_INDEXER == 1
 #define SPARK_K3_SERVING_ADAPTER_ID "k31-pro-tp16"
 #define SPARK_K3_SERVING_SOURCE_ID "moonshotai/Kimi-K3.1-Pro"
