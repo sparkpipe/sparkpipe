@@ -1,24 +1,8 @@
 import "stdlib/math.skl2";
 import "stdlib/mma.skl2";
+import "stdlib/rq_quant_ops.skl2";
 const IDX_BLK256 = 256;
 const IDX_BLK128 = 128;
-macro idx_set_tri(a, b, c, out_p) {
-    out_p[0] = a;
-    out_p[1] = b;
-    out_p[2] = c;
-}
-macro idx_set_quad(a, b, c, d, out_p) {
-    out_p[0] = a;
-    out_p[1] = b;
-    out_p[2] = c;
-    out_p[3] = d;
-}
-macro idx_set_hi_quad(a, b, c, d, out_p) {
-    out_p[4] = a;
-    out_p[5] = b;
-    out_p[6] = c;
-    out_p[7] = d;
-}
 macro idx_row_blocks(seq_of_row, ctx_len, positions, rr_pair, out_blocks) {
     reg u32 seq = ldg32_persist(ptr_add(seq_of_row, rr_pair[0], 4));
     reg u32 p = ldg32_persist(ptr_add(positions, rr_pair[0], 4));
@@ -194,10 +178,13 @@ macro idx_radix_pass(TG_MODE, src, pcfg, w_hist, hs_sm) {
     }
     barrier();
     reg u32 rcfg[10];
-    idx_set_quad(pcfg[0], pcfg[1], pcfg[5], pcfg[3], rcfg);
+    rq_set_quad(rcfg, pcfg[0], pcfg[1], pcfg[5], pcfg[3]);
     reg u32 pfx_ = lds32(hs_sm, ((TG_MODE >> 1) == 1) ? 257 : 256);
     reg u32 msk_ = lds32(hs_sm, ((TG_MODE >> 1) == 1) ? 259 : 257);
-    idx_set_hi_quad(pcfg[4], pfx_, msk_, shift, rcfg);
+    rcfg[4] = pcfg[4];
+    rcfg[5] = pfx_;
+    rcfg[6] = msk_;
+    rcfg[7] = shift;
     rcfg[9] = pcfg[7];
     for (reg u32 base = pcfg[2]; base < pcfg[3]; base += 32) {
         rcfg[8] = base + lane;
@@ -213,7 +200,7 @@ macro idx_radix_pass(TG_MODE, src, pcfg, w_hist, hs_sm) {
     sts32(hs_sm, tid, c);
     barrier();
     reg u32 bcfg[3];
-    idx_set_tri(shift, 0, pcfg[5], bcfg);
+    skinny_set_cr3(bcfg, shift, 0, pcfg[5]);
     if constexpr (TG_MODE == 1) {
         bcfg[1] = (pcfg[6] == 0) ? 1 : 0;
     }
@@ -234,8 +221,11 @@ macro idx_radix_select(IS_GATH, src, scfg, w_hist, hs_sm) {
     reg u32 w_beg = warp_id() * slice;
     reg u32 w_end = (w_beg + slice < scfg[2]) ? (w_beg + slice) : scfg[2];
     reg u32 pcfg[8];
-    idx_set_quad(scfg[0], scfg[1], w_beg, w_end, pcfg);
-    idx_set_hi_quad(scfg[3], scfg[4], 0, 0, pcfg);
+    rq_set_quad(pcfg, scfg[0], scfg[1], w_beg, w_end);
+    pcfg[4] = scfg[3];
+    pcfg[5] = scfg[4];
+    pcfg[6] = 0;
+    pcfg[7] = 0;
     for (ureg u32 pass = 0; pass < 4; pass += 1) {
         pcfg[6] = pass;
         if (lds32(hs_sm, 261) == 0) {
@@ -273,7 +263,7 @@ macro idx_radix_read_rs(hs_sm, out_rs) {
 }
 macro idx_radix_local(src, n_cnt, k_cnt, w_hist, hs_sm) {
     reg u32 scfg[5];
-    idx_set_quad(0, 0, n_cnt, n_cnt, scfg);
+    rq_set_quad(scfg, 0, 0, n_cnt, n_cnt);
     scfg[4] = k_cnt;
     idx_radix_select(0, src, scfg, w_hist, hs_sm);
 }
@@ -605,7 +595,7 @@ macro idx_gath_chunk_fill(gathered, fcfg, rs, rdx_sm) {
     }
     barrier();
     reg u32 bnds[4];
-    idx_set_quad(fcfg[5], fcfg[6], fcfg[4], fcfg[2], bnds);
+    rq_set_quad(bnds, fcfg[5], fcfg[6], fcfg[4], fcfg[2]);
     idx_gath_pad(rs[0], bnds, rdx_sm, rs[1]);
 }
 @pdl @concept(route_topk) template kernel[IDX_BLK256,
@@ -673,14 +663,14 @@ macro idx_gath_chunk_fill(gathered, fcfg, rs, rdx_sm) {
         }
         reg u32 total = degree * index_blocks;
         reg u32 scfg[5];
-        idx_set_quad(rank_stride, row, total, blocks, scfg);
+        rq_set_quad(scfg, rank_stride, row, total, blocks);
         scfg[4] = index_blocks;
         reg u32 rs[4];
         idx_radix_select(1, gathered, scfg, rdx_sm, s_state);
         idx_radix_read_rs(s_state, rs);
         barrier();
         reg u32 fcfg[7];
-        idx_set_quad(rank_stride, row, index_blocks, total, fcfg);
+        rq_set_quad(fcfg, rank_stride, row, index_blocks, total);
         fcfg[4] = blocks;
         for (reg u32 w_base = 0; w_base < mask_words; w_base += 256) {
             reg u32 chunk = (mask_words - w_base < 256) ? (mask_words - w_base) : 256;

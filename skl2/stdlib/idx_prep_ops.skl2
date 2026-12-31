@@ -5,14 +5,14 @@ macro idx_q_norm_vec(v_in, q_norm, d_v, scale, out_v) {
     if (lane < d_v) {
         reg u32x4 wlo = ldg128_persist(ptr_add(q_norm, lane << 3, 4));
         reg u32x4 whi = ldg128_persist(ptr_add(q_norm, (lane << 3) + 4, 4));
-        idx_set_quad(pack_bf16x2((bf16_lo(v_in[0]) * scale) * u32_as_f32(wlo[0]),
+        rq_set_quad(out_v, pack_bf16x2((bf16_lo(v_in[0]) * scale) * u32_as_f32(wlo[0]),
             (bf16_hi(v_in[0]) * scale) * u32_as_f32(wlo[1])),
                 pack_bf16x2((bf16_lo(v_in[1]) * scale) * u32_as_f32(wlo[2]),
                     (bf16_hi(v_in[1]) * scale) * u32_as_f32(wlo[3])),
                         pack_bf16x2((bf16_lo(v_in[2]) * scale) * u32_as_f32(whi[0]),
                             (bf16_hi(v_in[2]) * scale) * u32_as_f32(whi[1])),
                                 pack_bf16x2((bf16_lo(v_in[3]) * scale) * u32_as_f32(whi[2]),
-                                    (bf16_hi(v_in[3]) * scale) * u32_as_f32(whi[3])), out_v);
+                                    (bf16_hi(v_in[3]) * scale) * u32_as_f32(whi[3])));
     }
 }
 macro idx_q_rope_smem(s_q, qcfg, fcfg, out_v) {
@@ -83,7 +83,7 @@ macro idx_q_prep_head(qptrs, s_q, qcfg, fcfg, out_v) {
     if (wid < h_dim) {
         if ((ctx_len[0] | ctx_len[1]) != 0) {
             ureg u32 bnds_[3];
-            idx_set_tri(row, index_ratio, index_blocks, bnds_);
+            skinny_set_cr3(bnds_, row, index_ratio, index_blocks);
             reg u32 blks = 0;
             idx_row_blocks_gate(seq_of_row, ctx_len, positions, bnds_, blks);
         }
@@ -91,7 +91,7 @@ macro idx_q_prep_head(qptrs, s_q, qcfg, fcfg, out_v) {
         qptrs[0] = src_row;
         qptrs[1] = q_norm;
         reg u32 qcfg[3];
-        idx_set_tri(d_v, d_dim, rope_dim, qcfg);
+        skinny_set_cr3(qcfg, d_v, d_dim, rope_dim);
         reg f32 fcfg[3];
         fcfg[0] = u32_to_f32(ldg32_persist(ptr_add(positions, row, 4)));
         fcfg[1] = inv_log2_step;

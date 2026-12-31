@@ -73,7 +73,7 @@ macro idx_d41_dispatch(index_view, d41_sm, dptrs, ucfg, wf) {
     reg u32 skip_t = 0;
     idx_d41_skip_mode(dptrs[1], ucfg, ucfg[4] >> 3, skip_t);
     reg u32 rcfg[3];
-    idx_set_tri(ucfg[10], ucfg[11], written, rcfg);
+    skinny_set_cr3(rcfg, ucfg[10], ucfg[11], written);
     if (skip_t != 0) {
         if ((skip_t == 2 || ucfg[14] == 0) && grp == 0) {
             idx_d41_store(dptrs[0], rcfg, 0xFF800000, 0xFF800000);
@@ -122,7 +122,7 @@ macro idx_d41_dispatch(index_view, d41_sm, dptrs, ucfg, wf) {
         return;
     }
     reg f32 wf[5];
-    idx_set_quad(0.0f, 0.0f, 0.0f, 0.0f, wf);
+    rq_set_quad(wf, 0.0f, 0.0f, 0.0f, 0.0f);
     wf[4] = qk_scale;
     if (block_first < bound) {
         reg u64 qbase = ptr_add(index_query, row * 32, 256);
@@ -136,7 +136,7 @@ macro idx_d41_dispatch(index_view, d41_sm, dptrs, ucfg, wf) {
         barrier();
     }
     reg u32 ucfg[15];
-    idx_set_quad(seq, deg, rk, gr, ucfg);
+    rq_set_quad(ucfg, seq, deg, rk, gr);
     ucfg[5] = bound;
     ucfg[6] = 0xFFFFFFFF;
     if ((fork_positions[0] | fork_positions[1]) != 0) {
@@ -272,7 +272,7 @@ macro gpool_head_dot(qv, kv, sc_w, out_c) {
         }
         if (rdy != 0) {
             reg u32 rcfg[7];
-            idx_set_quad(seq, pool << 2, 0, 0xFFFFFFFF, rcfg);
+            rq_set_quad(rcfg, seq, pool << 2, 0, 0xFFFFFFFF);
             rcfg[4] = 0;
             rcfg[5] = 0;
             rcfg[6] = 4;
@@ -284,7 +284,7 @@ macro gpool_head_dot(qv, kv, sc_w, out_c) {
     barrier();
     if (lds32(gp_sm, 8) != 0) {
         reg u32 kcfg[3];
-        idx_set_tri(0, 4, tid, kcfg);
+        skinny_set_cr3(kcfg, 0, 4, tid);
         reg f32 kv = 0.0f;
         gpool_key_elem(gp_sm, kcfg, ape_f32, kv);
         stg32(ptr_add(keys_out, (loc << 7) + tid, 4), f32_as_u32(kv));
@@ -297,7 +297,7 @@ macro gpool_score_ready(ptrs, ucfg, pkey, gp_st, contrib) {
     reg u32 lane = lane_id();
     if (tid < 128) {
         reg u32 kcfg[3];
-        idx_set_tri(0, 4, tid, kcfg);
+        skinny_set_cr3(kcfg, 0, 4, tid);
         reg f32 ke = 0.0f;
         gpool_key_elem(gp_st, kcfg, ptrs[2], ke);
         sts32(pkey, tid, ke);
@@ -337,7 +337,7 @@ macro gpool_resolve_1d(idx_view, scores, ucfg, gp_st, out_valid) {
     else {
         if (tid_x() == 0) {
             reg u32 rcfg[7];
-            idx_set_quad(ucfg[0], ucfg[3] << 2, ucfg[7], ucfg[8], rcfg);
+            rq_set_quad(rcfg, ucfg[0], ucfg[3] << 2, ucfg[7], ucfg[8]);
             rcfg[4] = ucfg[9];
             rcfg[5] = 0;
             rcfg[6] = 4;
@@ -375,12 +375,15 @@ macro gpool_resolve_1d(idx_view, scores, ucfg, gp_st, out_valid) {
         soff = ldg32_persist(ptr_add(slot_off_p, row, 4));
     }
     reg u64 ptrs[5];
-    idx_set_quad(query_bf16, hw_bf16, ape_f32, scores, ptrs);
+    rq_set_quad(ptrs, query_bf16, hw_bf16, ape_f32, scores);
     ptrs[4] = pack_u32x2(f32_as_u32(sm_scale), f32_as_u32(h_scale));
     reg u32 ucfg[10];
     ucfg[0] = seq;
     ucfg[1] = row;
-    idx_set_hi_quad(pools, ctx, local_stride, has_fk, ucfg);
+    ucfg[4] = pools;
+    ucfg[5] = ctx;
+    ucfg[6] = local_stride;
+    ucfg[7] = has_fk;
     ucfg[8] = fk;
     ucfg[9] = soff;
     if constexpr (STRIDE == 0) {
@@ -430,7 +433,7 @@ macro gpool_load_online(idx_view, ape_f32, ucfg, pkey, slh_rdy) {
         reg u32 rdy = (loc < ucfg[3] && pool < ucfg[4] && (pool << 2) + 4 <= ucfg[1]) ? 1 : 0;
         if (rdy != 0) {
             reg u32 rcfg[7];
-            idx_set_quad(ucfg[0], pool << 2, 0, 0xFFFFFFFF, rcfg);
+            rq_set_quad(rcfg, ucfg[0], pool << 2, 0, 0xFFFFFFFF);
             rcfg[4] = 0;
             rcfg[5] = 32 + (tid << 2);
             rcfg[6] = 160 + (tid << 2);
@@ -443,7 +446,7 @@ macro gpool_load_online(idx_view, ape_f32, ucfg, pkey, slh_rdy) {
         reg u32 lp = item >> 7;
         if (lds32(slh_rdy, lp) != 0) {
             reg u32 kcfg[3];
-            idx_set_tri(32 + (lp << 2), 160 + (lp << 2), item & 127, kcfg);
+            skinny_set_cr3(kcfg, 32 + (lp << 2), 160 + (lp << 2), item & 127);
             reg f32 ke = 0.0f;
             gpool_key_elem(slh_rdy, kcfg, ape_f32, ke);
             sts32(pkey, item, ke);
@@ -676,7 +679,7 @@ macro gpool_mma_epilogue(scores, ucfg, sm_scale, acc) {
         }
         if constexpr (MODE != 2) {
             reg u64 ptrs[4];
-            idx_set_quad(query_bf16, hw_bf16, scores, pack_u32x2(f32_as_u32(sm_scale), f32_as_u32(h_scale)), ptrs);
+            rq_set_quad(ptrs, query_bf16, hw_bf16, scores, pack_u32x2(f32_as_u32(sm_scale), f32_as_u32(h_scale)));
             gpool_tiled_row(ptrs, ucfg, pkey, slh_rdy, contrib);
         }
         else {

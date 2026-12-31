@@ -1,9 +1,4 @@
 import "stdlib/idx_radix_ops.skl2";
-macro idx_make_rctx(seq_of_row, ctx_len, positions, out_rctx) {
-    out_rctx[0] = seq_of_row;
-    out_rctx[1] = ctx_len;
-    out_rctx[2] = positions;
-}
 macro idx_qk_compact_rows(HAS_RATIO, rctx, rcfg, skip_sm) {
     reg u32 n = 0;
     for (reg u32 i = 0; i < rcfg[1]; i += 1) {
@@ -108,12 +103,12 @@ macro idx_bf16_skip_run(MODE, rows_sm, uptrs, udims) {
     bf16_exact_2col_rows8(udims[0], rows_sm, uptrs[0], w0, w1, chunks, lane_id(), a0, a1);
     if constexpr (MODE == 1) {
         reg u32 dcfg[3];
-        idx_set_tri(udims[0], udims[4], udims[5], dcfg);
+        skinny_set_cr3(dcfg, udims[0], udims[4], udims[5]);
         idx_skip_store_one(rows_sm, 0, uptrs[2], dcfg, a0);
     }
     else {
         reg u32 dcfg[5];
-        idx_set_quad(udims[0], udims[4], udims[5], udims[2], dcfg);
+        rq_set_quad(dcfg, udims[0], udims[4], udims[5], udims[2]);
         dcfg[4] = 0;
         idx_skip_store_pair(rows_sm, uptrs[2], dcfg, a0, a1);
     }
@@ -126,7 +121,7 @@ macro idx_k3_q_loop(uptrs, rctx, udims, s_rows) {
     for (ureg u32 r_base = 0; r_base < udims[0]; r_base += 8) {
         if (tid_x() == 0) {
             reg u32 rcfg[4];
-            idx_set_quad(r_base, (udims[0] - r_base < 8) ? (udims[0] - r_base) : 8, 1, udims[3], rcfg);
+            rq_set_quad(rcfg, r_base, (udims[0] - r_base < 8) ? (udims[0] - r_base) : 8, 1, udims[3]);
             idx_qk_compact_rows(0, rctx, rcfg, s_rows);
         }
         barrier();
@@ -136,7 +131,7 @@ macro idx_k3_q_loop(uptrs, rctx, udims, s_rows) {
             reg f32 a1[8];
             bf16_exact_2col_rows8(cnt, s_rows, uptrs[1], w0, w1, chunks, lane_id(), a0, a1);
             reg u32 dcfg[5];
-            idx_set_quad(cnt, udims[4], udims[2], has1, dcfg);
+            rq_set_quad(dcfg, cnt, udims[4], udims[2], has1);
             dcfg[4] = 0;
             idx_skip_store_pair(s_rows, uptrs[2], dcfg, a0, a1);
         }
@@ -185,7 +180,7 @@ macro idx_stage_compact(MODE, rctx, udims, rcnt, s_rows) {
     ureg u32 sh_ = (MODE == 1) ? 0 : 3;
     if ((ctaid_x() << sh_) < udims[1]) {
         reg u32 rcfg[4];
-        idx_set_quad(rcnt[0], rcnt[1], (MODE == 0) ? udims[2] : 1, udims[3], rcfg);
+        rq_set_quad(rcfg, rcnt[0], rcnt[1], (MODE == 0) ? udims[2] : 1, udims[3]);
         idx_qk_compact_rows((MODE == 0) ? 1 : 0, rctx, rcfg, s_rows);
     }
     else {
@@ -218,9 +213,9 @@ macro idx_exact_stage_rows(MODE, rctx, udims, s_rows, s_krows) {
     acqbulk();
     ureg u32 col0 = ((ctaid_x() << 2) + warp_id()) << 1;
     ureg u64 urctx[3];
-    idx_make_rctx(seq_of_row, ctx_len, positions, urctx);
+    skinny_set_cr3(urctx, seq_of_row, ctx_len, positions);
     ureg u32 sdims[4];
-    idx_set_quad(rows, n_dim, 1, limit, sdims);
+    rq_set_quad(sdims, rows, n_dim, 1, limit);
     idx_exact_stage_rows(2, urctx, sdims, s_rows, s_krows);
     ureg u32 q_cnt = shfl_idx(lds32(s_rows, 8), 0);
     if ((ctaid_y() << 3) >= rows || col0 >= n_dim || q_cnt == 0) {
@@ -244,7 +239,7 @@ macro idx_exact_stage_rows(MODE, rctx, udims, s_rows, s_krows) {
         idx_scaled_col_acc((IS_MX << 1) | 1, q_cnt, ws_ap, c, a1);
     }
     reg u32 dcfg[5];
-    idx_set_quad(q_cnt, col0, n_dim, (col0 + 1 < n_dim) ? 1 : 0, dcfg);
+    rq_set_quad(dcfg, q_cnt, col0, n_dim, (col0 + 1 < n_dim) ? 1 : 0);
     dcfg[4] = 0;
     idx_skip_store_pair(s_rows, out_a, dcfg, a0, a1);
     preexit();
@@ -264,19 +259,19 @@ macro idx_exact_stage_rows(MODE, rctx, udims, s_rows, s_krows) {
             return;
         }
         ureg u64 rctx[3];
-        idx_make_rctx(seq_of_row, ctx_len, positions, rctx);
+        skinny_set_cr3(rctx, seq_of_row, ctx_len, positions);
         ureg u64 uptrs[3];
-        idx_set_tri(weight, activation, out_a, uptrs);
+        skinny_set_cr3(uptrs, weight, activation, out_a);
         ureg u32 udims[5];
-        idx_set_quad(rows, hidden, n_dim, limit, udims);
+        rq_set_quad(udims, rows, hidden, n_dim, limit);
         udims[4] = col0;
         idx_k3_q_loop(uptrs, rctx, udims, s_rows);
     }
     else {
         ureg u64 urctx[3];
-        idx_make_rctx(seq_of_row, ctx_len, positions, urctx);
+        skinny_set_cr3(urctx, seq_of_row, ctx_len, positions);
         ureg u32 sdims[4];
-        idx_set_quad(rows, n_dim, (MODE == 0) ? index_ratio : 1, limit, sdims);
+        rq_set_quad(sdims, rows, n_dim, (MODE == 0) ? index_ratio : 1, limit);
         idx_exact_stage_rows(MODE, urctx, sdims, s_rows, s_krows);
         ureg u32 row_base = ctaid_y() << 3;
         if (row_base >= rows || col0 >= total_n) {
@@ -287,9 +282,9 @@ macro idx_exact_stage_rows(MODE, rctx, udims, s_rows, s_krows) {
         ureg u32 q_cnt = shfl_idx(lds32(s_rows, 8), 0);
         if constexpr (MODE == 0) {
             reg u64 mp[4];
-            idx_set_quad(activation, weight, out_a, out_b, mp);
+            rq_set_quad(mp, activation, weight, out_a, out_b);
             ureg u32 md[7];
-            idx_set_quad(q_cnt, cnt, col0, n_dim, md);
+            rq_set_quad(md, q_cnt, cnt, col0, n_dim);
             md[4] = k_dim;
             md[5] = total_n;
             md[6] = hidden;
@@ -301,9 +296,9 @@ macro idx_exact_stage_rows(MODE, rctx, udims, s_rows, s_krows) {
                 return;
             }
             reg u64 bp[3];
-            idx_set_tri(activation, weight, out_a, bp);
+            skinny_set_cr3(bp, activation, weight, out_a);
             ureg u32 bd[6];
-            idx_set_quad(q_cnt, col0, (MODE != 1 && col0 + 1 < n_dim) ? 1 : 0, hidden, bd);
+            rq_set_quad(bd, q_cnt, col0, (MODE != 1 && col0 + 1 < n_dim) ? 1 : 0, hidden);
             bd[4] = col0;
             bd[5] = n_dim;
             idx_bf16_skip_run(MODE, s_rows, bp, bd);
@@ -327,9 +322,9 @@ macro idx_exact_stage_rows(MODE, rctx, udims, s_rows, s_krows) {
     }
     if (tid_x() == 0) {
         reg u64 rctx[3];
-        idx_make_rctx(seq_of_row, ctx_len, positions, rctx);
+        skinny_set_cr3(rctx, seq_of_row, ctx_len, positions);
         reg u32 rcfg[4];
-        idx_set_quad(row_base, cnt, 1, limit, rcfg);
+        rq_set_quad(rcfg, row_base, cnt, 1, limit);
         idx_qk_compact_rows(0, rctx, rcfg, s_rows);
     }
     barrier();
@@ -581,9 +576,9 @@ macro idx_q_mma_any(TILE_M, rctx, bnds, s_any) {
     reg u32 wid = warp_id();
     reg u32 lane = lane_id();
     reg u32 bnds[3];
-    idx_set_tri(row0, rows, limit, bnds);
+    skinny_set_cr3(bnds, row0, rows, limit);
     reg u64 rctx[3];
-    idx_make_rctx(seq_of_row, ctx_len, positions, rctx);
+    skinny_set_cr3(rctx, seq_of_row, ctx_len, positions);
     idx_q_mma_any(TILE_M, rctx, bnds, s_any);
     if (lds32(s_any, 0) == 0 || row0 >= rows || col0 >= n_dim) {
         preexit();
