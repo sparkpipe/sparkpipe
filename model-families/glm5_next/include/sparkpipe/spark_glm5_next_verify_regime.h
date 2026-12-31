@@ -201,13 +201,15 @@ static inline SparkStatus SparkGlmRowsAgree(
 static inline uint32_t SparkGlmVerifyDepth(SparkGlmDepthSpec spec)
 {
 	uint64_t rem_depth;
+	uint64_t cap;
 	uint32_t depth;
 	uint32_t fit;
 	if (spec.rows_max < SPARK_GLM5_NEXT_VERIFY_ROWS_MIN ||
 		spec.produced >= spec.budget || spec.budget - spec.produced < 2ull)
 		return 0u;
 	rem_depth = spec.budget - spec.produced - 1ull;
-	depth = rem_depth > (spec.rows_max - 1ull) ? (uint32_t)(spec.rows_max - 1ull) : (uint32_t)rem_depth;
+	cap = rem_depth > (spec.rows_max - 1ull) ? (spec.rows_max - 1ull) : rem_depth;
+	depth = cap > (uint64_t)(UINT32_MAX - 1u) ? (UINT32_MAX - 1u) : (uint32_t)cap;
 	fit = SparkGlmRowsFit(spec.position, depth + 1u, spec.split_threshold, spec.max_positions);
 	return fit == 0u ? 0u : fit - 1u;
 }

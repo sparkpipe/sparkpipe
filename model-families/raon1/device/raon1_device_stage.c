@@ -238,8 +238,6 @@ static SparkStatus Raon1BindWeights(void *raw, const SparkStageRunnerDeviceWeigh
 	Raon1State *state = (Raon1State *)raw;
 	return SdsBindBaseLayers(&state->base, w,
 		SdsBf16Spec("head_norm", state->v->hidden, &state->head_norm), state->v->layers, Raon1BindLayer);
-},
-		state->v->layers, Raon1BindLayer);
 }
 
 static SparkStatus Raon1SplitMlp(Raon1State *state, const SparkDeviceFrame *frame, const Raon1Layer *l, bool shared)

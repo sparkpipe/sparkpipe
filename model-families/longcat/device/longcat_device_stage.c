@@ -143,8 +143,6 @@ static SparkStatus LongcatBindWeights(void *raw, const SparkStageRunnerDeviceWei
 	LongcatState *state = (LongcatState *)raw;
 	return SdsBindBaseLayers(&state->base, w,
 		SdsBf16Spec("final_norm", kHidden, &state->final_norm), LC_LAYERS, LongcatBindLayer);
-},
-		LC_LAYERS, LongcatBindLayer);
 }
 
 static SparkStatus LongcatMoe(LongcatState *state, const SparkDeviceFrame *frame, const LongcatLayer *l)

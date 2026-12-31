@@ -264,8 +264,6 @@ static SparkStatus Glm5NextBindWeights(void *raw, const SparkStageRunnerDeviceWe
 	Glm5NextState *state = (Glm5NextState *)raw;
 	return SdsBindBaseLayers(&state->base, weights,
 		SdsBf16Spec("final_norm", kHidden, &state->final_norm), GD_LAYERS, Glm5NextBindLayer);
-},
-		GD_LAYERS, Glm5NextBindLayer);
 }
 
 static SparkStatus Glm5NextBegin(Glm5NextState *state, const SparkStageRunnerStep *step, void *queue,

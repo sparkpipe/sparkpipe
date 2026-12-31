@@ -4,6 +4,7 @@ reject invalid TP=7, and write unshifted row-strided teacher logits when logit_s
 """
 import json
 import os
+import shlex
 import pathlib
 import subprocess
 import sys
@@ -227,7 +228,7 @@ def main() -> int:
         with open(c_path, "w", encoding="utf-8") as fh:
             fh.write(PROBE_C)
         cmd = [
-            "cc", "-std=c11", "-O2",
+            *shlex.split(os.environ.get("CC", "cc")), "-std=c11", "-O2", "-D_GNU_SOURCE", "-D_FILE_OFFSET_BITS=64",
             "-I.", "-Iinclude", "-Isrc", *fam_inc,
             c_path,
             str(ROOT / "tools/token_prompts.c"),

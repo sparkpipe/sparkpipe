@@ -661,7 +661,7 @@ static inline uint32_t SdsFrameMaxPos(const SparkDeviceFrame *frame)
 
 static inline uint32_t SdsDeltaPools(
 	uint32_t layers,
-	const SparkChannelDeltaShape *shape,
+	const SparkDeviceChannelDeltaShape *shape,
 	SparkDeviceStageRecurrentPlan *pools)
 {
 	pools[0] = (SparkDeviceStageRecurrentPlan){ layers, SparkDeviceChannelDeltaStateBytes(shape) };

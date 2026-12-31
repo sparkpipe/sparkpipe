@@ -274,8 +274,6 @@ static SparkStatus NemHBindWeights(void *raw, const SparkStageRunnerDeviceWeight
 	NemHState *state = (NemHState *)raw;
 	return SdsBindBaseLayers(&state->base, w,
 		SdsBf16Spec("head_norm", state->v->hidden, &state->head_norm), state->v->layers, NemHBindLayer);
-},
-		state->v->layers, NemHBindLayer);
 }
 
 static SparkSsmParams NemHSsmParams(const NemHState *state, uint32_t rows, const SparkOpsSequences *seq)

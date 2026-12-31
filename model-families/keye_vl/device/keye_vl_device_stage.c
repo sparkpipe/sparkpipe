@@ -140,8 +140,6 @@ static SparkStatus KeyeVlBindWeights(void *raw, const SparkStageRunnerDeviceWeig
 	KeyeVlState *state = (KeyeVlState *)raw;
 	return SdsBindBaseLayers(&state->base, weights,
 		SdsBf16Spec("final_norm", kHidden, &state->final_norm), KV_LAYERS, KeyeVlBindLayer);
-},
-		KV_LAYERS, KeyeVlBindLayer);
 }
 
 static SparkStatus KeyeVlRoutedMlp(KeyeVlState *state, const SparkDeviceFrame *frame, const KeyeVlLayer *l)

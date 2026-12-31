@@ -276,8 +276,6 @@ static SparkStatus K3DeviceBindWeights(void *raw, const SparkStageRunnerDeviceWe
 	K3DeviceState *s = (K3DeviceState *)raw;
 	return SdsBindBaseLayers(&s->base, weights,
 		SdsBf16Spec("attnres_out", K3_HIDDEN, &s->attnres_out), K3_LAYERS, K3DeviceBindLayer);
-},
-		K3_LAYERS, K3DeviceBindLayer);
 }
 
 static SparkStatus K3DeviceNote(K3DeviceContext *c, SparkStatus status)

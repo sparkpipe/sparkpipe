@@ -163,8 +163,6 @@ static SparkStatus Mm3BindWeights(void *raw, const SparkStageRunnerDeviceWeights
 	Mm3State *state = (Mm3State *)raw;
 	return SdsBindBaseLayers(&state->base, w,
 		SdsBf16Spec("head_norm", kHidden, &state->head_norm), MM3_LAYERS, Mm3BindLayer);
-},
-		MM3_LAYERS, Mm3BindLayer);
 }
 
 static SparkStatus Mm3SplitMlp(Mm3State *state, const SparkDeviceFrame *frame, const Mm3Layer *l, bool shared)

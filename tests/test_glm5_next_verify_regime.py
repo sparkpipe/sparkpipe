@@ -1,3 +1,5 @@
+import os
+import shlex
 #!/usr/bin/env python3
 """The glm5_next single-sequence verify regime admits exactly the waves its captured table can replay, and every replayed row makes the attention choices of its own B1 step."""
 from pathlib import Path
@@ -104,6 +106,7 @@ static void check_depth(void)
 	require(SparkGlm5NextVerifyDepth(8u,0u,4u,100u,64u,4096u) == 3u,"the regime rows bound the depth",0u,0u,0u);
 	require(SparkGlm5NextVerifyDepth(8u,0u,8u,60u,64u,4096u) + 1u == SparkGlm5NextVerifyRowsFit(60u,8u,64u,4096u) && SparkGlm5NextVerifyDepth(8u,0u,8u,60u,64u,4096u) < 7u,"the split threshold bounds the depth",0u,0u,0u);
 	require(SparkGlm5NextVerifyDepth(8u,7u,8u,100u,64u,4096u) == 0u,"one token left is a plain step",0u,0u,0u);
+	require(SparkGlmVerifyDepth((SparkGlmDepthSpec){.budget = 0x100000001ULL, .produced = 0u, .rows_max = 0x100000001ULL, .position = 100u, .split_threshold = 64u, .max_positions = 4096u}) == SparkGlmRowsFit(100u, UINT32_MAX, 64u, 4096u) - 1u && SparkGlmVerifyDepth((SparkGlmDepthSpec){.budget = 0x100000001ULL, .produced = 0u, .rows_max = 0x100000001ULL, .position = 100u, .split_threshold = 64u, .max_positions = 4096u}) > 0u,"64-bit budget and rows_max clamp to UINT32_MAX - 1u without wrap",0u,0u,0u);
 }
 
 static void capture_start(uint32_t bounds[REGIMES][TABLE],uint32_t rows_max,uint32_t threshold,uint32_t max_positions)
@@ -203,7 +206,7 @@ def main():
     with tempfile.TemporaryDirectory() as directory:
         source, binary = Path(directory) / "verify.c", Path(directory) / "verify"
         source.write_text(HARNESS)
-        subprocess.run(["cc", "-std=c11", "-O2", "-Wall", "-Wextra", "-Werror", "-I.", "-Iinclude",
+        subprocess.run(shlex.split(os.environ.get("CC", "cc")) + ["-std=c11", "-O2", "-Wall", "-Wextra", "-Werror", "-I.", "-Iinclude",
                         "-Imodel-families/glm5_next/include", str(source), "-o", str(binary)], cwd=ROOT, check=True)
         subprocess.run([str(binary)], check=True, timeout=600)
     print("PASS verify waves are admitted exactly when a captured regime graph replays every row with its own B1 attention choice, drafters parse strictly and rounds fit the frame and the regime")

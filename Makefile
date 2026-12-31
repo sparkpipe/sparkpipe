@@ -1481,7 +1481,7 @@ MIMO26_DEVICE_OBJECT := build/metal/mimo26_device_stage.o
 
 $(MIMO26_DEVICE_OBJECT): $(MIMO26_DEVICE_SOURCES) $(MIMO26_DEVICE_HEADERS) $(DEVICE_RUNNER_HEADERS) | build
 	@mkdir -p $(dir $@)
-	$(CC) $(CORE_INCLUDE_FLAGS) $(MIMO26_DEVICE_INCLUDE_FLAGS) $(CFLAGS) -fPIC -c $(MIMO26_DEVICE_SOURCES) -o $@
+	$(CC) $(CORE_INCLUDE_FLAGS) $(DEVICE_RUNNER_INCLUDE_FLAGS) $(MIMO26_DEVICE_INCLUDE_FLAGS) $(CFLAGS) -fPIC -c $(MIMO26_DEVICE_SOURCES) -o $@
 
 LING_DEVICE_SOURCES := model-families/ling/device/ling_device_stage.c
 LING_DEVICE_HEADERS := model-families/ling/include/sparkpipe/spark_ling_family.h model-families/ling/include/sparkpipe/spark_ling_device_stage.h \
@@ -1492,7 +1492,7 @@ LING_DEVICE_OBJECT := build/metal/ling_device_stage.o
 
 $(LING_DEVICE_OBJECT): $(LING_DEVICE_SOURCES) $(LING_DEVICE_HEADERS) $(DEVICE_RUNNER_HEADERS) | build
 	@mkdir -p $(dir $@)
-	$(CC) $(CORE_INCLUDE_FLAGS) $(LING_DEVICE_INCLUDE_FLAGS) $(CFLAGS) -fPIC -c $(LING_DEVICE_SOURCES) -o $@
+	$(CC) $(CORE_INCLUDE_FLAGS) $(DEVICE_RUNNER_INCLUDE_FLAGS) $(LING_DEVICE_INCLUDE_FLAGS) $(CFLAGS) -fPIC -c $(LING_DEVICE_SOURCES) -o $@
 
 HY4_DEVICE_SOURCES := model-families/hy4/device/hy4_device_stage.c
 HY4_DEVICE_HEADERS := model-families/hy4/include/sparkpipe/spark_hy4_family.h model-families/hy4/include/sparkpipe/spark_hy4_device_stage.h \
@@ -1502,7 +1502,7 @@ HY4_DEVICE_OBJECT := build/metal/hy4_device_stage.o
 
 $(HY4_DEVICE_OBJECT): $(HY4_DEVICE_SOURCES) $(HY4_DEVICE_HEADERS) $(DEVICE_RUNNER_HEADERS) | build
 	@mkdir -p $(dir $@)
-	$(CC) $(CORE_INCLUDE_FLAGS) $(HY4_DEVICE_INCLUDE_FLAGS) $(CFLAGS) -fPIC -c $(HY4_DEVICE_SOURCES) -o $@
+	$(CC) $(CORE_INCLUDE_FLAGS) $(DEVICE_RUNNER_INCLUDE_FLAGS) $(HY4_DEVICE_INCLUDE_FLAGS) $(CFLAGS) -fPIC -c $(HY4_DEVICE_SOURCES) -o $@
 
 GLM5_NEXT_DEVICE_SOURCES := model-families/glm5_next/device/glm5_next_device_stage.c
 GLM5_NEXT_DEVICE_HEADERS := model-families/glm5_next/include/sparkpipe/spark_glm5_next_family.h \
