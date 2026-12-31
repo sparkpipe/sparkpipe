@@ -170,8 +170,8 @@ macro idx_exact_stage_rows(MODE, rctx, udims, s_rows, s_krows) {
     ureg u32 col_u = (ctaid_x() << 2) + warp_id() << 1;
     ureg u32 has1_u = col_u + 1 < udm.x ? 1 : 0;
     ureg u32 chunks = udm.y >> 4;
-    ureg u32 sc_cols = IS_MX == 1 ? udm.y >> 5 : udm.y + 127 >> 7;
-    ureg u32 s_el = IS_MX == 1 ? 1 : 4;
+    ureg u32 sc_cols = IS_MX ? udm.y >> 5 : udm.y + 127 >> 7;
+    ureg u32 s_el = IS_MX ? 1 : 4;
     ws_ap[0] = ptr_add(weight, col_u * chunks, 16);
     ws_ap[1] = has1_u ? ptr_add(ws_ap[0], chunks, 16) : ws_ap[0];
     ws_ap[2] = ptr_add(scale, col_u * sc_cols, s_el);
@@ -373,7 +373,7 @@ macro idx_exact_stage_rows(MODE, rctx, udims, s_rows, s_krows) {
     preexit();
 }
 @pdl @concept(linear) template kernel[IDX_BLK256, REGS] index_q_mma_skip_tpl<TILE_M, WARPS_M, TILE_N, STAGES,
-    DYN_SMEM, HAS_RATIO, REGS>(global u32* weight, global u32* activation, global u32* output,
+    DYN_SMEM, HAS_RATIO, REGS, K0>(global u32* weight, global u32* activation, global u32* output,
         global u32* seq_of_row, global u32* ctx_len, global u32* positions, u32 rows, u32 k_dim, u32 n_dim,
             if (HAS_RATIO == 1) u32 index_ratio, u32 limit) {
     if constexpr (DYN_SMEM == 0) {
@@ -393,8 +393,7 @@ macro idx_exact_stage_rows(MODE, rctx, udims, s_rows, s_krows) {
             reg u32 val = 0;
             if constexpr (HAS_RATIO == 1) {
                 reg u32x2 rr_u2_;
-                rr_u2_[0] = row0 + tid;
-                rr_u2_[1] = index_ratio;
+                seed_pair(row0 + tid, index_ratio, rr_u2_);
                 idx_row_blocks(seq_of_row, ctx_len, positions, rr_u2_, val);
             } else {
                 row_active_keys(row0 + tid, seq_of_row, ctx_len, positions, val);
@@ -416,16 +415,16 @@ macro idx_exact_stage_rows(MODE, rctx, udims, s_rows, s_krows) {
     reg u32 wm = WARPS_M == 2 ? wid >> 2 : wid >> 1;
     reg u32 wn = wid & 8 / WARPS_M - 1;
     reg u32 wm_r0 = wm << 4;
-    reg u32 wn_n0 = wn * (TILE_N / (8 / WARPS_M));
-    reg f32x4 acc_g[TILE_N / (8 / WARPS_M) / 8];
+    reg u32 wn_n0 = wn * K0;
+    reg f32x4 acc_g[K0 / 8];
     reg f32x4 acc_u[1];
     acc_u[0] = pack_f32x4(0.0f, 0.0f, 0.0f, 0.0f);
-    unroll (z = 0..TILE_N / (8 / WARPS_M) / 8) {
+    unroll (z = 0..K0 / 8) {
         acc_g[z] = pack_f32x4(0.0f, 0.0f, 0.0f, 0.0f);
     }
-    qmma_setup_and_run(STAGES, 0, TILE_M, TILE_N, IDX_BLK256, WARPS_M, DYN_SMEM, DYN_SMEM == 0 ? smem : 0,
-        activation, weight, row0, col0, rows, k_dim, n_dim, tid, wm_r0, wn_n0, lane, acc_g, acc_u);
-    unroll (j = 0..TILE_N / (8 / WARPS_M) / 8) {
+    qmma_setup_and_run(STAGES, 0, TILE_M, TILE_N, IDX_BLK256, WARPS_M, DYN_SMEM, DYN_SMEM ? 0 : smem, activation,
+        weight, row0, col0, rows, k_dim, n_dim, tid, wm_r0, wn_n0, lane, acc_g, acc_u);
+    unroll (j = 0..K0 / 8) {
         reg u32 r0 = row0 + wm_r0 + (lane >> 2);
         reg u32 c0 = col0 + wn_n0 + (j << 3) + ((lane & 3) << 1);
         qmma_store_ij(0, output, r0, r0 + 8, c0, rows, n_dim, acc_g[j], acc_u[0]);
@@ -488,11 +487,11 @@ macro idx_q_mma_consume(CODEC, TILE_M, scale, ccfg, acc) {
             ccfg[4], ccfg[5], ccfg.y, ccfg.z, scale, ccfg.w, ccfg[6], lane, acc);
     }
 }
-@pdl @concept(linear) template kernel[IDX_BLK256, REGS] hy4_index_q_mma_skip_tpl<CODEC, TILE_M,
-    REGS>(global u8* weight, if (CODEC != 0) global u8* scale, global u32* activation, global u32* output,
+@pdl @concept(linear) template kernel[IDX_BLK256, REGS] hy4_index_q_mma_skip_tpl<CODEC, TILE_M, REGS,
+    K1>(global u8* weight, if (CODEC != 0) global u8* scale, global u32* activation, global u32* output,
         global u32* seq_of_row, global u32* ctx_len, global u32* positions, u32 rows, u32 k_dim, u32 n_dim,
             u32 limit) {
-    shared u32 smem[(TILE_M << 5) * (1 + (CODEC + 1 >> 1)) + 4096];
+    shared u32 smem[(TILE_M << 5) * K1 + 4096];
     shared u32 s_any[1];
     acqbulk();
     reg u32 row0 = ctaid_y() * TILE_M;
@@ -527,7 +526,7 @@ macro idx_q_mma_consume(CODEC, TILE_M, scale, ccfg, acc) {
         acc[z] = pack_f32x4(0.0f, 0.0f, 0.0f, 0.0f);
     }
     reg u32 cur = 0;
-    reg u32 sb_sz = (TILE_M << 7) * (1 + (CODEC + 1 >> 1)) + 8192;
+    reg u32 sb_sz = (TILE_M << 7) * K1 + 8192;
     reg u32x8 icfg;
     icfg[1] = row0;
     icfg[2] = col0;

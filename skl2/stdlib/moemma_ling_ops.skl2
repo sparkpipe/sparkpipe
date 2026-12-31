@@ -168,9 +168,7 @@ macro moemma_ling_exp_dot(CFG, ptrs, crd, a_out) {
     }
     if (tid == 0) {
         reg u64 rp[3];
-        rp[0] = route_expert;
-        rp[1] = route_packed_row;
-        rp[2] = route_weight;
+        seed_trio(route_expert, route_packed_row, route_weight, rp);
         reg u32 rc[4];
         put_quad(row << 3, 8, local_experts, 0, rc);
         moemma_stage_row_wt(rp, s_exp, s_pr, s_wt, rc);
@@ -188,14 +186,12 @@ macro moemma_ling_exp_dot(CFG, ptrs, crd, a_out) {
     ureg u32 count = lds32(s_cnt, 0);
     reg f32 tot0 = 0.0f;
     reg f32 tot1 = 0.0f;
-    ureg u32 chunks = IS_FP8 == 1 ? k_dim >> 4 : k_dim >> 3;
+    ureg u32 chunks = IS_FP8 ? k_dim >> 4 : k_dim >> 3;
     ureg u32 sc_str = k_dim >> 7;
     ureg u32 w_after = flags >> 2 & 1;
     for (ureg u32 kk = 0; kk < count; kk += 1) {
         reg u64 ep[3];
-        ep[0] = w2;
-        ep[1] = s2;
-        ep[2] = ptr_add(expert_act, lds32(s_pr, kk), k_dim << 1);
+        seed_trio(w2, s2, ptr_add(expert_act, lds32(s_pr, kk), k_dim << 1), ep);
         reg u32 ec[5];
         put_quad(lds32(s_exp, kk) * n_dim + sc_c, has1, chunks, sc_str, ec);
         ec[4] = sub;
@@ -275,7 +271,7 @@ macro moemma_ling_load_tile(CFG, act, s_src, s_act, crd) {
     REGS>(global u8* w1, global f32* s1, global u8* w3, global f32* s3, global u32* act,
         global f32* packed_weight, global u32* active_experts, global u32* group_row_offset,
             global u32* route_src, global u16* output, u32 k_dim, u32 n_dim, u32 flags, f32 limit) {
-    shared u32 s_act[4 * (IS_FP8 == 1 ? 256 : 128)];
+    shared u32 s_act[4 * (IS_FP8 ? 256 : 128)];
     shared u32 s_src[4];
     acqbulk();
     ureg u32 eb[3];
@@ -285,22 +281,18 @@ macro moemma_ling_load_tile(CFG, act, s_src, s_act, crd) {
     ureg u32 col0 = (ctaid_x() * (THREADS >> 5) + warp_id()) * CPG;
     ureg u32 vc = col0 < n_dim ? 1 : 0;
     ureg u32 has1 = CPG == 2 ? col0 + 1 < n_dim ? 1 : 0 : 0;
-    ureg u32 chunks = IS_FP8 == 1 ? k_dim >> 4 : k_dim >> 3;
+    ureg u32 chunks = IS_FP8 ? k_dim >> 4 : k_dim >> 3;
     ureg u32 sc_str = k_dim >> 7;
     ureg u32 rb = eb[0] * n_dim + vc * col0;
     ureg u32 wo1 = has1 * chunks;
     reg u64 ws_g0[2];
-    ws_g0[0] = ptr_add(w1, rb * chunks, 16);
-    ws_g0[1] = s1;
+    seed_pair(ptr_add(w1, rb * chunks, 16), s1, ws_g0);
     reg u64 ws_u0[2];
-    ws_u0[0] = ptr_add(w3, rb * chunks, 16);
-    ws_u0[1] = s3;
+    seed_pair(ptr_add(w3, rb * chunks, 16), s3, ws_u0);
     reg u64 ws_g1[2];
-    ws_g1[0] = ptr_add(ws_g0[0], wo1, 16);
-    ws_g1[1] = s1;
+    seed_pair(ptr_add(ws_g0[0], wo1, 16), s1, ws_g1);
     reg u64 ws_u1[2];
-    ws_u1[0] = ptr_add(ws_u0[0], wo1, 16);
-    ws_u1[1] = s3;
+    seed_pair(ptr_add(ws_u0[0], wo1, 16), s3, ws_u1);
     for (ureg u32 r0 = eb[1]; r0 < eb[2]; r0 += 4) {
         ureg u32 cnt = eb[2] - r0 < 4 ? eb[2] - r0 : 4;
         if (tid < cnt) {
@@ -375,7 +367,7 @@ macro moemma_ling_load_tile(CFG, act, s_src, s_act, crd) {
     reg u32 col0 = (ctaid_x() * (256 / LANES) + grp) * CPG;
     reg u32 vc = col0 < n_dim ? 1 : 0;
     reg u32 has1 = CPG == 2 ? col0 + 1 < n_dim ? 1 : 0 : 0;
-    ureg u32 chunks = IS_FP8 == 1 ? k_dim >> 4 : k_dim >> 3;
+    ureg u32 chunks = IS_FP8 ? k_dim >> 4 : k_dim >> 3;
     ureg u32 sc_str = k_dim >> 7;
     ureg u32 act_v = k_dim >> 3;
     reg u32 rb = eb[0] * n_dim + (vc ? col0 : 0);

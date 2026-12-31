@@ -211,11 +211,9 @@ macro moemma_cell_set_tc_hi(sb, wb, ts, end_v, tc) {
         moemma_cell_active_grp(slice_cells >> 3, active_experts, group_row_offset, ag);
     }
     ureg u32 bl[2];
-    bl[0] = 0;
-    bl[1] = 0;
+    seed_pair(0, 0, bl);
     if constexpr (IS_W1 == 1) {
-        bl[0] = f32_as_u32(beta);
-        bl[1] = f32_as_u32(lin_beta);
+        seed_pair(f32_as_u32(beta), f32_as_u32(lin_beta), bl);
     }
     if constexpr (CHUNKS == 2 || IS_W1 == 0 && CHUNKS == 1) {
         ureg u32 n_block = shfl_idx(ag[0], 0);
@@ -358,8 +356,7 @@ macro moemma_cell_skinny_loop(BATCH, ptrs, srow, crd, acc) {
     reg u32 sub = lane & 15;
     reg u32 half = lane >> 4;
     reg u64 ptrs[2];
-    ptrs[0] = ptr_add(ptr_add(weight, group, group_bytes), half * cells_param + nb, 272);
-    ptrs[1] = activation;
+    seed_pair(ptr_add(ptr_add(weight, group, group_bytes), half * cells_param + nb, 272), activation, ptrs);
     ureg u32 t0 = k_tiles * wid >> 2;
     ureg u32 t1 = k_tiles * (wid + 1) >> 2;
     ureg u32 t_str = (cells_param << 1) * 272;

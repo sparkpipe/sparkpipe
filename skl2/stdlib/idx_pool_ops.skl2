@@ -92,10 +92,8 @@ macro idx_d41_skip_mode(mask_p, ucfg, blk, out_skip, ucfg_12) {
         stage_pvec(d41_sm, 4096 + tid * 4, qbase, tid);
         stage_pvec(d41_sm, 4096 + (tid + 256) * 4, qbase, tid + 256);
         reg u64 hw = ptr_add(head_weight, row * 32, 2);
-        wf[0] = bf16_lo(ldg16_persist(ptr_add(hw, grp, 2)));
-        wf[1] = bf16_lo(ldg16_persist(ptr_add(hw, grp + 8, 2)));
-        wf[2] = bf16_lo(ldg16_persist(ptr_add(hw, 16 + grp, 2)));
-        wf[3] = bf16_lo(ldg16_persist(ptr_add(hw, 24 + grp, 2)));
+        put_quad(bf16_lo(ldg16_persist(ptr_add(hw, grp, 2))), bf16_lo(ldg16_persist(ptr_add(hw, grp + 8, 2))),
+            bf16_lo(ldg16_persist(ptr_add(hw, 16 + grp, 2))), bf16_lo(ldg16_persist(ptr_add(hw, 24 + grp, 2))), wf);
         barrier();
     }
     reg u32 ucfg[15];
@@ -105,10 +103,7 @@ macro idx_d41_skip_mode(mask_p, ucfg, blk, out_skip, ucfg_12) {
     pull_when((fork_positions[0] | fork_positions[1]) != 0, fork_positions, row, ucfg[6]);
     ucfg[7] = 0;
     pull_when((slot_offsets[0] | slot_offsets[1]) != 0, slot_offsets, row, ucfg[7]);
-    ucfg[8] = page_slots;
-    ucfg[9] = slot_bytes;
-    ucfg[10] = row;
-    ucfg[11] = score_stride;
+    pack_mid(page_slots, slot_bytes, row, score_stride, ucfg);
     ucfg[12] = block_stride;
     ucfg[13] = block_mask[0] | block_mask[1];
     ucfg[14] = dense_limit;
@@ -328,12 +323,8 @@ macro gpool_resolve_1d(idx_view, scores, ucfg, gp_st, out_valid) {
     rq_set_quad(ptrs, query_bf16, hw_bf16, ape_f32, scores);
     ptrs[4] = pack_u32x2(f32_as_u32(sm_scale), f32_as_u32(h_scale));
     reg u32 ucfg[10];
-    ucfg[0] = seq;
-    ucfg[1] = row;
-    ucfg[4] = pools;
-    ucfg[5] = ctx;
-    ucfg[6] = local_stride;
-    ucfg[7] = has_fk;
+    seed_pair(seq, row, ucfg);
+    fill_high(pools, ctx, local_stride, has_fk, ucfg);
     ucfg[8] = fk;
     ucfg[9] = soff;
     if constexpr (STRIDE == 0) {

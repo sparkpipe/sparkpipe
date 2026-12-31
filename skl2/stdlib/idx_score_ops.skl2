@@ -118,11 +118,9 @@ macro idx_wscore_tile(HT_MODE, s_q, index_view, uptrs, ucfg) {
     bound = shfl_idx(b_r, 0);
     guard_cta(dense_limit && bound <= dense_limit);
     ureg u64 fptrs[2];
-    fptrs[0] = fork_pos;
-    fptrs[1] = slot_off_p;
+    seed_pair(fork_pos, slot_off_p, fptrs);
     ureg u32 row_ss[2];
-    row_ss[0] = row;
-    row_ss[1] = score_stride;
+    seed_pair(row, score_stride, row_ss);
     ureg u32 pu[7];
     seed_trio(param_u32(index_view, 40), param_u32(index_view, 44), param_u32(index_view, 48), pu);
     reg u32 b_r_a = bound;
@@ -157,10 +155,7 @@ macro idx_wscore_tile(HT_MODE, s_q, index_view, uptrs, ucfg) {
     ucfg[4] = pu[5];
     ucfg[5] = pu[6];
     ucfg[7] = pu[3];
-    ucfg[8] = bound;
-    ucfg[9] = row;
-    ucfg[10] = score_stride;
-    ucfg[11] = shfl_idx(f32_as_u32(qk_scale), 0);
+    pack_mid(bound, row, score_stride, shfl_idx(f32_as_u32(qk_scale), 0), ucfg);
     if constexpr (ROWS_PER_BLK == 1) {
         ureg u32 ut0 = (ctaid_x() << 3) + wid;
         ureg u32 uts = grid_x() << 3;
@@ -348,9 +343,7 @@ macro idx_score_tile(PK_RW, index_view, ptrs, ucfg) {
     ureg u32 wid = warp_id();
     guard_cta((scores[0] | scores[1]) == 0 || row >= rows);
     ureg u32 ucfg[13];
-    ucfg[0] = 0xFFFFFFFF;
-    ucfg[1] = 0xFFFFFFFF;
-    ucfg[2] = 0;
+    seed_trio(0xFFFFFFFF, 0xFFFFFFFF, 0, ucfg);
     ucfg[4] = 0;
     ucfg[5] = 0;
     ureg u32 pk_ok = 1;
@@ -398,14 +391,8 @@ macro idx_score_tile(PK_RW, index_view, ptrs, ucfg) {
         pull_when((fp2.x | fp2.y) != 0, fp2, in_cfg[0], so_);
     }
     seed_trio(shfl_idx(sv_.x, 0), shfl_idx(fk_, 0), shfl_idx(so_, 0), ucfg);
-    ucfg[4] = shfl_idx(bnd_, 0);
-    ucfg[5] = shfl_idx(sv_.y == 1 ? 1 : 0, 0);
-    ucfg[6] = index_heads;
-    ucfg[7] = index_dim;
-    ucfg[8] = 0;
-    ucfg[9] = 0;
-    ucfg[10] = row;
-    ucfg[11] = score_stride;
+    fill_high(shfl_idx(bnd_, 0), shfl_idx(sv_.y == 1 ? 1 : 0, 0), index_heads, index_dim, ucfg);
+    pack_mid(0, 0, row, score_stride, ucfg);
     ucfg[12] = 0x3F800000;
     ureg u64 ptrs[5];
     rq_set_quad(ptrs, 0, 0, ptr_add(index_query, row * ucfg[6] * ucfg[7], IS_PACKED == 2 ? 1 : 2), head_weight);

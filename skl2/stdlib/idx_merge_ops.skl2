@@ -228,12 +228,11 @@ macro idx_merge_radix_step(pass_i, ptrs, rcfg, mrg_sm, s_st) {
     }
     barrier();
 }
-@pdl @concept(route_topk) template kernel[IDX_BLK256, 80] idx_merge_topk_tpl<IS_SELECT>(global u32* gathered,
-    global u32* selected, if (IS_SELECT == 1) global u32* seq_of_row, if (IS_SELECT == 1) global u32* ctx_len,
-        if (IS_SELECT == 1) global u32* row_pos, if (IS_SELECT == 1) global u32* error, u64 rank_stride,
-            u32 degree, if (IS_SELECT == 1) u32 grain, u32 keep, if (IS_SELECT == 0) u32 positions, u32 k,
-                if (IS_SELECT == 0) u32 fill, if (IS_SELECT == 1) u32 dense_limit,
-                    if (IS_SELECT == 1) u32 row_words) {
+@pdl @concept(route_topk) template kernel[IDX_BLK256, 80] idx_merge_topk_tpl<IS_SELECT, K0>(global u32* gathered,
+    global u32* selected, if (K0) global u32* seq_of_row, if (K0) global u32* ctx_len,
+        if (K0) global u32* row_pos, if (K0) global u32* error, u64 rank_stride, u32 degree, if (K0) u32 grain,
+            u32 keep, if (IS_SELECT == 0) u32 positions, u32 k, if (IS_SELECT == 0) u32 fill,
+                if (K0) u32 dense_limit, if (K0) u32 row_words) {
     shared u32 mrg_sm[4112];
     shared u32 s_st[12];
     reg u32 row = ctaid_x();
@@ -332,7 +331,7 @@ macro idx_merge_radix_step(pass_i, ptrs, rcfg, mrg_sm, s_st) {
     }
     amax = warp_max(amax);
     reg f32 ratio = 0.0f;
-    div_nr1_f32(maxf(amax, IS_QUERY == 1 ? 1.0e-10f : 1.0e-4f), 448.0f, 1.0f / 448.0f, ratio);
+    div_nr1_f32(maxf(amax, IS_QUERY ? 1.0e-10f : 1.0e-4f), 448.0f, 1.0f / 448.0f, ratio);
     reg f32 sc = u32_as_f32(f32_as_u32(ratio) + 0x007FFFFF & 0xFF800000);
     reg f32 inv_s = u32_as_f32(0x7F000000 - f32_as_u32(sc));
     reg u64 dp = ptr_add(dst_fp8, item * index_dim + lane * per_lane, 1);

@@ -318,8 +318,7 @@ macro idx_dot_relu_score(H_CONST, shared_q, key_ptr, dims, out_sc) {
     reg u32 tid = tid_x();
     reg u32 g_step = grid_x() << 8;
     reg u32x2 dims;
-    dims[0] = h_dim;
-    dims[1] = d_dim;
+    seed_pair(h_dim, d_dim, dims);
     if constexpr (IS_GATH == 1) {
         guard_cta(local_row >= chunk_rows);
         reg u32 row = first_row + local_row;
@@ -345,8 +344,7 @@ macro idx_dot_relu_score(H_CONST, shared_q, key_ptr, dims, out_sc) {
         reg u32 seq = ldg32_persist(ptr_add(seq_of_row, row, 4));
         reg u32 blocks = 0;
         ureg u32x2 rr_u1_;
-        rr_u1_[0] = row;
-        rr_u1_[1] = index_ratio;
+        seed_pair(row, index_ratio, rr_u1_);
         idx_row_blocks(seq_of_row, ctx_len, positions, rr_u1_, blocks);
         guard_cta(blocks <= index_blocks);
         reg u32 deg = param_u32(kv_view, 40);
@@ -394,8 +392,7 @@ macro idx_dot_relu_score(H_CONST, shared_q, key_ptr, dims, out_sc) {
     reg u32 row = ctaid_x();
     reg u32 blocks = 0;
     ureg u32x2 rr_u2_;
-    rr_u2_[0] = row;
-    rr_u2_[1] = index_ratio;
+    seed_pair(row, index_ratio, rr_u2_);
     idx_row_blocks(seq_of_row, ctx_len, positions, rr_u2_, blocks);
     reg u32 local_cnt = 0;
     kv_shard_local_keys(degree, rank, grain, blocks, local_cnt);
@@ -592,8 +589,7 @@ macro idx_gath_chunk_fill(gathered, fcfg, rs, rdx_sm) {
         row = ctaid_x();
         tid = tid_x();
         ureg u32x2 rr_u3_;
-        rr_u3_[0] = row;
-        rr_u3_[1] = index_ratio;
+        seed_pair(row, index_ratio, rr_u3_);
         idx_row_blocks(seq_of_row, ctx_len, positions, rr_u3_, blocks);
         reg u64 row_mask = ptr_add(mask, row * mask_words, 4);
         if (blocks <= index_blocks) {

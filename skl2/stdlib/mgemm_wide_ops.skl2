@@ -431,7 +431,7 @@ macro mgemm_qskin_bf(STAGES, weight, a_src, cfg, acc) {
     qmma_run_pipeline(STAGES, 0, 1, 2, 2, 4, 12288, cfg[1] >> 6, cfg[8], a_sm2, b_sm, a_src, b_src, cfg[7], bm,
         a_off, bg_off, bu_off, a0, a1, bg0, bg1, bu0, bu1, acc, acc_u);
 }
-@pdl @concept(linear) template kernel[128, REGS] mgemm_qskinny_tpl<CODEC, STAGES, REGS>(global u8* weight,
+@pdl @concept(linear) template kernel[128, REGS] mgemm_qskinny_tpl<CODEC, STAGES, REGS, K0>(global u8* weight,
     global u16* act, global u16* out_bf16, global f32* out_f32, global u16* accum_bf16, global u8* scale_data,
         global f32* scale_global, global u32* group_row_offset, u32 sc_row_stride, u32 sc_row_grp, u32 rows,
             u32 in_dim, u32 out_dim, u32 out_row_stride, u32 out_col_off) {
@@ -506,7 +506,7 @@ macro mgemm_qskin_bf(STAGES, weight, a_src, cfg, acc) {
             mgemm_qskin_iss(CODEC, lcfg, ab_src, pack_u32x2(sp_, kt_ + STAGES - 1));
             qmma_adv_stage(STAGES, 6144, sp_);
             ldgdepbar();
-            mgemm_qcons_tile(CODEC << 16 | 1 << 8 | 4, sc_out, pack_u32x4(sc_, a_off0, b_smr.w, 0), bsw, acc);
+            mgemm_qcons_tile(K0, sc_out, pack_u32x4(sc_, a_off0, b_smr.w, 0), bsw, acc);
             qmma_adv_stage(STAGES, 6144, sc_);
             kt_ += 1;
         }
@@ -515,7 +515,7 @@ macro mgemm_qskin_bf(STAGES, weight, a_src, cfg, acc) {
                 mgemm_qload_sc(CODEC, ptrs[1], pack_u32x4(sc_row_stride, sc_rv0[5], kt_, 0), sc_rv0, sc_out);
                 depbar_le(STAGES - 2 - dr_);
                 barrier();
-                mgemm_qcons_tile(CODEC << 16 | 1 << 8 | 4, sc_out, pack_u32x4(sc_, a_off0, b_smr.w, 0), bsw, acc);
+                mgemm_qcons_tile(K0, sc_out, pack_u32x4(sc_, a_off0, b_smr.w, 0), bsw, acc);
                 qmma_adv_stage(STAGES, 6144, sc_);
                 kt_ += 1;
             }

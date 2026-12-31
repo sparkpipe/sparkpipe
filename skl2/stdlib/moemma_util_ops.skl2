@@ -438,8 +438,8 @@ macro moemma_bf_run_tile(CFG, ptrs, dim) {
     dim[11] = 0;
     if constexpr (IS_SHARED == 1) {
         put_quad(0, ctaid_y() * TILE_M, rows, ctaid_x() << 6, dim);
-        moemma_bf_run_tile((FIXED_G5N == 1 ? 3 : 5) << 21 | 1 << 20 | 3 << 16 | WARPS_M << 12 | TILE_M >> 4
-            << 8 | 4 << 4 | THREADS >> 5, ptrs, dim);
+        moemma_bf_run_tile((FIXED_G5N ? 3 : 5) << 21 | 1 << 20 | 3 << 16 | WARPS_M << 12 | TILE_M >> 4 << 8
+            | 4 << 4 | THREADS >> 5, ptrs, dim);
     } else {
         ptrs[1] = route_src;
         reg u32 exps = G5N_EXPERTS;
@@ -452,8 +452,8 @@ macro moemma_bf_run_tile(CFG, ptrs, dim) {
             reg u32 tv[4];
             moemma_tile_lookup(M_SHIFT, group_row_offset, tile_prefix, pack_u32x4(exps, tile, 2, 0), tv);
             put_quad(tv[0], tv[1], tv[2], tv[3] << 6, dim);
-            moemma_bf_run_tile((FIXED_G5N == 1 ? 2 : 4) << 21 | 1 << 20 | 3 << 16 | WARPS_M << 12 | TILE_M
-                >> 4 << 8 | 4 << 4 | THREADS >> 5, ptrs, dim);
+            moemma_bf_run_tile((FIXED_G5N ? 2 : 4) << 21 | 1 << 20 | 3 << 16 | WARPS_M << 12 | TILE_M >> 4 << 8
+                | 4 << 4 | THREADS >> 5, ptrs, dim);
             sync_when(tile + gdim < total_tiles);
         }
     }

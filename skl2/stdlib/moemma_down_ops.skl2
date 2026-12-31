@@ -283,10 +283,7 @@ macro moemma_gfn_down_bf_step(CFG, ptrs, st, acc) {
         st[k_] = tv[k_];
         st[4 + k_] = 0;
     }
-    st[8] = exps;
-    st[9] = hid;
-    st[10] = n_tiles_slice;
-    st[11] = col_offset;
+    pack_mid(exps, hid, n_tiles_slice, col_offset, st);
     st[13] = total_tiles;
     st[15] = 0;
     st[17] = wm_r0;
@@ -297,8 +294,7 @@ macro moemma_gfn_down_bf_step(CFG, ptrs, st, acc) {
     ptrs[4] = inter_in;
     ptrs[5] = out_bf16;
     ureg u64 ip[2];
-    ip[0] = exp_w2;
-    ip[1] = inter_in;
+    seed_pair(exp_w2, inter_in, ip);
     if constexpr (C.code == 1) {
         ptrs[3] = exp_s2;
         reg u32 ic0[7];

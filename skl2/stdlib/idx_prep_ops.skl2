@@ -13,7 +13,7 @@ import "stdlib/idx_radix_ops.skl2";
     guard_cta(row >= rows);
     reg u32 lane = lane_id();
     reg u32 d_v = d_dim >> 3;
-    reg u64 src_row = ptr_add(index_qk, row * (Q_ONLY == 1 ? h_dim * d_v : (h_dim + 1) * d_v), 16);
+    reg u64 src_row = ptr_add(index_qk, row * (Q_ONLY ? h_dim * d_v : (h_dim + 1) * d_v), 16);
     if (warp_id() < h_dim) {
         if ((ctx_len[0] | ctx_len[1]) != 0) {
             ureg u32x4 bnds_;

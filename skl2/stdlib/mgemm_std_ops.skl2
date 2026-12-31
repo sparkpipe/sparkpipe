@@ -538,10 +538,7 @@ macro mgemm_qrun_grp(CFG, smem, ptrs, st, dims) {
     ureg u32 u_grp = shfl_idx(st[6], 0);
     ureg u64 ptrs[8];
     rq_set_quad(ptrs, act, src_map, frame_error, ptr_add(weight, u_grp << 4, w_grp_chunks));
-    ptrs[4] = out_bf16;
-    ptrs[5] = out_f32;
-    ptrs[6] = accum_bf16;
-    ptrs[7] = scale_data;
+    fill_high(out_bf16, out_f32, accum_bf16, scale_data, ptrs);
     if constexpr (CODEC == 1) {
         ptrs[7] = ptr_add(scale_data, u_grp, sc_grp_stride << 2);
     }
@@ -607,10 +604,7 @@ macro mgemm_qrun_grp(CFG, smem, ptrs, st, dims) {
         }
         ureg u32 dq[9];
         rq_set_quad(dq, sc_row_stride, sc_row_grp, src_row_count, in_dim);
-        dq[4] = out_dim;
-        dq[5] = out_row_stride;
-        dq[6] = out_col_off;
-        dq[7] = shfl_idx(f32_as_u32(gsc), 0);
+        fill_high(out_dim, out_row_stride, out_col_off, shfl_idx(f32_as_u32(gsc), 0), dq);
         mgemm_qrun_grp(CODEC << 8 | STAGES, smem, ptrs, st, dq);
     }
     preexit();

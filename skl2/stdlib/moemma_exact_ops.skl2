@@ -316,10 +316,7 @@ macro moemma_gfn_sh_pair(CFG, ptrs, partial, crd) {
         }
         reg u32 crd[8];
         put_quad(hid, 128, ctaid_x() << 1, r0, crd);
-        crd[4] = cnt;
-        crd[5] = warp_id();
-        crd[6] = lane_id();
-        crd[7] = tid_x();
+        fill_high(cnt, warp_id(), lane_id(), tid_x(), crd);
         moemma_gfn_sh_pair((C.code == 1 ? 1 : 0) << 8 | FIXED_G5N << 4 | MAX_R, ptrs, partial, crd);
     }
     preexit();
@@ -345,10 +342,7 @@ macro moemma_gfn_sh_pair(CFG, ptrs, partial, crd) {
         put_quad(shared_w1, shared_w1, act, shared_inter_out, ptrs);
         reg u32 crd[8];
         put_quad(hid, inter, ctaid_x() - exp_blks << 1, 0, crd);
-        crd[4] = 1;
-        crd[5] = wid;
-        crd[6] = lane;
-        crd[7] = tid;
+        fill_high(1, wid, lane, tid, crd);
         if constexpr (FIXED_G5N == 0 && C.code == 1) {
             ptrs[1] = shared_s1;
             moemma_gfn_sh_pair(1 << 8 | 1, ptrs, partial, crd);
@@ -368,23 +362,17 @@ macro moemma_gfn_sh_pair(CFG, ptrs, partial, crd) {
     reg u32 srow[1];
     srow[0] = 0;
     reg f32 acc_ug[2];
-    acc_ug[0] = 0.0f;
-    acc_ug[1] = 0.0f;
+    seed_pair(0.0f, 0.0f, acc_ug);
     ureg u32 exp = ldg32_persist(ptr_add(route_expert, slot, 4));
     ureg u32 exps = 1;
     if constexpr (C.code == 3) {
         exps = experts_in;
     }
     reg u64 ep[3];
-    ep[0] = exp_w1;
-    ep[1] = exp_s1;
-    ep[2] = act;
+    seed_trio(exp_w1, exp_s1, act, ep);
     reg u32 uc[8];
     put_quad(exp, exps, exp * (inter << 1), hid, uc);
-    uc[4] = inter;
-    uc[5] = ch;
-    uc[6] = lane;
-    uc[7] = 1;
+    fill_high(inter, ch, lane, 1, uc);
     moemma_gfn_up_dots(C.code << 8 | 1, ep, srow, uc, acc_ug);
     reg f32 su = warp_sum(acc_ug[0]);
     reg f32 sg = warp_sum(acc_ug[1]);
@@ -544,9 +532,7 @@ macro moemma_gfn_fin_sh_nvfp(shared_w2, s_inter, out_row, lane, out_sdot) {
     reg f32 acc = 0.0f;
     ureg u32 w_str = C.code == 1 ? 128 : C.code == 3 ? 64 : 256;
     ureg u64 ptrs[3];
-    ptrs[0] = exp_w2;
-    ptrs[1] = exp_s2;
-    ptrs[2] = exp_s2;
+    seed_trio(exp_w2, exp_s2, exp_s2, ptrs);
     if constexpr (C.code == 3) {
         ptrs[2] = ptr_add(exp_s2, experts_in, 4);
     }
@@ -561,8 +547,7 @@ macro moemma_gfn_fin_sh_nvfp(shared_w2, s_inter, out_row, lane, out_sdot) {
     sw_pre[1] = sw_pre[0];
     reg f32 sw_sc = 1.0f;
     reg u64 sh_p[2];
-    sh_p[0] = shared_w2;
-    sh_p[1] = shared_w2;
+    seed_pair(shared_w2, shared_w2, sh_p);
     if constexpr (FIXED_G5N == 0 && C.code == 1) {
         sh_p[1] = shared_s2;
     }
@@ -595,8 +580,7 @@ macro moemma_gfn_fin_sh_nvfp(shared_w2, s_inter, out_row, lane, out_sdot) {
         moemma_gfn_fin_sh_nvfp(shared_w2, s_inter, out_row, lane, sdot);
     } else {
         reg f32 sc_sd[2];
-        sc_sd[0] = sw_sc;
-        sc_sd[1] = 0.0f;
+        seed_pair(sw_sc, 0.0f, sc_sd);
         moemma_gfn_fin_sh_reg(FIXED_G5N << 4 | C.code, s_inter, sw_pre, lane, sc_sd);
         sdot = sc_sd[1];
     }
@@ -619,8 +603,8 @@ macro moemma_gfn_fin_sh_nvfp(shared_w2, s_inter, out_row, lane, out_sdot) {
         hid = hidden_in;
     }
     reg u32 tid = tid_x();
-    reg u32 lane = IS_FP8 == 1 ? tid & 7 : tid & 15;
-    reg u32 out_col = IS_FP8 == 1 ? (ctaid_x() << 5) + (tid >> 3) : (ctaid_x() << 4) + (tid >> 4);
+    reg u32 lane = IS_FP8 ? tid & 7 : tid & 15;
+    reg u32 out_col = IS_FP8 ? (ctaid_x() << 5) + (tid >> 3) : (ctaid_x() << 4) + (tid >> 4);
     reg u32 r0 = ctaid_y() << 3;
     reg u32 cnt = r0 < rows ? rows - r0 < 8 ? rows - r0 : 8 : 0;
     guard_cta(cnt == 0);
@@ -633,7 +617,7 @@ macro moemma_gfn_fin_sh_nvfp(shared_w2, s_inter, out_row, lane, out_sdot) {
         sts32(s_wt, tid, u32_as_f32(ldg32_persist(ptr_add(route_weight, sl, 4))));
     }
     barrier();
-    reg u32x4 sw = ldg128_stream(ptr_add(ptr_add(shared_w2, out_col, IS_FP8 == 1 ? 128 : 256), lane, 16));
+    reg u32x4 sw = ldg128_stream(ptr_add(ptr_add(shared_w2, out_col, IS_FP8 ? 128 : 256), lane, 16));
     reg f32 sw_sc = 1.0f;
     if constexpr (IS_FP8 == 1) {
         sw_sc = u32_as_f32(ldg32_persist(ptr_add(shared_s2, out_col, 4)));

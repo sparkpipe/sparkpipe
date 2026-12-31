@@ -297,7 +297,7 @@ macro moemma_hy_rbr(ECFG, W, in_p, rc) {
     }
 }
 @pdl @concept(moe) @export template kernel[MMOE_BLK256, REGS] moemma_hy_mma_tpl<DUAL, IS_FP8, TILE_M, TILE_N,
-    WARPS_M, WARPS_N, STAGES, REGS>(global u8* w1, global u8* s1, if (DUAL == 1) global u8* w3,
+    WARPS_M, WARPS_N, STAGES, REGS, K0>(global u8* w1, global u8* s1, if (DUAL == 1) global u8* w3,
         if (DUAL == 1) global u8* s3, global u32* act, if (DUAL == 1) global f32* packed_wt,
             if (DUAL == 1) global u32* route_src, global u32* group_row_offset, global u32* out_bf16,
                 u32 local_experts, u32 k_dim, u32 n_dim, if (DUAL == 1) f32 limit) {
@@ -308,10 +308,7 @@ macro moemma_hy_rbr(ECFG, W, in_p, rc) {
     }
     ureg u64 in_p[9];
     put_quad(w1, s1, w1, s1, in_p);
-    in_p[4] = act;
-    in_p[5] = group_row_offset;
-    in_p[6] = group_row_offset;
-    in_p[7] = out_bf16;
+    fill_high(act, group_row_offset, group_row_offset, out_bf16, in_p);
     in_p[8] = out_bf16;
     if constexpr (DUAL == 1) {
         in_p[2] = w3;
@@ -331,8 +328,7 @@ macro moemma_hy_rbr(ECFG, W, in_p, rc) {
         reg u32 sm[3];
         moemma_hy_init_smem(TILE_M, pack_u32x4(wm_r0, tid_x(), lane_id(), 0), sm);
         ureg u64 out_pw[2];
-        out_pw[0] = in_p[7];
-        out_pw[1] = in_p[8];
+        seed_pair(in_p[7], in_p[8], out_pw);
         for (ureg u32 tile = ctaid_x(); tile < total_tiles; tile += grid_x()) {
             ureg u32 rb = 0;
             ureg u32 rl = 0;
@@ -361,10 +357,7 @@ macro moemma_hy_rbr(ECFG, W, in_p, rc) {
                 fc[1] = rb;
                 fc[2] = rl;
                 fc[3] = nbase;
-                fc[4] = tid_x();
-                fc[5] = wn_n0;
-                fc[6] = k_dim;
-                fc[7] = n_dim;
+                fill_high(tid_x(), wn_n0, k_dim, n_dim, fc);
                 fc[8] = lane_id();
                 fc[9] = k_tiles;
                 moemma_hy_fill_ptrs(TILE_M >> 4, DUAL << 18 | IS_FP8 << 17 | TILE_M >> 4 << 8 | TILE_N >> 5,
@@ -383,15 +376,13 @@ macro moemma_hy_rbr(ECFG, W, in_p, rc) {
             ec[11] = k_tiles;
             ec[19] = tile;
             ec[20] = total_tiles;
-            moemma_hy_exec_tile(STAGES << 26 | DUAL << 25 | IS_FP8 << 24 | TILE_M / WARPS_M / 16 << 20 | TILE_N
-                / WARPS_N / 8 << 16 | TILE_M << 8 | TILE_N, all_p, out_pw, ec);
+            moemma_hy_exec_tile(K0, all_p, out_pw, ec);
         }
     } else {
         reg u32 rc[17];
         put_quad(local_experts, k_dim, n_dim, 0, rc);
         rc[16] = lim_u;
-        moemma_hy_rbr(STAGES << 26 | DUAL << 25 | IS_FP8 << 24 | TILE_M / WARPS_M / 16 << 20 | TILE_N / WARPS_N
-            / 8 << 16 | TILE_M << 8 | TILE_N, WARPS_M << 8 | WARPS_N, in_p, rc);
+        moemma_hy_rbr(K0, WARPS_M << 8 | WARPS_N, in_p, rc);
     }
     preexit();
 }

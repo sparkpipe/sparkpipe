@@ -191,16 +191,16 @@ macro moemma_nvfp_pack_ka(M, c_uni, c_thr, ka) {
     reg u32 ok1 = nr1 < output_dim ? 1 : 0;
     reg u64 ab_ptrs[MAX_M_TILES + 4];
     ab_ptrs[MAX_M_TILES + 2] = ptr_add(w1_sc, grp * output_dim * scale_pitch + (ok0 ? nr0 : 0) * scale_pitch, 1);
-    ab_ptrs[MAX_M_TILES + 3] = ptr_add(FUSED == 1 ? w3_sc : w1_sc, grp * output_dim * scale_pitch + (ok1 ? nr1
-        : 0) * scale_pitch, 1);
+    ab_ptrs[MAX_M_TILES + 3] = ptr_add(FUSED ? w3_sc : w1_sc, grp * output_dim * scale_pitch + (ok1 ? nr1 : 0)
+        * scale_pitch, 1);
     reg u32 ka[2 * MAX_M_TILES + 14];
     reg u32 b_valid = 0;
     unroll (u_ = 0..2) {
         reg u32 idx_ = tid + (u_ << 8);
         reg u32 wr_ = idx_ >> 2;
-        reg u32 nr_ = n_base + (FUSED == 1 ? wr_ & 63 : wr_);
+        reg u32 nr_ = n_base + (FUSED ? wr_ & 63 : wr_);
         reg u32 ok_ = nr_ < output_dim ? 1 : 0;
-        reg u64 wb_ = (FUSED == 1 ? wr_ >> 6 : 0) == 0 ? w1 : w3;
+        reg u64 wb_ = (FUSED ? wr_ >> 6 : 0) == 0 ? w1 : w3;
         ka[MAX_M_TILES + u_] = (MAX_M_TILES << 12) + (wr_ << 6) + ((idx_ & 3 ^ wr_ >> 1 & 3) << 4);
         ab_ptrs[MAX_M_TILES + u_] = ok_ ? ptr_add(ptr_add(wb_, grp * output_dim + nr_, input_dim >> 1), (idx_
             & 3) << 4, 1) : wb_;
@@ -230,8 +230,7 @@ macro moemma_nvfp_pack_ka(M, c_uni, c_thr, ka) {
         reg u32 c_b_ = n_base + wn_n0 + ((lane & 3) << 1);
         if constexpr (FUSED == 1) {
             reg u64 sp_[2];
-            sp_[0] = output;
-            sp_[1] = packed_weight;
+            seed_pair(output, packed_weight, sp_);
             moemma_store_up_tile(1 << 16 | MAX_M_TILES << 8 | 1, sp_, pack_u32x4(r_b_, row_end, c_b_,
                 output_dim), acc0, acc1);
         } else {

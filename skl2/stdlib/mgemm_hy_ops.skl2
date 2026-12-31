@@ -203,8 +203,8 @@ macro mgemm_hy_mlin_gen(CFG, STAGES, wsa_ptr, dims, acc) {
     mgemm_hy_store(TILE_M / WARPS_M / 16 << 8 | TILE_N / WARPS_N / 8, param_u64(args, 64 + (kn_0 << 3)), urcl, acc);
     preexit();
 }
-@pdl @concept(linear) template kernel[256, REGS] mgemm_grp_fp_tpl<TILE_M, WARPS_M, STAGES,
-    REGS>(global u8* weight, global u16* act, global u16* out_bf16, global u8* scale_data,
+@pdl @concept(linear) template kernel[256, REGS] mgemm_grp_fp_tpl<TILE_M, WARPS_M, STAGES, REGS,
+    K0>(global u8* weight, global u16* act, global u16* out_bf16, global u8* scale_data,
         global u32* group_row_offset, global u32* src_map, u32 w_grp_chunks, u32 sc_grp_stride, u32 slots,
             u32 groups, u32 in_dim, u32 out_dim) {
     ureg u32 grp = ctaid_y();
@@ -255,8 +255,8 @@ macro mgemm_hy_mlin_gen(CFG, STAGES, wsa_ptr, dims, acc) {
         }
         rgh_2 = am;
         lcfg[6] = rgh_2 | bm << 8;
-        reg f32x4 acc[TILE_M / WARPS_M / 16 * (128 / (8 / WARPS_M) / 8)];
-        mgemm_zero_vec(TILE_M / WARPS_M / 16 * (128 / (8 / WARPS_M) / 8), acc);
+        reg f32x4 acc[K0];
+        mgemm_zero_vec(K0, acc);
         reg u64 bws[3];
         skinny_set_cr3(bws, b_base0, w_ptr, s_ptr);
         mgemm_hy_kloop(STAGES << 26 | 1 << 24 | TILE_M << 16 | 128 << 8 | WARPS_M << 4 | 8 / WARPS_M, a_src, bws,

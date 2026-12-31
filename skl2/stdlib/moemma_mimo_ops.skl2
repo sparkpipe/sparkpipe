@@ -190,9 +190,7 @@ macro moemma_mimo_multi_pair(IS_W13, ptrs, srow, crd) {
     reg u32 sub = lane_id();
     if (tid == 0) {
         reg u64 rp[3];
-        rp[0] = route_expert;
-        rp[1] = route_packed_row;
-        rp[2] = route_weight;
+        seed_trio(route_expert, route_packed_row, route_weight, rp);
         reg u32 rc[4];
         put_quad(row * top_k, top_k, local_experts, 0, rc);
         moemma_stage_row_wt(rp, s_exp, s_pr, s_wt, rc);
@@ -429,7 +427,7 @@ macro moemma_mimo_init_crd(in_d, out_d, w_gc, t_af, crd) {
     crd[19] = w_gc.w;
 }
 @pdl @concept(moe) @export template kernel[MMOE_BLK256, REGS] moemma_mimo_exp_mma_tpl<TILE_M, TILE_N, WARPS_N,
-    WARP_M, WARP_N, MF, NF, A_PT, ACT_PACKED, FUSED_GU, REGS>(global u8* w1, global u8* s1, global u8* w3,
+    WARP_M, WARP_N, MF, NF, A_PT, ACT_PACKED, FUSED_GU, REGS, K0>(global u8* w1, global u8* s1, global u8* w3,
         global u8* s3, global u32* activation, global u32* output, global u32* group_row_offset,
             global u32* route_source_token, u32 groups, u32 input_dim, u32 output_dim) {
     acqbulk();
@@ -466,8 +464,7 @@ macro moemma_mimo_init_crd(in_d, out_d, w_gc, t_af, crd) {
                 pack_u32x2(tid, a_foff), crd);
             put_quad(grp, shfl_idx(ldg32_persist(ptr_add(group_row_offset, grp, 4)) + mt_r * TILE_M, 0),
                 shfl_idx(ldg32_persist(ptr_add(group_row_offset, grp + 1, 4)), 0), shfl_idx(nt_r, 0) * TILE_N, crd);
-            moemma_mimo_run_tile(TILE_M >> 4 << 24 | WARP_N << 18 | MF << 14 | NF << 10 | A_PT << 6
-                | ACT_PACKED << 4 | FUSED_GU, in_p, crd);
+            moemma_mimo_run_tile(K0, in_p, crd);
             sync_when(tile + grid_x() < total_tiles);
         }
     } else {
@@ -488,8 +485,7 @@ macro moemma_mimo_init_crd(in_d, out_d, w_gc, t_af, crd) {
             u32_divmod(tile - dyn_lds32(pbase + grp), n_blocks, mt, nt);
             put_quad(grp, ldg32_persist(ptr_add(group_row_offset, grp, 4)) + mt * TILE_M,
                 ldg32_persist(ptr_add(group_row_offset, grp + 1, 4)), nt * TILE_N, crd);
-            moemma_mimo_run_tile(TILE_M >> 4 << 24 | WARP_N << 18 | MF << 14 | NF << 10 | A_PT << 6
-                | ACT_PACKED << 4 | FUSED_GU, in_p, crd);
+            moemma_mimo_run_tile(K0, in_p, crd);
             sync_when(tile + grid_x() < total_tiles);
         }
     }

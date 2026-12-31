@@ -323,10 +323,7 @@ macro moemma_nvfp_down_col(LANES, ws1, pa, crd, glob) {
     acqbulk();
     ureg u64 u_ptrs[8];
     put_quad(w1, ptr_add(w1_scale_blob, groups, 4), w1, u_ptrs[1], u_ptrs);
-    u_ptrs[4] = act;
-    u_ptrs[5] = 0;
-    u_ptrs[6] = output;
-    u_ptrs[7] = group_row_offset;
+    fill_high(act, 0, output, group_row_offset, u_ptrs);
     if constexpr (IS_W1 == 1) {
         u_ptrs[2] = w3;
         u_ptrs[3] = ptr_add(w3_scale_blob, groups, 4);
@@ -340,29 +337,24 @@ macro moemma_nvfp_down_col(LANES, ws1, pa, crd, glob) {
         u_dim[z_] = z_ == 0 ? k_dim >> 5 : z_ == 1 ? n_dim : groups;
     }
     reg u32 r_ns[2];
-    moemma_skinny_entry(IS_BATCHED << 18 | MMOE_BLK256 << 8 | LANES << 2 | (IS_W1 == 1 ? 0 : 2),
-        group_row_offset, u_ptrs[7], u_dim, r_ns);
+    moemma_skinny_entry(IS_BATCHED << 18 | MMOE_BLK256 << 8 | LANES << 2 | (IS_W1 ? 0 : 2), group_row_offset,
+        u_ptrs[7], u_dim, r_ns);
     bcast_word(w1_scale_blob, u_dim[3], u_dim[6]);
     u_dim[7] = u_dim[6];
     reg u32 crd[12];
-    crd[0] = (u_dim[3] * u_dim[1] + (r_ns[0] < u_dim[1] ? r_ns[0] : 0)) * u_dim[0];
-    crd[1] = r_ns[1];
-    crd[2] = u_dim[0];
+    seed_trio((u_dim[3] * u_dim[1] + (r_ns[0] < u_dim[1] ? r_ns[0] : 0)) * u_dim[0], r_ns[1], u_dim[0], crd);
     crd[5] = r_ns[0];
     if constexpr (IS_W1 == 1) {
         bcast_word(w3_scale_blob, u_dim[3], u_dim[7]);
         if constexpr (IS_BATCHED == 0) {
             reg f32 a13[3];
-            a13[0] = 0.0f;
-            a13[1] = 0.0f;
-            a13[2] = u32_as_f32(crd[0]);
+            seed_trio(0.0f, 0.0f, u32_as_f32(crd[0]), a13);
             moemma_nvfp_up_one(LANES, u_ptrs, u_dim, u_ptrs[4], a13);
             lanes_reduce_sum(LANES, a13[0]);
             lanes_reduce_sum(LANES, a13[1]);
             if (r_ns[1] == 0 && r_ns[0] < u_dim[1]) {
                 reg u64 sp[2];
-                sp[0] = u_ptrs[6];
-                sp[1] = u_ptrs[5];
+                seed_pair(u_ptrs[6], u_ptrs[5], sp);
                 moemma_skinny_store(1, sp, pack_u32x4(ctaid_y(), u_dim[1], r_ns[0], 0), pack_f32x4(a13[0],
                     a13[1], 0.0f, 0.0f));
             }

@@ -181,7 +181,7 @@ macro raon1_rda_loop(desc, sh_buf, st, meta, a_exp) {
             pull_word(param_u64(desc, 80), meta[0] + i_, r_idx_);
         }
         ureg u32 row_ = shfl_idx(r_idx_, 0);
-        if (i_) {
+        if (i_ != 0) {
             barrier();
         }
         rao_rda_stage_qkv(param_u64(desc, 8), param_u64(desc, 24), row_, heads_, sh_buf);

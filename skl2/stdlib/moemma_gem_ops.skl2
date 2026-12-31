@@ -21,10 +21,11 @@ macro moemma_gem_store_act_pair(ptrs, crd, limit, gu) {
     }
 }
 @pdl @concept(moe) @export template kernel[THREADS, REGS] moemma_gem_mma_tpl<FUSED, TILE_M, TILE_N, THREADS,
-    WARPS_M, STAGES, M_SHIFT, REGS>(global u32* w_gate, if (FUSED == 1) global u32* w_up, global u32* act,
-        if (FUSED == 1) global f32* packed_weight, global u32* group_row_offset, global u32* tile_prefix,
-            if (FUSED == 1) global u32* source_row_map, global u32* out_ptr, u32 groups, u32 k_dim, u32 n_dim,
-                if (FUSED == 1) u32 is_gelu, if (FUSED == 1) f32 limit, if (FUSED == 0) u32 stream_out) {
+    WARPS_M, STAGES, M_SHIFT, REGS, K0, K1, K2, K3, K4>(global u32* w_gate, if (FUSED == 1) global u32* w_up,
+        global u32* act, if (FUSED == 1) global f32* packed_weight, global u32* group_row_offset,
+            global u32* tile_prefix, if (FUSED == 1) global u32* source_row_map, global u32* out_ptr, u32 groups,
+                u32 k_dim, u32 n_dim, if (FUSED == 1) u32 is_gelu, if (FUSED == 1) f32 limit,
+                    if (FUSED == 0) u32 stream_out) {
     acqbulk();
     reg u32 total_tiles = ldg32_persist(ptr_add(tile_prefix, groups, 4));
     reg u32 tid = tid_x();
@@ -32,11 +33,10 @@ macro moemma_gem_store_act_pair(ptrs, crd, limit, gu) {
     reg u32 lane = lane_id();
     reg u32 wm_r0 = (THREADS / 32 / WARPS_M == 2 ? wid >> 1 : wid >> 2) * (TILE_M / WARPS_M);
     reg u32 wn_n0 = (wid & THREADS / 32 / WARPS_M - 1) * (TILE_N / (THREADS / 32 / WARPS_M));
-    reg u32 a_off[TILE_M / WARPS_M / 16];
-    reg u32 bg_off[TILE_N / (THREADS / 32 / WARPS_M) / 16];
-    reg u32 bu_off[FUSED * (TILE_N / (THREADS / 32 / WARPS_M) / 16) + (1 - FUSED)];
-    qmma_init_foffs(FUSED, TILE_M / WARPS_M / 16, TILE_N / (THREADS / 32 / WARPS_M) / 16, TILE_M, TILE_N, wm_r0,
-        wn_n0, lane, a_off, bg_off, bu_off);
+    reg u32 a_off[K2];
+    reg u32 bg_off[K0];
+    reg u32 bu_off[FUSED * K0 + (1 - FUSED)];
+    qmma_init_foffs(FUSED, K2, K0, TILE_M, TILE_N, wm_r0, wn_n0, lane, a_off, bg_off, bu_off);
     reg u32 n_tiles = n_dim + TILE_N - 1 >> (TILE_N == 128 ? 7 : 6);
     reg u32 gdim = grid_x();
     for (u32 tile = ctaid_x(); tile < total_tiles; tile += gdim) {
@@ -44,9 +44,9 @@ macro moemma_gem_store_act_pair(ptrs, crd, limit, gu) {
         moemma_tile_lookup(M_SHIFT, group_row_offset, tile_prefix, pack_u32x4(groups, tile, n_tiles, 0), tv);
         reg u32 col_base = tv[3] * TILE_N;
         reg u32 a_sm[TILE_M * 8 / THREADS];
-        reg u32 b_sm[(1 + FUSED) * TILE_N * 8 / THREADS];
+        reg u32 b_sm[K4];
         reg u64 a_src[TILE_M * 8 / THREADS];
-        reg u64 b_src[(1 + FUSED) * TILE_N * 8 / THREADS];
+        reg u64 b_src[K4];
         reg u64 ptrs[4];
         put_quad(act, group_row_offset, w_gate, w_gate, ptrs);
         reg u32 dim[9];
@@ -58,36 +58,30 @@ macro moemma_gem_store_act_pair(ptrs, crd, limit, gu) {
             ptrs[1] = source_row_map;
             ptrs[3] = w_up;
         }
-        moemma_bf_init_act(1 - FUSED << 21 | FUSED << 20 | TILE_M >> 4 << 8 | TILE_N >> 4 << 4 | THREADS >> 5,
-            ptrs, dim, a_sm, a_src);
-        moemma_bf_init_wgt(1 - FUSED << 21 | FUSED << 20 | TILE_M >> 4 << 8 | TILE_N >> 4 << 4 | THREADS >> 5,
-            ptrs, dim, b_sm, b_src);
-        reg f32x4 acc_g[TILE_M / WARPS_M / 16 * (TILE_N / (THREADS / 32 / WARPS_M) / 16 * 2)];
-        reg f32x4 acc_u[FUSED * (TILE_M / WARPS_M / 16 * (TILE_N / (THREADS / 32 / WARPS_M) / 16 * 2)) + (1
-            - FUSED)];
-        reg u32x4 a0_[TILE_M / WARPS_M / 16];
-        reg u32x4 a1_[TILE_M / WARPS_M / 16];
-        reg u32x4 bg0_[TILE_N / (THREADS / 32 / WARPS_M) / 16];
-        reg u32x4 bg1_[TILE_N / (THREADS / 32 / WARPS_M) / 16];
-        reg u32x4 bu0_[FUSED * (TILE_N / (THREADS / 32 / WARPS_M) / 16) + (1 - FUSED)];
-        reg u32x4 bu1_[FUSED * (TILE_N / (THREADS / 32 / WARPS_M) / 16) + (1 - FUSED)];
-        moemma_zero_vec(TILE_M / WARPS_M / 16 * (TILE_N / (THREADS / 32 / WARPS_M) / 16 * 2), acc_g);
-        moemma_zero_vec(FUSED * (TILE_M / WARPS_M / 16 * (TILE_N / (THREADS / 32 / WARPS_M) / 16 * 2)) + (1
-            - FUSED), acc_u);
-        qmma_run_pipeline(STAGES, FUSED, TILE_M / WARPS_M / 16, TILE_N / (THREADS / 32 / WARPS_M) / 16, TILE_M
-            * 8 / THREADS, (1 + FUSED) * TILE_N * 8 / THREADS, (TILE_M + (1 + FUSED) * TILE_N) * 128, k_dim >> 6,
-                0, a_sm, b_sm, a_src, b_src, dim[7], dim[8], a_off, bg_off, bu_off, a0_, a1_, bg0_, bg1_, bu0_,
-                    bu1_, acc_g, acc_u);
-        unroll (i = 0..TILE_M / WARPS_M / 16) {
+        moemma_bf_init_act(K1, ptrs, dim, a_sm, a_src);
+        moemma_bf_init_wgt(K1, ptrs, dim, b_sm, b_src);
+        reg f32x4 acc_g[K2 * (K0 * 2)];
+        reg f32x4 acc_u[K3];
+        reg u32x4 a0_[K2];
+        reg u32x4 a1_[K2];
+        reg u32x4 bg0_[K0];
+        reg u32x4 bg1_[K0];
+        reg u32x4 bu0_[FUSED * K0 + (1 - FUSED)];
+        reg u32x4 bu1_[FUSED * K0 + (1 - FUSED)];
+        moemma_zero_vec(K2 * (K0 * 2), acc_g);
+        moemma_zero_vec(K3, acc_u);
+        qmma_run_pipeline(STAGES, FUSED, K2, K0, TILE_M * 8 / THREADS, K4, (TILE_M + (1 + FUSED) * TILE_N) * 128,
+            k_dim >> 6, 0, a_sm, b_sm, a_src, b_src, dim[7], dim[8], a_off, bg_off, bu_off, a0_, a1_, bg0_, bg1_,
+                bu0_, bu1_, acc_g, acc_u);
+        unroll (i = 0..K2) {
             reg u32 r0 = tv[1] + wm_r0 + (i << 4) + (lane >> 2);
-            unroll (j = 0..TILE_N / (THREADS / 32 / WARPS_M) / 16 * 2) {
+            unroll (j = 0..K0 * 2) {
                 reg u32 col = col_base + wn_n0 + (j << 3) + ((lane & 3) << 1);
-                reg f32x4 gv = acc_g[i * (TILE_N / (THREADS / 32 / WARPS_M) / 16 * 2) + j];
+                reg f32x4 gv = acc_g[i * (K0 * 2) + j];
                 if constexpr (FUSED == 1) {
-                    reg f32x4 uv = acc_u[i * (TILE_N / (THREADS / 32 / WARPS_M) / 16 * 2) + j];
+                    reg f32x4 uv = acc_u[i * (K0 * 2) + j];
                     reg u64 sp[2];
-                    sp[0] = out_ptr;
-                    sp[1] = packed_weight;
+                    seed_pair(out_ptr, packed_weight, sp);
                     reg u32 sc[5];
                     put_quad(r0, tv[2], col, n_dim, sc);
                     sc[4] = is_gelu;
@@ -110,7 +104,7 @@ macro moemma_gem_store_act_pair(ptrs, crd, limit, gu) {
     }
     preexit();
 }
-@pdl @concept(moe) @export template kernel[MMOE_BLK128, 40] moemma_gem_one_fin_tpl<HALF_WARP>(global u32* w2,
+@pdl @concept(moe) @export template kernel[MMOE_BLK128, 40] moemma_gem_one_fin_tpl<HALF_WARP, K5>(global u32* w2,
     global u32* expert_act, global u32* route_packed_row, global u32* route_expert, global u16* shared_in,
         global u16* output, u32 top_k, u32 local_experts, u32 k_dim, u32 n_dim, u32 has_shared) {
     shared u32 s_exp[32];
@@ -119,22 +113,19 @@ macro moemma_gem_store_act_pair(ptrs, crd, limit, gu) {
     acqbulk();
     if (tid_x() == 0) {
         reg u64 rp[2];
-        rp[0] = route_expert;
-        rp[1] = route_packed_row;
+        seed_pair(route_expert, route_packed_row, rp);
         moemma_stage_row_idx(rp, s_exp, s_pr, s_cnt, pack_u32x4(0, top_k, local_experts, 0));
     }
     barrier();
-    reg u32 sub = tid_x() & (HALF_WARP == 1 ? 15 : 31);
+    reg u32 sub = tid_x() & (HALF_WARP ? 15 : 31);
     ureg u32 nd_u = n_dim;
     ureg u64 ptrs[2];
-    ptrs[0] = w2;
-    ptrs[1] = expert_act;
-    reg u32 col0 = (ctaid_x() * (HALF_WARP == 1 ? 8 : 4) + (tid_x() >> (HALF_WARP == 1 ? 4 : 5)))
-        * (HALF_WARP == 1 ? 4 : 2);
+    seed_pair(w2, expert_act, ptrs);
+    reg u32 col0 = (ctaid_x() * (HALF_WARP ? 8 : 4) + (tid_x() >> (HALF_WARP ? 4 : 5))) * K5;
     guard_cta(col0 >= nd_u);
     ureg u32 count = shfl_idx(lds32(s_cnt, 0), 0);
-    reg f32 tot[HALF_WARP == 1 ? 4 : 2];
-    moemma_zero_flt(HALF_WARP == 1 ? 4 : 2, tot);
+    reg f32 tot[K5];
+    moemma_zero_flt(K5, tot);
     reg u32 crd_2_1 = k_dim >> 3;
     if constexpr (HALF_WARP == 1) {
         for (ureg u32 k_ = 0; k_ < count; k_ += 1) {
@@ -184,7 +175,7 @@ macro moemma_gem_store_act_pair(ptrs, crd, limit, gu) {
         }
     }
     if (sub == 0) {
-        unroll (n = 0..HALF_WARP == 1 ? 4 : 2) {
+        unroll (n = 0..K5) {
             if (col0 + n < nd_u) {
                 reg u32 sv = 0;
                 if (has_shared) {
@@ -285,11 +276,10 @@ macro moemma_gem_gu_col(MAX_R, ptrs, a_row, u_crd) {
         ureg u32 cnt = r_end - r0 < MAX_R ? r_end - r0 : MAX_R;
         ureg u64 a_row_[MAX_R];
         unroll (r_ = 0..MAX_R) {
-            a_row_[r_] = IS_B1 == 1 ? act_u : ptr_add(act_u, ldg32_persist(ptr_add(rst_u, r0 + (r_ < cnt ? r_
-                : 0), 4)) * kv, 16);
+            a_row_[r_] = IS_B1 ? act_u : ptr_add(act_u, ldg32_persist(ptr_add(rst_u, r0 + (r_ < cnt ? r_ : 0),
+                4)) * kv, 16);
         }
-        uc[0] = r0;
-        uc[1] = cnt;
+        seed_pair(r0, cnt, uc);
         if (col0 < nd_u) {
             uc[2] = col0;
             moemma_gem_gu_col(MAX_R, p0, a_row_, uc);

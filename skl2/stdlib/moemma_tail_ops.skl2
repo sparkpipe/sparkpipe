@@ -26,12 +26,12 @@ import "stdlib/moemma_util_ops.skl2";
         }
         barrier();
     }
-    reg u32 outputs = IS_DOWN == 1 ? 1 : 2;
-    reg u32 chunks = IS_DOWN == 1 ? 72 : 160;
-    reg u32 out_dim = IS_DOWN == 1 ? 5120 : 2304;
+    reg u32 outputs = IS_DOWN ? 1 : 2;
+    reg u32 chunks = IS_DOWN ? 72 : 160;
+    reg u32 out_dim = IS_DOWN ? 5120 : 2304;
     for (u32 item = warp_id(); item < outputs * 64; item += 8) {
         reg u32 neuron = (ctaid_y() << 6) + (item & 63);
-        reg u32 part = IS_DOWN == 1 ? 2 : item >> 6 == 0 ? 0 : 4;
+        reg u32 part = IS_DOWN ? 2 : item >> 6 == 0 ? 0 : 4;
         reg u64 sc_base = ldg64_u64(ptr_add(table, expert * 6 + part, 8));
         reg u64 wt_base = ldg64_u64(ptr_add(table, expert * 6 + part + 1, 8));
         reg u64 ptrs_1 = ptr_add(wt_base, neuron * (chunks << 4), 1);
@@ -236,13 +236,11 @@ macro moemma_std_setup(group_row_offset, src_map, ic, u_out) {
         reg f32x4 acc[8];
         std_mma_zero_acc(acc);
         reg u64 a_rp[2];
-        a_rp[0] = act;
-        a_rp[1] = act;
+        seed_pair(act, act, a_rp);
         ureg u32 seg_i = su[6];
         ureg u32 seg_t = 0;
         ureg u64 sg_p[2];
-        sg_p[0] = seg_init;
-        sg_p[1] = grp_off;
+        seed_pair(seg_init, grp_off, sg_p);
         reg u32 st[10];
         put_quad(su[7], seg_cells, cell_k, su[0], st);
         st[4] = out_dim;
@@ -250,9 +248,7 @@ macro moemma_std_setup(group_row_offset, src_map, ic, u_out) {
         st[6] = 0;
         if (k_tiles > 0) {
             reg u64 ap[3];
-            ap[0] = act;
-            ap[1] = src_map;
-            ap[2] = frame_error;
+            seed_trio(act, src_map, frame_error, ap);
             moemma_std_init_a(ap, pack_u32x4(rb, su[3], src_row_count, in_dim << 1 | has_src), a_rp, st);
             st[7] = 0;
             st[8] = 0;

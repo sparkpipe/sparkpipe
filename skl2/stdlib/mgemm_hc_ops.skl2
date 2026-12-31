@@ -42,12 +42,12 @@ macro mgemm_hc_down_store(CFG, low_inj, ud, s_inv, acc) {
         }
     }
 }
-@pdl @concept(linear) template kernel[128, REGS] mgemm_hc_down_tpl<HAS_INJ, TILE_M, TILE_N,
-    REGS>(global u32* down, global u32* inject_w, global u32* hc_normed, global u32* hc_low,
-        global u32* hc_inject, u32 rows, u32 streams, u32 width, u32 low_rank) {
+@pdl @concept(linear) template kernel[128, REGS] mgemm_hc_down_tpl<HAS_INJ, TILE_M, TILE_N, REGS, K0, K1,
+    K2>(global u32* down, global u32* inject_w, global u32* hc_normed, global u32* hc_low, global u32* hc_inject,
+        u32 rows, u32 streams, u32 width, u32 low_rank) {
     shared u32 smem[3 * (TILE_M + TILE_N) * 32];
     acqbulk();
-    reg u32 total_n = low_rank + (HAS_INJ == 1 ? streams : 0);
+    reg u32 total_n = low_rank + (HAS_INJ ? streams : 0);
     reg u32x2 rc;
     reg u32x2 wmn;
     mgemm_prologue(TILE_M << 20 | TILE_N << 10 | 4 << 4 | 2, rows, total_n, rc, wmn);
@@ -55,51 +55,48 @@ macro mgemm_hc_down_store(CFG, low_inj, ud, s_inv, acc) {
     reg u32 tid = tid_x();
     reg u32 lane = lane_id();
     reg u32 k_dim = streams * width;
-    reg u32 a_sm[TILE_M * 8 / 128];
-    reg u32 b_sm[TILE_N * 8 / 128];
-    reg u64 a_src[TILE_M * 8 / 128];
-    reg u64 b_src[TILE_N * 8 / 128];
+    reg u32 a_sm[K1];
+    reg u32 b_sm[K0];
+    reg u64 a_src[K1];
+    reg u64 b_src[K0];
     reg u32 a_mask = 0;
     reg u32 b_mask = 0;
-    qmma_init_ptrs(0, TILE_M, TILE_N, 128, TILE_M * 8 / 128, TILE_N * 8 / 128, hc_normed, down, rc[0], rc[1],
-        rows, k_dim, total_n, tid, a_sm, b_sm, a_src, b_src, a_mask, b_mask);
+    qmma_init_ptrs(0, TILE_M, TILE_N, 128, K1, K0, hc_normed, down, rc[0], rc[1], rows, k_dim, total_n, tid,
+        a_sm, b_sm, a_src, b_src, a_mask, b_mask);
     if constexpr (HAS_INJ == 1) {
-        unroll (q = 0..TILE_N * 8 / 128) {
+        unroll (q = 0..K0) {
             reg u32 gn = rc[1] + (tid >> 3) + q * 16;
             if (gn >= low_rank && gn < total_n) {
                 b_src[q] = ptr_add(inject_w, (gn - low_rank) * k_dim + ((tid & 7) << 3), 2);
             }
         }
     }
-    reg u32 a_off[TILE_M / 32];
+    reg u32 a_off[K2];
     reg u32 bg_off[TILE_N / 32];
     reg u32 bu_off[1];
-    qmma_init_foffs(0, TILE_M / 32, TILE_N / 32, TILE_M, TILE_N, wmn[0], wmn[1], lane, a_off, bg_off, bu_off);
-    reg u32x4 a0[TILE_M / 32];
-    reg u32x4 a1[TILE_M / 32];
+    qmma_init_foffs(0, K2, TILE_N / 32, TILE_M, TILE_N, wmn[0], wmn[1], lane, a_off, bg_off, bu_off);
+    reg u32x4 a0[K2];
+    reg u32x4 a1[K2];
     reg u32x4 bg0[TILE_N / 32];
     reg u32x4 bg1[TILE_N / 32];
     reg u32x4 bu0[1];
     reg u32x4 bu1[1];
-    reg f32x4 acc[TILE_M / 32 * (TILE_N / 16)];
+    reg f32x4 acc[K2 * (TILE_N / 16)];
     reg f32x4 acc_u[1];
-    mgemm_zero_vec(TILE_M / 32 * (TILE_N / 16), acc);
+    mgemm_zero_vec(K2 * (TILE_N / 16), acc);
     mgemm_zero_vec(1, acc_u);
-    qmma_run_pipeline(3, 0, TILE_M / 32, TILE_N / 32, TILE_M * 8 / 128, TILE_N * 8 / 128, (TILE_M + TILE_N)
-        * 128, k_dim >> 6, smem_base(smem), a_sm, b_sm, a_src, b_src, a_mask, b_mask, a_off, bg_off, bu_off, a0,
-            a1, bg0, bg1, bu0, bu1, acc, acc_u);
+    qmma_run_pipeline(3, 0, K2, TILE_N / 32, K1, K0, (TILE_M + TILE_N) * 128, k_dim >> 6, smem_base(smem), a_sm,
+        b_sm, a_src, b_src, a_mask, b_mask, a_off, bg_off, bu_off, a0, a1, bg0, bg1, bu0, bu1, acc, acc_u);
     reg f32 s_f = u32_to_f32(streams);
     reg f32 inv_s = 0.0f;
     rcp_nr1_f32(s_f, inv_s);
     reg u64 li[2];
-    li[0] = hc_low;
-    li[1] = hc_inject;
+    seed_pair(hc_low, hc_inject, li);
     reg u32x8 ud;
     rq_set_quad(ud, rc[0] + wmn[0], rc[1] + wmn[1], rows, total_n);
     ud[4] = low_rank;
     ud[5] = streams;
-    mgemm_hc_down_store(HAS_INJ << 16 | TILE_M / 32 << 8 | TILE_N / 16, li, ud, pack_f32x4(s_f, inv_s, 0.0f,
-        0.0f), acc);
+    mgemm_hc_down_store(HAS_INJ << 16 | K2 << 8 | TILE_N / 16, li, ud, pack_f32x4(s_f, inv_s, 0.0f, 0.0f), acc);
     preexit();
 }
 macro mgemm_hc_up_mix(HI, hc_normed, rwc, av, tv) {
@@ -199,9 +196,9 @@ macro mgemm_hc_up_wpipe(hc_low, up_si, ud, wmn, acc) {
     }
     depbar_le(0);
 }
-@pdl @concept(linear) template kernel[THREADS, REGS] mgemm_hc_up_tpl<TILE_M, THREADS, WARPS_M, STAGES,
-    REGS>(global u32* up, global u32* hc_low, global u32* hc_normed, global u32* mixed, u32 rows, u32 streams,
-        u32 width, u32 low_rank) {
+@pdl @concept(linear) template kernel[THREADS, REGS] mgemm_hc_up_tpl<TILE_M, THREADS, WARPS_M, STAGES, REGS, K3,
+    K4, K5, K6, K7>(global u32* up, global u32* hc_low, global u32* hc_normed, global u32* mixed, u32 rows,
+        u32 streams, u32 width, u32 low_rank) {
     shared u32 smem[STAGES * (TILE_M + 64) * 32];
     if constexpr (TILE_M == 128) {
         ureg u64 ptrs[4];
@@ -246,47 +243,45 @@ macro mgemm_hc_up_wpipe(hc_low, up_si, ud, wmn, acc) {
     reg u32x2 wmn;
     mgemm_prologue(TILE_M << 20 | 64 << 10 | THREADS / 32 << 4 | WARPS_M, rows, width, rc, wmn);
     guard_cta(rc[0] >= rows);
-    reg u32 a_sm[TILE_M * 8 / THREADS];
-    reg u32 b_sm[64 * 8 / THREADS];
-    reg u64 a_src[TILE_M * 8 / THREADS];
-    reg u64 b_src[64 * 8 / THREADS];
+    reg u32 a_sm[K7];
+    reg u32 b_sm[K6];
+    reg u64 a_src[K7];
+    reg u64 b_src[K6];
     reg u32 am = 0;
     reg u32 bm = 0;
-    qmma_init_ptrs(0, TILE_M, 64, THREADS, TILE_M * 8 / THREADS, 64 * 8 / THREADS, hc_low, up, rc[0], rc[1],
-        rows, low_rank, width, tid_x(), a_sm, b_sm, a_src, b_src, am, bm);
-    reg u32 a_off[TILE_M / WARPS_M / 16];
-    reg u32 bg_off[64 / (THREADS / 32 / WARPS_M) / 16];
+    qmma_init_ptrs(0, TILE_M, 64, THREADS, K7, K6, hc_low, up, rc[0], rc[1], rows, low_rank, width, tid_x(),
+        a_sm, b_sm, a_src, b_src, am, bm);
+    reg u32 a_off[K4];
+    reg u32 bg_off[K3 / 16];
     reg u32 bu_off[1];
-    qmma_init_foffs(0, TILE_M / WARPS_M / 16, 64 / (THREADS / 32 / WARPS_M) / 16, TILE_M, 64, wmn[0], wmn[1],
-        lane_id(), a_off, bg_off, bu_off);
-    reg u32x4 a0[TILE_M / WARPS_M / 16];
-    reg u32x4 a1[TILE_M / WARPS_M / 16];
-    reg u32x4 bg0[64 / (THREADS / 32 / WARPS_M) / 16];
-    reg u32x4 bg1[64 / (THREADS / 32 / WARPS_M) / 16];
+    qmma_init_foffs(0, K4, K3 / 16, TILE_M, 64, wmn[0], wmn[1], lane_id(), a_off, bg_off, bu_off);
+    reg u32x4 a0[K4];
+    reg u32x4 a1[K4];
+    reg u32x4 bg0[K3 / 16];
+    reg u32x4 bg1[K3 / 16];
     reg u32x4 bu0[1];
     reg u32x4 bu1[1];
     reg f32x4 acc_u[1];
     mgemm_zero_vec(1, acc_u);
-    reg f32x4 tot[TILE_M / WARPS_M / 16 * (64 / (THREADS / 32 / WARPS_M) / 8)];
-    reg f32x4 acc[TILE_M / WARPS_M / 16 * (64 / (THREADS / 32 / WARPS_M) / 8)];
-    mgemm_zero_vec(TILE_M / WARPS_M / 16 * (64 / (THREADS / 32 / WARPS_M) / 8), tot);
+    reg f32x4 tot[K5];
+    reg f32x4 acc[K5];
+    mgemm_zero_vec(K5, tot);
     reg u32 s_bytes = width * low_rank * 2;
     reg u32x8 ui;
     rq_set_quad(ui, rc[0] + wmn[0], rc[1] + wmn[1], rows, width);
     ui[4] = streams;
     for (u32 si = 0; si < streams; si += 1) {
-        mgemm_zero_vec(TILE_M / WARPS_M / 16 * (64 / (THREADS / 32 / WARPS_M) / 8), acc);
-        qmma_run_pipeline(STAGES, 0, TILE_M / WARPS_M / 16, 64 / (THREADS / 32 / WARPS_M) / 16, TILE_M * 8
-            / THREADS, 64 * 8 / THREADS, (TILE_M + 64) * 128, low_rank >> 6, smem_base(smem), a_sm, b_sm, a_src,
-                b_src, am, bm, a_off, bg_off, bu_off, a0, a1, bg0, bg1, bu0, bu1, acc, acc_u);
+        mgemm_zero_vec(K5, acc);
+        qmma_run_pipeline(STAGES, 0, K4, K3 / 16, K7, K6, (TILE_M + 64) * 128, low_rank >> 6, smem_base(smem),
+            a_sm, b_sm, a_src, b_src, am, bm, a_off, bg_off, bu_off, a0, a1, bg0, bg1, bu0, bu1, acc, acc_u);
         ui[5] = si;
-        mgemm_hc_up_tile(TILE_M / WARPS_M / 16 << 8 | 64 / (THREADS / 32 / WARPS_M) / 8, hc_normed, ui, acc, tot);
-        unroll (q = 0..64 * 8 / THREADS) {
+        mgemm_hc_up_tile(K4 << 8 | K3 / 8, hc_normed, ui, acc, tot);
+        unroll (q = 0..K6) {
             b_src[q] = ptr_add(b_src[q], 1, s_bytes);
         }
         sync_when(si + 1 < streams);
     }
     ui[5] = 0;
-    mgemm_hc_up_tile(1 << 16 | TILE_M / WARPS_M / 16 << 8 | 64 / (THREADS / 32 / WARPS_M) / 8, mixed, ui, tot, tot);
+    mgemm_hc_up_tile(1 << 16 | K4 << 8 | K3 / 8, mixed, ui, tot, tot);
     preexit();
 }
