@@ -472,8 +472,8 @@ SparkStatus SparkDraftServerAnswer(SparkDraftServer *server,
 			server->port, node_count, server_status, server->request.node_capacity);
 		server->reply_counts = 0u;
 		const ReplyMeta err_meta = {
-			SPARK_DRAFT_BRIDGE_SERVER_STATUS_INTERNAL, 0u, 0u,
-			server->request.sequence_id, server->request.generation
+			server->request.sequence_id, server->request.generation,
+			SPARK_DRAFT_BRIDGE_SERVER_STATUS_INTERNAL, 0u, 0u
 		};
 		(void)build_reply(server, &err_meta, 0, 0);
 		if (server->phase == DRAFT_SERVER_PHASE_SEND) {
@@ -484,9 +484,9 @@ SparkStatus SparkDraftServerAnswer(SparkDraftServer *server,
 	const uint64_t elapsed = (SparkMonotonicNs() - server->request.received_ns) / 1000u;
 	server->reply_counts = 1u;
 	const ReplyMeta meta = {
+		server->request.sequence_id, server->request.generation,
 		server_status, node_count,
-		elapsed > UINT32_MAX ? UINT32_MAX : (uint32_t)elapsed,
-		server->request.sequence_id, server->request.generation
+		elapsed > UINT32_MAX ? UINT32_MAX : (uint32_t)elapsed
 	};
 	const SparkStatus st = build_reply(server, &meta, nodes, info);
 	if (st != SPARK_STATUS_OK) {
