@@ -433,8 +433,8 @@ macro mgemm_qrun_blk(CFG, sc_grp, ab_src, lcfg, acc) {
     }
     lcfg[24] = sp_;
     if constexpr (CFG >> 8 == 1) {
-        reg u32x8 rv01_;
-        unroll (z_ = 0..6) {
+        reg u32 rv01_[5];
+        unroll (z_ = 0..5) {
             rv01_[z_] = lcfg[26 + z_];
         }
         mgemm_qloop_fp(sc_grp, rv01_, ab_src, lcfg, acc);
@@ -466,8 +466,7 @@ macro mgemm_qrun_store(CODEC, ptrs, st, dims, acc) {
     lcfg[OFF + 9] = sc_rv0[1];
     lcfg[OFF + 10] = sc_rv1[0];
     lcfg[OFF + 11] = sc_rv1[1];
-    lcfg[OFF + 12] = sc_rv0[4];
-    lcfg[OFF + 13] = sc_rv1[4];
+    lcfg[OFF + 12] = sc_rv0[4] | sc_rv1[4] << 2;
 }
 macro mgemm_qrun_prep(CODEC, ptrs, st, dims, lcfg) {
     reg u32 st_2 = st[2];

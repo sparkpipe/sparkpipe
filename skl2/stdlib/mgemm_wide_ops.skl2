@@ -313,10 +313,9 @@ macro mgemm_qwide_hmma_exec(CFG, ptrs, ab_src, lcfg, acc) {
     lcfg[7] = sp_;
     if constexpr (CFG >> 8 == 1) {
         reg u32 rv01[5];
-        unroll (z_ = 0..4) {
+        unroll (z_ = 0..5) {
             rv01[z_] = lcfg[16 + z_];
         }
-        rv01[4] = lcfg[20] | lcfg[21] << 2;
         mgemm_qwide_loop_fp(ptrs[2], rv01, ab_src, lcfg, acc);
     } else {
         mgemm_qwide_loop_nv(CFG & 255, ptrs[2], ab_src, lcfg, acc);
