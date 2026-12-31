@@ -36,8 +36,8 @@ static inline void SparkCk128Step(uint64_t *h1_io, uint64_t *h2_io, const uint8_
     uint64_t k1;
     uint64_t k2;
 
-    memcpy(&k1, block, 8);
-    memcpy(&k2, block + 8, 8);
+    memcpy(&k1, block, sizeof(k1));
+    memcpy(&k2, block + sizeof(k1), sizeof(k2));
     k1 *= c1;
     k1 = SparkCk128Rotl64(k1, 31);
     k1 *= c2;
@@ -128,8 +128,8 @@ void SparkCk128Finalize(SparkCk128Context *context, uint8_t digest[16])
     context->h2 = SparkCk128Fmix(context->h2);
     context->h1 += context->h2;
     context->h2 += context->h1;
-    memcpy(digest, &context->h1, 8);
-    memcpy(digest + 8, &context->h2, 8);
+    memcpy(digest, &context->h1, sizeof(context->h1));
+    memcpy(digest + sizeof(context->h1), &context->h2, sizeof(context->h2));
 }
 
 void SparkCk128ToHex(const uint8_t digest[16], char hex[SPARK_CK128_HEX_BYTES])

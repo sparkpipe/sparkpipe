@@ -4,7 +4,6 @@
     "min_c_file_lines": 25
   },
   "tiny_c_files": [
-    "model-families/k3/source/unity.c",
     "modules/beam_tp16_resident_decode_stage/source/spark_beam_tp16_stage_model.c",
     "modules/dsv41_flash_resident_decode_stage/source/spark_dsv41_flash_stage_model.c",
     "modules/ergo_tp16_resident_decode_stage/source/spark_ergo_tp16_stage_model.c",
@@ -13,14 +12,11 @@
     "modules/glm53_flash_dflash2_draft_stage/source/spark_glm53_flash_dflash2_module.c",
     "modules/inkling2_mini_dflash2_draft_stage/source/spark_inkling2_mini_dflash2_module.c",
     "modules/k3_resident_decode_stage/source/spark_k3_stage_model.c",
-    "modules/keye_vl_tp16_resident_decode_stage/source/spark_keye_vl_tp16_stage_model.c",
     "modules/minimax_m31_flash_resident_decode_stage/source/spark_minimax_m31_flash_stage_model.c",
     "modules/mistral4_tp16_resident_decode_stage/source/spark_mistral4_tp16_stage_model.c",
     "modules/motif3_tp16_resident_decode_stage/source/spark_motif3_tp16_stage_model.c",
-    "modules/muse_glimmer_tp16_resident_decode_stage/source/spark_muse_tp16_stage_model.c",
     "modules/muse_spark_dflash2_draft_stage/source/spark_muse_spark_dflash2_module.c",
     "modules/muse_spark_tp16_resident_decode_stage/source/spark_muse_spark_tp16_stage_model.c",
-    "modules/qwen38_flash_resident_decode_stage/source/spark_qwen38_flash_stage_model.c",
     "modules/qwen4_35b_dflash2_draft_stage/source/spark_qwen4_35b_dflash2_module.c",
     "modules/qwen4_35b_resident_decode_stage/source/spark_qwen4_35b_stage_model.c",
     "modules/raon1_mini_dflash2_draft_stage/source/spark_raon1_mini_dflash2_module.c",
