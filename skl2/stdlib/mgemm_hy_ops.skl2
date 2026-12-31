@@ -18,77 +18,45 @@ macro mgemm_hy_mma_acc(CFG, sc_kt, scale_p, lcfg, acc) {
     moe_scaled_mma_k128_acc(CFG >> 24, (CFG >> 16 & 255) / (CFG >> 4 & 15) / 16, (CFG >> 8 & 255) / (CFG & 15)
         / 8, sc_kt.x, bo, lcfg[7] & 0xFFFF, wn, lcfg[4], lcfg[5], scale_p, lcfg[3], sc_kt.y, ln, acc);
 }
-macro mgemm_hy_kloop_duo(CFG, a_src, bws_ptr, lcfg, acc) {
+macro mgemm_hy_kloop(CFG, a_src, bws_ptr, lcfg, acc) {
     ureg u32 kp = 0;
     ureg u32 sp_ = 0;
     ureg u32 sc_ = 0;
     ureg u32 ukt = shfl_idx(lcfg[3], 0);
-    ureg u32 ksp[2];
-    ksp[0] = shfl_idx(lcfg[2], 0);
-    reg u32x4 abm = pack_u32x4(lcfg[0], lcfg[1], lcfg[6] & 255, lcfg[6] >> 8);
-    if (kp < ukt) {
-        ksp[1] = sp_;
-        mgemm_hy_issue((CFG >> 20 & 15) << 8 | CFG >> 13 & 7, a_src, bws_ptr, ksp, abm);
-    }
-    ldgdepbar();
-    kp += 1;
-    qmma_adv_stage(2, ((CFG >> 16 & 255) << 8) + ((CFG >> 8 & 255) << 7), sp_);
-    for (ureg u32 kt = 0; kt < ukt; kt += 1) {
-        if (kp < ukt) {
-            ksp[1] = sp_;
-            mgemm_hy_issue((CFG >> 20 & 15) << 8 | CFG >> 13 & 7, a_src, bws_ptr, ksp, abm);
-            kp += 1;
-            qmma_adv_stage(2, ((CFG >> 16 & 255) << 8) + ((CFG >> 8 & 255) << 7), sp_);
-            ldgdepbar();
-            depbar_le(1);
-        } else {
-            depbar_le(0);
-        }
-        barrier();
-        mgemm_hy_mma_acc(CFG, pack_u32x2(sc_, kt), bws_ptr[2], lcfg, acc);
-        qmma_adv_stage(2, ((CFG >> 16 & 255) << 8) + ((CFG >> 8 & 255) << 7), sc_);
-        sync_when(kt + 1 < ukt);
-    }
-    depbar_le(0);
-}
-macro mgemm_hy_kloop_tri(CFG, a_src, bws_ptr, lcfg, acc) {
-    ureg u32 kp = 0;
-    ureg u32 sp_ = 0;
-    ureg u32 sc_ = 0;
-    ureg u32 ukt = shfl_idx(lcfg[3], 0);
+    ureg u32 sb = ((CFG >> 16 & 255) << 8) + ((CFG >> 8 & 255) << 7);
     ureg u32x2 ksp;
     ksp.x = shfl_idx(lcfg[2], 0);
     reg u32x4 abm = pack_u32x4(lcfg[0], lcfg[1], lcfg[6] & 255, lcfg[6] >> 8);
-    unroll (ps = 0..2) {
+    unroll (ps = 0..(CFG >> 26) - 1) {
         if (kp < ukt) {
             ksp.y = sp_;
             mgemm_hy_issue((CFG >> 20 & 15) << 8 | CFG >> 13 & 7, a_src, bws_ptr, ksp, abm);
         }
         ldgdepbar();
         kp += 1;
-        qmma_adv_stage(3, ((CFG >> 16 & 255) << 8) + ((CFG >> 8 & 255) << 7), sp_);
+        qmma_adv_stage(CFG >> 26, sb, sp_);
     }
     ureg u32 kt = 0;
-    while (kt + 2 < ukt) {
-        wait_one();
+    while (kt + ((CFG >> 26) - 1) < ukt) {
+        depbar_le((CFG >> 26) - 2);
+        barrier();
         ksp.y = sp_;
         mgemm_hy_issue((CFG >> 20 & 15) << 8 | CFG >> 13 & 7, a_src, bws_ptr, ksp, abm);
         kp += 1;
-        qmma_adv_stage(3, ((CFG >> 16 & 255) << 8) + ((CFG >> 8 & 255) << 7), sp_);
+        qmma_adv_stage(CFG >> 26, sb, sp_);
         ldgdepbar();
-        mgemm_hy_mma_acc(CFG, pack_u32x2(sc_, kt), bws_ptr[2], lcfg, acc);
-        qmma_adv_stage(3, ((CFG >> 16 & 255) << 8) + ((CFG >> 8 & 255) << 7), sc_);
+        mgemm_hy_mma_acc(CFG & 0x3FFFFFF, pack_u32x2(sc_, kt), bws_ptr[2], lcfg, acc);
+        qmma_adv_stage(CFG >> 26, sb, sc_);
         kt += 1;
     }
     ureg u32 sc_a = shfl_idx(sc_, 0);
     ureg u32 kt_a = shfl_idx(kt, 0);
-    ureg u32 ukt_a = shfl_idx(lcfg[3], 0);
-    unroll (dr = 0..2) {
-        if (kt_a < ukt_a) {
-            depbar_le(1 - dr);
+    unroll (dr = 0..(CFG >> 26) - 1) {
+        if (kt_a < ukt) {
+            depbar_le((CFG >> 26) - 2 - dr);
             barrier();
-            mgemm_hy_mma_acc(CFG, pack_u32x2(sc_a, kt_a), bws_ptr[2], lcfg, acc);
-            qmma_adv_stage(3, ((CFG >> 16 & 255) << 8) + ((CFG >> 8 & 255) << 7), sc_a);
+            mgemm_hy_mma_acc(CFG & 0x3FFFFFF, pack_u32x2(sc_a, kt_a), bws_ptr[2], lcfg, acc);
+            qmma_adv_stage(CFG >> 26, sb, sc_a);
             kt_a += 1;
         }
     }
@@ -148,11 +116,7 @@ macro mgemm_hy_mlin_gen(CFG, STAGES, wsa_ptr, dims, acc) {
     reg u64 bws[3];
     skinny_set_cr3(bws, ptr_add(wsa_ptr[0], (dims[1] + (tid_x() >> 3)) * dims[3] + ((tid_x() & 7) << 4), 1),
         wsa_ptr[0], wsa_ptr[1]);
-    if constexpr (STAGES == 2) {
-        mgemm_hy_kloop_duo(CFG, a_src, bws, lcfg, acc);
-    } else {
-        mgemm_hy_kloop_tri(CFG, a_src, bws, lcfg, acc);
-    }
+    mgemm_hy_kloop(STAGES << 26 | CFG, a_src, bws, lcfg, acc);
 }
 @pdl @concept(linear) template kernel[256, REGS] mgemm_hy_mlin_tpl<IS_FP8, TILE_M, TILE_N, WARPS_M, WARPS_N,
     STAGES, REGS>(blob[136, 8] args, global u32* activation, u32 rows, u32 k_dim) {
@@ -295,13 +259,8 @@ macro mgemm_hy_mlin_gen(CFG, STAGES, wsa_ptr, dims, acc) {
         mgemm_zero_vec(TILE_M / WARPS_M / 16 * (128 / (8 / WARPS_M) / 8), acc);
         reg u64 bws[3];
         skinny_set_cr3(bws, b_base0, w_ptr, s_ptr);
-        if constexpr (STAGES == 2) {
-            mgemm_hy_kloop_duo(1 << 24 | TILE_M << 16 | 128 << 8 | WARPS_M << 4 | 8 / WARPS_M, a_src, bws, lcfg,
-                acc);
-        } else {
-            mgemm_hy_kloop_tri(1 << 24 | TILE_M << 16 | 128 << 8 | WARPS_M << 4 | 8 / WARPS_M, a_src, bws, lcfg,
-                acc);
-        }
+        mgemm_hy_kloop(STAGES << 26 | 1 << 24 | TILE_M << 16 | 128 << 8 | WARPS_M << 4 | 8 / WARPS_M, a_src, bws,
+            lcfg, acc);
         reg u32x4 rcl_;
         rq_set_quad(rcl_, rb + wm_r0, nbase + wn_n0, gend, out_dim);
         mgemm_hy_store(TILE_M / WARPS_M / 16 << 8 | 128 / (8 / WARPS_M) / 8, out_bf16, rcl_, acc);

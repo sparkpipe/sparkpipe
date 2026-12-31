@@ -41,51 +41,37 @@ macro moemma_gfn_up_bf_col(CFG, wp_act, srow, crd, acc) {
         }
     }
 }
-macro moemma_gfn_up_dots_nvfp(BATCH, ptrs, srow, u_crd, acc_ug) {
-    ureg u32 eb_ = u_crd[2];
-    ureg u32 hid_ = u_crd[3];
-    ureg u32 inter_ = u_crd[4];
-    ureg u32 ch_ = u_crd[5];
-    reg u32 gsc_u;
-    pull_word(ptrs[1], u_crd[0], gsc_u);
-    ureg u64 sb = ptr_add(ptrs[1], u_crd[1], 4);
-    reg u64 u_ws[3];
-    seed_trio(ptr_add(ptrs[0], eb_ + ch_, hid_ >> 1), ptr_add(sb, eb_ + ch_, hid_ >> 4), ptrs[2], u_ws);
-    reg u64 g_ws[3];
-    seed_trio(ptr_add(ptrs[0], eb_ + inter_ + ch_, hid_ >> 1), ptr_add(sb, eb_ + inter_ + ch_, hid_ >> 4),
-        ptrs[2], g_ws);
-    for (u32 c = u_crd[6]; c < hid_ >> 5; c += 32) {
-        moemma_gfn_up_nvfp_col(BATCH << 8 | 32, u_ws, srow, pack_u32x4(u_crd[7], hid_, c, gsc_u), acc_ug);
-        moemma_gfn_up_nvfp_col(BATCH << 8 | 33, g_ws, srow, pack_u32x4(u_crd[7], hid_, c, gsc_u), acc_ug);
+macro moemma_gfn_up_step(CFG, ws, srow, arg, acc) {
+    if constexpr (CFG >> 9 == 3) {
+        moemma_gfn_up_nvfp_col(CFG & 511, ws, srow, arg, acc);
+    }
+    else if constexpr (CFG >> 9 == 1) {
+        moemma_gfn_up_fp_col(CFG & 511, ws, srow, arg, acc);
+    } else {
+        moemma_gfn_up_bf_col(CFG & 511, ws, srow, arg, acc);
     }
 }
 macro moemma_gfn_up_dots(CFG, ptrs, srow, u_crd, acc_ug) {
-    if constexpr ((CFG >> 8 & 15) == 3) {
-        moemma_gfn_up_dots_nvfp(CFG & 15, ptrs, srow, u_crd, acc_ug);
+    ureg u32 hid_ = u_crd[3];
+    reg u32 gsc_ = 0;
+    ureg u64 sb_ = ptrs[1];
+    if constexpr (CFG >> 8 == 3) {
+        pull_word(ptrs[1], u_crd[0], gsc_);
+        sb_ = ptr_add(ptrs[1], u_crd[1], 4);
     }
-    else if constexpr ((CFG >> 8 & 15) == 1) {
-        ureg u32 eb_ = u_crd[2];
-        ureg u32 hid_a = u_crd[3];
-        ureg u32 ch_ = u_crd[5];
-        reg u64 u_ws[3];
-        seed_trio(ptr_add(ptrs[0], eb_ + ch_, hid_a), ptr_add(ptrs[1], eb_ + ch_, hid_a >> 5), ptrs[2], u_ws);
-        reg u64 g_ws[3];
-        seed_trio(ptr_add(ptrs[0], eb_ + u_crd[4] + ch_, hid_a), ptr_add(ptrs[1], eb_ + u_crd[4] + ch_, hid_a
-            >> 5), ptrs[2], g_ws);
-        for (u32 c_a = u_crd[6]; c_a < hid_a >> 4; c_a += 32) {
-            moemma_gfn_up_fp_col((CFG & 15) << 8 | 32, u_ws, srow, pack_u32x4(u_crd[7], hid_a, c_a, 0), acc_ug);
-            moemma_gfn_up_fp_col((CFG & 15) << 8 | 33, g_ws, srow, pack_u32x4(u_crd[7], hid_a, c_a, 0), acc_ug);
-        }
-    } else {
-        ureg u32 hid_ = u_crd[3];
-        reg u64 u_wp[2];
-        seed_pair(ptr_add(ptrs[0], u_crd[2] + u_crd[5], hid_ << 1), ptrs[2], u_wp);
-        reg u64 g_wp[2];
-        seed_pair(ptr_add(ptrs[0], u_crd[2] + u_crd[4] + u_crd[5], hid_ << 1), ptrs[2], g_wp);
-        for (u32 c = u_crd[6]; c < hid_ >> 3; c += 32) {
-            moemma_gfn_up_bf_col((CFG & 15) << 8 | 32, u_wp, srow, pack_u32x4(u_crd[7], hid_, c, 0), acc_ug);
-            moemma_gfn_up_bf_col((CFG & 15) << 8 | 33, g_wp, srow, pack_u32x4(u_crd[7], hid_, c, 0), acc_ug);
-        }
+    ureg u32 wb_ = CFG >> 8 == 3 ? hid_ >> 1 : CFG >> 8 == 1 ? hid_ : hid_ << 1;
+    ureg u32 sbs_ = CFG >> 8 == 3 ? hid_ >> 4 : hid_ >> 5;
+    ureg u32 r0_ = u_crd[2] + u_crd[5];
+    ureg u32 r1_ = r0_ + u_crd[4];
+    reg u64 u_ws[3];
+    reg u64 g_ws[3];
+    seed_trio(ptr_add(ptrs[0], r0_, wb_), CFG >> 8 == 0 ? ptrs[2] : ptr_add(sb_, r0_, sbs_), ptrs[2], u_ws);
+    seed_trio(ptr_add(ptrs[0], r1_, wb_), CFG >> 8 == 0 ? ptrs[2] : ptr_add(sb_, r1_, sbs_), ptrs[2], g_ws);
+    for (u32 c = u_crd[6]; c < hid_ >> (CFG >> 8 == 3 ? 5 : CFG >> 8 == 1 ? 4 : 3); c += 32) {
+        moemma_gfn_up_step(CFG >> 8 << 9 | (CFG & 15) << 8 | 32, u_ws, srow, pack_u32x4(u_crd[7], hid_, c, gsc_),
+            acc_ug);
+        moemma_gfn_up_step(CFG >> 8 << 9 | (CFG & 15) << 8 | 33, g_ws, srow, pack_u32x4(u_crd[7], hid_, c, gsc_),
+            acc_ug);
     }
 }
 macro moemma_gfn_exp_range(FIXED_G5N, group_row_offset, hidden_in, u_out) {
@@ -245,36 +231,22 @@ macro moemma_gfn_exp_range(FIXED_G5N, group_row_offset, hidden_in, u_out) {
     }
     preexit();
 }
-macro moemma_gfn_sh_col_fp(SUB_R, ptrs, srow, crd, acc) {
-    reg u32 crd_2 = crd[2];
+macro moemma_gfn_sh_col(CFG, ptrs, srow, crd, acc) {
     ureg u32 hid = crd[0];
     ureg u32 wid = crd[5];
-    ureg u32 nvec = hid >> 4;
+    ureg u32 nvec = hid >> (CFG >> 8 == 1 ? 4 : 3);
     ureg u32 c_pw = nvec + 7 >> 3;
     ureg u32 c_end = (wid + 1) * c_pw < nvec ? (wid + 1) * c_pw : nvec;
+    ureg u32 wb = CFG >> 8 == 1 ? hid : hid << 1;
     reg u64 u_ws[3];
-    seed_trio(ptr_add(ptrs[0], crd_2, hid), ptr_add(ptrs[1], crd_2, hid + 31 >> 5), ptrs[2], u_ws);
     reg u64 g_ws[3];
-    seed_trio(ptr_add(ptrs[0], crd[1] + crd_2, hid), ptr_add(ptrs[1], crd[1] + crd_2, hid + 31 >> 5), ptrs[2],
-        g_ws);
+    seed_trio(ptr_add(ptrs[0], crd[2], wb), CFG >> 8 == 1 ? ptr_add(ptrs[1], crd[2], hid + 31 >> 5) : ptrs[2],
+        ptrs[2], u_ws);
+    seed_trio(ptr_add(ptrs[0], crd[1] + crd[2], wb), CFG >> 8 == 1 ? ptr_add(ptrs[1], crd[1] + crd[2], hid
+        + 31 >> 5) : ptrs[2], ptrs[2], g_ws);
     for (u32 c = wid * c_pw + crd[6]; c < c_end; c += 32) {
-        moemma_gfn_up_fp_col(SUB_R << 8 | 32, u_ws, srow, pack_u32x4(crd[4], hid, c, 0), acc);
-        moemma_gfn_up_fp_col(SUB_R << 8 | 33, g_ws, srow, pack_u32x4(crd[4], hid, c, 0), acc);
-    }
-}
-macro moemma_gfn_sh_col_bf(SUB_R, ptrs, srow, crd, acc) {
-    ureg u32 hid = crd[0];
-    ureg u32 wid = crd[5];
-    ureg u32 nvec = hid >> 3;
-    ureg u32 c_pw = nvec + 7 >> 3;
-    ureg u32 c_end = (wid + 1) * c_pw < nvec ? (wid + 1) * c_pw : nvec;
-    reg u64 u_wp[2];
-    seed_pair(ptr_add(ptrs[0], crd[2], hid << 1), ptrs[2], u_wp);
-    reg u64 g_wp[2];
-    seed_pair(ptr_add(ptrs[0], crd[1] + crd[2], hid << 1), ptrs[2], g_wp);
-    for (u32 c = wid * c_pw + crd[6]; c < c_end; c += 32) {
-        moemma_gfn_up_bf_col(SUB_R << 8 | 32, u_wp, srow, pack_u32x4(crd[4], hid, c, 0), acc);
-        moemma_gfn_up_bf_col(SUB_R << 8 | 33, g_wp, srow, pack_u32x4(crd[4], hid, c, 0), acc);
+        moemma_gfn_up_step(CFG >> 8 << 9 | (CFG & 15) << 8 | 32, u_ws, srow, pack_u32x4(crd[4], hid, c, 0), acc);
+        moemma_gfn_up_step(CFG >> 8 << 9 | (CFG & 15) << 8 | 33, g_ws, srow, pack_u32x4(crd[4], hid, c, 0), acc);
     }
 }
 macro moemma_gfn_sh_sub(CFG, ptrs, partial, crd) {
@@ -287,11 +259,7 @@ macro moemma_gfn_sh_sub(CFG, ptrs, partial, crd) {
         reg f32 acc[(CFG & 15) * 2];
         moemma_zero_flt((CFG & 15) * 2, acc);
         crd[2] = ch0 + oc;
-        if constexpr ((CFG >> 8 & 15) == 1) {
-            moemma_gfn_sh_col_fp(CFG & 15, ptrs, srow, crd, acc);
-        } else {
-            moemma_gfn_sh_col_bf(CFG & 15, ptrs, srow, crd, acc);
-        }
+        moemma_gfn_sh_col(CFG, ptrs, srow, crd, acc);
         unroll (r = 0..CFG & 15) {
             if (r < crd[4] && crd[6] == 0) {
                 sts32(partial, (r << 5) + (oc << 4) + crd[5], warp_sum(acc[r * 2]));

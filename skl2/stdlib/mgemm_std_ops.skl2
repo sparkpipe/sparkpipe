@@ -393,32 +393,6 @@ macro mgemm_qloop_init(lcfg, sc_out, sc_rv) {
         sc_rv[z_] = lcfg[18 + z_];
     }
 }
-macro mgemm_qloop_duo(CODEC, sc_grp, ab_src, lcfg, acc) {
-    reg u32x8 sc_out_;
-    reg u32x8 sc_rv_;
-    mgemm_qloop_init(lcfg, sc_out_, sc_rv_);
-    reg u32 sp_ = lcfg[24];
-    reg u32 sc_ = lcfg[5];
-    ureg u32 kt_ = 0;
-    reg u32 st_b = CODEC <= 2 ? 12288 : 10240;
-    while (kt_ + 1 < lcfg[0]) {
-        mgemm_qload_sc(CODEC, sc_grp, pack_u32x4(lcfg[25], lcfg[23], kt_, 0), sc_rv_, sc_out_);
-        mgemm_qiss_cfg(CODEC, ab_src, lcfg, pack_u32x2(sp_, kt_ + 1));
-        qmma_adv_stage(2, st_b, sp_);
-        sync_pipe(1);
-        mgemm_qcons_tile(CODEC << 16 | 2 << 8 | 4, sc_out_, pack_u32x4(sc_, lcfg[6], lcfg[7], 0),
-            pack_u32x2(lcfg[8], lcfg[9]), acc);
-        qmma_adv_stage(2, st_b, sc_);
-        barrier();
-        kt_ += 1;
-    }
-    if (kt_ < lcfg[0]) {
-        mgemm_qload_sc(CODEC, sc_grp, pack_u32x4(lcfg[25], lcfg[23], kt_, 0), sc_rv_, sc_out_);
-        wait_zero();
-        mgemm_qcons_tile(CODEC << 16 | 2 << 8 | 4, sc_out_, pack_u32x4(sc_, lcfg[6], lcfg[7], 0),
-            pack_u32x2(lcfg[8], lcfg[9]), acc);
-    }
-}
 macro mgemm_qloop_pipe(CFG, sc_grp, ab_src, lcfg, acc) {
     reg u32x8 sc_out_;
     reg u32x8 sc_rv_;
@@ -467,9 +441,6 @@ macro mgemm_qrun_blk(CFG, sc_grp, ab_src, lcfg, acc) {
             rv01_[z_] = lcfg[26 + z_];
         }
         mgemm_qloop_fp(sc_grp, rv01_, ab_src, lcfg, acc);
-    }
-    else if constexpr ((CFG & 255) == 2) {
-        mgemm_qloop_duo(CFG >> 8, sc_grp, ab_src, lcfg, acc);
     } else {
         mgemm_qloop_pipe(CFG, sc_grp, ab_src, lcfg, acc);
     }

@@ -95,28 +95,26 @@ macro moemma_store_pair(ACT, out_ptr, pw, crd, gu) {
 @export macro moemma_store_tile(CFG, out_ptr, crd, acc_g, acc_u) {
     unroll (i_ = 0..CFG >> 8 & 15) {
         unroll (j_ = 0..CFG & 15) {
-            reg u32 r0_ = crd.x + (i_ << 4);
-            reg u32 col_ = crd.z + (j_ << 3);
             reg f32x4 gv_ = acc_g[i_ * (CFG & 15) + j_];
             reg f32x4 uv_ = acc_u[(CFG >> 16 & 15) >= 1 && (CFG >> 16 & 15) != 5 ? i_ * (CFG & 15) + j_ : 0];
-            moemma_store_pair(CFG >> 16 & 15, out_ptr, out_ptr, pack_u32x4(r0_, crd.y, col_, crd.w),
-                pack_f32x4(gv_.x, gv_.y, uv_.x, uv_.y));
-            moemma_store_pair(CFG >> 16 & 15, out_ptr, out_ptr, pack_u32x4(r0_ + 8, crd.y, col_, crd.w),
-                pack_f32x4(gv_.z, gv_.w, uv_.z, uv_.w));
+            unroll (h_ = 0..2) {
+                moemma_store_pair(CFG >> 16 & 15, out_ptr, out_ptr, pack_u32x4(crd.x + (i_ << 4) + (h_ << 3),
+                    crd.y, crd.z + (j_ << 3), crd.w), pack_f32x4(gv_[h_ << 1], gv_[(h_ << 1) + 1], uv_[h_ << 1],
+                        uv_[(h_ << 1) + 1]));
+            }
         }
     }
 }
 @export macro moemma_store_up_tile(CFG, ptrs, crd, acc_g, acc_u) {
     unroll (i_ = 0..CFG >> 8 & 15) {
         unroll (j_ = 0..CFG & 15) {
-            reg u32 r0_ = crd.x + (i_ << 4);
-            reg u32 col_ = crd.z + (j_ << 3);
             reg f32x4 gv_ = acc_g[i_ * (CFG & 15) + j_];
             reg f32x4 uv_ = acc_u[i_ * (CFG & 15) + j_];
-            moemma_store_pair(1, ptrs[0], ptrs[1], pack_u32x4(r0_, crd.y, col_, crd.w), pack_f32x4(gv_.x, gv_.y,
-                uv_.x, uv_.y));
-            moemma_store_pair(1, ptrs[0], ptrs[1], pack_u32x4(r0_ + 8, crd.y, col_, crd.w), pack_f32x4(gv_.z,
-                gv_.w, uv_.z, uv_.w));
+            unroll (h_ = 0..2) {
+                moemma_store_pair(1, ptrs[0], ptrs[1], pack_u32x4(crd.x + (i_ << 4) + (h_ << 3), crd.y, crd.z
+                    + (j_ << 3), crd.w), pack_f32x4(gv_[h_ << 1], gv_[(h_ << 1) + 1], uv_[h_ << 1], uv_[(h_
+                        << 1) + 1]));
+            }
         }
     }
 }
@@ -265,8 +263,8 @@ macro moemma_qwen_tiles(CFG, group_row_offset, n_tiles, g, out_cnt) {
     }
 }
 macro moemma_bf_foffs(CFG, dim, a_off, b0_off, b1_off) {
-    qmma_init_foffs(CFG >> 16 & 1, (CFG >> 8 & 15) / (CFG >> 12 & 15), (CFG >> 4 & 15) * (CFG >> 12 & 15)
-        / (CFG & 15), (CFG >> 8 & 15) << 4, (CFG >> 4 & 15) << 4, dim[10] >> 16, dim[10] & 0xFFFF, dim[9], a_off,
+    qmma_init_foffs(CFG >> 24, (CFG >> 8 & 15) / (CFG >> 12 & 15), (CFG >> 4 & 15) * (CFG >> 12 & 15) / (CFG
+        & 15), (CFG >> 8 & 15) << 4, (CFG >> 4 & 15) << 4, dim[10] >> 16, dim[10] & 0xFFFF, dim[9], a_off,
             b0_off, b1_off);
 }
 macro moemma_bf_finish_tile(CFG, ptrs, dim, acc_a, acc_b) {
@@ -284,66 +282,36 @@ macro moemma_bf_finish_tile(CFG, ptrs, dim, acc_a, acc_b) {
             acc_b, acc_a);
     }
 }
-macro moemma_bf_pipe_one(MF, NH, CFG, ptrs, dim) {
-    reg u32 a_sm[((CFG >> 8 & 15) << 2) / (CFG & 15)];
-    reg u32 b_sm[((CFG >> 4 & 15) << 2) / (CFG & 15)];
-    reg u64 a_src[((CFG >> 8 & 15) << 2) / (CFG & 15)];
-    reg u64 b_src[((CFG >> 4 & 15) << 2) / (CFG & 15)];
+macro moemma_bf_pipe(MF, NH, CFG, ptrs, dim) {
+    reg u32 a_sm[(CFG >> 6 & 60) / (CFG & 15)];
+    reg u32 b_sm[((CFG >> 2 & 60) << (CFG >> 24)) / (CFG & 15)];
+    reg u64 a_src[(CFG >> 6 & 60) / (CFG & 15)];
+    reg u64 b_src[((CFG >> 2 & 60) << (CFG >> 24)) / (CFG & 15)];
     moemma_bf_init_act(CFG, ptrs, dim, a_sm, a_src);
     moemma_bf_init_wgt(CFG, ptrs, dim, b_sm, b_src);
     reg u32 a_off[MF];
     reg u32 b0_off[NH];
-    reg u32 b1_off[1];
+    reg u32 b1_off[CFG >> 24 ? NH : 1];
     moemma_bf_foffs(CFG, dim, a_off, b0_off, b1_off);
     reg f32x4 acc_a[MF * NH * 2];
-    reg f32x4 acc_b[1];
+    reg f32x4 acc_b[CFG >> 24 ? MF * NH * 2 : 1];
     reg u32x4 a0_[MF];
     reg u32x4 a1_[MF];
     reg u32x4 bg0_[NH];
     reg u32x4 bg1_[NH];
-    reg u32x4 bu0_[1];
-    reg u32x4 bu1_[1];
+    reg u32x4 bu0_[CFG >> 24 ? NH : 1];
+    reg u32x4 bu1_[CFG >> 24 ? NH : 1];
     moemma_zero_vec(MF * NH * 2, acc_a);
-    moemma_zero_vec(1, acc_b);
-    qmma_run_pipeline(CFG >> 16 & 15, 0, MF, NH, ((CFG >> 8 & 15) << 2) / (CFG & 15), ((CFG >> 4 & 15) << 2)
-        / (CFG & 15), (CFG >> 8 & 15) + (CFG >> 4 & 15) << 11, dim[4] >> 6, dim[11], a_sm, b_sm, a_src, b_src,
-            dim[7], dim[8], a_off, b0_off, b1_off, a0_, a1_, bg0_, bg1_, bu0_, bu1_, acc_a, acc_b);
-    moemma_bf_finish_tile((CFG >> 21 & 7) << 8 | MF << 4 | NH * 2, ptrs, dim, acc_a, acc_b);
-}
-macro moemma_bf_pipe_two(MF, NH, CFG, ptrs, dim) {
-    reg f32x4 acc_a[MF * NH * 2];
-    moemma_zero_vec(MF * NH * 2, acc_a);
-    reg f32x4 acc_b[MF * NH * 2];
-    moemma_zero_vec(MF * NH * 2, acc_b);
-    reg u32 a_sm[((CFG >> 8 & 15) << 2) / (CFG & 15)];
-    reg u64 a_src[((CFG >> 8 & 15) << 2) / (CFG & 15)];
-    moemma_bf_init_act(CFG, ptrs, dim, a_sm, a_src);
-    reg u32 b_sm[((CFG >> 4 & 15) << 3) / (CFG & 15)];
-    reg u64 b_src[((CFG >> 4 & 15) << 3) / (CFG & 15)];
-    moemma_bf_init_wgt(CFG, ptrs, dim, b_sm, b_src);
-    reg u32 a_off[MF];
-    reg u32 b0_off[NH];
-    reg u32 b1_off[NH];
-    moemma_bf_foffs(1 << 16 | CFG, dim, a_off, b0_off, b1_off);
-    reg u32x4 a0_[MF];
-    reg u32x4 bg0_[NH];
-    reg u32x4 bu0_[NH];
-    reg u32x4 a1_[MF];
-    reg u32x4 bg1_[NH];
-    reg u32x4 bu1_[NH];
-    qmma_run_pipeline(CFG >> 16 & 15, 1, MF, NH, ((CFG >> 8 & 15) << 2) / (CFG & 15), ((CFG >> 4 & 15) << 3)
-        / (CFG & 15), (CFG >> 8 & 15) + ((CFG >> 4 & 15) << 1) << 11, dim[4] >> 6, dim[11], a_sm, b_sm, a_src,
-            b_src, dim[7], dim[8], a_off, b0_off, b1_off, a0_, a1_, bg0_, bg1_, bu0_, bu1_, acc_a, acc_b);
+    moemma_zero_vec(CFG >> 24 ? MF * NH * 2 : 1, acc_b);
+    qmma_run_pipeline(CFG >> 16 & 15, CFG >> 24, MF, NH, (CFG >> 6 & 60) / (CFG & 15), ((CFG >> 2 & 60)
+        << (CFG >> 24)) / (CFG & 15), (CFG >> 8 & 15) + ((CFG >> 4 & 15) << (CFG >> 24)) << 11, dim[4] >> 6,
+            dim[11], a_sm, b_sm, a_src, b_src, dim[7], dim[8], a_off, b0_off, b1_off, a0_, a1_, bg0_, bg1_, bu0_,
+                bu1_, acc_a, acc_b);
     moemma_bf_finish_tile((CFG >> 21 & 7) << 8 | MF << 4 | NH * 2, ptrs, dim, acc_a, acc_b);
 }
 macro moemma_bf_run_tile(CFG, ptrs, dim) {
-    if constexpr ((CFG >> 20 & 1) == 1) {
-        moemma_bf_pipe_two((CFG >> 8 & 15) / (CFG >> 12 & 15), (CFG >> 4 & 15) * (CFG >> 12 & 15) / (CFG & 15),
-            CFG, ptrs, dim);
-    } else {
-        moemma_bf_pipe_one((CFG >> 8 & 15) / (CFG >> 12 & 15), (CFG >> 4 & 15) * (CFG >> 12 & 15) / (CFG & 15),
-            CFG, ptrs, dim);
-    }
+    moemma_bf_pipe((CFG >> 8 & 15) / (CFG >> 12 & 15), (CFG >> 4 & 15) * (CFG >> 12 & 15) / (CFG & 15), (CFG
+        >> 20 & 1) << 24 | CFG, ptrs, dim);
 }
 @pdl @concept(moe) @export template kernel[THREADS, REGS] moemma_qwen_bf_tpl<FUSED, TILE_M, TILE_N, THREADS,
     WARPS_M, STAGES, USE_PREFIX, M_SHIFT, REGS>(global u32* w_gate, if (FUSED == 1) global u32* w_up,

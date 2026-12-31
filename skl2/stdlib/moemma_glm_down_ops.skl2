@@ -44,7 +44,9 @@ macro moemma_glm_nvfp_ptrs(M, ptrs, crd, ka, ab_p) {
     ab_p[M + 3] = ptr_add(ptrs[5], (crd[0] * 256 + 128 + crd[3] + ka[2 * M + 14]) * sc_p_, 1);
     ka[2 * M + 4] = av_;
 }
-macro moemma_glm_nvfp_tile(CFG, ptrs, crd, ka) {
+macro moemma_glm_nvfp_tile(CFG, ptrs, crd) {
+    reg u32 ka[2 * (CFG & 15) + 16];
+    moemma_glm_nvfp_smem(0, CFG & 15, pack_u32x4(tid_x(), warp_id(), lane_id(), 0), ka);
     reg u64 ab_p_[(CFG & 15) + 4];
     moemma_glm_nvfp_ptrs(CFG & 15, ptrs, crd, ka, ab_p_);
     reg u32 gu_;
@@ -58,51 +60,30 @@ macro moemma_glm_nvfp_tile(CFG, ptrs, crd, ka) {
     ka[2 * (CFG & 15) + 13] = gu_;
     reg f32x4 acc0[CFG & 15];
     reg f32x4 acc1[CFG & 15];
-    moemma_nvfp_kloop((CFG >> 4 & 15) << 4 | CFG & 15, ab_p_, ka, acc0, acc1);
+    moemma_zero_vec(CFG & 15, acc0);
+    moemma_zero_vec(CFG & 15, acc1);
+    moemma_nvfp_kloop(CFG, ab_p_, ka, acc0, acc1);
     moemma_store_tile(3 << 16 | (CFG & 15) << 8 | 1, ptrs[4], pack_u32x4(crd[1] + (lane_id() >> 2), crd[2],
         crd[3] + (warp_id() << 3) + ((lane_id() & 3) << 1), 128), acc1, acc0);
 }
 @pdl @concept(moe) @export template kernel[MMOE_BLK256, REGS] moemma_glm_nvfp_up_tpl<MAX_M_TILES, STAGES,
     M_SHIFT, REGS>(global u8* w1, global f32* s1, global u32* act, global u32* group_row_offset,
         global u32* tile_prefix, global u32* route_src, global u32* out_ptr, u32 hidden_in, u32 experts_in) {
+    acqbulk();
     ureg u64 ptrs[8];
     put_quad(w1, s1, act, route_src, ptrs);
     ptrs[4] = out_ptr;
+    ptrs[5] = ptr_add(s1, experts_in, 4);
     ptrs[6] = tile_prefix;
     ptrs[7] = group_row_offset;
-    if constexpr (MAX_M_TILES == 4) {
-        acqbulk();
-        ureg u32 total_tiles_a = ldg32_persist(ptr_add(ptrs[6], experts_in, 4));
-        reg u32 ka_a[24];
-        moemma_glm_nvfp_smem(0, 4, pack_u32x4(tid_x(), warp_id(), lane_id(), 0), ka_a);
-        ptrs[5] = ptr_add(ptrs[1], experts_in, 4);
-        for (ureg u32 tile_a = ctaid_x(); tile_a < total_tiles_a; tile_a += grid_x()) {
-            reg u32 tv_a[4];
-            moemma_tile_lookup((STAGES << 8 | M_SHIFT) & 31, ptrs[7], ptrs[6], pack_u32x4(experts_in, tile_a, 2,
-                0), tv_a);
-            ureg u32 crd_a[5];
-            put_quad(shfl_idx(tv_a[0], 0), shfl_idx(tv_a[1], 0), shfl_idx(tv_a[2], 0), shfl_idx(tv_a[3], 0) << 6,
-                crd_a);
-            crd_a[4] = hidden_in;
-            moemma_glm_nvfp_tile(((STAGES << 8 | M_SHIFT) >> 8 & 15) << 4 | 4, ptrs, crd_a, ka_a);
-            sync_when(tile_a + grid_x() < total_tiles_a);
-        }
-        preexit();
-        return;
-    }
-    acqbulk();
-    reg u32 total_tiles;
-    pull_word(tile_prefix, experts_in, total_tiles);
-    reg u32 ka[2 * MAX_M_TILES + 16];
-    moemma_glm_nvfp_smem(0, MAX_M_TILES, pack_u32x4(tid_x(), warp_id(), lane_id(), 0), ka);
-    ptrs[5] = ptr_add(s1, experts_in, 4);
-    for (u32 tile = ctaid_x(); tile < total_tiles; tile += grid_x()) {
+    ureg u32 total_tiles = ldg32_persist(ptr_add(ptrs[6], experts_in, 4));
+    for (ureg u32 tile = ctaid_x(); tile < total_tiles; tile += grid_x()) {
         reg u32 tv[4];
-        moemma_tile_lookup(M_SHIFT, group_row_offset, tile_prefix, pack_u32x4(experts_in, tile, 2, 0), tv);
-        reg u32 crd[5];
-        put_quad(tv[0], tv[1], tv[2], tv[3] << 6, crd);
+        moemma_tile_lookup(M_SHIFT, ptrs[7], ptrs[6], pack_u32x4(experts_in, tile, 2, 0), tv);
+        ureg u32 crd[5];
+        put_quad(shfl_idx(tv[0], 0), shfl_idx(tv[1], 0), shfl_idx(tv[2], 0), shfl_idx(tv[3], 0) << 6, crd);
         crd[4] = hidden_in;
-        moemma_glm_nvfp_tile(STAGES << 4 | MAX_M_TILES, ptrs, crd, ka);
+        moemma_glm_nvfp_tile(STAGES << 4 | MAX_M_TILES, ptrs, crd);
         sync_when(tile + grid_x() < total_tiles);
     }
     preexit();
@@ -176,20 +157,19 @@ macro moemma_glm_nvfp_tile(CFG, ptrs, crd, ka) {
         ia[MAX_M_TILES + 6] = sc_w_3;
         moemma_nvfp_half(MAX_M_TILES << 4 | 2, ia, pack_f32x4(g0, g0, 0.0f, 0.0f), acc0, acc1);
         reg u32 col = (ctv[3] << 7) + (warp_id() << 4) + ((lane_id() & 3) << 1);
-        reg u32 st_opt = (n_tiles_slice << 2 | stream_store & 3) & 3;
-        reg u32 n_sl = (n_tiles_slice << 2 | stream_store & 3) >> 2;
+        reg u32 st_opt = stream_store & 3;
         unroll (m = 0..MAX_M_TILES) {
             reg u32 r0 = ctv[1] + (m << 4) + (lane_id() >> 2);
             if (r0 < ctv[2]) {
-                moemma_store_pair_opt(st_opt, ptr_add(ptr_add(out_bf16, r0, n_sl << 8), col, 2),
+                moemma_store_pair_opt(st_opt, ptr_add(ptr_add(out_bf16, r0, n_tiles_slice << 8), col, 2),
                     pack_bf16x2(acc0[m][0], acc0[m][1]));
-                moemma_store_pair_opt(st_opt, ptr_add(ptr_add(out_bf16, r0, n_sl << 8), col + 8, 2),
+                moemma_store_pair_opt(st_opt, ptr_add(ptr_add(out_bf16, r0, n_tiles_slice << 8), col + 8, 2),
                     pack_bf16x2(acc1[m][0], acc1[m][1]));
             }
             if (r0 + 8 < ctv[2]) {
-                moemma_store_pair_opt(st_opt, ptr_add(ptr_add(out_bf16, r0 + 8, n_sl << 8), col, 2),
+                moemma_store_pair_opt(st_opt, ptr_add(ptr_add(out_bf16, r0 + 8, n_tiles_slice << 8), col, 2),
                     pack_bf16x2(acc0[m][2], acc0[m][3]));
-                moemma_store_pair_opt(st_opt, ptr_add(ptr_add(out_bf16, r0 + 8, n_sl << 8), col + 8, 2),
+                moemma_store_pair_opt(st_opt, ptr_add(ptr_add(out_bf16, r0 + 8, n_tiles_slice << 8), col + 8, 2),
                     pack_bf16x2(acc1[m][2], acc1[m][3]));
             }
         }

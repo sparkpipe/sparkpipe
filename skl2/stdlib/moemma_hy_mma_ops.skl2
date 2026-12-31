@@ -98,41 +98,7 @@ macro moemma_hy_kloop_prep(crd, ic, sc_crd) {
         sc_crd[1 + k_] = crd[5 + k_];
     }
 }
-macro moemma_hy_kloop_two(CFG, all_p, crd, acc0, acc1) {
-    reg u32x8 ic;
-    reg u32 sc_crd[9];
-    moemma_hy_kloop_prep(crd, ic, sc_crd);
-    reg u64 sc_ab[2];
-    seed_pair(all_p[((CFG >> 8 & 255) >> 4) + 3], all_p[((CFG >> 8 & 255) >> 4) + 4], sc_ab);
-    reg u32 sp_off = 0;
-    reg u32 sc_off = 0;
-    if (0 < crd[11]) {
-        moemma_hy_mma_issue(CFG, all_p, ic);
-    }
-    ldgdepbar();
-    moemma_hy_adv(2, CFG, sp_off);
-    ureg u32 kt = 0;
-    while (kt + 1 < crd[11]) {
-        ic.x = sp_off;
-        moemma_hy_mma_issue(CFG, all_p, ic);
-        moemma_hy_adv(2, CFG, sp_off);
-        sync_pipe(1);
-        sc_crd[0] = sc_off;
-        sc_crd[8] = kt;
-        moemma_hy_consume_kt(CFG, sc_ab, sc_crd, acc0, acc1);
-        moemma_hy_adv(2, CFG, sc_off);
-        barrier();
-        kt += 1;
-    }
-    if (kt < crd[11]) {
-        wait_zero();
-        sc_crd[0] = sc_off;
-        sc_crd[8] = kt;
-        moemma_hy_consume_kt(CFG, sc_ab, sc_crd, acc0, acc1);
-    }
-    depbar_le(0);
-}
-macro moemma_hy_kloop_three(CFG, all_p, crd, acc0, acc1) {
+macro moemma_hy_kloop(CFG, all_p, crd, acc0, acc1) {
     reg u64 sc_ab[2];
     seed_pair(all_p[((CFG >> 8 & 255) >> 4) + 3], all_p[((CFG >> 8 & 255) >> 4) + 4], sc_ab);
     reg u32 sp_off = 0;
@@ -141,34 +107,35 @@ macro moemma_hy_kloop_three(CFG, all_p, crd, acc0, acc1) {
     reg u32x8 ic;
     reg u32 sc_crd[9];
     moemma_hy_kloop_prep(crd, ic, sc_crd);
-    unroll (ps = 0..2) {
+    unroll (ps = 0..(CFG >> 26 & 3) - 1) {
         if (ps < crd[11]) {
             ic.x = sp_off;
-            moemma_hy_mma_issue(CFG, all_p, ic);
+            moemma_hy_mma_issue(CFG & 0x3FFFFFF, all_p, ic);
         }
         ldgdepbar();
-        moemma_hy_adv(3, CFG, sp_off);
+        moemma_hy_adv(CFG >> 26 & 3, CFG & 0x3FFFFFF, sp_off);
     }
-    while (kt + 2 < crd[11]) {
-        wait_one();
+    while (kt + ((CFG >> 26 & 3) - 1) < crd[11]) {
+        depbar_le((CFG >> 26 & 3) - 2);
+        barrier();
         ic.x = sp_off;
-        moemma_hy_mma_issue(CFG, all_p, ic);
-        moemma_hy_adv(3, CFG, sp_off);
+        moemma_hy_mma_issue(CFG & 0x3FFFFFF, all_p, ic);
+        moemma_hy_adv(CFG >> 26 & 3, CFG & 0x3FFFFFF, sp_off);
         ldgdepbar();
         sc_crd[0] = sc_off;
         sc_crd[8] = kt;
-        moemma_hy_consume_kt(CFG, sc_ab, sc_crd, acc0, acc1);
-        moemma_hy_adv(3, CFG, sc_off);
+        moemma_hy_consume_kt(CFG & 0x3FFFFFF, sc_ab, sc_crd, acc0, acc1);
+        moemma_hy_adv(CFG >> 26 & 3, CFG & 0x3FFFFFF, sc_off);
         kt += 1;
     }
-    unroll (dr = 0..2) {
+    unroll (dr = 0..(CFG >> 26 & 3) - 1) {
         if (kt < crd[11]) {
-            depbar_le(1 - dr);
+            depbar_le((CFG >> 26 & 3) - 2 - dr);
             barrier();
             sc_crd[0] = sc_off;
             sc_crd[8] = kt;
-            moemma_hy_consume_kt(CFG, sc_ab, sc_crd, acc0, acc1);
-            moemma_hy_adv(3, CFG, sc_off);
+            moemma_hy_consume_kt(CFG & 0x3FFFFFF, sc_ab, sc_crd, acc0, acc1);
+            moemma_hy_adv(CFG >> 26 & 3, CFG & 0x3FFFFFF, sc_off);
             kt += 1;
         }
     }
@@ -261,11 +228,7 @@ macro moemma_hy_exec_tile(CFG, all_p, out_pw, ec) {
     reg f32x4 u_tot[(CFG >> 25 & 1) == 1 ? (CFG >> 20 & 15) * (CFG >> 16 & 15) : 1];
     moemma_zero_vec((CFG >> 20 & 15) * (CFG >> 16 & 15), g_tot);
     moemma_zero_vec((CFG >> 25 & 1) == 1 ? (CFG >> 20 & 15) * (CFG >> 16 & 15) : 1, u_tot);
-    if constexpr ((CFG >> 26 & 3) == 2) {
-        moemma_hy_kloop_two(CFG & 0x3FFFFFF, all_p, ec, g_tot, u_tot);
-    } else {
-        moemma_hy_kloop_three(CFG & 0x3FFFFFF, all_p, ec, g_tot, u_tot);
-    }
+    moemma_hy_kloop(CFG, all_p, ec, g_tot, u_tot);
     reg u32x8 sc;
     put_quad(ec[12] + ec[14] + (ec[17] >> 2), ec[13], ec[15] + ec[16] + ((ec[17] & 3) << 1), ec[10], sc);
     sc[4] = ec[18];

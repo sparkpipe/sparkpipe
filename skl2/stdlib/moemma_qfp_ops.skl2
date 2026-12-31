@@ -53,7 +53,7 @@ macro moemma_fp_lds_pair(NF, bo, sh, w01) {
         w01[NF + j_] = lds32_addr(ad_ + 8);
     }
 }
-macro moemma_fp_ks_dual(CFG, crd, sc01, acc0, acc1) {
+@export macro moemma_fp_ks_step(CFG, crd, sc01, acc0, acc1) {
     reg u32x4 a_reg_[CFG >> 20 & 15];
     unroll (i_ = 0..CFG >> 20 & 15) {
         a_reg_[i_] = ldsm_x4(crd.x + (crd.y + (i_ << 12) ^ crd[4] << 5));
@@ -61,7 +61,7 @@ macro moemma_fp_ks_dual(CFG, crd, sc01, acc0, acc1) {
     reg u32 bo_ = crd.x + (CFG & 0xFF00) + crd.z + ((crd[4] ^ crd.w) << 4);
     reg u32 w01_[2 * (CFG >> 16 & 15) + 1];
     moemma_fp_lds_pair(CFG >> 16 & 15, bo_, crd[5], w01_);
-    if constexpr ((CFG >> 24 & 1) == 1) {
+    if constexpr ((CFG >> 26 & 1) == 1 && (CFG >> 24 & 1) == 1) {
         reg u32 wb01_[2 * (CFG >> 16 & 15) + 1];
         moemma_fp_lds_pair(CFG >> 16 & 15, bo_ + ((CFG & 255) << 7), crd[5], wb01_);
         moemma_fp_b_mma(CFG >> 17 & 256 | (CFG >> 20 & 15) << 4 | CFG >> 16 & 15, w01_, sc01, a_reg_, acc0);
@@ -69,22 +69,11 @@ macro moemma_fp_ks_dual(CFG, crd, sc01, acc0, acc1) {
             acc1);
     } else {
         moemma_fp_b_mma(CFG >> 17 & 256 | (CFG >> 20 & 15) << 4 | CFG >> 16 & 15, w01_, sc01, a_reg_, acc0);
-        moemma_fp_lds_pair(CFG >> 16 & 15, bo_ + ((CFG & 255) << 7), crd[5], w01_);
-        moemma_fp_b_mma(512 | (CFG >> 17 & 256 | (CFG >> 20 & 15) << 4 | CFG >> 16 & 15), w01_, sc01, a_reg_, acc1);
-    }
-}
-@export macro moemma_fp_ks_step(CFG, crd, sc01, acc0, acc1) {
-    if constexpr ((CFG >> 26 & 1) == 1) {
-        moemma_fp_ks_dual(CFG, crd, sc01, acc0, acc1);
-    } else {
-        reg u32x4 a_reg_[CFG >> 20 & 15];
-        unroll (i_ = 0..CFG >> 20 & 15) {
-            a_reg_[i_] = ldsm_x4(crd.x + (crd.y + (i_ << 12) ^ crd[4] << 5));
+        if constexpr ((CFG >> 26 & 1) == 1) {
+            moemma_fp_lds_pair(CFG >> 16 & 15, bo_ + ((CFG & 255) << 7), crd[5], w01_);
+            moemma_fp_b_mma(512 | (CFG >> 17 & 256 | (CFG >> 20 & 15) << 4 | CFG >> 16 & 15), w01_, sc01, a_reg_,
+                acc1);
         }
-        reg u32 bo_ = crd.x + (CFG & 0xFF00) + crd.z + ((crd[4] ^ crd.w) << 4);
-        reg u32 w01_[2 * (CFG >> 16 & 15) + 1];
-        moemma_fp_lds_pair(CFG >> 16 & 15, bo_, crd[5], w01_);
-        moemma_fp_b_mma(CFG >> 17 & 256 | (CFG >> 20 & 15) << 4 | CFG >> 16 & 15, w01_, sc01, a_reg_, acc0);
     }
 }
 macro moemma_fp_scale_chunk(CFG, sc_p, crd, acc) {
