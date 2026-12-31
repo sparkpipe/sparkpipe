@@ -179,6 +179,20 @@ codec NVFP4_UE4M3 {
     a = bf16_lo(w);
     b = bf16_hi(w);
 }
+@export macro fma_bf_pair(p0, p1, d0, d1, w) {
+    reg u32 w_ = w;
+    fma_to(p0, d0, u32_as_f32(prmt_i(w_, 0, 0x1044)));
+    fma_to(p1, d1, u32_as_f32(prmt_i(w_, 0, 0x3244)));
+}
+@export macro dot_bf_oct(acc, wv, av) {
+    reg f32 p0_ = fma(u32_as_f32(prmt_i(wv[0], 0, 0x1044)), u32_as_f32(prmt_i(av[0], 0, 0x1044)), 0.0f);
+    reg f32 p1_ = u32_as_f32(prmt_i(wv[0], 0, 0x3244)) * u32_as_f32(prmt_i(av[0], 0, 0x3244));
+    unroll (k_ = 1..4) {
+        fma_to(p0_, u32_as_f32(prmt_i(wv[k_], 0, 0x1044)), u32_as_f32(prmt_i(av[k_], 0, 0x1044)));
+        fma_to(p1_, u32_as_f32(prmt_i(wv[k_], 0, 0x3244)), u32_as_f32(prmt_i(av[k_], 0, 0x3244)));
+    }
+    acc = fma(1.0f, p0_ + p1_, acc);
+}
 @export macro sts_lane0_bar(ln, sm, w, v) {
     if (ln == 0) {
         sts32(sm, w, v);

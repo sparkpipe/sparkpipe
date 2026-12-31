@@ -636,7 +636,7 @@ instantiate ink_elem_tpl<3, 32> as ink2_copy_f32;
     }
     preexit();
 }
-instantiate ink_moe_wgu_tpl<0, 40> as ink2_moe_nvfp4_w1w3;
+instantiate ink_moe_wgu_tpl<0, 48> as ink2_moe_nvfp4_w1w3;
 instantiate ink_moe_wgu_tpl<1, 40> as ink2_moe_mxfp8_w1w3;
 
 @pdl @concept(moe) template kernel[256, REGS] ink_moe_down_tpl<IS_MXFP8, REGS>(
@@ -680,8 +680,8 @@ instantiate ink_moe_wgu_tpl<1, 40> as ink2_moe_mxfp8_w1w3;
     }
     preexit();
 }
-instantiate ink_moe_down_tpl<0, 40> as ink2_moe_nvfp4_w2_acc;
-instantiate ink_moe_down_tpl<1, 40> as ink2_moe_mxfp8_w2_acc;
+instantiate ink_moe_down_tpl<0, 48> as ink2_moe_nvfp4_w2_acc;
+instantiate ink_moe_down_tpl<1, 48> as ink2_moe_mxfp8_w2_acc;
 
 @pdl @concept(moe) template kernel[256, REGS] ink_moe_mma_tpl<IS_MXFP8, FUSED, MAX_M_TILES, K_HALF, STAGES, REGS>(
     u8* w1, u8* w1_scale_blob, u8* w3, u8* w3_scale_blob, u32* act,

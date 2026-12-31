@@ -400,7 +400,7 @@ macro moemma_cell_skinny_loop(BATCH, ptrs, srow, crd, acc) {
     }
     preexit();
 }
-@pdl @concept(moe) @export template kernel[MMOE_BLK128, 40] moemma_cell_skinny_down_tpl<TAG>(u8* weight,
+@pdl @concept(moe) @export template kernel[MMOE_BLK128, 48] moemma_cell_skinny_down_tpl<TAG>(u8* weight,
     u16* activation, u16* output_bf16, u32* group_row_offset, u32* active_experts,
         u32 group_bytes, u32 k_tiles, u32 cells_param, u32 input_dim, u32 out_dim) {
     acqbulk();

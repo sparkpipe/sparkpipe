@@ -54,7 +54,7 @@ import "kernels/raon1.skl2";
 }
 instantiate raon1_glu_tpl<1> as raon1_situ_glu;
 instantiate raon1_glu_tpl<0> as raon1_silu_glu;
-@pdl @concept(moe) kernel[256, 40] raon1_up_mxfp(blob[80, 8] desc) {
+@pdl @concept(moe) kernel[256, 48] raon1_up_mxfp(blob[80, 8] desc) {
     acqbulk();
     ureg u32 col = (ctaid_x() << 3) + warp_id();
     ureg u32 inter = param_u32(desc, 64);

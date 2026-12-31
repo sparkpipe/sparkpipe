@@ -15,10 +15,8 @@ const BLOCK = 256;
 
 @export macro head_fp8_dot4(sv_w, h0, h1, a0, a1) {
     reg f32x4 ev_ = cvt_e4m3x4_f32x4(sv_w);
-    fma_to(a0, bf16_lo(h0), ev_[0]);
-    fma_to(a1, bf16_hi(h0), ev_[1]);
-    fma_to(a0, bf16_lo(h1), ev_[2]);
-    fma_to(a1, bf16_hi(h1), ev_[3]);
+    fma_bf_pair(a0, a1, ev_[0], ev_[1], h0);
+    fma_bf_pair(a0, a1, ev_[2], ev_[3], h1);
 }
 
 @export macro head_nextafter_up_u32(val_f, out_bits) {
@@ -33,13 +31,9 @@ const BLOCK = 256;
 
 @export macro head_nextafter_down_f32(val_f, out_f) {
     reg u32 bb_ = f32_as_u32(val_f);
-    reg u32 nb_ = bb_;
-    if (bb_ == 0 || bb_ == 0x80000000) {
-        nb_ = 0x80000001;
-    } else if ((bb_ & 0x7FFFFFFF) < 0x7F800000) {
-        nb_ = ((bb_ & 0x80000000) != 0) ? (bb_ + 1) : (bb_ - 1);
-    }
-    out_f = u32_as_f32(nb_);
+    reg u32 st_ = ((bb_ & 0x80000000) != 0) ? (bb_ + 1) : (bb_ - 1);
+    st_ = ((bb_ & 0x7FFFFFFF) < 0x7F800000) ? st_ : bb_;
+    out_f = u32_as_f32(((bb_ & 0x7FFFFFFF) == 0) ? 0x80000001 : st_);
 }
 @export macro head_cert_gamma_f32(ops, out_g) {
     reg f32 u_ = u32_to_f32(ops) * 5.9604644775390625e-08f;

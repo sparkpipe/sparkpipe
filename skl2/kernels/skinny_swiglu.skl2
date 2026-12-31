@@ -56,7 +56,7 @@ import "moe_nvfp_b1.skl2";
                 reg u32x4 wv = ldg128_stream(ptr_add(w_row, c, 16));
                 reg u32 ci = c;
                 reg u32x4 av = ldg128_persist(ptr_add(act, ci, 16));
-                bf16_dot8_regs(acc, wv, av);
+                dot_bf_oct(acc, wv, av);
             }
         }
         warp_sum_down(acc);
@@ -89,7 +89,7 @@ instantiate std_linear_b1_tpl<0, 1> as std_linear_nvfp_sk4;
 instantiate std_linear_b1_tpl<1, 1> as std_linear_fp8_sk4;
 instantiate std_linear_b1_tpl<2, 1> as std_linear_bf16_sk4;
 
-@pdl @concept(linear) template kernel[BLOCK256, 40] std_linear_swiglu_q_tpl<IS_FP8>(
+@pdl @concept(linear) template kernel[BLOCK256, 48] std_linear_swiglu_q_tpl<IS_FP8>(
     blob[48, 8] desc
 ) {
     acqbulk();
@@ -123,10 +123,12 @@ instantiate std_linear_swiglu_q_tpl<0> as std_linear_swiglu_nvfp;
 instantiate std_linear_swiglu_q_tpl<1> as std_linear_swiglu_fp8;
 
 macro swiglu_bf16_dot4(acc, w0, w1, a) {
-    fma_to(acc, bf16_lo(w0), bf16_lo(a[0]));
-    fma_to(acc, bf16_hi(w0), bf16_hi(a[0]));
-    fma_to(acc, bf16_lo(w1), bf16_lo(a[1]));
-    fma_to(acc, bf16_hi(w1), bf16_hi(a[1]));
+    reg f32 wl_;
+    reg f32 wh_;
+    unpack_bf16_pair(wl_, wh_, w0);
+    fma_bf_pair(acc, acc, wl_, wh_, a[0]);
+    unpack_bf16_pair(wl_, wh_, w1);
+    fma_bf_pair(acc, acc, wl_, wh_, a[1]);
 }
 
 @pdl @concept(linear) kernel[BLOCK256, 40] std_linear_swiglu_bf16(

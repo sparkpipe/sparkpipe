@@ -119,8 +119,10 @@ macro mgemm_base_store(OUT_BF, c_ptr, rcn, dv) {
         + b_c, 0);
     reg u64 a_tile = ptr_add(a_bf16, bm * k_vec16, 16);
     reg u64 b_tile = ptr_add(b_bf16, bn * k_vec16, 16);
-    reg f32x4 d0 = pack_f32x4(0.0f, 0.0f, 0.0f, 0.0f);
-    reg f32x4 d1 = pack_f32x4(0.0f, 0.0f, 0.0f, 0.0f);
+    reg f32x4 d0;
+    clear_fvec(d0);
+    reg f32x4 d1;
+    clear_fvec(d1);
     reg u32 sa_b = smem_base(sm_a);
     reg u32 sb_b = smem_base(sm_b);
     if (k_tiles > 0) {

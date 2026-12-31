@@ -124,68 +124,73 @@ macro sample_pick_best(_uc, _up, SINGLE, s_hist, s_red64) {
     preexit();
 }
 
+macro hd_dot_quad(iv, w0, w1, acc) {
+    acc = fma(u32_as_f32(iv[0]), u32_as_f32(prmt_i(w0, 0, 0x1044)),
+        fma(u32_as_f32(iv[1]), u32_as_f32(prmt_i(w0, 0, 0x3244)),
+        fma(u32_as_f32(iv[2]), u32_as_f32(prmt_i(w1, 0, 0x1044)),
+        fma(u32_as_f32(iv[3]), u32_as_f32(prmt_i(w1, 0, 0x3244)), acc))));
+}
+
 macro hd_sub_dot_tile(stage, input_s, buf, out_total) {
-    reg u32 sbase_ = (buf << 12) + (tid_x() << 5);
-    reg u32 swz_ = tid_x() & 31;
-    ureg u32 ibase_ = buf << 6;
-    unroll (eh = 0..16) {
-        reg u32 w0_ = lds32(stage, sbase_ + ((eh << 1) ^ swz_));
-        reg u32 w1_ = lds32(stage, sbase_ + (((eh << 1) + 1) ^ swz_));
-        reg u32x4 iv_ = lds128(input_s, ibase_ + (eh << 2));
-        out_total = fma(u32_as_f32(iv_[0]), bf16_lo(w0_), fma(u32_as_f32(iv_[1]), bf16_hi(w0_),
-            fma(u32_as_f32(iv_[2]), bf16_lo(w1_), fma(u32_as_f32(iv_[3]), bf16_hi(w1_), out_total))));
+    reg u32 sbase_ = (buf << 11) + (tid_x() << 4);
+    reg u32 swz_ = ((tid_x() >> 1) & 3) << 2;
+    ureg u32 ibase_ = buf << 5;
+    unroll (ec = 0..4) {
+        reg u32x4 wv_ = lds128(stage, sbase_ + ((ec << 2) ^ swz_));
+        reg u32x4 iv_ = lds128(input_s, ibase_ + (ec << 3));
+        hd_dot_quad(iv_, wv_[0], wv_[1], out_total);
+        iv_ = lds128(input_s, ibase_ + (ec << 3) + 4);
+        hd_dot_quad(iv_, wv_[2], wv_[3], out_total);
     }
 }
 
 macro hd_sub_dot_load(up_u, uc_u, cvec, st) {
-    unroll (q = 0..4) {
+    unroll (q = 0..2) {
         reg u32 sl_ = tid_x() + (q << 8);
-        reg u32 r_idx_ = uc_u[0] + (sl_ >> 3);
+        reg u32 r_idx_ = uc_u[0] + (sl_ >> 2);
         zero_vec128(st[q]);
         if (r_idx_ < uc_u[1]) {
             reg u32 tk_ = r_idx_;
             if (uc_u[3] != 0) {
                 ldp32_g(tk_, up_u[0], r_idx_);
             }
-            st[q] = ldg128_stream(ptr_add(ptr_add(up_u[1], tk_, uc_u[4]), cvec + (sl_ & 7), 16));
+            st[q] = ldg128_stream(ptr_add(ptr_add(up_u[1], tk_, uc_u[4]), cvec + (sl_ & 3), 16));
         }
     }
 }
 
 macro hd_sub_dot_store(stage, nsbase, st) {
-    unroll (q = 0..4) {
+    unroll (q = 0..2) {
         reg u32 sl_ = tid_x() + (q << 8);
-        reg u32 ww_ = ((sl_ >> 3) << 5) | (((sl_ & 7) << 2) ^ ((sl_ >> 3) & 31));
-        unroll (j = 0..4) {
-            sts32(stage, nsbase + (ww_ ^ j), st[q][j]);
-        }
+        reg u32 r_ = sl_ >> 2;
+        sts128(stage, nsbase + ((r_ << 4) | (((sl_ & 3) ^ ((r_ >> 1) & 3)) << 2)), st[q]);
     }
 }
 
 macro head_sub_dot_128(up_u, uc_u, stage, input_s, out_total) {
     out_total = 0.0f;
     ureg u32 chunks = uc_u[2];
-    reg u32x4 st[4];
+    reg u32x4 st[2];
     hd_sub_dot_load(up_u, uc_u, 0, st);
     hd_sub_dot_store(stage, 0, st);
-    if (tid_x() < 64) {
-        sts32(input_s, tid_x(), f32_as_u32(bf16_lo(ldg16_persist(ptr_add(up_u[2], tid_x(), 2)))));
+    if (tid_x() < 32) {
+        sts32(input_s, tid_x(), prmt_i(ldg16_persist(ptr_add(up_u[2], tid_x(), 2)), 0, 0x1044));
     }
     barrier();
     for (ureg u32 chunk = 0; chunk < chunks; chunk += 1) {
         ureg u32 buf = chunk & 1;
         ureg u32 nbuf = buf ^ 1;
         if (chunk + 1 < chunks) {
-            hd_sub_dot_load(up_u, uc_u, (chunk + 1) << 3, st);
+            hd_sub_dot_load(up_u, uc_u, (chunk + 1) << 2, st);
         }
         if (tid_x() < 128) {
             hd_sub_dot_tile(stage, input_s, buf, out_total);
         }
         if (chunk + 1 < chunks) {
-            hd_sub_dot_store(stage, nbuf << 12, st);
-            if (tid_x() < 64) {
-                sts32(input_s, (nbuf << 6) + tid_x(),
-                    f32_as_u32(bf16_lo(ldg16_persist(ptr_add(up_u[2], ((chunk + 1) << 6) + tid_x(), 2)))));
+            hd_sub_dot_store(stage, nbuf << 11, st);
+            if (tid_x() < 32) {
+                sts32(input_s, (nbuf << 5) + tid_x(),
+                    prmt_i(ldg16_persist(ptr_add(up_u[2], ((chunk + 1) << 5) + tid_x(), 2)), 0, 0x1044));
             }
         }
         barrier();
@@ -209,19 +214,11 @@ macro argmax_gt_shfl(delta, best, best_tok) {
     }
 }
 
-macro hd_cand_take(_uc, tok_ids, index, total) {
-    if (tid_x() < 128 && index < _uc[1] && total > u32_as_f32(_uc[5])) {
-        _uc[5] = f32_as_u32(total);
-        _uc[6] = index;
-        if (_uc[3] != 0) {
-            ldp32_g(_uc[6], tok_ids, index);
-        }
-    }
-}
-
 macro head_cand_fast_loop(_uc, _up, stage, input_s) {
     ureg u64 up_u[3];
     skinny_set_cr3(up_u, _up[0], _up[1], _up[2]);
+    reg f32 best_ = u32_as_f32(_uc[5]);
+    reg u32 bidx_ = 0xFFFFFFFF;
     for (ureg u32 sub = 0; sub < 1024; sub += 128) {
         ureg u32 bi = (_uc[0] << 10) + sub;
         if (bi < _uc[1]) {
@@ -230,7 +227,17 @@ macro head_cand_fast_loop(_uc, _up, stage, input_s) {
             lin_set_quad(uc_u, bi, _uc[1], _uc[2], _uc[3]);
             uc_u[4] = _uc[4];
             head_sub_dot_128(up_u, uc_u, stage, input_s, total);
-            hd_cand_take(_uc, up_u[0], bi + tid_x(), total);
+            reg u32 idx_ = bi + tid_x();
+            reg u32 tk_ = (tid_x() < 128 && idx_ < _uc[1] && total > best_) ? 1 : 0;
+            best_ = (tk_ != 0) ? total : best_;
+            bidx_ = (tk_ != 0) ? idx_ : bidx_;
+        }
+    }
+    _uc[5] = f32_as_u32(best_);
+    if (bidx_ != 0xFFFFFFFF) {
+        _uc[6] = bidx_;
+        if (_uc[3] != 0) {
+            ldp32_g(_uc[6], up_u[0], bidx_);
         }
     }
 }
@@ -260,8 +267,8 @@ macro head_cand_slow_loop(_uc, token_ids, head_weight_bf16, act_row) {
     u32* head_weight_bf16, if (IS_CAND == 1) u32* token_ids, if (IS_CAND == 1) u32* candidate_score,
         if (IS_CAND == 1) u32* candidate_token, if (IS_CAND == 0) f32* logits, u32 rows, u32 hidden,
             u32 vocabulary, if (IS_CAND == 0) u32 logit_stride) {
-    shared u32 stage[8192];
-    shared u32 input_s[128];
+    shared u32 stage[4096];
+    shared u32 input_s[64];
     if constexpr (IS_CAND == 1) {
         shared f32 shared_score[8];
         shared u32 shared_token[8];
@@ -279,7 +286,7 @@ macro head_cand_slow_loop(_uc, token_ids, head_weight_bf16, act_row) {
         reg u32 best_tok = 0;
         if (fast_ok != 0) {
             reg u32 _uc45[7];
-            lin_set_quad(_uc45, tile, vocabulary, hidden >> 6, has_tok);
+            lin_set_quad(_uc45, tile, vocabulary, hidden >> 5, has_tok);
             _uc45[4] = row_bytes;
             _uc45[5] = f32_as_u32(best);
             _uc45[6] = best_tok;
@@ -335,7 +342,7 @@ macro head_cand_slow_loop(_uc, token_ids, head_weight_bf16, act_row) {
             ureg u64 up_u0[3];
             skinny_set_cr3(up_u0, normed_bf16, head_weight_bf16, act_row);
             ureg u32 uc_u0[5];
-            lin_set_quad(uc_u0, bi, vocabulary, hidden >> 6, 0);
+            lin_set_quad(uc_u0, bi, vocabulary, hidden >> 5, 0);
             uc_u0[4] = row_bytes;
             head_sub_dot_128(up_u0, uc_u0, stage, input_s, total);
             if (tid < 128 && index < vocabulary) {

@@ -80,7 +80,7 @@ macro moe_up_nvfp_loop(desc, exp_i, col0, chunks, gu) {
     warp_sum_down(gu.x);
     warp_sum_down(gu.y);
 }
-@pdl @concept(moe) kernel[256, 40] moe_up_nvfp(blob[104, 8] desc) {
+@pdl @concept(moe) kernel[256, 48] moe_up_nvfp(blob[104, 8] desc) {
     acqbulk();
     ureg u32 route = ctaid_y();
     ureg u32 n_dim = param_u32(desc, 84);
@@ -136,7 +136,7 @@ macro moe_nvfp_dn_route(desc, exp_i, wt, r, tot) {
         }
     }
 }
-@pdl @concept(moe) kernel[256, 40] moe_dn_nvfp(blob[88, 8] desc) {
+@pdl @concept(moe) kernel[256, 48] moe_dn_nvfp(blob[88, 8] desc) {
     shared f32 s_out[8];
     acqbulk();
     guard_cta(ctaid_x() >= param_u32(desc, 76));
