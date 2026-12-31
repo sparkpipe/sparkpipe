@@ -1,4 +1,4 @@
-static int32_t msl_is_smem_call(sk_ch *n) {
+static int32_t msl_is_smem_call(sk_cstr n) {
     static sk_ch *const kExact[] = {
         "smem_base", "tma_load_2d", "cluster_lds32"
     };
@@ -6,19 +6,17 @@ static int32_t msl_is_smem_call(sk_ch *n) {
         "lds", "sts", "ldgsts", "ldsm_", "mbar_"
     };
     for (size_t i = 0u; i < ARRAY_LEN(kExact); ++i) {
-        if (!strcmp(n, kExact[i])) {
+        if (skl2_streq(n, kExact[i]))
             return 1;
-        }
     }
     for (size_t i = 0u; i < ARRAY_LEN(kPfx); ++i) {
-        if (msl_has_prefix(n, kPfx[i])) {
+        if (msl_has_prefix(n, kPfx[i]))
             return 1;
-        }
     }
     return 0;
 }
 
-static void msl_scan_expr(const Skl2Expr *e, void *raw) {
+static void msl_scan_expr(sk_cexp e, sk_vp raw) {
     MslCtx *mc = (MslCtx *)raw;
     if (!e || e->kind != EXPR_CALL)
         return;
@@ -30,12 +28,12 @@ static void msl_scan_expr(const Skl2Expr *e, void *raw) {
     }
 }
 
-static void msl_collect_stmts(MslCtx *, sk_ct11 *);
+static void msl_collect_stmts(MslCtx *, sk_cslp );
 
-static void msl_collect_shared(MslCtx *mc, const Skl2Stmt *st) {
+static void msl_collect_shared(MslCtx *mc, sk_cstp st) {
     Skl2MetaVal mv;
-    memset(&mv, 0, sizeof(mv));
-    (void)skl2_try_eval_meta(mc->a, st->e1, &mc->consts, &mv);
+    SK_ZERO(mv);
+    skl2_try_eval_meta(mc->a, st->e1, &mc->consts, &mv);
     uint32_t eb = msl_elem_bytes(st->vtype), al = eb > 4u ? eb : 4u;
     mc->smem_bytes = (mc->smem_bytes + al - 1u) / al * al;
     MslSmemSym *sym = ARENA_NEW(mc->a, MslSmemSym);
@@ -43,43 +41,42 @@ static void msl_collect_shared(MslCtx *mc, const Skl2Stmt *st) {
     sym->elem_bytes = eb;
     sym->count = (uint32_t)mv.ival;
     sym->offset = mc->smem_bytes;
-    skl2_map_set(&mc->smem, st->name, sym);
+    SK_MS(mc->smem, st->name, sym);
     mc->smem_bytes += sym->count * eb;
     mc->uses_smem = 1;
 }
 
-static void msl_collect_unroll(MslCtx *mc, const Skl2Stmt *st) {
-    Skl2MetaVal sv, ev;
-    Skl2MetaVal ivm;
+static void msl_collect_unroll(MslCtx *mc, sk_cstp st) {
+    Skl2MetaVal sv, ev, ivm;
     if (!skl2_try_eval_meta(mc->a, st->e1, &mc->consts, &sv) ||
         !skl2_try_eval_meta(mc->a, st->e2, &mc->consts, &ev)) {
         return;
     }
-    int32_t had = skl2_map_has(&mc->consts, st->name);
-    void *old = skl2_map_get(&mc->consts, st->name);
-    memset(&ivm, 0, sizeof(ivm));
+    int32_t had = SK_MH(mc->consts, st->name);
+    sk_vp old = SK_MG(mc->consts, st->name);
+    SK_ZERO(ivm);
     ivm.kind = META_INT;
     for (int64_t iv = sv.ival; iv < ev.ival; ++iv) {
         ivm.ival = iv;
-        skl2_map_set(&mc->consts, st->name, &ivm);
+        SK_MS(mc->consts, st->name, &ivm);
         msl_collect_stmts(mc, &st->body);
     }
     if (had)
-        skl2_map_set(&mc->consts, st->name, old); else {
+        SK_MS(mc->consts, st->name, old); else {
         skl2_map_del(&mc->consts, st->name);
     }
 }
 
-static void msl_collect_stmts(MslCtx *mc, sk_ct11 *stmts) {
+static void msl_collect_stmts(MslCtx *mc, sk_cslp stmts) {
     for (size_t i = 0u; i < stmts->len; ++i) {
-        const Skl2Stmt *st = stmts->items[i];
+        sk_cstp st = stmts->items[i];
         skl2_walk_stmt_exprs(st, 0, msl_scan_expr, mc);
         if (st->kind == STMT_SHARED)
             msl_collect_shared(mc, st); else if (st->kind == STMT_IF) {
             Skl2MetaVal cv;
-            if (skl2_try_eval_meta(mc->a, st->e1, &mc->consts, &cv)) {
+            if (skl2_try_eval_meta(mc->a, st->e1, &mc->consts, &cv))
                 msl_collect_stmts(mc, skl2_meta_truthy(&cv) ? &st->body : &st->else_body);
-            } else {
+            else {
                 msl_collect_stmts(mc, &st->body);
                 msl_collect_stmts(mc, &st->else_body);
             }
@@ -90,7 +87,7 @@ static void msl_collect_stmts(MslCtx *mc, sk_ct11 *stmts) {
     }
 }
 
-static void msl_pre_types(Skl2Buf *b) {
+static void msl_pre_types(sk_bfp b) {
     skl2_buf_puts(b,
         "#include <metal_stdlib>\nusing namespace metal;\nstruct skl2_u32x2 { uint "
         "v[2]; };\nstruct skl2_f32x2 { float v[2]; };\nstruct skl2_u32x4 { uint v[4"
@@ -122,7 +119,7 @@ static void msl_pre_types(Skl2Buf *b) {
         "2x8 skl2_pack_u32x8(uint a, uint b, uint c, uint d, uint e, uint f, uint");
 }
 
-static void msl_pre_bf_pack(Skl2Buf *b) {
+static void msl_pre_bf_pack(sk_bfp b) {
     skl2_buf_puts(b,
         " g, uint h) {\n    skl2_u32x8 r = {{a, b, c, d, e, f, g, h}}; return r;\n}"
         "\ninline skl2_u32x2 skl2_lo_u32x2(skl2_u32x4 x) { skl2_u32x2 r = {{x.v[0]"
@@ -154,7 +151,7 @@ static void msl_pre_bf_pack(Skl2Buf *b) {
         "u) << 24u, absb = b & 0x7Fu;\n    uint bits = absb < 8u ? as_type<uint>(a");
 }
 
-static void msl_pre_fp_conv(Skl2Buf *b) {
+static void msl_pre_fp_conv(sk_bfp b) {
     skl2_buf_puts(b,
         "s_type<float>(0x3C800000u | (absb << 20u)) - 0.015625f)\n                "
         "          : (absb == 0x7Fu ? 0x7FC00000u : ((absb + 0x3C0u) << 20u));\n  "
@@ -186,7 +183,7 @@ static void msl_pre_fp_conv(Skl2Buf *b) {
         " & 1u)) >> s);\n    }\n    return sign | (((au - 0x3C000000u) + 0x7FFFFu +");
 }
 
-static void msl_pre_fp_vec(Skl2Buf *b) {
+static void msl_pre_fp_vec(sk_bfp b) {
     skl2_buf_puts(b,
         " ((au >> 20u) & 1u)) >> 20u);\n}\ninline uint skl2_cvt_f32x2_e4m3x2(float "
         "lo, float hi) { return skl2_f32_to_e4m3(lo) | (skl2_f32_to_e4m3(hi) << 8"
@@ -218,7 +215,7 @@ static void msl_pre_fp_vec(Skl2Buf *b) {
         "; }\ninline ulong skl2_ldg64_u64(ulong a) {\n    const device uint *p = re");
 }
 
-static void msl_pre_math_ops(Skl2Buf *b) {
+static void msl_pre_math_ops(sk_bfp b) {
     skl2_buf_puts(b,
         "interpret_cast<const device uint *>(a);\n    return ulong(p[0]) | (ulong("
         "p[1]) << 32u);\n}\ninline skl2_u32x2 skl2_ldg64(ulong a) { uint2 q = *rein"
@@ -250,7 +247,7 @@ static void msl_pre_math_ops(Skl2Buf *b) {
         "uint(*skl2_sm_tg(c, off)); }\ninline uint skl2_smem_ld16(skl2_sm_ctx c, u");
 }
 
-static void msl_pre_gmem_ld(Skl2Buf *b) {
+static void msl_pre_gmem_ld(sk_bfp b) {
     skl2_buf_puts(b,
         "int off) { return skl2_sm_is_ovf(c, off) ? uint(*reinterpret_cast<device"
         " ushort *>(c.ovf + off)) : uint(*reinterpret_cast<threadgroup ushort *>("
@@ -282,7 +279,7 @@ static void msl_pre_gmem_ld(Skl2Buf *b) {
         "t64_u32x2(skl2_sm_ctx c, uint off, skl2_u32x2 v) { skl2_smem_st32_u32(c,");
 }
 
-static void msl_pre_gmem_st(Skl2Buf *b) {
+static void msl_pre_gmem_st(sk_bfp b) {
     skl2_buf_puts(b,
         " off, v.v[0]); skl2_smem_st32_u32(c, off + 4u, v.v[1]); }\ninline void sk"
         "l2_smem_st64_f32x2(skl2_sm_ctx c, uint off, skl2_f32x2 v) { skl2_smem_st"
@@ -314,7 +311,7 @@ static void msl_pre_gmem_st(Skl2Buf *b) {
         " v);\n        if (atomic_compare_exchange_weak_explicit(p, &old_b, new_b,");
 }
 
-static void msl_pre_smem_ops(Skl2Buf *b) {
+static void msl_pre_smem_ops(sk_bfp b) {
     skl2_buf_puts(b,
         " memory_order_relaxed, memory_order_relaxed)) return as_type<float>(old_"
         "b);\n    }\n}\ninline uint skl2_atomg_add_bf16x2(ulong a, uint v) {\n    dev"
@@ -346,7 +343,7 @@ static void msl_pre_smem_ops(Skl2Buf *b) {
         "plicit(p, memory_order_relaxed)) | (ulong(ohi) << 32u);\n        uint olo");
 }
 
-static void msl_pre_async_ops(Skl2Buf *b) {
+static void msl_pre_async_ops(sk_bfp b) {
     skl2_buf_puts(b,
         " = clo;\n        if (!atomic_compare_exchange_weak_explicit(p, &olo, vlo,"
         " memory_order_relaxed, memory_order_relaxed))\n            return ulong(o"
@@ -385,7 +382,7 @@ static void msl_pre_async_ops(Skl2Buf *b) {
         "_mbar_flip_p(mb);\n}\n");
 }
 
-static void msl_pre_hmma_ops(Skl2Buf *b) {
+static void msl_pre_hmma_ops(sk_bfp b) {
     skl2_buf_puts(b,
         "inline void skl2_mbar_init(skl2_sm_ctx c, uint off, uint cnt) {\n    if ("
         "skl2_sm_is_ovf(c, off)) skl2_mbar_init_p(reinterpret_cast<device atomic_"
@@ -428,7 +425,7 @@ static void msl_pre_hmma_ops(Skl2Buf *b) {
         "b) { return (a == a) ? ((b == b) ? fmax(a, b) : a) : b; }\ninline f");
 }
 
-static void msl_pre_qmma_ops(Skl2Buf *b) {
+static void msl_pre_qmma_ops(sk_bfp b) {
     skl2_buf_puts(b,
         "loat skl2_minf(float a, float b) { return (a == a) ? ((b == b) ? f"
         "min(a, b) : a) : b; }\ninline threadgroup uchar *msl_sm32(threadgroup uch"
@@ -460,7 +457,7 @@ static void msl_pre_qmma_ops(Skl2Buf *b) {
         "| t)), b11 = simd_shuffle(b.v[1], ushort(rb1 | t));\n        float a0l = ");
 }
 
-static void msl_pre_omma_ops(Skl2Buf *b) {
+static void msl_pre_omma_ops(sk_bfp b) {
     skl2_buf_puts(b,
         "skl2_bf16_lo(a0), a0h = skl2_bf16_hi(a0), a1l = skl2_bf16_lo(a1), a1h = "
         "skl2_bf16_hi(a1);\n        float a2l = skl2_bf16_lo(a2), a2h = skl2_bf16_"
@@ -492,7 +489,7 @@ static void msl_pre_omma_ops(Skl2Buf *b) {
         "}\n    return d;\n}\ninline skl2_f32x4 skl2_qmma_mxf8(uint lane, skl2_u32x4");
 }
 
-static void msl_pre_atom_ops(Skl2Buf *b) {
+static void msl_pre_atom_ops(sk_bfp b) {
     skl2_buf_puts(b,
         " a, skl2_u32x2 b, skl2_f32x4 c, uint sa, uint sb, uint ba, uint bb, bool"
         " fp4_b) {\n    uint ra = (lane >> 2u) << 2u, rb0 = (lane & 3u) << 3u, rb1"
@@ -524,7 +521,7 @@ static void msl_pre_atom_ops(Skl2Buf *b) {
         "b1, c.v[3])}};\n    return d;\n}\ninline skl2_f32x4 skl2_omma_mxf4(uint lan");
 }
 
-static void msl_pre_tail_ops(Skl2Buf *b) {
+static void msl_pre_tail_ops(sk_bfp b) {
     skl2_buf_puts(b,
         "e, skl2_u32x4 a, skl2_u32x2 b, skl2_f32x4 c, uint sa, uint sb, uint ba, "
         "uint bb) {\n    uint ra = (lane >> 2u) << 2u, rb0 = (lane & 3u) << 3u, rb"
@@ -553,19 +550,3 @@ static void msl_pre_tail_ops(Skl2Buf *b) {
         " scb0, c.v[2]), fma(acc3, sca1 * scb1, c.v[3])}};\n    return d;\n}\n");
 }
 
-static void msl_emit_preamble(Skl2Buf *b) {
-    msl_pre_types(b);
-    msl_pre_bf_pack(b);
-    msl_pre_fp_conv(b);
-    msl_pre_fp_vec(b);
-    msl_pre_math_ops(b);
-    msl_pre_gmem_ld(b);
-    msl_pre_gmem_st(b);
-    msl_pre_smem_ops(b);
-    msl_pre_async_ops(b);
-    msl_pre_hmma_ops(b);
-    msl_pre_qmma_ops(b);
-    msl_pre_omma_ops(b);
-    msl_pre_atom_ops(b);
-    msl_pre_tail_ops(b);
-}

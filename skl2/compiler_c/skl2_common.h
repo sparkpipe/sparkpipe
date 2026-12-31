@@ -18,12 +18,67 @@
 #include <stdint.h>
 #include <stddef.h>
 typedef const char sk_ch;
+typedef const char *sk_cstr;
+typedef const char **sk_cstrp;
+typedef char *sk_str;
+typedef char **sk_strp;
+typedef void *sk_vp;
+typedef const void *sk_cvp;
+typedef void **sk_vpp;
+typedef uint8_t *sk_u8p;
+typedef const uint8_t *sk_cu8p;
+typedef uint16_t *sk_u16p;
+typedef uint32_t *sk_u32p;
+typedef const uint32_t *sk_cu32p;
+typedef int32_t *sk_i32p;
+typedef const int32_t *sk_ci32p;
+typedef uint64_t *sk_u64p;
+typedef const uint64_t *sk_cu64p;
+typedef int64_t *sk_i64p;
+typedef size_t *sk_szp;
+typedef double *sk_dblp;
+typedef const char *sk_cstr;
+typedef const char **sk_cstrp;
+typedef char *sk_str;
+typedef char **sk_strp;
+typedef void *sk_vp;
+typedef const void *sk_cvp;
+typedef void **sk_vpp;
+typedef uint8_t *sk_u8p;
+typedef const uint8_t *sk_cu8p;
+typedef uint16_t *sk_u16p;
+typedef uint32_t *sk_u32p;
+typedef const uint32_t *sk_cu32p;
+typedef int32_t *sk_i32p;
+typedef const int32_t *sk_ci32p;
+typedef uint64_t *sk_u64p;
+typedef const uint64_t *sk_cu64p;
+typedef int64_t *sk_i64p;
+typedef size_t *sk_szp;
+typedef double *sk_dblp;
 typedef const void sk_cvd;
 typedef const uint8_t sk_cu8;
 typedef const uint32_t sk_cu32;
 typedef const uint64_t sk_cu64;
 typedef const int32_t sk_ci32;
 typedef const size_t sk_csz;
+typedef sk_ch *sk_cstr;
+typedef void *sk_vp;
+typedef uint8_t *sk_u8p;
+typedef uint32_t *sk_u32p;
+typedef int32_t *sk_i32p;
+typedef size_t *sk_szp;
+typedef uint64_t *sk_u64p;
+typedef int64_t *sk_i64p;
+typedef uint16_t *sk_u16p;
+typedef int16_t *sk_i16p;
+typedef int8_t *sk_i8p;
+typedef double *sk_dblp;
+typedef sk_cu32 *sk_cu32p;
+typedef sk_cu64 *sk_cu64p;
+typedef sk_cu8 *sk_cu8p;
+typedef sk_ci32 *sk_ci32p;
+typedef sk_cvd *sk_cvp;
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -209,13 +264,8 @@ typedef struct Skl2Import { sk_ch *path;
 int32_t line;
 } Skl2Import;
 typedef struct Skl2Unit {
-    Skl2Vec files, imports, uses;
-    Skl2Map consts, codecs;
-    Skl2Map epilogues, concepts;
-    Skl2Map primitives, macros;
-    Skl2Map templates;
-    Skl2Vec instantiations, kernels;
-    Skl2Map models;
+    Skl2Vec files, imports, uses, instantiations, kernels;
+    Skl2Map consts, codecs, epilogues, concepts, primitives, macros, templates, models;
 } Skl2Unit;
 typedef const Skl2Unit sk_hc1;
 typedef enum Skl2MetaKind { META_NONE = 0, META_INT, META_FLOAT, META_STR, META_DICT } Skl2MetaKind;
@@ -270,60 +320,56 @@ typedef struct Skl2ResolvedModel {
     uint32_t resolved_fields, diff_fields;
     Skl2Map resolved_primitives;
     Skl2KvBlock *spec;
-    Skl2Vec fusions, kernels;
-    Skl2Vec compiled_kernels;
+    Skl2Vec fusions, kernels, compiled_kernels;
 } Skl2ResolvedModel;
 typedef struct Skl2ModelPlan { Skl2Map models;
 Skl2Vec unique_kernels;
 Skl2Map shared_kernels;
 double dedup_ratio;
 } Skl2ModelPlan;
-typedef struct Skl2Rename { sk_ch *src;
-sk_ch *dst;
-} Skl2Rename;
 void skl2_arena_init(Skl2Arena *);
 void skl2_arena_free(Skl2Arena *);
-void *skl2_arena_alloc(Skl2Arena *, size_t);
-char *skl2_arena_strdup(Skl2Arena *, sk_ch *);
-char *skl2_arena_strndup(Skl2Arena *, sk_ch *, size_t);
-char *skl2_arena_sprintf(Skl2Arena *, sk_ch *, ...);
+sk_vp skl2_arena_alloc(Skl2Arena *, size_t);
+char *skl2_arena_strdup(Skl2Arena *, sk_cstr);
+char *skl2_arena_strndup(Skl2Arena *, sk_cstr , size_t);
+char *skl2_arena_sprintf(Skl2Arena *, sk_cstr , ...);
 void skl2_buf_init(Skl2Buf *);
 void skl2_buf_free(Skl2Buf *);
 void skl2_buf_reserve(Skl2Buf *, size_t);
-void skl2_buf_push(Skl2Buf *, sk_cvd *, size_t);
+void skl2_buf_push(Skl2Buf *, sk_cvp , size_t);
 void skl2_buf_put_le(Skl2Buf *, uint64_t, size_t);
 #define skl2_buf_push_u8(b, v) skl2_buf_put_le((b), (uint8_t)(v), 1u)
 #define skl2_buf_push_u16(b, v) skl2_buf_put_le((b), (uint16_t)(v), 2u)
 #define skl2_buf_push_u32(b, v) skl2_buf_put_le((b), (uint32_t)(v), 4u)
 #define skl2_buf_push_u64(b, v) skl2_buf_put_le((b), (uint64_t)(v), 8u)
 void skl2_buf_push_zeros(Skl2Buf *, size_t);
-void skl2_buf_puts(Skl2Buf *, sk_ch *);
-void skl2_buf_printf(Skl2Buf *, sk_ch *, ...);
+void skl2_buf_puts(Skl2Buf *, sk_cstr);
+void skl2_buf_printf(Skl2Buf *, sk_cstr , ...);
 void skl2_vec_init(Skl2Vec *);
 void skl2_vec_free(Skl2Vec *);
-void skl2_vec_push(Skl2Vec *, void *);
+void skl2_vec_push(Skl2Vec *, sk_vp);
 void skl2_map_init(Skl2Map *);
 void skl2_map_free(Skl2Map *);
-void *skl2_map_get(sk_hc0 *, sk_ch *);
-int32_t skl2_map_has(sk_hc0 *, sk_ch *);
-void skl2_map_set(Skl2Map *, sk_ch *, void *);
-void skl2_map_del(Skl2Map *, sk_ch *);
-void *skl2_xmalloc(size_t);
-void *skl2_xcalloc(size_t, size_t);
-void *skl2_xrealloc(void *, size_t);
-void skl2_xfree(void *);
-char *skl2_read_file(sk_ch *, size_t *);
+sk_vp skl2_map_get(sk_hc0 *, sk_cstr);
+int32_t skl2_map_has(sk_hc0 *, sk_cstr);
+void skl2_map_set(Skl2Map *, sk_cstr , sk_vp);
+void skl2_map_del(Skl2Map *, sk_cstr);
+sk_vp skl2_xmalloc(size_t);
+sk_vp skl2_xcalloc(size_t, size_t);
+sk_vp skl2_xrealloc(sk_vp , size_t);
+void skl2_xfree(sk_vp);
+char *skl2_read_file(sk_cstr , sk_szp);
 void skl2_stmt_list_push(Skl2StmtList *, Skl2Stmt *);
-int32_t skl2_str_in_list(sk_ch *, sk_ch *const *list, size_t);
-int32_t skl2_str_cmp_ptr(sk_cvd *, sk_cvd *);
-int32_t skl2_is_c_ident(sk_ch *);
-void skl2_split_ver_spec(Skl2Arena *, sk_ch *, sk_ch **, sk_ch **);
-void skl2_walk_expr(sk_ce0 *e, void (*fn)(sk_ce0 *, void *), void *ctx);
-void skl2_walk_stmt_exprs(sk_cs0 *st, int32_t skip_plain_lhs, void (*fn)(sk_ce0 *, void *), void *ctx);
-int32_t skl2_walk_stmts(const Skl2StmtList *stmts, int32_t (*fn)(sk_cs0 *, void *), void *ctx);
-int32_t sklc_arch_info(sk_ch *, uint32_t *, sk_ch **, uint32_t *);
-static inline void skl2_sha256_hex(sk_cvd *data, size_t len, char out[SKL2_SHA256_HEX_LEN]) {
-    (void)SparkSha256Bytes(data, len, out);
+int32_t skl2_str_in_list(sk_cstr , sk_ch *const *list, size_t);
+int32_t skl2_str_cmp_ptr(sk_cvp , sk_cvp);
+int32_t skl2_is_c_ident(sk_cstr);
+void skl2_split_ver_spec(Skl2Arena *, sk_cstr , sk_cstrp , sk_cstrp);
+void skl2_walk_expr(sk_ce0 *e, void (*fn)(sk_ce0 *, sk_vp), sk_vp ctx);
+void skl2_walk_stmt_exprs(sk_cs0 *st, int32_t skip_plain_lhs, void (*fn)(sk_ce0 *, sk_vp), sk_vp ctx);
+int32_t skl2_walk_stmts(const Skl2StmtList *stmts, int32_t (*fn)(sk_cs0 *, sk_vp), sk_vp ctx);
+int32_t sklc_arch_info(sk_cstr , sk_u32p , sk_cstrp , sk_u32p);
+static inline void skl2_sha256_hex(sk_cvp data, size_t len, char out[SKL2_SHA256_HEX_LEN]) {
+    SparkSha256Bytes(data, len, out);
 }
 static inline int32_t skl2_stmt_has_body(Skl2StmtKind k) {
     return k == STMT_IF || k == STMT_IF_CONSTEXPR || k == STMT_WHILE ||
@@ -339,7 +385,7 @@ typedef struct {
     sk_ch *code, *file;
     int32_t line;
 } Skl2FailLoc;
-void skl2_fail_loc(Skl2Err *, Skl2FailLoc, sk_ch *, ...);
+void skl2_fail_loc(Skl2Err *, Skl2FailLoc, sk_cstr , ...);
 #define skl2_fail(e, c, f, l, ...) \
     skl2_fail_loc((e), (Skl2FailLoc){ (c), (f), (l) }, __VA_ARGS__)
 enum {
@@ -354,10 +400,10 @@ typedef struct {
     sk_ch *pfx;
     int64_t len;
 } Skl2RegArr;
-Skl2Tok *skl2_tokenize_slice(Skl2Arena *, Skl2Err *, Skl2SrcSlice, sk_ch *, size_t *);
-Skl2Tok *skl2_tokenize(Skl2Arena *, Skl2Err *, sk_ch *, sk_ch *, size_t *);
-Skl2Unit *skl2_parse_slice(Skl2Arena *, Skl2Err *, Skl2SrcSlice, sk_ch *);
-Skl2Unit *skl2_parse_file(Skl2Arena *, Skl2Err *, sk_ch *, sk_ch *);
+Skl2Tok *skl2_tokenize_slice(Skl2Arena *, Skl2Err *, Skl2SrcSlice, sk_cstr , sk_szp);
+Skl2Tok *skl2_tokenize(Skl2Arena *, Skl2Err *, sk_cstr , sk_cstr , sk_szp);
+Skl2Unit *skl2_parse_slice(Skl2Arena *, Skl2Err *, Skl2SrcSlice, sk_cstr);
+Skl2Unit *skl2_parse_file(Skl2Arena *, Skl2Err *, sk_cstr , sk_cstr);
 typedef struct {
     sk_ch **paths;
     size_t path_count;
@@ -376,11 +422,11 @@ int32_t skl2_eval_meta_buf(Skl2Arena *, sk_ce0 *, sk_hc0 *, Skl2MetaVal *, Skl2E
     skl2_eval_meta_buf((a), (e), (env), (out), (Skl2ErrBuf){ (b), (c) })
 int32_t skl2_try_eval_meta(Skl2Arena *, sk_ce0 *, sk_hc0 *, Skl2MetaVal *);
 int32_t skl2_expr_equal(sk_ce0 *, sk_ce0 *);
-int32_t skl2_fnmatch(sk_ch *, sk_ch *);
-void skl2_cid(sk_ch *, char *, size_t);
-void skl2_cid_upper(sk_ch *, char *, size_t);
+int32_t skl2_fnmatch(sk_cstr , sk_cstr);
+void skl2_cid(sk_cstr , char *, size_t);
+void skl2_cid_upper(sk_cstr , char *, size_t);
 void skl2_check_anti_slop(Skl2Arena *, Skl2Err *, sk_hc1 *, int32_t);
-void skl2_audit_repo(Skl2Arena *, Skl2Err *, sk_ch *, Skl2Buf *);
+void skl2_audit_repo(Skl2Arena *, Skl2Err *, sk_cstr , Skl2Buf *);
 typedef struct {
     sk_hc1 *unit;
     sk_hc0 *only_set, *renames;
@@ -389,12 +435,12 @@ typedef struct {
 Skl2LoweredProg *skl2_lower_unit_req(Skl2Arena *, Skl2Err *, const Skl2LowerReq *);
 #define skl2_lower_unit(a, e, u, os, rn, al) \
     skl2_lower_unit_req((a), (e), &(Skl2LowerReq){ (u), (os), (rn), (al) })
-Skl2ModelPlan *skl2_resolve_models(Skl2Arena *, Skl2Err *, sk_hc1 *, sk_ch **, size_t);
+Skl2ModelPlan *skl2_resolve_models(Skl2Arena *, Skl2Err *, sk_hc1 *, sk_cstrp , size_t);
 typedef struct {
     sk_hc0 *table;
     sk_ch *name, *version, *kind;
 } Skl2VerReq;
-sk_ch *skl2_resolve_ver_req(Skl2Err *, const Skl2VerReq *, void **);
+sk_cstr skl2_resolve_ver_req(Skl2Err *, const Skl2VerReq *, sk_vpp);
 #define skl2_resolve_version(e, t, n, v, k, o) \
     skl2_resolve_ver_req((e), &(Skl2VerReq){ (t), (n), (v), (k) }, (o))
 typedef struct {
@@ -416,7 +462,7 @@ typedef struct {
 void skl2_build_lock_req(Skl2Arena *, Skl2Err *, const Skl2LockReq *, Skl2Buf *);
 #define skl2_build_lockfile_json(a, e, u, mn, mc, oj) \
     skl2_build_lock_req((a), (e), &(Skl2LockReq){ (u), (mn), (mc) }, (oj))
-void skl2_verify_lockfile(Skl2Arena *, Skl2Err *, sk_hc1 *, sk_ch *);
+void skl2_verify_lockfile(Skl2Arena *, Skl2Err *, sk_hc1 *, sk_cstr);
 void skl2_emit_plan_json(Skl2Arena *, const Skl2ModelPlan *, Skl2Buf *);
 #define skl2_emit_model_plan_json skl2_emit_plan_json
 typedef struct {
@@ -451,9 +497,9 @@ void skl2_emit_embed_hdr(Skl2Arena *, Skl2Err *, const Skl2EmbedHdrReq *, Skl2Bu
 #define skl2_emit_embedded_c_header(a, e, im, n, cb, cl, mf, ml, pf, ar, o) \
     skl2_emit_embed_hdr((a), (e), &(Skl2EmbedHdrReq){ (im), (n), (cb), (cl), (mf), (ml), (pf), (ar) }, (o))
 void skl2_dump_ir_json(const Skl2LoweredProg *, Skl2Buf *);
-Skl2KernelImage **sklc_compile_program(Skl2Arena *, Skl2Err *, const Skl2LoweredProg *, int32_t, size_t *);
-Skl2KernelImage **sklc_compile_metal_program(Skl2Arena *, Skl2Err *, const Skl2LoweredProg *, Skl2Buf *, size_t *);
-void sklc_build_cubin(Skl2Err *, Skl2KernelImage *const *images, size_t, sk_ch *, Skl2Buf *);
+Skl2KernelImage **sklc_compile_program(Skl2Arena *, Skl2Err *, const Skl2LoweredProg *, int32_t, sk_szp);
+Skl2KernelImage **sklc_compile_metal_program(Skl2Arena *, Skl2Err *, const Skl2LoweredProg *, Skl2Buf *, sk_szp);
+void sklc_build_cubin(Skl2Err *, Skl2KernelImage *const *images, size_t, sk_cstr , Skl2Buf *);
 typedef struct {
     Skl2KernelImage *const *images;
     size_t count;
@@ -467,7 +513,7 @@ typedef struct {
 void sklc_build_manifest_req(const SklcManifestReq *, Skl2Buf *);
 #define sklc_build_manifest(im, n, cb, cl, sl, sb, sbl, ar, om) \
     sklc_build_manifest_req(&(SklcManifestReq){ (im), (n), (cb), (cl), (sl), (sb), (sbl), (ar) }, (om))
-void sklc_nvrm_short_name(sk_ch *, char out[65]);
+void sklc_nvrm_short_name(sk_cstr , char out[65]);
 typedef struct {
     Skl2KernelImage *const *images;
     size_t count;
@@ -480,12 +526,10 @@ typedef struct {
 void sklc_emit_bundle_req(Skl2Err *, const SklcBundleReq *, Skl2Buf *);
 #define sklc_emit_bundle(er, im, n, cb, cl, mf, ml, ar, pn, pv, ob) \
     sklc_emit_bundle_req((er), &(SklcBundleReq){ (im), (n), (cb), (cl), (mf), (ml), (ar), (pn), (pv) }, (ob))
-static inline int32_t skl2_streq(sk_ch *a, sk_ch *b) {
-    return !strcmp(a, b);
-}
-static inline int32_t skl2_pipe_has(sk_ch *tbl, sk_ch *s) {
+#define skl2_streq(a, b) (!strcmp((a), (b)))
+static inline int32_t skl2_pipe_has(sk_cstr tbl, sk_cstr s) {
     size_t n = strlen(s);
-    for (sk_ch *p = strstr(tbl, s); p; p = strstr(p + 1, s)) {
+    for (sk_cstr p = strstr(tbl, s); p; p = strstr(p + 1, s)) {
         if (p > tbl && p[-1] == '|' && p[n] == '|')
             return 1;
     }
@@ -503,51 +547,18 @@ static inline int32_t skl2_pipe_has(sk_ch *tbl, sk_ch *s) {
 #define SKL2_PEK(p, v) skl2_p_eat((p), TOK_KW, (v))
 #define SKL2_PM1(p, v) skl2_p_match((p), TOK_OP1, (v))
 #define SKL2_PMK(p, v) skl2_p_match((p), TOK_KW, (v))
-#define SKL2_PIK(p, v) skl2_p_is((p), TOK_KW, (v))
-typedef const Skl2ArenaChunk sk_ct0;
-typedef const Skl2Arena sk_ct1;
-typedef const Skl2Buf sk_ct2;
-typedef const Skl2Vec sk_ct3;
-typedef const Skl2MapEntry sk_ct4;
 typedef const Skl2Map sk_ct5;
-typedef const Skl2Err sk_ct6;
-typedef const Skl2TokKind sk_ct7;
 typedef const Skl2Tok sk_ct8;
-typedef const Skl2ExprKind sk_ct9;
-typedef const Skl2StmtKind sk_ct10;
 typedef const Skl2StmtList sk_ct11;
-typedef const Skl2Attr sk_ct12;
-typedef const Skl2ParamDef sk_ct13;
 typedef const Skl2KernelDef sk_ct14;
 typedef const Skl2MacroDef sk_ct15;
-typedef const Skl2InstDef sk_ct16;
-typedef const Skl2ConstDef sk_ct17;
-typedef const Skl2UseDef sk_ct18;
-typedef const Skl2PolicyRule sk_ct19;
-typedef const Skl2Policy sk_ct20;
-typedef const Skl2Fusion sk_ct21;
-typedef const Skl2KvKind sk_ct22;
 typedef const Skl2KvBlock sk_ct23;
-typedef const Skl2PrimDef sk_ct24;
-typedef const Skl2ModelDef sk_ct25;
-typedef const Skl2Import sk_ct26;
 typedef const Skl2Unit sk_ct27;
-typedef const Skl2MetaKind sk_ct28;
-typedef const Skl2MetaVal sk_ct29;
-typedef const Skl2LoweredParam sk_ct30;
 typedef const Skl2LoweredKernel sk_ct31;
 typedef const Skl2LoweredProg sk_ct32;
-typedef const Skl2ParamMeta sk_ct33;
-typedef const Skl2Insn sk_ct34;
 typedef const Skl2KernelImage sk_ct35;
-typedef const Skl2ResolvedModel sk_ct36;
 typedef const Skl2ModelPlan sk_ct37;
-typedef const Skl2Rename sk_ct38;
-typedef const Skl2FailLoc sk_ct39;
-typedef const Skl2SrcSlice sk_ct40;
-typedef const Skl2RegArr sk_ct41;
 typedef const Skl2LoadReq sk_ct42;
-typedef const Skl2ErrBuf sk_ct43;
 typedef const Skl2LowerReq sk_ct44;
 typedef const Skl2VerReq sk_ct45;
 typedef const Skl2PrimSelReq sk_ct46;
@@ -557,4 +568,123 @@ typedef const Skl2CHdrReq sk_ct49;
 typedef const Skl2EmbedHdrReq sk_ct50;
 typedef const SklcManifestReq sk_ct51;
 typedef const SklcBundleReq sk_ct52;
+typedef Skl2Arena *sk_arp;
+typedef Skl2Buf *sk_bfp;
+typedef Skl2Map *sk_mpp;
+typedef Skl2Err *sk_erp;
+typedef Skl2Expr *sk_exp;
+typedef const Skl2Expr *sk_cexp;
+typedef Skl2Stmt *sk_stp;
+typedef const Skl2Stmt *sk_cstp;
+typedef const Skl2StmtList *sk_cslp;
+typedef Skl2Vec *sk_vcp;
+typedef const Skl2Vec *sk_cvcp;
+typedef Skl2MetaVal *sk_mvp;
+typedef const Skl2MetaVal *sk_cmvp;
+#define SK_MG(m, k) skl2_map_get(&(m), (k))
+#define SK_MS(m, k, v) skl2_map_set(&(m), (k), (v))
+#define SK_MH(m, k) skl2_map_has(&(m), (k))
+#define SK_MF(m) skl2_map_free(&(m))
+#define SK_MI(m) skl2_map_init(&(m))
+#define SK_VP(v, x) skl2_vec_push(&(v), (x))
+#define SK_VF(v) skl2_vec_free(&(v))
+#define SK_ZERO(x) memset(&(x), 0, sizeof(x))
+#define SK_ZNEW(n, T) skl2_xcalloc((n), sizeof(T))
+#define SK_U64(x) ((uint64_t)(x))
+#define SK_U32(x) ((uint32_t)(x))
+#define SK_SZ(x) ((size_t)(x))
+#define SK_U8(x) ((uint8_t)(x))
+typedef char *sk_str;
+typedef Skl2KvBlock *sk_kbp;
+typedef Skl2ResolvedModel *sk_rmp;
+typedef Skl2KernelDef *sk_kdp;
+typedef Skl2PrimDef *sk_pdp;
+#define E_OPEQ(e, s) skl2_streq((e)->op, (s))
+#define EA0(e) ((e)->args[0])
+#define EA1(e) ((e)->args[1])
+#define EA2(e) ((e)->args[2])
+typedef const Skl2Arena *sk_carp;
+typedef const Skl2Buf *sk_cbfp;
+typedef const Skl2Map *sk_cmpp;
+typedef Skl2Tok *sk_tkp;
+typedef const Skl2Tok *sk_ctkp;
+typedef const Skl2Attr *sk_cattrp;
+typedef const Skl2ParamDef *sk_cpdefp;
+typedef const Skl2KernelDef *sk_ckdp;
+typedef Skl2MacroDef *sk_mdp;
+typedef const Skl2MacroDef *sk_cmdp;
+typedef const Skl2InstDef *sk_cidp;
+typedef const Skl2ConstDef *sk_ccdp;
+typedef Skl2Policy *sk_polp;
+typedef const Skl2Policy *sk_cpolp;
+typedef Skl2KvVal *sk_kvp;
+typedef const Skl2KvVal *sk_ckvp;
+typedef const Skl2KvBlock *sk_ckbp;
+typedef const Skl2PrimDef *sk_cpdp;
+typedef Skl2Unit *sk_unp;
+typedef const Skl2Unit *sk_cunp;
+typedef const Skl2LoweredParam *sk_clparp;
+typedef Skl2LoweredKernel *sk_lkp;
+typedef const Skl2LoweredKernel *sk_clkp;
+typedef Skl2LoweredProg *sk_lprp;
+typedef const Skl2LoweredProg *sk_clprp;
+typedef const Skl2ParamMeta *sk_cpmp;
+typedef Skl2KernelImage *sk_kip;
+typedef const Skl2KernelImage *sk_ckip;
+typedef Skl2KernelImage **sk_kipp;
+typedef Skl2ModelPlan *sk_mmp;
+typedef const Skl2ModelPlan *sk_cmmp;
+typedef const Skl2RegArr *sk_crap;
+typedef Skl2Expr *const *sk_cexpp;
+typedef Skl2Stmt **sk_stpp;
+typedef Skl2Expr **sk_expp;
+typedef const Skl2Arena *sk_carp;
+typedef const Skl2Buf *sk_cbfp;
+typedef const Skl2Map *sk_cmpp;
+typedef Skl2Tok *sk_tkp;
+typedef const Skl2Tok *sk_ctkp;
+typedef const Skl2Attr *sk_cattrp;
+typedef const Skl2ParamDef *sk_cpdefp;
+typedef const Skl2KernelDef *sk_ckdp;
+typedef Skl2MacroDef *sk_mdp;
+typedef const Skl2MacroDef *sk_cmdp;
+typedef const Skl2InstDef *sk_cidp;
+typedef const Skl2ConstDef *sk_ccdp;
+typedef Skl2Policy *sk_polp;
+typedef const Skl2Policy *sk_cpolp;
+typedef Skl2KvVal *sk_kvp;
+typedef const Skl2KvVal *sk_ckvp;
+typedef const Skl2KvBlock *sk_ckbp;
+typedef const Skl2PrimDef *sk_cpdp;
+typedef Skl2Unit *sk_unp;
+typedef const Skl2Unit *sk_cunp;
+typedef const Skl2LoweredParam *sk_clparp;
+typedef Skl2LoweredKernel *sk_lkp;
+typedef const Skl2LoweredKernel *sk_clkp;
+typedef Skl2LoweredProg *sk_lprp;
+typedef const Skl2LoweredProg *sk_clprp;
+typedef const Skl2ParamMeta *sk_cpmp;
+typedef Skl2KernelImage *sk_kip;
+typedef const Skl2KernelImage *sk_ckip;
+typedef Skl2KernelImage **sk_kipp;
+typedef Skl2ModelPlan *sk_mmp;
+typedef const Skl2ModelPlan *sk_cmmp;
+typedef const Skl2RegArr *sk_crap;
+typedef Skl2Expr *const *sk_cexpp;
+typedef Skl2Stmt **sk_stpp;
+typedef Skl2Expr **sk_expp;
+#define SK_VTEQ(x, s) skl2_streq((x)->vtype, (s))
+#define SK_SVEQ(x, s) skl2_streq((x)->sval, (s))
+#define SK_ISF32(s) skl2_streq((s), "f32")
+#define SK_ISU64(s) skl2_streq((s), "u64")
+#define SK_ISI32(s) skl2_streq((s), "i32")
+#define SK_VTF32(x) skl2_streq((x)->vtype, "f32")
+#define SK_VTU64(x) skl2_streq((x)->vtype, "u64")
+#define SK_VTI32(x) skl2_streq((x)->vtype, "i32")
+#define SK_PEAT0(p, k) skl2_p_eat((p), (k), NULL)
+#define SK_PEID(p) skl2_p_eat((p), TOK_IDENT, NULL)
+#define SK_Z1(n) skl2_xcalloc((n), 1u)
+#define SK_NST(x, k, l) skl2_new_stmt((x)->a, (k), (l))
+#define SK_NEX(x, k) skl2_new_expr((x)->a, (k))
+#define SK_VTU32(x) skl2_streq((x)->vtype, "u32")
 #endif

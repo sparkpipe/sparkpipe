@@ -5,16 +5,17 @@ typedef struct {
     size_t errcap;
     uint32_t depth;
 } MetaEvalCtx;
+typedef const MetaEvalCtx *sk_cmetaevalct_p;
 
-static int32_t eval_meta_ctx(const MetaEvalCtx *, const Skl2Expr *, Skl2MetaVal *);
+static int32_t eval_meta_ctx(sk_cmetaevalct_p , sk_cexp , sk_mvp );
 
-static int32_t meta_set_err(const MetaEvalCtx *ctx, sk_ch *msg) {
+static int32_t meta_set_err(sk_cmetaevalct_p ctx, sk_cstr msg) {
     if (ctx->errbuf)
         snprintf(ctx->errbuf, ctx->errcap, "%s", msg);
     return 0;
 }
 
-static int32_t meta_set_err_op(const MetaEvalCtx *ctx, sk_ch *prefix, sk_ch *op) {
+static int32_t meta_set_err_op(sk_cmetaevalct_p ctx, sk_cstr prefix, sk_cstr op) {
     if (ctx->errbuf)
         snprintf(ctx->errbuf, ctx->errcap, "%s%s", prefix, op);
     return 0;
@@ -24,42 +25,30 @@ static uint8_t meta_in_reg32_range(int64_t v) {
     return (uint8_t)(v >= -0x80000000ll && v <= 0xFFFFFFFFll);
 }
 
-static uint8_t meta_is_u_pair(sk_ct29 *lv, sk_ct29 *rv) {
+static uint8_t meta_is_u_pair(sk_cmvp lv, sk_cmvp rv) {
     uint8_t lu = (uint8_t)(lv->is_u64 || lv->explicit_u), ru = (uint8_t)(rv->is_u64 || rv->explicit_u);
     return (uint8_t)(lu || ru);
 }
 
-static int32_t meta_store_u64(Skl2MetaVal *out, uint64_t u, uint8_t is_u) {
+static int32_t meta_store_u64(sk_mvp out, uint64_t u, uint8_t is_u) {
     out->ival = (int64_t)u;
     out->is_u64 = (uint8_t)(is_u && u > (uint64_t)INT64_MAX);
     return 1;
 }
 
-static double meta_to_double(sk_ct29 *v) {
+static double meta_to_double(sk_cmvp v) {
     if (v->kind == META_FLOAT)
         return v->fval;
-    if (v->is_u64)
-        return (double)(uint64_t)v->ival;
-    return (double)v->ival;
+    return v->is_u64 ? (double)(uint64_t)v->ival : (double)v->ival;
 }
 
-static int32_t eval_meta_ident(const MetaEvalCtx *ctx, sk_ch *name, Skl2MetaVal *out) {
-    Skl2MetaVal *v = NULL;
-    if (ctx->env)
-        v = skl2_map_get(ctx->env, name);
-    if (v && v->kind != META_NONE) {
-        *out = *v;
-        return 1;
-    }
-    return meta_set_err_op(ctx, "not const: ", name);
-}
 
-static int32_t eval_meta_field(const MetaEvalCtx *ctx, const Skl2Expr *e, Skl2MetaVal *out) {
+static int32_t eval_meta_field(sk_cmetaevalct_p ctx, sk_cexp e, sk_mvp out) {
     Skl2MetaVal base;
     if (!eval_meta_ctx(ctx, e->a, &base))
         return 0;
     if (base.kind == META_DICT && base.dict) {
-        Skl2MetaVal *fv = skl2_map_get(base.dict, e->sval);
+        sk_mvp fv = skl2_map_get(base.dict, e->sval);
         if (fv && fv->kind != META_NONE) {
             *out = *fv;
             return 1;
@@ -68,33 +57,33 @@ static int32_t eval_meta_field(const MetaEvalCtx *ctx, const Skl2Expr *e, Skl2Me
     return meta_set_err_op(ctx, "missing field ", e->sval);
 }
 
-static int32_t eval_meta_unary(const MetaEvalCtx *ctx, const Skl2Expr *e, Skl2MetaVal *out) {
+static int32_t eval_meta_unary(sk_cmetaevalct_p ctx, sk_cexp e, sk_mvp out) {
     Skl2MetaVal v;
     if (!eval_meta_ctx(ctx, e->a, &v))
         return 0;
-    if (skl2_streq(e->op, "-") && v.kind == META_FLOAT) {
+    if (E_OPEQ(e, "-") && v.kind == META_FLOAT) {
         out->kind = META_FLOAT;
         out->fval = -v.fval;
         return 1;
     }
-    if (skl2_streq(e->op, "-") && v.kind == META_INT) {
+    if (E_OPEQ(e, "-") && v.kind == META_INT) {
         uint64_t neg = 0ull - (uint64_t)v.ival;
-        uint8_t is_u = (uint8_t)(v.is_u64 || v.explicit_u);
-        uint8_t sign_min = (uint8_t)(neg == 0x8000000000000000ull && !v.explicit_u);
+        uint8_t is_u = (uint8_t)(v.is_u64 || v.explicit_u),
+            sign_min = (uint8_t)(neg == 0x8000000000000000ull && !v.explicit_u);
         out->kind = META_INT;
         out->ival = (int64_t)neg;
         out->explicit_u = v.explicit_u;
         out->is_u64 = sign_min ? 0u : (uint8_t)(is_u && neg > (uint64_t)INT64_MAX);
         return 1;
     }
-    if (skl2_streq(e->op, "~") && v.kind == META_INT) {
+    if (E_OPEQ(e, "~") && v.kind == META_INT) {
         uint64_t inv = ~(uint64_t)v.ival;
         uint8_t is_u = (uint8_t)(v.is_u64 || v.explicit_u);
         out->kind = META_INT;
         out->explicit_u = v.explicit_u;
         return meta_store_u64(out, inv, is_u);
     }
-    if (skl2_streq(e->op, "!")) {
+    if (E_OPEQ(e, "!")) {
         out->kind = META_INT;
         out->ival = skl2_meta_truthy(&v) ? 0 : 1;
         return 1;
@@ -103,7 +92,7 @@ static int32_t eval_meta_unary(const MetaEvalCtx *ctx, const Skl2Expr *e, Skl2Me
 }
 
 static int32_t eval_meta_int_cmp(
-    const MetaEvalCtx *ctx, int32_t cid, sk_ct29 *lv, sk_ct29 *rv, Skl2MetaVal *out) {
+    sk_cmetaevalct_p ctx, int32_t cid, sk_cmvp lv, sk_cmvp rv, sk_mvp out) {
     int64_t x = lv->ival, y = rv->ival;
     uint8_t is_u = meta_is_u_pair(lv, rv);
     out->kind = META_INT;
@@ -113,10 +102,9 @@ static int32_t eval_meta_int_cmp(
     }
     if (meta_in_reg32_range(x) && meta_in_reg32_range(y)) {
         if (EVAL_CMP(cid, x, y) != EVAL_CMP(cid, (int32_t)(uint32_t)x, (int32_t)(uint32_t)y)) {
-            if (ctx->errbuf) {
+            if (ctx->errbuf)
                 snprintf(ctx->errbuf, ctx->errcap,
                     "comparing %" PRId64 " with %" PRId64 " disagrees on 32-bit registers", x, y);
-            }
             return 0;
         }
     }
@@ -124,21 +112,9 @@ static int32_t eval_meta_int_cmp(
     return 1;
 }
 
-static int32_t eval_meta_int_div(
-    const MetaEvalCtx *ctx, int64_t x, int64_t y, uint8_t is_u, Skl2MetaVal *out) {
-    uint64_t u = 0;
-    if (!y)
-        return meta_set_err(ctx, "division by zero");
-    if (is_u)
-        u = (uint64_t)x / (uint64_t)y; else if (x == INT64_MIN && y == -1)
-        u = (uint64_t)INT64_MIN; else {
-        u = (uint64_t)(x / y);
-    }
-    return meta_store_u64(out, u, is_u);
-}
 
 static int32_t eval_meta_int_shift(
-    const MetaEvalCtx *ctx, sk_ch *op, sk_ct29 *lv, sk_ct29 *rv, Skl2MetaVal *out) {
+    sk_cmetaevalct_p ctx, sk_cstr op, sk_cmvp lv, sk_cmvp rv, sk_mvp out) {
     int64_t x = lv->ival, y = rv->ival;
     uint8_t lv_u = (uint8_t)(lv->is_u64 || lv->explicit_u);
     uint64_t u = 0;
@@ -153,7 +129,7 @@ static int32_t eval_meta_int_shift(
     return meta_store_u64(out, u, lv_u);
 }
 
-static int32_t eval_meta_bitwise(sk_ch *op, int64_t x, int64_t y, uint8_t is_u, Skl2MetaVal *out) {
+static int32_t eval_meta_bitwise(sk_cstr op, int64_t x, int64_t y, uint8_t is_u, sk_mvp out) {
     if (op[0] == '&')
         out->ival = x & y; else if (op[0] == '|')
         out->ival = x | y; else {
@@ -164,7 +140,7 @@ static int32_t eval_meta_bitwise(sk_ch *op, int64_t x, int64_t y, uint8_t is_u, 
 }
 
 static int32_t eval_meta_int_bin(
-    const MetaEvalCtx *ctx, sk_ch *op, sk_ct29 *lv, sk_ct29 *rv, Skl2MetaVal *out) {
+    sk_cmetaevalct_p ctx, sk_cstr op, sk_cmvp lv, sk_cmvp rv, sk_mvp out) {
     int64_t x = lv->ival, y = rv->ival;
     uint8_t is_u = meta_is_u_pair(lv, rv);
     int32_t cid = cmp_op_id(op);
@@ -179,7 +155,18 @@ static int32_t eval_meta_int_bin(
     if (skl2_streq(op, "*"))
         return meta_store_u64(out, (uint64_t)x * (uint64_t)y, is_u);
     if (skl2_streq(op, "/"))
-        return eval_meta_int_div(ctx, x, y, is_u, out);
+        {
+            int64_t y_ = y;
+            uint64_t u_ = 0;
+            if (!y_)
+                return meta_set_err(ctx, "division by zero");
+            if (is_u)
+                u_ = (uint64_t)x / (uint64_t)y_; else if (x == INT64_MIN && y_ == -1)
+                u_ = (uint64_t)INT64_MIN; else {
+                u_ = (uint64_t)(x / y_);
+            }
+            return meta_store_u64(out, u_, is_u);
+        }
     if (skl2_pipe_has("|<<|>>|", op))
         return eval_meta_int_shift(ctx, op, lv, rv, out);
     if (skl2_streq(op, "&") || skl2_streq(op, "|") || skl2_streq(op, "^"))
@@ -188,7 +175,7 @@ static int32_t eval_meta_int_bin(
 }
 
 static int32_t eval_meta_float_bin(
-    const MetaEvalCtx *ctx, sk_ch *op, sk_ct29 *lv, sk_ct29 *rv, Skl2MetaVal *out) {
+    sk_cmetaevalct_p ctx, sk_cstr op, sk_cmvp lv, sk_cmvp rv, sk_mvp out) {
     double x = meta_to_double(lv), y = meta_to_double(rv);
     int32_t cid = cmp_op_id(op);
     if (cid >= 0) {
@@ -197,25 +184,23 @@ static int32_t eval_meta_float_bin(
         return 1;
     }
     out->kind = META_FLOAT;
-    if (skl2_streq(op, "+")) {
+    if (skl2_streq(op, "+"))
         out->fval = x + y;
-    } else if (skl2_streq(op, "-")) {
+    else if (skl2_streq(op, "-"))
         out->fval = x - y;
-    } else if (skl2_streq(op, "*")) {
+    else if (skl2_streq(op, "*"))
         out->fval = x * y;
-    } else if (skl2_streq(op, "/")) {
+    else if (skl2_streq(op, "/")) {
         if (y == 0.0)
             return meta_set_err(ctx, "division by zero");
         out->fval = x / y;
     } else
         return 0;
-    if (!isfinite(out->fval) || fabs(out->fval) > (double)FLT_MAX)
-        return meta_set_err(ctx, "float overflow");
-    return 1;
+    return (!isfinite(out->fval) || fabs(out->fval) > (double)FLT_MAX) ? meta_set_err(ctx, "float overflow") : 1;
 }
 
 static int32_t eval_meta_logic(
-    const MetaEvalCtx *ctx, const Skl2Expr *e, sk_ct29 *lv, Skl2MetaVal *out) {
+    sk_cmetaevalct_p ctx, sk_cexp e, sk_cmvp lv, sk_mvp out) {
     Skl2MetaVal rv;
     uint8_t is_or = (uint8_t)(e->op[0] == '|');
     out->kind = META_INT;
@@ -229,27 +214,25 @@ static int32_t eval_meta_logic(
     return 1;
 }
 
-static int32_t eval_meta_str_bin(
-    const MetaEvalCtx *ctx, sk_ch *op, sk_ct29 *lv, sk_ct29 *rv, Skl2MetaVal *out) {
-    if (skl2_pipe_has("|==|!=|", op)) {
-        out->kind = META_INT;
-        out->ival = (skl2_streq(lv->sval, rv->sval)) ^ (op[0] == '!');
-        return 1;
-    }
-    return meta_set_err_op(ctx, "bad string op ", op);
-}
 
-static int32_t eval_meta_bin(const MetaEvalCtx *ctx, const Skl2Expr *e, Skl2MetaVal *out) {
+static int32_t eval_meta_bin(sk_cmetaevalct_p ctx, sk_cexp e, sk_mvp out) {
     Skl2MetaVal lv, rv;
     uint8_t is_num_l = 0, is_num_r = 0;
     if (!eval_meta_ctx(ctx, e->a, &lv))
         return 0;
-    if (skl2_streq(e->op, "&&") || skl2_streq(e->op, "||"))
+    if (E_OPEQ(e, "&&") || E_OPEQ(e, "||"))
         return eval_meta_logic(ctx, e, &lv, out);
     if (!eval_meta_ctx(ctx, e->b, &rv))
         return 0;
     if (lv.kind == META_STR && rv.kind == META_STR)
-        return eval_meta_str_bin(ctx, e->op, &lv, &rv, out);
+        {
+            if (skl2_pipe_has("|==|!=|", e->op)) {
+                out->kind = META_INT;
+                out->ival = (skl2_streq(lv.sval, rv.sval)) ^ (e->op[0] == '!');
+                return 1;
+            }
+            return meta_set_err_op(ctx, "bad string op ", e->op);
+        }
     if (lv.kind == META_INT && rv.kind == META_INT)
         return eval_meta_int_bin(ctx, e->op, &lv, &rv, out);
     is_num_l = (uint8_t)(lv.kind == META_INT || lv.kind == META_FLOAT);
@@ -259,9 +242,18 @@ static int32_t eval_meta_bin(const MetaEvalCtx *ctx, const Skl2Expr *e, Skl2Meta
     return meta_set_err_op(ctx, "non-const bin op ", e->op);
 }
 
-static int32_t eval_meta_compound(const MetaEvalCtx *sub, const Skl2Expr *e, Skl2MetaVal *out) {
+static int32_t eval_meta_compound(sk_cmetaevalct_p sub, sk_cexp e, sk_mvp out) {
     if (e->kind == EXPR_IDENT)
-        return eval_meta_ident(sub, e->sval, out);
+        {
+            sk_mvp out_ = out, v = NULL;
+            if (sub->env)
+                v = skl2_map_get(sub->env, e->sval);
+            if (v && v->kind != META_NONE) {
+                *out_ = *v;
+                return 1;
+            }
+            return meta_set_err_op(sub, "not const: ", e->sval);
+        }
     if (e->kind == EXPR_FIELD)
         return eval_meta_field(sub, e, out);
     if (e->kind == EXPR_UN)
@@ -272,13 +264,11 @@ static int32_t eval_meta_compound(const MetaEvalCtx *sub, const Skl2Expr *e, Skl
             return 0;
         return eval_meta_ctx(sub, skl2_meta_truthy(&cv) ? e->b : e->c, out);
     }
-    if (e->kind == EXPR_BIN)
-        return eval_meta_bin(sub, e, out);
-    return meta_set_err(sub, "non-const expr");
+    return (e->kind == EXPR_BIN) ? eval_meta_bin(sub, e, out) : meta_set_err(sub, "non-const expr");
 }
 
-static int32_t eval_meta_ctx(const MetaEvalCtx *ctx, const Skl2Expr *e, Skl2MetaVal *out) {
-    memset(out, 0, sizeof(*out));
+static int32_t eval_meta_ctx(sk_cmetaevalct_p ctx, sk_cexp e, sk_mvp out) {
+    memset(out, 0, sizeof *out);
     if (!e)
         return meta_set_err(ctx, "null expr");
     if (ctx->depth > SKL2_MAX_AST_DEPTH)

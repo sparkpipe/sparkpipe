@@ -1,5 +1,4 @@
-#ifndef SKL2_PARSE_PRIV_H
-#define SKL2_PARSE_PRIV_H
+#pragma once
 
 #include "skl2_common.h"
 
@@ -11,6 +10,7 @@ typedef struct Skl2Parser {
     sk_ch *file;
     uint32_t depth;
 } Skl2Parser;
+typedef Skl2Parser *sk_skl2parser_p;
 
 typedef struct Skl2LoadCtx {
     Skl2Arena *a;
@@ -26,25 +26,24 @@ typedef struct Skl2ImportLoc {
     int64_t from_line;
 } Skl2ImportLoc;
 
-void skl2_p_enter(Skl2Parser *, int32_t);
-void skl2_p_leave(Skl2Parser *);
-sk_ct8 *skl2_p_cur(Skl2Parser *);
-int32_t skl2_p_is(Skl2Parser *, Skl2TokKind, sk_ch *);
-sk_ct8 *skl2_p_eat_any(Skl2Parser *);
-sk_ct8 *skl2_p_eat(Skl2Parser *, Skl2TokKind, sk_ch *);
-sk_ct8 *skl2_p_eat_word(Skl2Parser *);
-int32_t skl2_p_match(Skl2Parser *, Skl2TokKind, sk_ch *);
-sk_ch *skl2_unquote_tok(Skl2Arena *, sk_ch *);
-void *skl2_copy_ptrs(Skl2Arena *, Skl2Vec *, size_t *);
-void *skl2_copy_structs(Skl2Arena *, Skl2Vec *, size_t, size_t *);
-Skl2Expr *skl2_new_expr(Skl2Arena *, Skl2ExprKind);
-Skl2KvVal *skl2_new_kv(Skl2Arena *, Skl2KvKind);
-Skl2Stmt *skl2_new_stmt(Skl2Arena *, Skl2StmtKind, int32_t);
-Skl2Expr *skl2_parse_bin(Skl2Parser *, int32_t);
-Skl2Expr *skl2_parse_expr(Skl2Parser *);
-sk_ch *skl2_parse_dotted_name(Skl2Parser *);
-void skl2_parse_versioned_ref(Skl2Parser *, sk_ch **, sk_ch **);
-Skl2KvBlock *skl2_parse_kv_block(Skl2Parser *);
-Skl2Map *skl2_get_ver_map(Skl2Arena *, Skl2Map *, sk_ch *);
+void skl2_p_enter(sk_skl2parser_p , int32_t);
+void skl2_p_leave(sk_skl2parser_p);
+sk_ctkp skl2_p_cur(sk_skl2parser_p);
+int32_t skl2_p_is(sk_skl2parser_p , Skl2TokKind, sk_cstr);
+sk_ctkp skl2_p_eat_any(sk_skl2parser_p);
+sk_ctkp skl2_p_eat(sk_skl2parser_p , Skl2TokKind, sk_cstr);
+sk_ctkp skl2_p_eat_word(sk_skl2parser_p);
+int32_t skl2_p_match(sk_skl2parser_p , Skl2TokKind, sk_cstr);
+sk_cstr skl2_unquote_tok(sk_arp , sk_cstr);
+sk_vp skl2_copy_ptrs(sk_arp , sk_vcp , sk_szp);
+sk_vp skl2_copy_structs(sk_arp , sk_vcp , size_t, sk_szp);
+sk_exp skl2_new_expr(sk_arp , Skl2ExprKind);
+sk_kvp skl2_new_kv(sk_arp , Skl2KvKind);
+sk_stp skl2_new_stmt(sk_arp , Skl2StmtKind, int32_t);
+sk_exp skl2_parse_bin(sk_skl2parser_p , int32_t);
+sk_exp skl2_parse_expr(sk_skl2parser_p);
+sk_cstr skl2_parse_dotted_name(sk_skl2parser_p);
+void skl2_parse_versioned_ref(sk_skl2parser_p , sk_cstrp , sk_cstrp);
+sk_kbp skl2_parse_kv_block(sk_skl2parser_p);
+sk_mpp skl2_get_ver_map(sk_arp , sk_mpp , sk_cstr);
 
-#endif

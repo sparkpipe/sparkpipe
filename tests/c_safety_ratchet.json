@@ -1,12 +1,7 @@
 {
+  "files": {},
   "limits": {
     "bare_int_types": 0,
     "hot_heap_allocs": 0
-  },
-  "files": {
-    "skl2/compiler_c/sklc_codegen.c": {
-      "bare_int_types": 813,
-      "hot_heap_allocs": 0
-    }
   }
 }

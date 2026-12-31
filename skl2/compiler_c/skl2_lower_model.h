@@ -1,11 +1,11 @@
-static int32_t parse_ver_num(Skl2Err *err, sk_ch *v, uint64_t *out_num) {
+static int32_t parse_ver_num(sk_erp err, sk_cstr v, sk_u64p out_num) {
     if (!v || v[0] != 'v' || !v[1])
         return 0;
     for (size_t i = 1u; v[i]; ++i) {
         if (!isdigit((uint8_t)v[i]))
             return 0;
     }
-    char *end = NULL;
+    sk_str end = NULL;
     errno = 0;
     uint64_t n = strtoull(v + 1, &end, 10);
     if (errno == ERANGE || !end || *end != '\0')
@@ -14,109 +14,104 @@ static int32_t parse_ver_num(Skl2Err *err, sk_ch *v, uint64_t *out_num) {
     return 1;
 }
 
-static int32_t ver_gt(Skl2Err *err, sk_ch *a, sk_ch *b) {
+static int32_t ver_gt(sk_erp err, sk_cstr a, sk_cstr b) {
     uint64_t na = 0u, nb = 0u;
     int32_t ia = parse_ver_num(err, a, &na), ib = parse_ver_num(err, b, &nb);
     if (ia != ib)
         return ia > ib;
-    if (ia && na != nb)
-        return na > nb;
-    return strcmp(a, b) > 0;
+    return (ia && na != nb) ? na > nb : strcmp(a, b) > 0;
 }
 
-sk_ch *skl2_resolve_ver_req(Skl2Err *err, sk_ct45 *req, void **out_obj) {
-    Skl2Map *vers = skl2_map_get(req->table, req->name);
+sk_cstr skl2_resolve_ver_req(sk_erp err, sk_ct45 *req, sk_vpp out_obj) {
+    sk_mpp vers = skl2_map_get(req->table, req->name);
     if (!vers || !vers->len)
         skl2_fail(err, "E_REF", "<input>", 1, "unknown %s '%s'", req->kind, req->name);
-    sk_ch *pick = req->version;
+    sk_cstr pick = req->version;
     uint64_t vdummy = 0u;
     if (!pick || skl2_streq(pick, "latest")) {
         pick = vers->order[0];
-        (void)parse_ver_num(err, pick, &vdummy);
+        parse_ver_num(err, pick, &vdummy);
         for (size_t i = 1u; i < vers->len; ++i) {
-            if (ver_gt(err, vers->order[i], pick)) {
+            if (ver_gt(err, vers->order[i], pick))
                 pick = vers->order[i];
-            }
         }
     } else {
-        (void)parse_ver_num(err, pick, &vdummy);
-        if (!skl2_map_has(vers, pick)) {
+        parse_ver_num(err, pick, &vdummy);
+        if (!skl2_map_has(vers, pick))
             skl2_fail(err, "E_VERSION", "<input>", 1, "%s %s@%s not found", req->kind, req->name, pick);
-        }
     }
     if (out_obj)
         *out_obj = skl2_map_get(vers, pick);
     return pick;
 }
 
-static void match_one_avail(sk_ch *nm, Skl2KvVal *const *patterns, size_t pat_count, Skl2Map *out_picked) {
+static void match_one_avail(sk_cstr nm, Skl2KvVal *const *patterns, size_t pat_count, sk_mpp out_picked) {
     int32_t inc = 0, exc = 0;
     for (size_t p = 0u; p < pat_count; ++p) {
         if (patterns[p]->kind != KV_STR || !patterns[p]->sval)
             continue;
-        sk_ch *pat = patterns[p]->sval;
-        if (pat[0] == '!' && skl2_fnmatch(pat + 1, nm)) {
+        sk_cstr pat = patterns[p]->sval;
+        if (pat[0] == '!' && skl2_fnmatch(pat + 1, nm))
             exc = 1;
-        } else if (pat[0] != '!' && skl2_fnmatch(pat, nm)) {
+        else if (pat[0] != '!' && skl2_fnmatch(pat, nm))
             inc = 1;
-        }
     }
     if (inc && !exc)
-        skl2_map_set(out_picked, nm, (void *)1);
+        skl2_map_set(out_picked, nm, (sk_vp)1);
 }
 
-void skl2_match_bundle_patterns(sk_ct5 *avail, Skl2KvVal *const *patterns,
-    size_t pat_count, Skl2Map *out_picked) {
+void skl2_match_bundle_patterns(sk_cmpp avail, Skl2KvVal *const *patterns,
+    size_t pat_count, sk_mpp out_picked) {
     for (size_t i = 0u; i < avail->len; ++i)
         match_one_avail(avail->order[i], patterns, pat_count, out_picked);
 }
 
-static void add_kernel_val(const Skl2KvVal *v, sk_ct5 *avail, Skl2Map *om, Skl2Vec *ov) {
+static void add_kernel_val(sk_ckvp v, sk_cmpp avail, sk_mpp om, sk_vcp ov) {
     if (!v || v->kind != KV_STR || (avail && !skl2_map_has(avail, v->sval)))
         return;
     if (om)
-        skl2_map_set(om, v->sval, (void *)1);
+        skl2_map_set(om, v->sval, (sk_vp)1);
     if (ov)
-        skl2_vec_push(ov, (void *)v->sval);
+        skl2_vec_push(ov, (sk_vp)v->sval);
 }
 
-static void collect_variant_kernels(sk_ct23 *vs, sk_ct5 *avail,
-    Skl2Map *om, Skl2Vec *ov, int32_t include_list) {
+static void collect_variant_kernels(sk_ckbp vs, sk_cmpp avail,
+    sk_mpp om, sk_vcp ov, int32_t include_list) {
     if (!vs)
         return;
-    add_kernel_val((const Skl2KvVal *)skl2_map_get(&vs->fields, "kernel"), avail, om, ov);
+    add_kernel_val((sk_ckvp)SK_MG(vs->fields, "kernel"), avail, om, ov);
     if (!include_list)
         return;
-    Skl2KvVal *kns = skl2_map_get(&vs->fields, "kernels");
+    sk_kvp kns = SK_MG(vs->fields, "kernels");
     if (kns && kns->kind == KV_LIST) {
         for (size_t j = 0u; j < kns->count; ++j)
             add_kernel_val(kns->items[j], avail, om, ov);
     }
 }
 
-void skl2_select_prim_req(Skl2Arena *a, Skl2Err *err, sk_ct46 *req) {
+void skl2_select_prim_req(sk_arp a, sk_erp err, sk_ct46 *req) {
     for (size_t i = 0u; i < req->spec_count; ++i) {
         sk_ch *pname = NULL, *pver = NULL;
         split_ver_spec(a, req->prim_specs[i], &pname, &pver);
-        void *obj_p = NULL;
+        sk_vp obj_p = NULL;
         skl2_resolve_version(err, &req->unit->primitives, pname, pver, "primitive", &obj_p);
-        Skl2PrimDef *pd = (Skl2PrimDef *)obj_p;
-        Skl2KvVal *bs = skl2_map_get(&pd->spec->fields, "bundle_select");
+        sk_pdp pd = (sk_pdp)obj_p;
+        sk_kvp bs = SK_MG(pd->spec->fields, "bundle_select");
         if (bs && bs->kind == KV_LIST)
             skl2_match_bundle_patterns(req->avail, bs->items, bs->count, req->out_picked);
-        Skl2KvVal *vars = skl2_map_get(&pd->spec->fields, "variants");
+        sk_kvp vars = SK_MG(pd->spec->fields, "variants");
         if (!vars || vars->kind != KV_BLOCK)
             continue;
         for (size_t v = 0u; v < vars->block->fields.len; ++v) {
-            Skl2KvVal *vs = skl2_map_get(&vars->block->fields, vars->block->fields.order[v]);
+            sk_kvp vs = SK_MG(vars->block->fields, vars->block->fields.order[v]);
             collect_variant_kernels(vs && vs->kind == KV_BLOCK ? vs->block : NULL, req->avail, req->out_picked,
                 NULL, 1);
         }
     }
 }
 
-static Skl2KvVal *merge_fusions_kv(Skl2Arena *a, const Skl2KvVal *old, const Skl2KvVal *v) {
-    Skl2KvVal *nv = ARENA_NEW(a, Skl2KvVal);
+static sk_kvp merge_fusions_kv(sk_arp a, sk_ckvp old, sk_ckvp v) {
+    sk_kvp nv = ARENA_NEW(a, Skl2KvVal);
     size_t old_n = (old && old->kind == KV_FUSIONS) ? old->fusion_count : 0u;
     nv->kind = KV_FUSIONS;
     nv->fusion_count = old_n + v->fusion_count;
@@ -128,59 +123,58 @@ static Skl2KvVal *merge_fusions_kv(Skl2Arena *a, const Skl2KvVal *old, const Skl
     return nv;
 }
 
-static Skl2KvVal *merge_uses_kv(Skl2Arena *a, const Skl2KvVal *old, const Skl2KvVal *v) {
+static sk_kvp merge_uses_kv(sk_arp a, sk_ckvp old, sk_ckvp v) {
     Skl2Map by_ref = {0};
-    Skl2KvVal *nv = ARENA_NEW(a, Skl2KvVal);
+    sk_kvp nv = ARENA_NEW(a, Skl2KvVal);
     if (old && old->kind == KV_USES) {
         for (size_t u = 0u; u < old->use_count; ++u)
-            skl2_map_set(&by_ref, old->uses[u].ref, (void *)old->uses[u].version);
+            SK_MS(by_ref, old->uses[u].ref, (sk_vp)old->uses[u].version);
     }
     for (size_t u = 0u; u < v->use_count; ++u)
-        skl2_map_set(&by_ref, v->uses[u].ref, (void *)v->uses[u].version);
+        SK_MS(by_ref, v->uses[u].ref, (sk_vp)v->uses[u].version);
     nv->kind = KV_USES;
     nv->use_count = by_ref.len;
     nv->uses = ARENA_ARR(a, Skl2UseDef, by_ref.len);
     for (size_t u = 0u; u < by_ref.len; ++u) {
-        sk_ch *ver = skl2_map_get(&by_ref, by_ref.order[u]);
+        sk_cstr ver = SK_MG(by_ref, by_ref.order[u]);
         nv->uses[u] = (Skl2UseDef){ .ref = by_ref.order[u], .version = ver };
     }
-    skl2_map_free(&by_ref);
+    SK_MF(by_ref);
     return nv;
 }
 
-static Skl2KvBlock *deep_merge_block(Skl2Arena *a, sk_ct23 *base, sk_ct23 *delta) {
-    Skl2KvBlock *res = ARENA_NEW(a, Skl2KvBlock);
+static sk_kbp deep_merge_block(sk_arp a, sk_ckbp base, sk_ckbp delta) {
+    sk_kbp res = ARENA_NEW(a, Skl2KvBlock);
     if (base)
         map_copy_vals(&base->fields, &res->fields, NULL);
     if (!delta)
         return res;
     for (size_t i = 0u; i < delta->fields.len; ++i) {
-        sk_ch *k = delta->fields.order[i];
-        Skl2KvVal *v = skl2_map_get(&delta->fields, k);
-        Skl2KvVal *old = skl2_map_get(&res->fields, k);
-        if (skl2_streq(k, "overrides") && v->kind == KV_BLOCK) {
+        sk_cstr k = delta->fields.order[i];
+        sk_kvp v = SK_MG(delta->fields, k), old = SK_MG(res->fields, k);
+        if (skl2_streq(k, "overrides") && v->kind == KV_BLOCK)
             res = deep_merge_block(a, res, v->block);
-        } else if (skl2_streq(k, "fusions") && v->kind == KV_FUSIONS) {
-            skl2_map_set(&res->fields, "fusions", merge_fusions_kv(a, old, v));
-        } else if (skl2_streq(k, "uses") && v->kind == KV_USES) {
-            skl2_map_set(&res->fields, "uses", merge_uses_kv(a, old, v));
-        } else if (v->kind == KV_BLOCK && old && old->kind == KV_BLOCK) {
-            Skl2KvVal *nv = ARENA_NEW(a, Skl2KvVal);
+        else if (skl2_streq(k, "fusions") && v->kind == KV_FUSIONS)
+            SK_MS(res->fields, "fusions", merge_fusions_kv(a, old, v));
+        else if (skl2_streq(k, "uses") && v->kind == KV_USES)
+            SK_MS(res->fields, "uses", merge_uses_kv(a, old, v));
+        else if (v->kind == KV_BLOCK && old && old->kind == KV_BLOCK) {
+            sk_kvp nv = ARENA_NEW(a, Skl2KvVal);
             nv->kind = KV_BLOCK;
             nv->block = deep_merge_block(a, old->block, v->block);
-            skl2_map_set(&res->fields, k, nv);
+            SK_MS(res->fields, k, nv);
         } else
-            skl2_map_set(&res->fields, k, v);
+            SK_MS(res->fields, k, v);
     }
     return res;
 }
 
-static uint32_t count_leaf_fields(sk_ct23 *blk) {
+static uint32_t count_leaf_fields(sk_ckbp blk) {
     uint32_t total = 0u;
     if (!blk)
         return 0u;
     for (size_t i = 0u; i < blk->fields.len; ++i) {
-        Skl2KvVal *v = skl2_map_get(&blk->fields, blk->fields.order[i]);
+        sk_kvp v = SK_MG(blk->fields, blk->fields.order[i]);
         if (v->kind == KV_FUSIONS)
             total += (uint32_t)v->fusion_count; else if (v->kind == KV_USES)
             total += (uint32_t)v->use_count; else if (v->kind == KV_BLOCK)
@@ -191,33 +185,33 @@ static uint32_t count_leaf_fields(sk_ct23 *blk) {
     return total;
 }
 
-static sk_ch *kv_str_or(sk_ct23 *blk, sk_ch *k, sk_ch *def) {
-    Skl2KvVal *v = skl2_map_get(&blk->fields, k);
+static sk_cstr kv_str_or(sk_ckbp blk, sk_cstr k, sk_cstr def) {
+    sk_kvp v = SK_MG(blk->fields, k);
     return (v && v->kind == KV_STR) ? v->sval : def;
 }
 
-static int64_t kv_int_or(sk_ct23 *blk, sk_ch *k, int64_t def) {
-    Skl2KvVal *v = skl2_map_get(&blk->fields, k);
+static int64_t kv_int_or(sk_ckbp blk, sk_cstr k, int64_t def) {
+    sk_kvp v = SK_MG(blk->fields, k);
     if (v && v->kind == KV_INT)
         return v->ival;
     return (v && v->kind == KV_BOOL) ? v->bval : def;
 }
 
-static int32_t kv_bool_or(sk_ct23 *blk, sk_ch *k, int32_t def) {
-    Skl2KvVal *v = skl2_map_get(&blk->fields, k);
+static int32_t kv_bool_or(sk_ckbp blk, sk_cstr k, int32_t def) {
+    sk_kvp v = SK_MG(blk->fields, k);
     if (v && v->kind == KV_BOOL)
         return v->bval;
     return (v && v->kind == KV_INT) ? (v->ival != 0) : def;
 }
 
-static void map_set_meta_int(Skl2Arena *a, Skl2Map *m, sk_ch *k, int64_t v) {
-    Skl2MetaVal *mv = ARENA_NEW(a, Skl2MetaVal);
+static void map_set_meta_int(sk_arp a, sk_mpp m, sk_cstr k, int64_t v) {
+    sk_mvp mv = ARENA_NEW(a, Skl2MetaVal);
     *mv = (Skl2MetaVal){ .kind = META_INT, .ival = v };
     skl2_map_set(m, k, mv);
 }
 
-static void map_set_meta_str(Skl2Arena *a, Skl2Map *m, sk_ch *k, sk_ch *v) {
-    Skl2MetaVal *mv = ARENA_NEW(a, Skl2MetaVal);
+static void map_set_meta_str(sk_arp a, sk_mpp m, sk_cstr k, sk_cstr v) {
+    sk_mvp mv = ARENA_NEW(a, Skl2MetaVal);
     *mv = (Skl2MetaVal){ .kind = META_STR, .sval = v };
     skl2_map_set(m, k, mv);
 }
@@ -229,7 +223,7 @@ typedef struct {
     sk_ct5 *ctx;
 } PrimEvalEnv;
 
-static sk_ch *eval_policy_rules(Skl2Arena *a, sk_ct20 *pol, sk_ct5 *ctx) {
+static sk_cstr eval_policy_rules(sk_arp a, sk_cpolp pol, sk_cmpp ctx) {
     for (size_t r = 0u; r < pol->rule_count; ++r) {
         Skl2MetaVal mv;
         if (skl2_try_eval_meta(a, pol->rules[r].cond, ctx, &mv) && skl2_meta_truthy(&mv))
@@ -238,16 +232,15 @@ static sk_ch *eval_policy_rules(Skl2Arena *a, sk_ct20 *pol, sk_ct5 *ctx) {
     return pol->default_target;
 }
 
-static sk_ch *select_prim_variant(const PrimEvalEnv *pe, sk_ch *pname, sk_ch *ver,
-    sk_ch **out_ver, Skl2KvBlock **out_vspec) {
-    void *obj_p = NULL;
-    sk_ch *actual_v = skl2_resolve_version(pe->err, &pe->unit->primitives, pname, ver, "primitive", &obj_p);
-    Skl2PrimDef *pd = (Skl2PrimDef *)obj_p;
+static sk_cstr select_prim_variant(const PrimEvalEnv *pe, sk_cstr pname, sk_cstr ver,
+    sk_cstrp out_ver, Skl2KvBlock **out_vspec) {
+    sk_vp obj_p = NULL;
+    sk_cstr actual_v = skl2_resolve_version(pe->err, &pe->unit->primitives, pname, ver, "primitive", &obj_p),
+        chosen = NULL;
+    sk_pdp pd = (sk_pdp)obj_p;
     if (out_ver)
         *out_ver = actual_v;
-    sk_ch *chosen = NULL;
-    Skl2KvVal *pol_v = skl2_map_get(&pd->spec->fields, "policy");
-    Skl2KvVal *vars = skl2_map_get(&pd->spec->fields, "variants");
+    sk_kvp pol_v = SK_MG(pd->spec->fields, "policy"), vars = SK_MG(pd->spec->fields, "variants");
     if (pol_v && pol_v->kind == KV_POLICY && pol_v->policy) {
         validate_policy(pe->a, pe->err, pd, pol_v->policy, vars);
         chosen = eval_policy_rules(pe->a, pol_v->policy, pe->ctx);
@@ -257,7 +250,7 @@ static sk_ch *select_prim_variant(const PrimEvalEnv *pe, sk_ch *pname, sk_ch *ve
     if (out_vspec) {
         *out_vspec = NULL;
         if (chosen && vars && vars->kind == KV_BLOCK) {
-            Skl2KvVal *vs = skl2_map_get(&vars->block->fields, chosen);
+            sk_kvp vs = SK_MG(vars->block->fields, chosen);
             if (vs && vs->kind == KV_BLOCK)
                 *out_vspec = vs->block;
         }
@@ -265,17 +258,16 @@ static sk_ch *select_prim_variant(const PrimEvalEnv *pe, sk_ch *pname, sk_ch *ve
     return chosen;
 }
 
-static sk_ch *resolve_prim_use(const PrimEvalEnv *pe, Skl2ResolvedModel *rm,
-    sk_ch *ref, sk_ch *ver, int32_t flags) {
-    if (!skl2_map_has(&pe->unit->primitives, ref))
+static sk_cstr resolve_prim_use(const PrimEvalEnv *pe, sk_rmp rm,
+    sk_cstr ref, sk_cstr ver, int32_t flags) {
+    if (!SK_MH(pe->unit->primitives, ref))
         return NULL;
-    sk_ch *pv = NULL;
-    Skl2KvBlock *vs = NULL;
-    sk_ch *var = select_prim_variant(pe, ref, ver, &pv, &vs);
+    sk_cstr pv = NULL;
+    sk_kbp vs = NULL;
+    sk_cstr var = select_prim_variant(pe, ref, ver, &pv, &vs);
     int32_t only_missing = (flags & 1) != 0, inc_list = (flags & 2) != 0;
-    if (!only_missing || !skl2_map_has(&rm->resolved_primitives, ref)) {
-        skl2_map_set(&rm->resolved_primitives, ref, SKL2_ASPF(pe, "%s:%s", pv, var ? var : ""));
-    }
+    if (!only_missing || !SK_MH(rm->resolved_primitives, ref))
+        SK_MS(rm->resolved_primitives, ref, SKL2_ASPF(pe, "%s:%s", pv, var ? var : ""));
     collect_variant_kernels(vs, NULL, NULL, &rm->compiled_kernels, inc_list);
     return var;
 }
@@ -287,188 +279,180 @@ typedef struct {
     Skl2Vec *chain_out;
 } ModelInhCtx;
 
-static Skl2KvBlock *resolve_model_rec(const ModelInhCtx *mc, sk_ch *name,
-    sk_ch *ver, sk_ch **stack, size_t depth) {
-    if (is_in_list(name, stack, depth)) {
+static sk_kbp resolve_model_rec(const ModelInhCtx *mc, sk_cstr name,
+    sk_cstr ver, sk_cstrp stack, size_t depth) {
+    if (is_in_list(name, stack, depth))
         skl2_fail(mc->err, "E_CYCLE", "<input>", 1, "cyclic model inheritance involving '%s'", name);
-    }
-    void *obj_p = NULL;
-    sk_ch *actual_v = skl2_resolve_version(mc->err, &mc->unit->models, name, ver, "model", &obj_p);
+    sk_vp obj_p = NULL;
+    sk_cstr actual_v = skl2_resolve_version(mc->err, &mc->unit->models, name, ver, "model", &obj_p);
     Skl2ModelDef *md = (Skl2ModelDef *)obj_p;
     VEC_PUSHF(mc->a, mc->chain_out, "%s@%s", name, actual_v);
     if (md->extends) {
-        sk_ch *ns[64];
+        sk_cstr ns[64];
         if (depth >= 63u)
             skl2_fail(mc->err, "E_CYCLE", "<input>", 1, "model inheritance too deep");
         if (depth)
-            memcpy(ns, stack, depth * sizeof(*ns));
+            memcpy(ns, stack, depth * sizeof *ns);
         ns[depth] = name;
-        Skl2KvBlock *parent = resolve_model_rec(mc, md->extends, md->extends_version, ns, depth + 1u);
-        return deep_merge_block(mc->a, parent, md->spec);
+        return deep_merge_block(mc->a, resolve_model_rec(mc, md->extends, md->extends_version, ns, depth + 1u),
+            md->spec);
     }
     return deep_merge_block(mc->a, NULL, md->spec);
 }
 
-static void collect_model_fusions(Skl2Arena *a, Skl2ResolvedModel *rm, Skl2Map *fused_tags) {
-    Skl2KvVal *fuv = skl2_map_get(&rm->spec->fields, "fusions");
-    if (!fuv || fuv->kind != KV_FUSIONS)
-        return;
-    for (size_t fi = 0u; fi < fuv->fusion_count; ++fi) {
-        skl2_map_set(fused_tags, fuv->fusions[fi].rhs, (void *)1);
-        Skl2Buf fb = {0};
-        for (size_t li = 0u; li < fuv->fusions[fi].lhs_count; ++li) {
-            if (li)
-                skl2_buf_push_u8(&fb, '+');
-            skl2_buf_puts(&fb, fuv->fusions[fi].lhs[li]);
-        }
-        skl2_buf_printf(&fb, "->%s", fuv->fusions[fi].rhs);
-        skl2_vec_push(&rm->fusions, skl2_arena_strdup(a, (sk_ch *)fb.data));
-        skl2_buf_free(&fb);
-    }
-}
 
-static sk_ch *resolve_model_prims(Skl2Arena *a, Skl2Err *err, sk_ct27 *unit, Skl2ResolvedModel *rm) {
+static sk_cstr resolve_model_prims(sk_arp a, sk_erp err, sk_cunp unit, sk_rmp rm) {
+    sk_kbp spec_ = rm->spec;
     Skl2Map ar_ctx = {0};
-    map_set_meta_int(a, &ar_ctx, "msg_bytes", kv_int_or(rm->spec, "hidden", 4096) * 2);
-    map_set_meta_int(a, &ar_ctx, "ranks", kv_int_or(rm->spec, "tp_degree", 16));
-    map_set_meta_str(a, &ar_ctx, "topology", kv_str_or(rm->spec, "topology", "hybrid_mode0"));
-    map_set_meta_str(a, &ar_ctx, "mixer", kv_str_or(rm->spec, "mixer", "gqa"));
-    map_set_meta_str(a, &ar_ctx, "head_codec", kv_str_or(rm->spec, "head_codec", "FP8_E4M3"));
+    map_set_meta_int(a, &ar_ctx, "msg_bytes", kv_int_or(spec_, "hidden", 4096) * 2);
+    map_set_meta_int(a, &ar_ctx, "ranks", kv_int_or(spec_, "tp_degree", 16));
+    map_set_meta_str(a, &ar_ctx, "topology", kv_str_or(spec_, "topology", "hybrid_mode0"));
+    map_set_meta_str(a, &ar_ctx, "mixer", kv_str_or(spec_, "mixer", "gqa"));
+    map_set_meta_str(a, &ar_ctx, "head_codec", kv_str_or(spec_, "head_codec", "FP8_E4M3"));
     map_set_meta_int(a, &ar_ctx, "batch", 1);
     map_set_meta_int(a, &ar_ctx, "fuse_rope", 0);
     map_set_meta_int(a, &ar_ctx, "fuse_residual", 1);
     PrimEvalEnv pe = { a, err, unit, &ar_ctx };
     for (size_t ui = 0u; ui < unit->uses.len; ++ui) {
         Skl2UseDef *u = (Skl2UseDef *)unit->uses.items[ui];
-        (void)resolve_prim_use(&pe, rm, u->ref, u->version, 2);
+        resolve_prim_use(&pe, rm, u->ref, u->version, 2);
     }
-    Skl2KvVal *su = skl2_map_get(&rm->spec->fields, "uses");
+    sk_kvp su = SK_MG(spec_->fields, "uses");
     if (su && su->kind == KV_USES) {
         for (size_t ui = 0u; ui < su->use_count; ++ui)
-            (void)resolve_prim_use(&pe, rm, su->uses[ui].ref, su->uses[ui].version, 2);
+            resolve_prim_use(&pe, rm, su->uses[ui].ref, su->uses[ui].version, 2);
     }
-    sk_ch *tp = kv_str_or(rm->spec, "tp_collective", NULL);
+    sk_cstr tp = kv_str_or(spec_, "tp_collective", NULL);
     if (!tp)
         tp = resolve_prim_use(&pe, rm, "std.allreduce", "latest", 1);
-    skl2_map_free(&ar_ctx);
+    SK_MF(ar_ctx);
     return tp ? tp : "hybrid_inline_128";
 }
 
-static void add_mixer_kernels(Skl2Arena *a, Skl2ResolvedModel *rm, sk_ch *mixer, sk_ch *act) {
+static void add_mixer_kernels(sk_arp a, sk_rmp rm, sk_cstr mixer, sk_cstr act) {
     if (skl2_pipe_has("|mla|mla_sparse|", mixer)) {
         VEC_PUSHF(a, &rm->kernels, "attention.mla_%s", act);
-        if (skl2_streq(mixer, "mla_sparse") || kv_bool_or(rm->spec, "sparse_indexer", 0)) {
-            skl2_vec_push(&rm->kernels, (void *)"route_topk.sparse_indexer_topk");
-        }
+        if (skl2_streq(mixer, "mla_sparse") || kv_bool_or(rm->spec, "sparse_indexer", 0))
+            SK_VP(rm->kernels, (sk_vp)"route_topk.sparse_indexer_topk");
     } else if (skl2_pipe_has("|hybrid_gdn|hybrid_kda|", mixer)) {
         VEC_PUSHF(a, &rm->kernels, "recurrent.%s_decode_%s", strchr(mixer, '_') + 1, act);
-        skl2_vec_push(&rm->kernels, (void *)"recurrent.causal_conv1d_swish");
+        SK_VP(rm->kernels, (sk_vp)"recurrent.causal_conv1d_swish");
         VEC_PUSHF(a, &rm->kernels, "attention.gqa_%s", act);
     } else
         VEC_PUSHF(a, &rm->kernels, "attention.%s_%s", mixer, act);
 }
 
-static void populate_model_kernels(Skl2Arena *a, Skl2ResolvedModel *rm, sk_ct5 *fused_tags, sk_ch *tp) {
-    sk_ch *codec = kv_str_or(rm->spec, "weight_codec", "BF16"), *act = kv_str_or(rm->spec, "act_dtype", "bf16");
-    sk_ch *norm = kv_str_or(rm->spec, "norm", "rmsnorm"), *mixer = kv_str_or(rm->spec, "mixer", "gqa");
-    sk_ch *ffn = kv_str_or(rm->spec, "ffn", "swiglu");
-    char *codec_l = str_lower(a, codec);
+static void populate_model_kernels(sk_arp a, sk_rmp rm, sk_cmpp fused_tags, sk_cstr tp) {
+    sk_kbp spec_ = rm->spec;
+    sk_ch *codec = kv_str_or(spec_, "weight_codec", "BF16"), *act = kv_str_or(spec_, "act_dtype", "bf16");
+    sk_ch *norm = kv_str_or(spec_, "norm", "rmsnorm"), *mixer = kv_str_or(spec_, "mixer", "gqa");
+    sk_cstr ffn = kv_str_or(spec_, "ffn", "swiglu");
+    sk_str codec_l = str_lower(a, codec);
     VEC_PUSHF(a, &rm->kernels, "linear.skinny_gemv.%s_%s", codec_l, act);
     VEC_PUSHF(a, &rm->kernels, "linear.mma_gemm.%s_%s", codec_l, act);
-    sk_ch *nf_tpl = skl2_map_has(fused_tags, "fused_residual_rmsnorm")
+    sk_cstr nf_tpl = skl2_map_has(fused_tags, "fused_residual_rmsnorm")
         ? "norm_rope.fused_residual_%s_%s" : "norm_rope.%s_%s";
     VEC_PUSHF(a, &rm->kernels, nf_tpl, norm, act);
-    if (kv_bool_or(rm->spec, "rope", 1)) {
-        VEC_PUSHF(a, &rm->kernels, "norm_rope.rope_%s_%s", kv_str_or(rm->spec, "rope_mode", "neox"), act);
-    }
+    if (kv_bool_or(spec_, "rope", 1))
+        VEC_PUSHF(a, &rm->kernels, "norm_rope.rope_%s_%s", kv_str_or(spec_, "rope_mode", "neox"), act);
     add_mixer_kernels(a, rm, mixer, act);
-    int64_t moe_e = kv_int_or(rm->spec, "moe_experts", 0);
+    int64_t moe_e = kv_int_or(spec_, "moe_experts", 0);
     if (moe_e) {
         VEC_PUSHF(a, &rm->kernels, "route_topk.moe_router_e%" PRId64 "_k%" PRId64,
-            moe_e, kv_int_or(rm->spec, "moe_topk", 8));
+            moe_e, kv_int_or(spec_, "moe_topk", 8));
         VEC_PUSHF(a, &rm->kernels, "moe.grouped_linear_%s_%s",
-            str_lower(a, kv_str_or(rm->spec, "moe_codec", codec)), act);
+            str_lower(a, kv_str_or(spec_, "moe_codec", codec)), act);
     }
-    if (skl2_map_has(fused_tags, "swiglu_linear") || skl2_streq(ffn, "swiglu")) {
+    if (skl2_map_has(fused_tags, "swiglu_linear") || skl2_streq(ffn, "swiglu"))
         VEC_PUSHF(a, &rm->kernels, "epilogue.swiglu_%s", act);
-    } else if (skl2_streq(ffn, "situ")) {
+    else if (skl2_streq(ffn, "situ"))
         VEC_PUSHF(a, &rm->kernels, "epilogue.situ_%s", act);
-    }
-    VEC_PUSHF(a, &rm->kernels, "head.certified_%s", str_lower(a, kv_str_or(rm->spec, "head_codec", "FP8_E4M3")));
-    if (skl2_map_has(fused_tags, "ar_rmsnorm")) {
+    VEC_PUSHF(a, &rm->kernels, "head.certified_%s", str_lower(a, kv_str_or(spec_, "head_codec", "FP8_E4M3")));
+    if (skl2_map_has(fused_tags, "ar_rmsnorm"))
         VEC_PUSHF(a, &rm->kernels, "allreduce.%s_fused_%s", tp, norm);
-    } else
+    else
         VEC_PUSHF(a, &rm->kernels, "allreduce.%s", tp);
     vec_sort_dedup(&rm->kernels);
     vec_sort_dedup(&rm->compiled_kernels);
 }
 
-static Skl2ResolvedModel *resolve_single_model(Skl2Arena *a, Skl2Err *err,
-    sk_ct27 *unit, sk_ch *spec_str) {
+static sk_rmp resolve_single_model(sk_arp a, sk_erp err,
+    sk_cunp unit, sk_cstr spec_str) {
     sk_ch *mname = NULL, *mver = NULL;
     split_ver_spec(a, spec_str, &mname, &mver);
-    Skl2ResolvedModel *rm = ARENA_NEW(a, Skl2ResolvedModel);
+    sk_rmp rm = ARENA_NEW(a, Skl2ResolvedModel);
     rm->name = mname;
     ModelInhCtx mc = { a, err, unit, &rm->inheritance };
     rm->spec = resolve_model_rec(&mc, mname, mver, NULL, 0u);
-    void *mobj = NULL;
+    sk_vp mobj = NULL;
     rm->version = skl2_resolve_version(err, &unit->models, mname, mver, "model", &mobj);
     rm->resolved_fields = count_leaf_fields(rm->spec);
     rm->diff_fields = count_leaf_fields(((Skl2ModelDef *)mobj)->spec);
     Skl2Map fused_tags = {0};
-    collect_model_fusions(a, rm, &fused_tags);
-    sk_ch *tp = resolve_model_prims(a, err, unit, rm);
-    populate_model_kernels(a, rm, &fused_tags, tp);
-    skl2_map_free(&fused_tags);
+    sk_kvp fuv = SK_MG(rm->spec->fields, "fusions");
+    if (!(!fuv || fuv->kind != KV_FUSIONS)) {
+        for (size_t fi = 0u; fi < fuv->fusion_count; ++fi) {
+            SK_MS(fused_tags, fuv->fusions[fi].rhs, (sk_vp)1);
+            Skl2Buf fb = {0};
+            for (size_t li = 0u; li < fuv->fusions[fi].lhs_count; ++li) {
+                if (li)
+                    skl2_buf_push_u8(&fb, '+');
+                skl2_buf_puts(&fb, fuv->fusions[fi].lhs[li]);
+            }
+            skl2_buf_printf(&fb, "->%s", fuv->fusions[fi].rhs);
+            SK_VP(rm->fusions, skl2_arena_strdup(a, (sk_cstr)fb.data));
+            skl2_buf_free(&fb);
+        }
+    }
+    populate_model_kernels(a, rm, &fused_tags, resolve_model_prims(a, err, unit, rm));
+    SK_MF(fused_tags);
     return rm;
 }
 
-static void collect_target_models(sk_ct27 *unit, sk_ch **names, size_t count, Skl2Vec *targets) {
+static void collect_target_models(sk_cunp unit, sk_cstrp names, size_t count, sk_vcp targets) {
     if (names && count) {
         for (size_t i = 0u; i < count; ++i)
-            skl2_vec_push(targets, (void *)names[i]);
+            skl2_vec_push(targets, (sk_vp)names[i]);
         return;
     }
     for (size_t i = 0u; i < unit->models.len; ++i) {
-        if (!str_starts_with(unit->models.order[i], "Reference")) {
-            skl2_vec_push(targets, (void *)unit->models.order[i]);
-        }
+        if (!str_starts_with(unit->models.order[i], "Reference"))
+            skl2_vec_push(targets, (sk_vp)unit->models.order[i]);
     }
 }
 
-Skl2ModelPlan *skl2_resolve_models(Skl2Arena *a, Skl2Err *err, sk_ct27 *unit,
-    sk_ch **model_names, size_t model_count) {
+sk_mmp skl2_resolve_models(sk_arp a, sk_erp err, sk_cunp unit,
+    sk_cstrp model_names, size_t model_count) {
     Skl2Vec targets = {0};
     collect_target_models(unit, model_names, model_count, &targets);
-    Skl2ModelPlan *plan = ARENA_NEW(a, Skl2ModelPlan);
+    sk_mmp plan = ARENA_NEW(a, Skl2ModelPlan);
     Skl2Map kernel_reg = {0};
-    size_t total_slots = 0u;
+    size_t total_slots = 0u, un = 0u;
     for (size_t t = 0u; t < targets.len; ++t) {
-        Skl2ResolvedModel *rm = resolve_single_model(a, err, unit, (sk_ch *)targets.items[t]);
+        sk_rmp rm = resolve_single_model(a, err, unit, (sk_cstr)targets.items[t]);
         for (size_t ki = 0u; ki < rm->kernels.len; ++ki) {
-            sk_ch *kn = (sk_ch *)rm->kernels.items[ki];
-            Skl2Vec *ml = skl2_map_get(&kernel_reg, kn);
+            sk_cstr kn = (sk_cstr)rm->kernels.items[ki];
+            sk_vcp ml = SK_MG(kernel_reg, kn);
             if (!ml) {
                 ml = ARENA_NEW(a, Skl2Vec);
-                skl2_map_set(&kernel_reg, kn, ml);
+                SK_MS(kernel_reg, kn, ml);
             }
-            skl2_vec_push(ml, (void *)rm->name);
+            skl2_vec_push(ml, (sk_vp)rm->name);
         }
         total_slots += rm->kernels.len;
-        skl2_map_set(&plan->models, rm->name, rm);
+        SK_MS(plan->models, rm->name, rm);
     }
-    skl2_vec_free(&targets);
-    size_t un = 0u;
-    sk_ch **uks = map_sorted_keys(&kernel_reg, 0, &un);
+    SK_VF(targets);
+    sk_cstrp uks = map_sorted_keys(&kernel_reg, 0, &un);
     for (size_t i = 0u; i < un; ++i) {
-        skl2_vec_push(&plan->unique_kernels, (void *)uks[i]);
-        Skl2Vec *ml = skl2_map_get(&kernel_reg, uks[i]);
+        SK_VP(plan->unique_kernels, (sk_vp)uks[i]);
+        sk_vcp ml = SK_MG(kernel_reg, uks[i]);
         if (ml->len > 1u)
-            skl2_map_set(&plan->shared_kernels, uks[i], ml);
+            SK_MS(plan->shared_kernels, uks[i], ml);
     }
     skl2_xfree(uks);
-    double raw = 1.0 - ((double)plan->unique_kernels.len / (double)(total_slots ? total_slots : 1u));
-    plan->dedup_ratio = floor(raw * 10000.0 + 0.5) / 10000.0;
-    skl2_map_free(&kernel_reg);
+    plan->dedup_ratio = floor((1.0 - ((double)plan->unique_kernels.len / (double)(total_slots ? total_slots
+        : 1u))) * 10000.0 + 0.5) / 10000.0;
+    SK_MF(kernel_reg);
     return plan;
 }

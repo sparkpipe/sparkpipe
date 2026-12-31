@@ -1,11 +1,11 @@
-static int64_t policy_tag_val(sk_ch *tag) {
+static int64_t policy_tag_val(sk_cstr tag) {
     if (skl2_streq(tag, "SKL2_TAG_NONE"))
         return 0;
     char hex[SKL2_SHA256_HEX_LEN];
     skl2_sha256_hex(tag, strlen(tag), hex);
     hex[16] = '\0';
     uint64_t h = strtoull(hex, NULL, 16) & 0x7FFFFFFFFFFFFFFFull;
-    return (int64_t)(h ? h : 1ull);
+    return ((int64_t)(h ? h : 1ull));
 }
 
 typedef struct {
@@ -16,65 +16,60 @@ typedef struct {
     sk_ch *file;
     int32_t line;
 } PolExprCtx;
+typedef PolExprCtx *sk_polexprctx_p;
 
-static char *policy_c_expr_u(PolExprCtx *, const Skl2Expr *, int32_t *);
+static sk_str policy_c_expr_u(sk_polexprctx_p , sk_cexp , sk_i32p);
 
-static char *policy_c_str_tag(PolExprCtx *px, const Skl2Expr *e) {
+static sk_str policy_c_str_tag(sk_polexprctx_p px, sk_cexp e) {
     char cid[128];
-    skl2_cid_upper(e->sval, cid, sizeof(cid));
-    char *tag = SKL2_ASPF(px, "SKL2_TAG_%s", cid);
+    skl2_cid_upper(e->sval, cid, sizeof cid);
+    sk_str tag = SKL2_ASPF(px, "SKL2_TAG_%s", cid);
     if (px->tag_src) {
-        sk_ch *prev = skl2_map_get(px->tag_src, tag);
-        if (prev && !skl2_streq(prev, e->sval)) {
+        sk_cstr prev = skl2_map_get(px->tag_src, tag);
+        if (prev && !skl2_streq(prev, e->sval))
             SKL2_CFAIL(px, "E_DUP_DEF", px->line,
                 "C tag collision on %s ('%s' vs '%s')", tag, prev, e->sval);
-        }
-        skl2_map_set(px->tag_src, tag, (void *)e->sval);
+        skl2_map_set(px->tag_src, tag, (sk_vp)e->sval);
     }
     vec_push_unique_str(px->tags, tag);
     return tag;
 }
 
-static char *policy_c_un(PolExprCtx *px, const Skl2Expr *e, int32_t *out_u) {
+static sk_str policy_c_un(sk_polexprctx_p px, sk_cexp e, sk_i32p out_u) {
     static sk_ch *const kUn[] = { "-", "!", "~" };
-    if (!is_in_list(e->op, kUn, ARRAY_LEN(kUn))) {
+    if (!is_in_list(e->op, kUn, ARRAY_LEN(kUn)))
         SKL2_CFAIL(px, "E_POLICY_EXPR", px->line,
             "unsupported unary op '%s' in policy expression", e->op);
-    }
     int32_t au = 0;
-    char *inner = policy_c_expr_u(px, e->a, &au);
-    *out_u = skl2_streq(e->op, "!") ? 0 : au;
-    if (skl2_streq(e->op, "-") && !au)
+    sk_str inner = policy_c_expr_u(px, e->a, &au);
+    *out_u = E_OPEQ(e, "!") ? 0 : au;
+    if (E_OPEQ(e, "-") && !au)
         return SKL2_ASPF(px, "((int64_t)(0ull - (uint64_t)%s))", inner);
     return SKL2_ASPF(px, "(%s%s)", e->op, inner);
 }
 
-static char *policy_c_shift(Skl2Arena *a, sk_ch *op, sk_ch *l, sk_ch *r, int32_t lu) {
-    if (skl2_streq(op, "<<")) {
-        return lu ? skl2_arena_sprintf(a, "((uint64_t)%s << ((uint64_t)%s & 63u))", l, r)
-                  : skl2_arena_sprintf(a, "((int64_t)((uint64_t)%s << ((uint64_t)%s & 63u)))", l, r);
-    }
-    return lu ? skl2_arena_sprintf(a, "((uint64_t)%s >> ((uint64_t)%s & 63u))", l, r)
-              : skl2_arena_sprintf(a, "((int64_t)%s >> ((uint64_t)%s & 63u))", l, r);
-}
 
-static char *policy_c_bin(PolExprCtx *px, const Skl2Expr *e, int32_t *out_u) {
+static sk_str policy_c_bin(sk_polexprctx_p px, sk_cexp e, sk_i32p out_u) {
+    sk_arp a_ = px->a;
     static sk_ch *const kBin[] = {
         "&&", "||", "==", "!=", "<", "<=", ">", ">=", "+", "-", "*", "&", "|", "^", "<<", ">>"
     };
     static sk_ch *const kCmp[] = { "==", "!=", "<", "<=", ">", ">=" };
     static sk_ch *const kArith[] = { "+", "-", "*" };
-    if (!is_in_list(e->op, kBin, ARRAY_LEN(kBin))) {
+    if (!is_in_list(e->op, kBin, ARRAY_LEN(kBin)))
         SKL2_CFAIL(px, "E_POLICY_EXPR", px->line,
             "unsupported binary op '%s' in policy expression", e->op);
-    }
     int32_t lu = 0, ru = 0;
     char *l = policy_c_expr_u(px, e->a, &lu), *r = policy_c_expr_u(px, e->b, &ru);
-    if (skl2_streq(e->op, "&&") || skl2_streq(e->op, "||"))
+    if (E_OPEQ(e, "&&") || E_OPEQ(e, "||"))
         return SKL2_ASPF(px, "(%s %s %s)", l, e->op, r);
     if (skl2_pipe_has("|<<|>>|", e->op)) {
         *out_u = lu;
-        return policy_c_shift(px->a, e->op, l, r, lu);
+        if (E_OPEQ(e, "<<"))
+            return lu ? skl2_arena_sprintf(a_, "((uint64_t)%s << ((uint64_t)%s & 63u))", l, r)
+                      : skl2_arena_sprintf(a_, "((int64_t)((uint64_t)%s << ((uint64_t)%s & 63u)))", l, r);
+        return lu ? skl2_arena_sprintf(a_, "((uint64_t)%s >> ((uint64_t)%s & 63u))", l, r)
+                  : skl2_arena_sprintf(a_, "((int64_t)%s >> ((uint64_t)%s & 63u))", l, r);
     }
     int32_t is_cmp = is_in_list(e->op, kCmp, ARRAY_LEN(kCmp)), is_u = lu || ru;
     *out_u = is_cmp ? 0 : is_u;
@@ -85,7 +80,7 @@ static char *policy_c_bin(PolExprCtx *px, const Skl2Expr *e, int32_t *out_u) {
     return SKL2_ASPF(px, "(%s %s %s)", l, e->op, r);
 }
 
-static char *policy_c_expr_u(PolExprCtx *px, const Skl2Expr *e, int32_t *out_u) {
+static sk_str policy_c_expr_u(sk_polexprctx_p px, sk_cexp e, sk_i32p out_u) {
     static sk_ch *const kVars[] = {
         "msg_bytes", "ranks", "topology", "batch", "mixer", "head_codec", "fuse_rope", "fuse_residual"
     };
@@ -102,11 +97,10 @@ static char *policy_c_expr_u(PolExprCtx *px, const Skl2Expr *e, int32_t *out_u) 
     if (e->kind == EXPR_STR)
         return policy_c_str_tag(px, e);
     if (e->kind == EXPR_IDENT) {
-        if (!is_in_list(e->sval, kVars, ARRAY_LEN(kVars))) {
+        if (!is_in_list(e->sval, kVars, ARRAY_LEN(kVars)))
             SKL2_CFAIL(px, "E_POLICY_EXPR", px->line, "unknown policy variable '%s'", e->sval);
-        }
         vec_push_unique_str(px->params, e->sval);
-        return skl2_arena_strdup(px->a, e->sval);
+        return skl2_arena_strdup(px->a, (e->sval));
     }
     if (e->kind == EXPR_UN)
         return policy_c_un(px, e, out_u);
@@ -116,45 +110,44 @@ static char *policy_c_expr_u(PolExprCtx *px, const Skl2Expr *e, int32_t *out_u) 
     return "";
 }
 
-static char *policy_c_expr(PolExprCtx *px, const Skl2Expr *e) {
+static sk_str policy_c_expr(sk_polexprctx_p px, sk_cexp e) {
     int32_t u = 0;
     return policy_c_expr_u(px, e, &u);
 }
 
-static int32_t policy_missing_target(const Skl2KvVal *vars, sk_ch *target) {
-    if (!target || !vars || vars->kind != KV_BLOCK || !vars->block->fields.len)
-        return 0;
-    return !skl2_map_has(&vars->block->fields, target);
+static int32_t policy_missing_target(sk_ckvp vars, sk_cstr target) {
+    return (!target || !vars || vars->kind != KV_BLOCK || !vars->block->fields.len) ? 0 : !SK_MH(vars->block->fields,
+        target);
 }
 
-static void validate_policy(Skl2Arena *a, Skl2Err *err, sk_ct24 *pd,
-    sk_ct20 *pol, const Skl2KvVal *vars) {
+static void validate_policy(sk_arp a, sk_erp err, sk_cpdp pd,
+    sk_cpolp pol, sk_ckvp vars) {
     Skl2Vec tp = {0}, tt = {0};
     Skl2Map ts = {0};
     PolExprCtx px = { a, err, &tp, &tt, &ts, pd->file, pd->line };
     for (size_t r = 0u; r < pol->rule_count; ++r) {
-        (void)policy_c_expr(&px, pol->rules[r].cond);
+        policy_c_expr(&px, pol->rules[r].cond);
         if (policy_missing_target(vars, pol->rules[r].target)) {
-            skl2_vec_free(&tp);
-            skl2_vec_free(&tt);
-            skl2_map_free(&ts);
+            SK_VF(tp);
+            SK_VF(tt);
+            SK_MF(ts);
             skl2_fail(err, "E_POLICY_EXPR", pd->file, pd->line,
                 "unknown policy target variant '%s'", pol->rules[r].target);
         }
     }
     if (policy_missing_target(vars, pol->default_target)) {
-        skl2_vec_free(&tp);
-        skl2_vec_free(&tt);
-        skl2_map_free(&ts);
+        SK_VF(tp);
+        SK_VF(tt);
+        SK_MF(ts);
         skl2_fail(err, "E_POLICY_EXPR", pd->file, pd->line,
             "unknown policy default variant '%s'", pol->default_target);
     }
-    skl2_vec_free(&tp);
-    skl2_vec_free(&tt);
-    skl2_map_free(&ts);
+    SK_VF(tp);
+    SK_VF(tt);
+    SK_MF(ts);
 }
 
-static int32_t kv_field_to_meta(const Skl2KvVal *fv, Skl2MetaVal *mv) {
+static int32_t kv_field_to_meta(sk_ckvp fv, sk_mvp mv) {
     if (fv->kind == KV_INT) {
         *mv = (Skl2MetaVal){ .kind = META_INT, .ival = fv->ival, .is_u64 = fv->is_u64 };
         return 1;
@@ -174,22 +167,21 @@ static int32_t kv_field_to_meta(const Skl2KvVal *fv, Skl2MetaVal *mv) {
     return 0;
 }
 
-static void add_kv_dicts_to_env(Skl2Arena *a, sk_ct5 *src, Skl2Map *env) {
+static void add_kv_dicts_to_env(sk_arp a, sk_cmpp src, sk_mpp env) {
     for (size_t i = 0u; i < src->len; ++i) {
-        sk_ch *k = src->order[i];
-        Skl2KvBlock *blk = skl2_map_get(src, k);
-        Skl2Map *d = ARENA_NEW(a, Skl2Map);
+        sk_cstr k = src->order[i];
+        sk_kbp blk = skl2_map_get(src, k);
+        sk_mpp d = ARENA_NEW(a, Skl2Map);
         for (size_t j = 0u; j < blk->fields.len; ++j) {
-            sk_ch *fk = blk->fields.order[j];
+            sk_cstr fk = blk->fields.order[j];
             Skl2MetaVal tmp = {0};
-            if (fk[0] != '_' && kv_field_to_meta((Skl2KvVal *)skl2_map_get(&blk->fields, fk), &tmp)) {
-                Skl2MetaVal *mv = ARENA_NEW(a, Skl2MetaVal);
+            if (fk[0] != '_' && kv_field_to_meta(SK_MG(blk->fields, fk), &tmp)) {
+                sk_mvp mv = ARENA_NEW(a, Skl2MetaVal);
                 *mv = tmp;
                 skl2_map_set(d, fk, mv);
             }
         }
-        Skl2MetaVal *nm = ARENA_NEW(a, Skl2MetaVal);
-        Skl2MetaVal *dm = ARENA_NEW(a, Skl2MetaVal);
+        sk_mvp nm = ARENA_NEW(a, Skl2MetaVal), dm = ARENA_NEW(a, Skl2MetaVal);
         *nm = (Skl2MetaVal){ .kind = META_STR, .sval = k };
         skl2_map_set(d, "name", nm);
         *dm = (Skl2MetaVal){ .kind = META_DICT, .dict = d };
@@ -197,23 +189,22 @@ static void add_kv_dicts_to_env(Skl2Arena *a, sk_ct5 *src, Skl2Map *env) {
     }
 }
 
-static void resolve_consts(Skl2Arena *a, Skl2Err *err, sk_ct27 *unit, Skl2Map *env) {
+static void resolve_consts(sk_arp a, sk_erp err, sk_cunp unit, sk_mpp env) {
     skl2_map_init(env);
     add_kv_dicts_to_env(a, &unit->codecs, env);
     add_kv_dicts_to_env(a, &unit->epilogues, env);
     for (size_t i = 0u; i < unit->consts.len; ++i) {
-        sk_ch *nm = unit->consts.order[i];
-        Skl2ConstDef *cd = skl2_map_get(&unit->consts, nm);
-        Skl2MetaVal *mv = ARENA_NEW(a, Skl2MetaVal);
+        sk_cstr nm = unit->consts.order[i];
+        Skl2ConstDef *cd = SK_MG(unit->consts, nm);
+        sk_mvp mv = ARENA_NEW(a, Skl2MetaVal);
         char ebuf[256] = "";
-        if (!skl2_eval_meta(a, cd->expr, env, mv, ebuf, sizeof(ebuf))) {
+        if (!skl2_eval_meta(a, cd->expr, env, mv, ebuf, sizeof ebuf))
             skl2_fail(err, "E_CONST", cd->file, cd->line, "cannot evaluate const %s: %s", nm, ebuf);
-        }
         skl2_map_set(env, nm, mv);
     }
 }
 
-static int32_t eval_meta_int_eb(Skl2Arena *a, const Skl2Expr *e, sk_ct5 *env, int64_t *out, Skl2ErrBuf eb) {
+static int32_t eval_meta_int_eb(sk_arp a, sk_cexp e, sk_cmpp env, sk_i64p out, Skl2ErrBuf eb) {
     Skl2MetaVal mv;
     if (!skl2_eval_meta_buf(a, e, env, &mv, eb) || mv.kind != META_INT)
         return 0;
@@ -227,7 +218,7 @@ static int32_t eval_meta_int_eb(Skl2Arena *a, const Skl2Expr *e, sk_ct5 *env, in
 }
 
 #define eval_meta_int(a, e, env, out, b, c) \
-    eval_meta_int_eb((a), (e), (env), (out), (Skl2ErrBuf){ (b), (c) })
+    eval_meta_int_eb(a, e, env, out, (Skl2ErrBuf){ (b), (c) })
 
 typedef struct {
     Skl2Arena *a;
@@ -241,82 +232,83 @@ typedef struct {
     sk_ch *mstack[64];
     size_t mdepth;
 } Expander;
+typedef Expander *sk_expander_p;
 
-static Skl2Expr *mk_int(Skl2Arena *a, int64_t v, uint8_t u) {
-    Skl2Expr *e = ARENA_NEW(a, Skl2Expr);
+static sk_exp mk_int(sk_arp a, int64_t v, uint8_t u) {
+    sk_exp e = ARENA_NEW(a, Skl2Expr);
     *e = (Skl2Expr){ .kind = EXPR_INT, .ival = v, .is_u64 = u };
     return e;
 }
 
-static Skl2Expr *mk_float(Skl2Arena *a, double v) {
-    Skl2Expr *e = ARENA_NEW(a, Skl2Expr);
-    *e = (Skl2Expr){ .kind = EXPR_FLOAT, .fval = v };
-    return e;
-}
 
-static Skl2Expr *mk_sval(Skl2Arena *a, Skl2ExprKind k, sk_ch *s) {
-    Skl2Expr *e = ARENA_NEW(a, Skl2Expr);
+static sk_exp mk_sval(sk_arp a, Skl2ExprKind k, sk_cstr s) {
+    sk_exp e = ARENA_NEW(a, Skl2Expr);
     *e = (Skl2Expr){ .kind = k, .sval = s };
     return e;
 }
 
-static Skl2Expr *mk_bin(Skl2Arena *a, sk_ch *op, Skl2Expr *l, Skl2Expr *r) {
-    Skl2Expr *e = ARENA_NEW(a, Skl2Expr);
+static sk_exp mk_bin(sk_arp a, sk_cstr op, sk_exp l, sk_exp r) {
+    sk_exp e = ARENA_NEW(a, Skl2Expr);
     *e = (Skl2Expr){ .kind = EXPR_BIN, .op = op, .a = l, .b = r };
     return e;
 }
 
-static Skl2Stmt *mk_stmt(Skl2Arena *a, Skl2StmtKind k, int32_t ln) {
-    Skl2Stmt *s = ARENA_NEW(a, Skl2Stmt);
+static sk_stp mk_stmt(sk_arp a, Skl2StmtKind k, int32_t ln) {
+    sk_stp s = ARENA_NEW(a, Skl2Stmt);
     s->kind = k;
     s->line = ln;
     return s;
 }
 
-static Skl2Expr *meta_to_expr(Skl2Arena *a, sk_ct29 *mv, int32_t allow_str) {
+static sk_exp meta_to_expr(sk_arp a, sk_cmvp mv, int32_t allow_str) {
     if (mv->kind == META_INT) {
-        Skl2Expr *e = mk_int(a, mv->ival, mv->is_u64);
+        sk_exp e = mk_int(a, mv->ival, mv->is_u64);
         e->explicit_u = mv->explicit_u;
         return e;
     }
     if (mv->kind == META_FLOAT)
-        return mk_float(a, mv->fval);
+        {
+            double v_ = mv->fval;
+            sk_exp e_ = ARENA_NEW(a, Skl2Expr);
+            *e_ = (Skl2Expr){ .kind = EXPR_FLOAT, .fval = v_ };
+            return e_;
+        }
     return (allow_str && mv->kind == META_STR) ? mk_sval(a, EXPR_STR, mv->sval) : NULL;
 }
 
-static int32_t is_const_leaf(const Skl2Expr *e) {
+static int32_t is_const_leaf(sk_cexp e) {
     return e && (e->kind == EXPR_INT || e->kind == EXPR_FLOAT || e->kind == EXPR_STR);
 }
 
-static int32_t is_i32_nonneg_leaf(const Skl2Expr *e) {
+static int32_t is_i32_nonneg_leaf(sk_cexp e) {
     return !e->explicit_u && e->ival >= 0 && e->ival < 0x80000000ll;
 }
 
-static int32_t sub_can_fold_bin(const Skl2Expr *out, sk_ct29 *mv) {
+static int32_t sub_can_fold_bin(sk_cexp out, sk_cmvp mv) {
     const Skl2Expr *la = out->a, *rb = out->b;
     if (la->kind != EXPR_INT || rb->kind != EXPR_INT || la->is_u64 || rb->is_u64)
         return 1;
     int32_t exp_u = la->explicit_u || rb->explicit_u;
-    if (skl2_streq(out->op, "-") && exp_u && la->ival < rb->ival)
+    if (E_OPEQ(out, "-") && exp_u && la->ival < rb->ival)
         return 0;
-    if (skl2_streq(out->op, ">>") && !is_i32_nonneg_leaf(la))
+    if (E_OPEQ(out, ">>") && !is_i32_nonneg_leaf(la))
         return la->explicit_u != 0u;
-    if (skl2_streq(out->op, "/") && !exp_u) {
+    if (E_OPEQ(out, "/") && !exp_u) {
         if (!is_i32_nonneg_leaf(la) || !is_i32_nonneg_leaf(rb))
             return 0;
     }
     return !mv->is_u64 && mv->ival >= -0x80000000ll && mv->ival <= 0xFFFFFFFFll;
 }
 
-static int32_t sub_can_fold_meta(Skl2ExprKind orig_k, const Skl2Expr *out, sk_ct29 *mv) {
+static int32_t sub_can_fold_meta(Skl2ExprKind orig_k, sk_cexp out, sk_cmvp mv) {
     if (orig_k == EXPR_FIELD)
         return 1;
     if (out->kind == EXPR_UN) {
         if (!is_const_leaf(out->a))
             return 0;
-        if (out->a->kind != EXPR_INT || out->a->is_u64 || skl2_streq(out->op, "!"))
+        if (out->a->kind != EXPR_INT || out->a->is_u64 || E_OPEQ(out, "!"))
             return 1;
-        return skl2_streq(out->op, "-") && !out->a->explicit_u && !mv->is_u64 && mv->ival >= -0x80000000ll;
+        return E_OPEQ(out, "-") && !out->a->explicit_u && !mv->is_u64 && mv->ival >= -0x80000000ll;
     }
     if (out->kind != EXPR_BIN || !is_const_leaf(out->a) || !is_const_leaf(out->b))
         return 0;
@@ -328,16 +320,15 @@ typedef struct {
     int32_t line;
 } OobChkCtx;
 
-static void oob_chk_cb(const Skl2Expr *e, void *ctx) {
+static void oob_chk_cb(sk_cexp e, sk_vp ctx) {
     if (e->kind != EXPR_IDENT || !str_starts_with(e->sval, "@oob$"))
         return;
     OobChkCtx *oc = (OobChkCtx *)ctx;
     sk_ch *p1 = e->sval + 5, *s1 = strchr(p1, '$'), *s2 = s1 ? strchr(s1 + 1, '$') : NULL;
     char nm[128] = "";
-    size_t nlen = s1 ? (size_t)(s1 - p1) : 0u;
-    if (nlen >= sizeof(nm)) {
-        nlen = sizeof(nm) - 1u;
-    }
+    size_t nlen = s1 ? SK_SZ(s1 - p1) : 0u;
+    if (nlen >= sizeof nm)
+        nlen = sizeof nm - 1u;
     if (nlen > 0u)
         memcpy(nm, p1, nlen);
     nm[nlen] = '\0';
@@ -348,10 +339,10 @@ static void oob_chk_cb(const Skl2Expr *e, void *ctx) {
 
 
 
-static Skl2Expr *sub_expr(Expander *, const Skl2Expr *, sk_ct5 *, int32_t);
+static sk_exp sub_expr(sk_expander_p , sk_cexp , sk_cmpp , int32_t);
 
-static Skl2Expr *sub_expr_ident(Expander *ex, const Skl2Expr *e, sk_ct5 *rename, int32_t line) {
-    Skl2Expr *rep = skl2_map_get(rename, e->sval);
+static sk_exp sub_expr_ident(sk_expander_p ex, sk_cexp e, sk_cmpp rename, int32_t line) {
+    sk_exp rep = skl2_map_get(rename, e->sval);
     if (rep) {
         if (!ex->in_macro_arg)
             {
@@ -360,26 +351,25 @@ OobChkCtx _i27_oc = { ex, line };
 }
         return rep;
     }
-    Skl2MetaVal *mv = skl2_map_get(ex->env, e->sval);
-    Skl2Expr *me = mv ? meta_to_expr(ex->a, mv, 0) : NULL;
+    sk_mvp mv = skl2_map_get(ex->env, e->sval);
+    sk_exp me = mv ? meta_to_expr(ex->a, mv, 0) : NULL;
     if (me && me->kind == EXPR_INT)
         me->sval = e->sval;
     return me ? me : mk_sval(ex->a, EXPR_IDENT, e->sval);
 }
 
-static Skl2Expr *sub_expr_index(Expander *ex, const Skl2Expr *e, sk_ct5 *rename, int32_t line) {
+static sk_exp sub_expr_index(sk_expander_p ex, sk_cexp e, sk_cmpp rename, int32_t line) {
     Skl2Expr *base = sub_expr(ex, e->a, rename, line), *idx = sub_expr(ex, e->b, rename, line);
-    sk_ct41 *rai = base->kind == EXPR_IDENT
-        ? (sk_ct41 *)skl2_map_get(&ex->active_arrays, base->sval) : NULL;
+    sk_crap rai = base->kind == EXPR_IDENT
+        ? (sk_crap)SK_MG(ex->active_arrays, base->sval) : NULL;
     if (rai) {
         Skl2MetaVal iv;
-        if (!skl2_try_eval_meta(ex->a, idx, ex->env, &iv) || iv.kind != META_INT || iv.is_u64) {
+        if (!skl2_try_eval_meta(ex->a, idx, ex->env, &iv) || iv.kind != META_INT || iv.is_u64)
             SKL2_CFAIL(ex, "E_CONST", line,
                 "register array %s index must be compile-time integer constant", base->sval);
-        }
         if (iv.ival < 0 || iv.ival >= rai->len) {
             if (ex->in_macro_arg > 0u) {
-                char *tok = SKL2_ASPF(ex, "@oob$%s$%" PRId64 "$%" PRId64, base->sval, iv.ival, rai->len);
+                sk_str tok = SKL2_ASPF(ex, "@oob$%s$%" PRId64 "$%" PRId64, base->sval, iv.ival, rai->len);
                 return mk_sval(ex->a, EXPR_IDENT, tok);
             }
             SKL2_CFAIL(ex, "E_VEC_INDEX", line,
@@ -387,33 +377,33 @@ static Skl2Expr *sub_expr_index(Expander *ex, const Skl2Expr *e, sk_ct5 *rename,
         }
         return mk_sval(ex->a, EXPR_IDENT, SKL2_ASPF(ex, "%s__%" PRId64, rai->pfx, iv.ival));
     }
-    Skl2Expr *out = ARENA_NEW(ex->a, Skl2Expr);
+    sk_exp out = ARENA_NEW(ex->a, Skl2Expr);
     *out = (Skl2Expr){ .kind = EXPR_INDEX, .a = base, .b = idx };
     return out;
 }
 
-static int32_t is_prmt_half_call(const Skl2Expr *e, int64_t *out_sel) {
+static int32_t is_prmt_half_call(sk_cexp e, sk_i64p out_sel) {
     if (!e || e->kind != EXPR_CALL || e->arg_count != 3u)
         return 0;
-    if (!skl2_streq(e->sval, "prmt_i") || e->args[2]->kind != EXPR_INT)
+    if (!SK_SVEQ(e, "prmt_i") || EA2(e)->kind != EXPR_INT)
         return 0;
-    int64_t sel = e->args[2]->ival & 0xFFFFll;
+    int64_t sel = EA2(e)->ival & 0xFFFFll;
     if (sel != 0x5410ll && sel != 0x7632ll)
         return 0;
     *out_sel = sel;
     return 1;
 }
 
-static Skl2Expr *mk_u32_leaf(Skl2Arena *a, int64_t v) {
-    Skl2Expr *e = ARENA_NEW(a, Skl2Expr);
+static sk_exp mk_u32_leaf(sk_arp a, int64_t v) {
+    sk_exp e = ARENA_NEW(a, Skl2Expr);
     e->kind = EXPR_INT;
     e->ival = v;
     e->explicit_u = 1u;
     return e;
 }
 
-static Skl2Expr *mk_rsh_bin(Skl2Arena *a, Skl2Expr *lhs, Skl2Expr *rhs) {
-    Skl2Expr *e = ARENA_NEW(a, Skl2Expr);
+static sk_exp mk_rsh_bin(sk_arp a, sk_exp lhs, sk_exp rhs) {
+    sk_exp e = ARENA_NEW(a, Skl2Expr);
     e->kind = EXPR_BIN;
     e->op = ">>";
     e->a = lhs;
@@ -421,43 +411,41 @@ static Skl2Expr *mk_rsh_bin(Skl2Arena *a, Skl2Expr *lhs, Skl2Expr *rhs) {
     return e;
 }
 
-static Skl2Expr *try_fold_prmt_tern(Skl2Arena *a, Skl2Expr *t) {
-    int64_t sb = 0, sc = 0;
-    if (t->a->kind == EXPR_TERNARY || !is_prmt_half_call(t->b, &sb) || !is_prmt_half_call(t->c, &sc) || sb == sc)
-        return t;
-    if (!skl2_expr_equal(t->b->args[0], t->c->args[0]) || !skl2_expr_equal(t->b->args[1], t->c->args[1]))
-        return t;
-    Skl2Expr *sh = ARENA_NEW(a, Skl2Expr);
-    sh->kind = EXPR_TERNARY;
-    sh->a = t->a;
-    sh->b = mk_u32_leaf(a, sb == 0x7632ll ? 16 : 0);
-    sh->c = mk_u32_leaf(a, sc == 0x7632ll ? 16 : 0);
-    Skl2Expr *call = ARENA_NEW(a, Skl2Expr);
-    call->kind = EXPR_CALL;
-    call->sval = "prmt_i";
-    call->arg_count = 3u;
-    call->args = ARENA_ARR(a, Skl2Expr *, 3u);
-    call->args[0] = mk_rsh_bin(a, t->b->args[0], sh);
-    call->args[1] = mk_rsh_bin(a, t->b->args[1], sh);
-    call->args[2] = mk_u32_leaf(a, 0x5410ll);
-    return call;
-}
 
-static Skl2Expr *sub_expr_ternary(Expander *ex, const Skl2Expr *e, sk_ct5 *rename, int32_t line) {
-    Skl2Expr *c = sub_expr(ex, e->a, rename, line);
+static sk_exp sub_expr_ternary(sk_expander_p ex, sk_cexp e, sk_cmpp rename, int32_t line) {
+    sk_exp c = sub_expr(ex, e->a, rename, line);
     Skl2MetaVal cv;
     if (is_const_leaf(c) && skl2_try_eval_meta(ex->a, c, ex->env, &cv))
         return sub_expr(ex, skl2_meta_truthy(&cv) ? e->b : e->c, rename, line);
-    Skl2Expr *t = ARENA_NEW(ex->a, Skl2Expr);
+    sk_exp t = ARENA_NEW(ex->a, Skl2Expr);
     t->kind = EXPR_TERNARY;
     t->a = c;
     t->b = sub_expr(ex, e->b, rename, line);
     t->c = sub_expr(ex, e->c, rename, line);
-    return try_fold_prmt_tern(ex->a, t);
+    sk_arp a_ = ex->a;
+    int64_t sb = 0, sc = 0;
+    if (t->a->kind == EXPR_TERNARY || !is_prmt_half_call(t->b, &sb) || !is_prmt_half_call(t->c, &sc) || sb == sc)
+        return t;
+    if (!skl2_expr_equal(EA0(t->b), EA0(t->c)) || !skl2_expr_equal(EA1(t->b), EA1(t->c)))
+        return t;
+    sk_exp sh = ARENA_NEW(a_, Skl2Expr);
+    sh->kind = EXPR_TERNARY;
+    sh->a = t->a;
+    sh->b = mk_u32_leaf(a_, sb == 0x7632ll ? 16 : 0);
+    sh->c = mk_u32_leaf(a_, sc == 0x7632ll ? 16 : 0);
+    sk_exp call = ARENA_NEW(a_, Skl2Expr);
+    call->kind = EXPR_CALL;
+    call->sval = "prmt_i";
+    call->arg_count = 3u;
+    call->args = ARENA_ARR(a_, sk_exp , 3u);
+    EA0(call) = mk_rsh_bin(a_, EA0(t->b), sh);
+    EA1(call) = mk_rsh_bin(a_, EA1(t->b), sh);
+    EA2(call) = mk_u32_leaf(a_, 0x5410ll);
+    return call;
 }
 
-static Skl2Expr *sub_expr_compound(Expander *ex, const Skl2Expr *e, sk_ct5 *rename, int32_t line) {
-    Skl2Expr *out = ARENA_NEW(ex->a, Skl2Expr);
+static sk_exp sub_expr_compound(sk_expander_p ex, sk_cexp e, sk_cmpp rename, int32_t line) {
+    sk_exp out = ARENA_NEW(ex->a, Skl2Expr);
     out->kind = e->kind;
     out->op = e->op;
     out->sval = e->sval;
@@ -466,22 +454,22 @@ static Skl2Expr *sub_expr_compound(Expander *ex, const Skl2Expr *e, sk_ct5 *rena
         out->b = e->kind == EXPR_BIN ? sub_expr(ex, e->b, rename, line) : NULL;
     } else if (e->kind == EXPR_CALL && e->arg_count) {
         out->arg_count = e->arg_count;
-        out->args = ARENA_ARR(ex->a, Skl2Expr *, e->arg_count);
+        out->args = ARENA_ARR(ex->a, sk_exp , e->arg_count);
         for (size_t i = 0u; i < e->arg_count; ++i)
             out->args[i] = sub_expr(ex, e->args[i], rename, line);
     }
     Skl2MetaVal mv;
     if (skl2_try_eval_meta(ex->a, out, ex->env, &mv) && sub_can_fold_meta(e->kind, out, &mv)) {
-        Skl2Expr *me = meta_to_expr(ex->a, &mv, e->kind == EXPR_FIELD);
+        sk_exp me = meta_to_expr(ex->a, &mv, e->kind == EXPR_FIELD);
         if (me)
             return me;
     }
     return out;
 }
 
-static Skl2Expr *sub_expr_inner(Expander *ex, const Skl2Expr *e, sk_ct5 *rename, int32_t line) {
+static sk_exp sub_expr_inner(sk_expander_p ex, sk_cexp e, sk_cmpp rename, int32_t line) {
     if (is_const_leaf(e)) {
-        Skl2Expr *c = ARENA_NEW(ex->a, Skl2Expr);
+        sk_exp c = ARENA_NEW(ex->a, Skl2Expr);
         *c = *e;
         return c;
     }
@@ -489,27 +477,25 @@ static Skl2Expr *sub_expr_inner(Expander *ex, const Skl2Expr *e, sk_ct5 *rename,
         return sub_expr_ident(ex, e, rename, line);
     if (e->kind == EXPR_TERNARY)
         return sub_expr_ternary(ex, e, rename, line);
-    if (e->kind == EXPR_INDEX)
-        return sub_expr_index(ex, e, rename, line);
-    return sub_expr_compound(ex, e, rename, line);
+    return (e->kind == EXPR_INDEX) ? sub_expr_index(ex, e, rename, line) : sub_expr_compound(ex, e, rename, line);
 }
 
-static Skl2Expr *sub_expr(Expander *ex, const Skl2Expr *e, sk_ct5 *rename, int32_t line) {
+static sk_exp sub_expr(sk_expander_p ex, sk_cexp e, sk_cmpp rename, int32_t line) {
     if (!e)
         return NULL;
     if (++ex->expr_depth > SKL2_MAX_AST_DEPTH)
         SKL2_CFAIL(ex, "E_COMPLEXITY", line, "expression nesting exceeds 128 levels");
-    Skl2Expr *res = sub_expr_inner(ex, e, rename, line);
+    sk_exp res = sub_expr_inner(ex, e, rename, line);
     ex->expr_depth--;
     return res;
 }
 
-static sk_ch *ren_name(sk_ct5 *rename, sk_ch *nm) {
-    Skl2Expr *rep = skl2_map_get(rename, nm);
+static sk_cstr ren_name(sk_cmpp rename, sk_cstr nm) {
+    sk_exp rep = skl2_map_get(rename, nm);
     return (rep && rep->kind == EXPR_IDENT) ? rep->sval : nm;
 }
 
-static void sl_extend(Skl2StmtList *dst, sk_ct11 *src) {
+static void sl_extend(Skl2StmtList *dst, sk_cslp src) {
     for (size_t i = 0u; i < src->len; ++i)
         sl_append(dst, src->items[i]);
 }
@@ -519,7 +505,7 @@ static void sl_consume(Skl2StmtList *dst, Skl2StmtList src) {
     skl2_xfree(src.items);
 }
 
-static void sl_append_maybe_wrap(Skl2Arena *a, Skl2StmtList *dst, Skl2StmtList sub, int32_t allow_wrap, int32_t ln) {
+static void sl_append_maybe_wrap(sk_arp a, Skl2StmtList *dst, Skl2StmtList sub, int32_t allow_wrap, int32_t ln) {
     int32_t has_decl = 0;
     for (size_t i = 0u; allow_wrap && i < sub.len; ++i) {
         if (sub.items[i]->kind == STMT_DECL) {
@@ -528,7 +514,7 @@ static void sl_append_maybe_wrap(Skl2Arena *a, Skl2StmtList *dst, Skl2StmtList s
         }
     }
     if (has_decl) {
-        Skl2Stmt *wrap = mk_stmt(a, STMT_IF, ln);
+        sk_stp wrap = mk_stmt(a, STMT_IF, ln);
         wrap->e1 = mk_int(a, 1, 0u);
         wrap->body = sub;
         sl_append(dst, wrap);
@@ -536,46 +522,47 @@ static void sl_append_maybe_wrap(Skl2Arena *a, Skl2StmtList *dst, Skl2StmtList s
         sl_consume(dst, sub);
 }
 
-static int32_t collect_locals_cb(const Skl2Stmt *st, void *ctx) {
-    int32_t is_d = st->kind == STMT_DECL || st->kind == STMT_REG_ARRAY || st->kind == STMT_SHARED;
-    int32_t is_l = st->kind == STMT_FOR || st->kind == STMT_PIPELINE_FOR || st->kind == STMT_UNROLL;
+static int32_t collect_locals_cb(sk_cstp st, sk_vp ctx) {
+    int32_t is_d = st->kind == STMT_DECL || st->kind == STMT_REG_ARRAY || st->kind == STMT_SHARED,
+        is_l = st->kind == STMT_FOR || st->kind == STMT_PIPELINE_FOR || st->kind == STMT_UNROLL;
     if (is_d || is_l)
-        skl2_map_set((Skl2Map *)ctx, st->name, (void *)1);
+        skl2_map_set((sk_mpp)ctx, st->name, (sk_vp)1);
     return 0;
 }
 
-static int32_t has_macro_or_constexpr_cb(const Skl2Stmt *st, void *ctx) {
+static int32_t has_macro_or_constexpr_cb(sk_cstp st, sk_vp ctx) {
     if (st->kind == STMT_IF_CONSTEXPR || st->kind == STMT_REG_ARRAY)
         return 1;
     return st->kind == STMT_EXPR && st->e1->kind == EXPR_CALL &&
-           skl2_map_has(((Expander *)ctx)->macros, st->e1->sval);
+           skl2_map_has(((sk_expander_p)ctx)->macros, st->e1->sval);
 }
 
-static Skl2StmtList lower_cond_if(Expander *, Skl2Expr *, Skl2StmtList, Skl2StmtList, int32_t);
+static Skl2StmtList lower_cond_if(sk_expander_p , sk_exp , Skl2StmtList, Skl2StmtList, int32_t);
 
-static Skl2StmtList lower_short_circuit_flag(Expander *ex, Skl2Expr *cond, sk_ch *fn, int32_t ln) {
+static Skl2StmtList lower_short_circuit_flag(sk_expander_p ex, sk_exp cond, sk_cstr fn, int32_t ln) {
+    sk_arp a_ = ex->a;
     Skl2StmtList empty = {0}, out = {0};
-    if (cond->kind == EXPR_BIN && skl2_streq(cond->op, "&&"))
+    if (cond->kind == EXPR_BIN && E_OPEQ(cond, "&&"))
         return lower_cond_if(ex, cond->a, lower_short_circuit_flag(ex, cond->b, fn, ln), empty, ln);
-    if (cond->kind == EXPR_BIN && skl2_streq(cond->op, "||")) {
+    if (cond->kind == EXPR_BIN && E_OPEQ(cond, "||")) {
         out = lower_short_circuit_flag(ex, cond->a, fn, ln);
-        Skl2Expr *eq0 = mk_bin(ex->a, "==", mk_sval(ex->a, EXPR_IDENT, fn), mk_int(ex->a, 0, 0u));
+        sk_exp eq0 = mk_bin(a_, "==", mk_sval(a_, EXPR_IDENT, fn), mk_int(a_, 0, 0u));
         sl_consume(&out, lower_cond_if(ex, eq0, lower_short_circuit_flag(ex, cond->b, fn, ln), empty, ln));
         return out;
     }
-    Skl2Stmt *asg = mk_stmt(ex->a, STMT_ASSIGN, ln), *ifs = mk_stmt(ex->a, STMT_IF, ln);
+    Skl2Stmt *asg = mk_stmt(a_, STMT_ASSIGN, ln), *ifs = mk_stmt(a_, STMT_IF, ln);
     asg->op = "=";
-    asg->e1 = mk_sval(ex->a, EXPR_IDENT, fn);
-    asg->e2 = mk_int(ex->a, 1, 0u);
+    asg->e1 = mk_sval(a_, EXPR_IDENT, fn);
+    asg->e2 = mk_int(a_, 1, 0u);
     ifs->e1 = cond;
     sl_append(&ifs->body, asg);
     sl_append(&out, ifs);
     return out;
 }
 
-static char *emit_sc_flag(Expander *ex, Skl2Expr *cond, int32_t ln, Skl2StmtList *out) {
-    char *fn = SKL2_ASPF(ex, "__sc_%u", ++ex->uid);
-    Skl2Stmt *decl = mk_stmt(ex->a, STMT_DECL, ln);
+static sk_str emit_sc_flag(sk_expander_p ex, sk_exp cond, int32_t ln, Skl2StmtList *out) {
+    sk_str fn = SKL2_ASPF(ex, "__sc_%u", ++ex->uid);
+    sk_stp decl = mk_stmt(ex->a, STMT_DECL, ln);
     decl->storage = "reg";
     decl->vtype = "u32";
     decl->name = fn;
@@ -585,15 +572,16 @@ static char *emit_sc_flag(Expander *ex, Skl2Expr *cond, int32_t ln, Skl2StmtList
     return fn;
 }
 
-static int32_t is_short_ret_guard(const Skl2Expr *cond, sk_ct11 *tb, sk_ct11 *eb) {
-    if (cond->kind != EXPR_BIN || !skl2_streq(cond->op, "||") || eb->len != 0u)
+static int32_t is_short_ret_guard(sk_cexp cond, sk_cslp tb, sk_cslp eb) {
+    if (cond->kind != EXPR_BIN || !E_OPEQ(cond, "||") || eb->len)
         return 0;
     return tb->len > 0u && tb->len <= 3u && tb->items[tb->len - 1u]->kind == STMT_RETURN;
 }
 
-static Skl2StmtList lower_cond_if(Expander *ex, Skl2Expr *cond, Skl2StmtList tb, Skl2StmtList eb, int32_t ln) {
+static Skl2StmtList lower_cond_if(sk_expander_p ex, sk_exp cond, Skl2StmtList tb, Skl2StmtList eb, int32_t ln) {
+    sk_arp a_ = ex->a;
     Skl2StmtList empty = {0}, out = {0};
-    if (cond->kind == EXPR_BIN && skl2_streq(cond->op, "&&") && !eb.len)
+    if (cond->kind == EXPR_BIN && E_OPEQ(cond, "&&") && !eb.len)
         return lower_cond_if(ex, cond->a, lower_cond_if(ex, cond->b, tb, empty, ln), empty, ln);
     if (is_short_ret_guard(cond, &tb, &eb)) {
         Skl2StmtList tb2 = {0};
@@ -602,87 +590,84 @@ static Skl2StmtList lower_cond_if(Expander *ex, Skl2Expr *cond, Skl2StmtList tb,
         sl_consume(&p1, lower_cond_if(ex, cond->b, tb2, empty, ln));
         return p1;
     }
-    Skl2Stmt *ifs = mk_stmt(ex->a, STMT_IF, ln);
+    sk_stp ifs = mk_stmt(a_, STMT_IF, ln);
     ifs->body = tb;
     ifs->else_body = eb;
-    int32_t is_sc = cond->kind == EXPR_BIN && (skl2_streq(cond->op, "&&") || skl2_streq(cond->op, "||"));
+    int32_t is_sc = cond->kind == EXPR_BIN && (E_OPEQ(cond, "&&") || E_OPEQ(cond, "||"));
     if (is_sc) {
-        char *fn = emit_sc_flag(ex, cond, ln, &out);
-        ifs->e1 = mk_bin(ex->a, "!=", mk_sval(ex->a, EXPR_IDENT, fn), mk_int(ex->a, 0, 0u));
+        sk_str fn = emit_sc_flag(ex, cond, ln, &out);
+        ifs->e1 = mk_bin(a_, "!=", mk_sval(a_, EXPR_IDENT, fn), mk_int(a_, 0, 0u));
     } else
         ifs->e1 = cond;
     sl_append(&out, ifs);
     return out;
 }
 
-static void lower_loop_cond(Expander *ex, Skl2Expr **cond_io, Skl2StmtList *body_io, int32_t ln) {
-    Skl2Expr *cond = *cond_io;
-    if (cond->kind != EXPR_BIN || (!skl2_streq(cond->op, "&&") && !skl2_streq(cond->op, "||")))
+static void lower_loop_cond(sk_expander_p ex, sk_expp cond_io, Skl2StmtList *body_io, int32_t ln) {
+    sk_arp a_ = ex->a;
+    sk_exp cond = *cond_io;
+    if (cond->kind != EXPR_BIN || (!E_OPEQ(cond, "&&") && !E_OPEQ(cond, "||")))
         return;
     Skl2StmtList nb = {0};
-    Skl2Stmt *ifs = mk_stmt(ex->a, STMT_IF, ln);
-    char *fn = emit_sc_flag(ex, cond, ln, &nb);
-    ifs->e1 = mk_bin(ex->a, "==", mk_sval(ex->a, EXPR_IDENT, fn), mk_int(ex->a, 0, 0u));
-    sl_append(&ifs->body, mk_stmt(ex->a, STMT_BREAK, ln));
+    sk_stp ifs = mk_stmt(a_, STMT_IF, ln);
+    ifs->e1 = mk_bin(a_, "==", mk_sval(a_, EXPR_IDENT, emit_sc_flag(ex, cond, ln, &nb)), mk_int(a_, 0, 0u));
+    sl_append(&ifs->body, mk_stmt(a_, STMT_BREAK, ln));
     sl_append(&nb, ifs);
     sl_consume(&nb, *body_io);
     *body_io = nb;
-    *cond_io = mk_int(ex->a, 1, 0u);
+    *cond_io = mk_int(a_, 1, 0u);
 }
 
-static Skl2StmtList expand_stmts(Expander *, sk_ct11 *, sk_ct5 *);
+static Skl2StmtList expand_stmts(sk_expander_p , sk_cslp , sk_cmpp);
 
-static Skl2StmtList expand_scoped_stmts(Expander *ex, sk_ct11 *stmts,
-    sk_ct5 *rename, sk_ch *shadow) {
+static Skl2StmtList expand_scoped_stmts(sk_expander_p ex, sk_cslp stmts,
+    sk_cmpp rename, sk_cstr shadow) {
     Skl2Map saved = {0};
     map_copy_vals(&ex->active_arrays, &saved, NULL);
     if (shadow)
         skl2_map_del(&ex->active_arrays, shadow);
     Skl2StmtList res = expand_stmts(ex, stmts, rename);
-    skl2_map_free(&ex->active_arrays);
+    SK_MF(ex->active_arrays);
     ex->active_arrays = saved;
     return res;
 }
 
-static int32_t lval_const_lane(const Skl2Expr *e) {
+static int32_t lval_const_lane(sk_cexp e) {
     if (e->kind == EXPR_INDEX && e->b && e->b->kind == EXPR_INT) {
         if (!e->b->is_u64 && e->b->ival >= 0 && e->b->ival < 16)
             return (int32_t)e->b->ival;
     }
     if (e->kind == EXPR_FIELD && e->sval && e->sval[0] != '\0' && e->sval[1] == '\0') {
-        sk_ch *p = strchr("xyzw", e->sval[0]);
+        sk_cstr p = strchr("xyzw", e->sval[0]);
         if (p)
-            return (int32_t)(p - "xyzw");
+            return ((int32_t)(p - "xyzw"));
     }
     return -1;
 }
 
-static sk_ch *lval_root_ident_lane(const Skl2Expr *e, int32_t *out_lane) {
+static sk_cstr lval_root_ident_lane(sk_cexp e, sk_i32p out_lane) {
     int32_t lane = -1, is_acc = e && (e->kind == EXPR_INDEX || e->kind == EXPR_FIELD);
     if (is_acc && e->a && e->a->kind == EXPR_IDENT)
         lane = lval_const_lane(e);
-    while (e && (e->kind == EXPR_INDEX || e->kind == EXPR_FIELD)) {
+    while (e && (e->kind == EXPR_INDEX || e->kind == EXPR_FIELD))
         e = e->a;
-    }
     if (out_lane)
         *out_lane = lane;
     return (e && e->kind == EXPR_IDENT) ? e->sval : NULL;
 }
 
-static sk_ch *lval_root_ident(const Skl2Expr *e) {
-    return lval_root_ident_lane(e, NULL);
-}
+#define lval_root_ident(e) (lval_root_ident_lane((e), NULL))
 
 typedef struct {
     sk_ch *id;
     int32_t lane, hit;
 } AliasHitCtx;
 
-static void expr_alias_walk(const Skl2Expr *e, AliasHitCtx *ac) {
+static void expr_alias_walk(sk_cexp e, AliasHitCtx *ac) {
     if (!e || ac->hit)
         return;
     int32_t is_acc = (e->kind == EXPR_INDEX || e->kind == EXPR_FIELD) && e->a;
-    if (is_acc && e->a->kind == EXPR_IDENT && skl2_streq(e->a->sval, ac->id)) {
+    if (is_acc && e->a->kind == EXPR_IDENT && SK_SVEQ(e->a, ac->id)) {
         int32_t ln = lval_const_lane(e);
         if (ac->lane < 0 || ln < 0 || ac->lane == ln)
             ac->hit = 1;
@@ -690,7 +675,7 @@ static void expr_alias_walk(const Skl2Expr *e, AliasHitCtx *ac) {
             expr_alias_walk(e->b, ac);
         return;
     }
-    if (e->kind == EXPR_IDENT && skl2_streq(e->sval, ac->id)) {
+    if (e->kind == EXPR_IDENT && SK_SVEQ(e, ac->id)) {
         ac->hit = 1;
         return;
     }
@@ -701,7 +686,7 @@ static void expr_alias_walk(const Skl2Expr *e, AliasHitCtx *ac) {
         expr_alias_walk(e->args[i], ac);
 }
 
-static int32_t param_idx_of(sk_ct15 *md, sk_ch *nm) {
+static int32_t param_idx_of(sk_cmdp md, sk_cstr nm) {
     if (!nm)
         return -1;
     for (size_t p = 0u; p < md->param_count && p < 64u; ++p) {
@@ -720,11 +705,12 @@ typedef struct {
     uint64_t wmask;
     int32_t ln;
 } WbrCtx;
+typedef WbrCtx *sk_wbrctx_p;
 
-static void wbr_expr_cb(const Skl2Expr *e, void *ctx) {
+static void wbr_expr_cb(sk_cexp e, sk_vp ctx) {
     if (e->kind != EXPR_IDENT)
         return;
-    WbrCtx *wc = (WbrCtx *)ctx;
+    sk_wbrctx_p wc = (sk_wbrctx_p)ctx;
     int32_t pr = param_idx_of(wc->md, e->sval);
     if (pr >= 0 && (wc->alias_of[pr] & wc->wmask) != 0ull) {
         int32_t pw = __builtin_ctzll(wc->alias_of[pr] & wc->wmask);
@@ -734,37 +720,35 @@ static void wbr_expr_cb(const Skl2Expr *e, void *ctx) {
     }
 }
 
-static int32_t stmt_assigns_id_cb(const Skl2Stmt *st, void *ctx) {
-    sk_ch *nm = (sk_ch *)ctx;
+static int32_t stmt_assigns_id_cb(sk_cstp st, sk_vp ctx) {
+    sk_cstr nm = (sk_cstr)ctx;
     if (st->kind == STMT_ASSIGN) {
-        sk_ch *id = lval_root_ident(st->e1);
+        sk_cstr id = lval_root_ident(st->e1);
         return id && skl2_streq(id, nm);
     }
     return 0;
 }
 
-static void check_macro_wbr_stmts(WbrCtx *, sk_ct11 *);
+static void check_macro_wbr_stmts(sk_wbrctx_p , sk_cslp);
 
-static void wbr_step_submacro(WbrCtx *wc, const Skl2Expr *ce) {
-    Skl2MacroDef *sub = skl2_map_get(wc->ex->macros, ce->sval);
+static void wbr_step_submacro(sk_wbrctx_p wc, sk_cexp ce) {
+    sk_mdp sub = skl2_map_get(wc->ex->macros, ce->sval);
     uint64_t add_w = 0ull;
     for (size_t a = 0u; a < ce->arg_count && a < sub->param_count; ++a) {
-        int32_t sub_wr = walk_stmts(&sub->body, stmt_assigns_id_cb, (void *)sub->params[a]);
-        if (!sub_wr)
+        if (!walk_stmts(&sub->body, stmt_assigns_id_cb, (sk_vp)sub->params[a]))
             walk_expr(ce->args[a], wbr_expr_cb, wc); else {
             int32_t pw = param_idx_of(wc->md, lval_root_ident(ce->args[a]));
             if (pw >= 0)
-                add_w |= (1ull << (uint32_t)pw);
+                add_w |= 1ull << (uint32_t)pw;
         }
     }
     wc->wmask |= add_w;
 }
 
-static void wbr_step_if(WbrCtx *wc, const Skl2Stmt *st) {
+static void wbr_step_if(sk_wbrctx_p wc, sk_cstp st) {
     Skl2MetaVal cv;
     if (st->kind == STMT_IF_CONSTEXPR) {
-        Skl2Expr *ce = sub_expr(wc->ex, st->e1, wc->sub_ren, wc->ln);
-        if (skl2_try_eval_meta(wc->ex->a, ce, wc->ex->env, &cv)) {
+        if (skl2_try_eval_meta(wc->ex->a, sub_expr(wc->ex, st->e1, wc->sub_ren, wc->ln), wc->ex->env, &cv)) {
             check_macro_wbr_stmts(wc, skl2_meta_truthy(&cv) ? &st->body : &st->else_body);
             return;
         }
@@ -779,20 +763,20 @@ static void wbr_step_if(WbrCtx *wc, const Skl2Stmt *st) {
     wc->wmask |= w1;
 }
 
-static void wbr_step_assign(WbrCtx *wc, const Skl2Stmt *st) {
-    if (!skl2_streq(st->op, "=")) {
+static void wbr_step_assign(sk_wbrctx_p wc, sk_cstp st) {
+    if (!E_OPEQ(st, "="))
         walk_expr(st->e1, wbr_expr_cb, wc);
-    } else if (st->e1->kind == EXPR_INDEX)
+    else if (st->e1->kind == EXPR_INDEX)
         walk_expr(st->e1->b, wbr_expr_cb, wc);
     walk_expr(st->e2, wbr_expr_cb, wc);
     int32_t pw = param_idx_of(wc->md, lval_root_ident(st->e1));
     if (pw >= 0)
-        wc->wmask |= (1ull << (uint32_t)pw);
+        wc->wmask |= 1ull << (uint32_t)pw;
 }
 
-static void check_macro_wbr_stmts(WbrCtx *wc, sk_ct11 *stmts) {
+static void check_macro_wbr_stmts(sk_wbrctx_p wc, sk_cslp stmts) {
     for (size_t i = 0u; i < stmts->len; ++i) {
-        const Skl2Stmt *st = stmts->items[i];
+        sk_cstp st = stmts->items[i];
         int32_t is_mc = st->kind == STMT_EXPR && st->e1->kind == EXPR_CALL &&
             skl2_map_has(wc->ex->macros, st->e1->sval);
         if (st->kind == STMT_ASSIGN)
@@ -808,28 +792,29 @@ static void check_macro_wbr_stmts(WbrCtx *wc, sk_ct11 *stmts) {
     }
 }
 
-static void check_macro_arg_aliasing(Expander *ex, sk_ct15 *md,
-    sk_ct5 *sub_ren, Skl2Expr *const *sargs, int32_t ln) {
-    if (md->param_count <= 1u || md->param_count > 64u)
+static void check_macro_arg_aliasing(sk_expander_p ex, sk_cmdp md,
+    sk_cmpp sub_ren, sk_cexpp sargs, int32_t ln) {
+    size_t param_count_ = md->param_count;
+    if (param_count_ <= 1u || param_count_ > 64u)
         return;
     uint64_t alias_of[64] = {0};
     uint64_t any = 0ull;
-    for (size_t pw = 0u; pw < md->param_count; ++pw) {
+    for (size_t pw = 0u; pw < param_count_; ++pw) {
         int32_t lane_w = -1;
-        sk_ch *id_w = lval_root_ident_lane(sargs[pw], &lane_w);
-        if (!id_w || !walk_stmts(&md->body, stmt_assigns_id_cb, (void *)md->params[pw]))
+        sk_cstr id_w = lval_root_ident_lane(sargs[pw], &lane_w);
+        if (!id_w || !walk_stmts(&md->body, stmt_assigns_id_cb, (sk_vp)md->params[pw]))
             continue;
-        for (size_t pr = 0u; pr < md->param_count; ++pr) {
+        for (size_t pr = 0u; pr < param_count_; ++pr) {
             AliasHitCtx ac = { id_w, lane_w, 0 };
             if (pr != pw)
                 expr_alias_walk(sargs[pr], &ac);
             if (ac.hit) {
-                alias_of[pr] |= (1ull << (uint32_t)pw);
+                alias_of[pr] |= 1ull << (uint32_t)pw;
                 any = 1ull;
             }
         }
     }
-    if (any != 0ull) {
+    if (any) {
         WbrCtx wc = { ex, md, sub_ren, sargs, alias_of, 0ull, ln };
         check_macro_wbr_stmts(&wc, &md->body);
     }

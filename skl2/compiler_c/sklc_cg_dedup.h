@@ -1,54 +1,55 @@
-#ifndef SKLC_CG_DEDUP_H
-#define SKLC_CG_DEDUP_H
+#pragma once
 
 typedef struct DedupPassCtx {
-    KernelCompiler *kc;
+    sk_kcp kc;
     CfgLive cl;
     uint64_t (*dom)[CFG_DOM_W];
-    uint64_t *buwr;
-    int16_t *idom;
-    uint16_t *depth;
-    RegSet *bwr;
-    CodeOp *(*pd_out)[256];
+    sk_u64p buwr;
+    sk_i16p idom;
+    sk_u16p depth;
+    sk_rsp bwr;
+    sk_opp (*pd_out)[256];
     int32_t any, pany;
 } DedupPassCtx;
+typedef DedupPassCtx *sk_deduppassctx_p;
 
 typedef struct DedupBlkState {
-    CodeOp *pdef[256];
+    sk_opp pdef[256];
     RegSet vpend;
     uint8_t mwar[256];
     size_t b;
 } DedupBlkState;
+typedef const DedupBlkState *sk_cdedupblkstat_p;
+typedef DedupBlkState *sk_dedupblkstat_p;
 
 typedef struct DedupPairInfo {
-    size_t b, i, mp;
+    size_t b, i, mp, we;
     uint32_t rd2, k;
-    size_t we;
 } DedupPairInfo;
 
-static int32_t dedup_is_self_mov(const CodeOp *op)
+static int32_t dedup_is_self_mov(sk_copp op)
 {
     return (op->kind == OP_MOV_R && op->a == op->b) ? 1 : 0;
 }
 
-static void dedup_init_dom(DedupPassCtx *ctx)
+static void dedup_init_dom(sk_deduppassctx_p ctx)
 {
     size_t nb = ctx->cl.nb;
-    ctx->dom = (uint64_t (*)[CFG_DOM_W])skl2_xcalloc(nb, sizeof(*ctx->dom));
-    ctx->buwr = (uint64_t *)skl2_xcalloc(nb, sizeof(*ctx->buwr));
-    ctx->idom = (int16_t *)skl2_xmalloc(nb * sizeof(*ctx->idom));
-    ctx->depth = (uint16_t *)skl2_xmalloc(nb * sizeof(*ctx->depth));
-    ctx->bwr = (RegSet *)skl2_xcalloc(nb, sizeof(*ctx->bwr));
-    ctx->pd_out = (CodeOp *(*)[256])skl2_xcalloc(nb, sizeof(*ctx->pd_out));
+    ctx->dom = skl2_xcalloc(nb, sizeof *ctx->dom);
+    ctx->buwr = skl2_xcalloc(nb, sizeof *ctx->buwr);
+    ctx->idom = skl2_xmalloc(nb * sizeof *ctx->idom);
+    ctx->depth = skl2_xmalloc(nb * sizeof *ctx->depth);
+    ctx->bwr = skl2_xcalloc(nb, sizeof *ctx->bwr);
+    ctx->pd_out = skl2_xcalloc(nb, sizeof *ctx->pd_out);
     for (size_t b = 0u; b < nb; ++b)
     {
         for (size_t i = ctx->cl.bb_s[b]; i < ctx->cl.bb_e[b]; ++i)
         {
-            const CodeOp *op = ctx->kc->ops[i];
+            sk_copp op = ctx->kc->ops[i];
             ctx->buwr[b] |= op->uwrites;
             if (!dedup_is_self_mov(op))
             {
-                rset_or(&ctx->bwr[b], &op->writes);
+                RS_OR(ctx->bwr[b], op->writes);
             }
         }
     }
@@ -57,13 +58,13 @@ static void dedup_init_dom(DedupPassCtx *ctx)
 
 
 
-static int32_t dedup_block_clobbers(const KernelCompiler *kc, size_t s, size_t e, uint32_t r0, uint32_t w)
+static int32_t dedup_block_clobbers(sk_ckcp kc, size_t s, size_t e, uint32_t r0, uint32_t w)
 {
     for (size_t k = s; k < e; ++k)
     {
         for (uint32_t c = 0u; c < w; ++c)
         {
-            if (rset_has(&kc->ops[k]->writes, r0 + c))
+            if (OP_WR(kc->ops[k], r0 + c))
             {
                 return 1;
             }
@@ -78,8 +79,8 @@ static int32_t dedup_succ_clobbers(const DedupPassCtx *ctx, size_t b, uint32_t r
     {
         if (ctx->cl.succ[b][q] < 0)
             continue;
-        size_t sb = (size_t)ctx->cl.succ[b][q], sb_s = ctx->cl.bb_s[sb];
-        size_t sb_e = ctx->cl.bb_e[sb], se = (sb_s + win < sb_e) ? (sb_s + win) : sb_e;
+        size_t sb = (size_t)ctx->cl.succ[b][q], sb_s = ctx->cl.bb_s[sb],
+            sb_e = ctx->cl.bb_e[sb], se = (sb_s + win < sb_e) ? (sb_s + win) : sb_e;
         if (dedup_block_clobbers(ctx->kc, sb_s, se, r0, w))
         {
             return 1;
@@ -90,64 +91,60 @@ static int32_t dedup_succ_clobbers(const DedupPassCtx *ctx, size_t b, uint32_t r
 
 static int32_t dedup_win_hazard(const DedupPassCtx *ctx, size_t b, size_t i, uint32_t rs0, uint32_t w)
 {
-    const CodeOp *op = ctx->kc->ops[i];
-    size_t win = (op->pipe == PIPE_MMA) ? 20u : 8u, bb_e = ctx->cl.bb_e[b];
-    size_t end = (i + win + 1u < bb_e) ? (i + win + 1u) : bb_e;
+    sk_copp op = ctx->kc->ops[i];
+    size_t win = (op->pipe == PIPE_MMA) ? 20u : 8u, bb_e = ctx->cl.bb_e[b],
+        end = (i + win + 1u < bb_e) ? (i + win + 1u) : bb_e;
     if (dedup_block_clobbers(ctx->kc, i + 1u, end, rs0, w))
     {
         return 1;
     }
-    if (i + win < bb_e)
-        return 0;
-    return dedup_succ_clobbers(ctx, b, rs0, w, win);
+    return i + win < bb_e ? 0 : dedup_succ_clobbers(ctx, b, rs0, w, win);
 }
 
-static uint32_t dedup_wide_src(const DedupBlkState *bs, uint32_t r0, uint32_t w)
+static uint32_t dedup_wide_src(sk_cdedupblkstat_p bs, uint32_t r0, uint32_t w)
 {
     if (r0 + w > 255u || (r0 & (w - 1u)) != 0u)
     {
         return 255u;
     }
-    const CodeOp *pd = bs->pdef[r0];
-    if (!pd || pd->kind != OP_MOV_R)
-        return 255u;
-    return pd->b;
+    sk_copp pd = bs->pdef[r0];
+    return (!pd || pd->kind != OP_MOV_R) ? 255u : pd->b;
 }
 
-static int32_t dedup_wide_slot_ok(const DedupBlkState *bs, const CodeOp *op, uint32_t r0, uint32_t rs0, uint32_t w)
+static int32_t dedup_wide_slot_ok(sk_cdedupblkstat_p bs, sk_copp op, uint32_t r0, uint32_t rs0, uint32_t w)
 {
     if (rs0 == r0 || rs0 + w > 255u || (rs0 & (w - 1u)) != 0u)
     {
         return 0;
     }
-    int32_t mem_ok = (w > 1u || !rset_has(&op->mem_addr_reads, r0));
+    int32_t mem_ok = w > 1u || !OP_MRD(op, r0);
     if (!mem_ok)
-        mem_ok = (op_mem_space(op) >= 2u || op->kind == OP_LDC);
+        mem_ok = op_mem_space(op) >= 2u || op->kind == OP_LDC;
     if (!mem_ok)
         return 0;
     for (uint32_t c = 0u; c < w; ++c)
     {
-        const CodeOp *pc = bs->pdef[r0 + c];
+        sk_copp pc = bs->pdef[r0 + c];
         if (!pc || pc->kind != OP_MOV_R || pc->b != rs0 + c)
             return 0;
-        int32_t pend = rset_has(&bs->vpend, r0 + c) || rset_has(&bs->vpend, rs0 + c);
-        int32_t wr = rset_has(&op->writes, r0 + c) || rset_has(&op->writes, rs0 + c);
+        int32_t pend = RS_HAS(bs->vpend, r0 + c) || RS_HAS(bs->vpend, rs0 + c),
+            wr = OP_WR(op, r0 + c) || OP_WR(op, rs0 + c);
         if (pend || wr)
             return 0;
     }
     return 1;
 }
 
-static int32_t dedup_needs_win(const CodeOp *op)
+static int32_t dedup_needs_win(sk_copp op)
 {
-    int32_t a = (op->pipe == PIPE_MMA || op->var_lat || op->is_store);
-    int32_t b = (op->kind == OP_R2UR || !rset_empty(&op->mem_addr_reads));
+    int32_t a = op->pipe == PIPE_MMA || op->var_lat || op->is_store,
+        b = op->kind == OP_R2UR || !RS_EMP(op->mem_addr_reads);
     return a || b;
 }
 
-static void dedup_wide_copy_prop(DedupPassCtx *ctx, DedupBlkState *bs, size_t i)
+static void dedup_wide_copy_prop(sk_deduppassctx_p ctx, sk_dedupblkstat_p bs, size_t i)
 {
-    CodeOp *op = ctx->kc->ops[i];
+    sk_opp op = ctx->kc->ops[i];
     if (op->is_branch || op->is_exit || op->is_bar)
         return;
     OpGprSlot wsl[6];
@@ -156,8 +153,7 @@ static void dedup_wide_copy_prop(DedupPassCtx *ctx, DedupBlkState *bs, size_t i)
     for (size_t s = 0u; s < wsn; ++s)
     {
         uint32_t w = wsl[s].width;
-        int32_t w_ok = (w == 1u || w == 2u || w == 4u);
-        if (wsl[s].is_wr || !w_ok)
+        if (wsl[s].is_wr || !((w == 1u || w == 2u || w == 4u)))
             continue;
         uint32_t r0 = *wsl[s].reg;
         uint32_t rs0 = dedup_wide_src(bs, r0, w);
@@ -178,14 +174,14 @@ static void dedup_wide_copy_prop(DedupPassCtx *ctx, DedupBlkState *bs, size_t i)
         opt_refresh_slots_rw(op, wsl, wsn);
 }
 
-static void dedup_mark_mma_war(DedupBlkState *bs, const CodeOp *op)
+static void dedup_mark_mma_war(sk_dedupblkstat_p bs, sk_copp op)
 {
     if (op->pipe != PIPE_MMA)
         return;
     uint8_t mw = (op->kind == OP_HMMA) ? 8u : 16u;
     for (uint32_t wi = 0u; wi < 4u; ++wi)
     {
-        for (uint64_t m = op->reads.w[wi] | op->writes.w[wi]; m != 0u; m &= m - 1u)
+        for (uint64_t m = op->reads.w[wi] | op->writes.w[wi]; m; m &= m - 1u)
         {
             uint32_t r = (wi << 6u) + (uint32_t)__builtin_ctzll(m);
             if (r < 255u && bs->mwar[r] < mw)
@@ -194,25 +190,17 @@ static void dedup_mark_mma_war(DedupBlkState *bs, const CodeOp *op)
     }
 }
 
-static int32_t dedup_op_eligible(const DedupBlkState *bs, const CodeOp *op)
-{
-    int32_t ok1 = (op->pred == ISA_PT && op->forced_wait == 0u && !op->is_store && !op->is_bar);
-    int32_t ok2 = (!op->is_branch && !op->is_exit && op->pwrites == 0u && op->uwrites == 0u);
-    int32_t ok3 = (is_single_gpr_wr(op) && bs->mwar[op->a] == 0u && !rset_has(&bs->vpend, op->a));
-    return ok1 && ok2 && ok3;
-}
 
-static int32_t dedup_mov_r_eq(const DedupBlkState *bs, const CodeOp *op, const CodeOp *pd)
+static int32_t dedup_mov_r_eq(sk_cdedupblkstat_p bs, sk_copp op, sk_copp pd)
 {
-    const CodeOp *pb = bs->pdef[op->b];
+    sk_copp pb = bs->pdef[op->b];
     if (pd && pd->kind == OP_MOV_R && pd->b == op->b)
         return 1;
     if (pb && pb->kind == OP_MOV_R && pb->b == op->a)
         return 1;
     if (pd && pb && !pd->var_lat && !pb->var_lat)
     {
-        int32_t pi = (pd->kind == OP_MOV_I && pb->kind == OP_MOV_I && pd->imm == pb->imm);
-        if (pi || opt_pure_cse_eq(pd, pb))
+        if (((pd->kind == OP_MOV_I && pb->kind == OP_MOV_I && pd->imm == pb->imm)) || opt_pure_cse_eq(pd, pb))
         {
             return 1;
         }
@@ -220,33 +208,33 @@ static int32_t dedup_mov_r_eq(const DedupBlkState *bs, const CodeOp *op, const C
     return 0;
 }
 
-static int32_t dedup_mov_eq(const DedupBlkState *bs, const CodeOp *op, const CodeOp *pd)
+static int32_t dedup_mov_eq(sk_cdedupblkstat_p bs, sk_copp op, sk_copp pd)
 {
     if (op->kind == OP_MOV_I && pd && pd->kind == OP_MOV_I && pd->imm == op->imm)
         return 1;
-    if (op->kind == OP_MOV_R && op->b < 255u && !rset_has(&bs->vpend, op->b))
+    if (op->kind == OP_MOV_R && op->b < 255u && !RS_HAS(bs->vpend, op->b))
     {
         if (dedup_mov_r_eq(bs, op, pd))
         {
             return 1;
         }
     }
-    if (!op->var_lat && pd && !pd->var_lat && !rset_has(&op->reads, op->a))
+    if (!op->var_lat && pd && !pd->var_lat && !OP_RD(op, op->a))
     {
         return opt_pure_cse_eq(op, pd);
     }
     return 0;
 }
 
-static int32_t dedup_try_mov_r(DedupPassCtx *ctx, DedupBlkState *bs, size_t i)
+static int32_t dedup_try_mov_r(sk_deduppassctx_p ctx, sk_dedupblkstat_p bs, size_t i)
 {
-    CodeOp *op = ctx->kc->ops[i];
-    if (op->kind != OP_MOV_R || op->b >= 255u || rset_has(&bs->vpend, op->b))
+    sk_opp op = ctx->kc->ops[i];
+    if (op->kind != OP_MOV_R || op->b >= 255u || RS_HAS(bs->vpend, op->b))
     {
         return 0;
     }
     size_t bb_s = ctx->cl.bb_s[bs->b], bb_e = ctx->cl.bb_e[bs->b];
-    const RegSet *lout = &ctx->cl.lout[bs->b];
+    sk_crsp lout = &ctx->cl.lout[bs->b];
     if (try_fwd_phys_mov(ctx->kc, i, bb_e, lout))
     {
         ctx->pany = 1;
@@ -254,7 +242,7 @@ static int32_t dedup_try_mov_r(DedupPassCtx *ctx, DedupBlkState *bs, size_t i)
         return 1;
     }
     uint32_t rd = op->a, rt = op->b;
-    if (bs->mwar[rt] == 0u && try_bwd_phys_mov(ctx->kc, bb_s, i, bb_e, lout))
+    if (!bs->mwar[rt] && try_bwd_phys_mov(ctx->kc, bb_s, i, bb_e, lout))
     {
         bs->pdef[rd] = NULL;
         bs->pdef[rt] = NULL;
@@ -262,8 +250,8 @@ static int32_t dedup_try_mov_r(DedupPassCtx *ctx, DedupBlkState *bs, size_t i)
         rset_del(&bs->vpend, rt);
         for (uint32_t k = 0u; k < 255u; ++k)
         {
-            CodeOp *pk = bs->pdef[k];
-            if (pk && (rset_has(&pk->reads, rd) || rset_has(&pk->reads, rt)))
+            sk_opp pk = bs->pdef[k];
+            if (pk && (OP_RD(pk, rd) || OP_RD(pk, rt)))
             {
                 bs->pdef[k] = NULL;
             }
@@ -275,10 +263,9 @@ static int32_t dedup_try_mov_r(DedupPassCtx *ctx, DedupBlkState *bs, size_t i)
     return 0;
 }
 
-static void dedup_pair_win_ext(const CodeOp *so, size_t s, size_t *we)
+static void dedup_pair_win_ext(sk_copp so, size_t s, sk_szp we)
 {
-    int32_t mem_lat = (so->pipe == PIPE_MMA || so->var_lat || so->is_store);
-    if (!mem_lat && rset_empty(&so->mem_addr_reads))
+    if (!((so->pipe == PIPE_MMA || so->var_lat || so->is_store)) && RS_EMP(so->mem_addr_reads))
     {
         return;
     }
@@ -287,7 +274,7 @@ static void dedup_pair_win_ext(const CodeOp *so, size_t s, size_t *we)
         *we = w;
 }
 
-static int32_t dedup_pair_scan(DedupPassCtx *ctx, DedupPairInfo *pi)
+static int32_t dedup_pair_scan(sk_deduppassctx_p ctx, DedupPairInfo *pi)
 {
     if (dedup_block_clobbers(ctx->kc, pi->i + 1u, pi->mp + 1u, pi->k, 2u))
     {
@@ -300,7 +287,7 @@ static int32_t dedup_pair_scan(DedupPassCtx *ctx, DedupPairInfo *pi)
     for (size_t s = pi->mp + 1u; s < bb_e && !(k0 && k1); ++s)
     {
         uint32_t p0 = l0, p1 = l1;
-        CodeOp *so = ctx->kc->ops[s];
+        sk_opp so = ctx->kc->ops[s];
         if (!opt_ldc64_step(so, pi->rd2, pi->k, 0, &k0, &k1, &l0, &l1))
         {
             return 0;
@@ -308,15 +295,16 @@ static int32_t dedup_pair_scan(DedupPassCtx *ctx, DedupPairInfo *pi)
         if (l0 != p0 || l1 != p1)
             dedup_pair_win_ext(so, s, &pi->we);
     }
-    int32_t live0 = (k0 || !rset_has(&ctx->cl.lout[pi->b], pi->rd2));
-    int32_t live1 = (k1 || !rset_has(&ctx->cl.lout[pi->b], pi->rd2 + 1u));
+    int32_t live0 = k0 || !RS_HAS(ctx->cl.lout[pi->b], pi->rd2),
+        live1 = k1 || !RS_HAS(ctx->cl.lout[pi->b], pi->rd2 + 1u);
     return (l0 + l1 > 0u && live0 && live1) ? 1 : 0;
 }
 
-static int32_t dedup_pair_commit(DedupPassCtx *ctx, const DedupPairInfo *pi)
+static int32_t dedup_pair_commit(sk_deduppassctx_p ctx, const DedupPairInfo *pi)
 {
+    sk_kcp kc_ = ctx->kc;
     size_t bb_e = ctx->cl.bb_e[pi->b], we_end = (pi->we + 1u < bb_e) ? (pi->we + 1u) : bb_e;
-    if (dedup_block_clobbers(ctx->kc, pi->mp + 1u, we_end, pi->k, 2u))
+    if (dedup_block_clobbers(kc_, pi->mp + 1u, we_end, pi->k, 2u))
     {
         return 0;
     }
@@ -328,36 +316,35 @@ static int32_t dedup_pair_commit(DedupPassCtx *ctx, const DedupPairInfo *pi)
     uint32_t l0 = 0u, l1 = 0u;
     for (size_t s = pi->mp + 1u; s < bb_e && !(k0 && k1); ++s)
     {
-        (void)opt_ldc64_step(ctx->kc->ops[s], pi->rd2, pi->k, 1, &k0, &k1, &l0, &l1);
+        opt_ldc64_step(kc_->ops[s], pi->rd2, pi->k, 1, &k0, &k1, &l0, &l1);
     }
-    opt_set_mov(ctx->kc->ops[pi->i], pi->rd2);
-    opt_set_mov(ctx->kc->ops[pi->mp], pi->rd2 + 1u);
+    opt_set_mov(kc_->ops[pi->i], pi->rd2);
+    opt_set_mov(kc_->ops[pi->mp], pi->rd2 + 1u);
     ctx->pany = 1;
     ctx->any = 1;
     return 1;
 }
 
-static int32_t dedup_pair_match(const DedupBlkState *bs, const CodeOp *op, uint32_t k)
+static int32_t dedup_pair_match(sk_cdedupblkstat_p bs, sk_copp op, uint32_t k)
 {
     const CodeOp *p0 = bs->pdef[k], *p1 = bs->pdef[k + 1u];
     if (!p0 || !p1)
         return 0;
-    int32_t m0 = (p0->kind == OP_MOV_U && p0->b == op->b), m1 = (p1->kind == OP_MOV_U && p1->b == op->b + 1u);
-    int32_t pend = rset_has(&bs->vpend, k) || rset_has(&bs->vpend, k + 1u);
+    int32_t m0 = p0->kind == OP_MOV_U && p0->b == op->b, m1 = p1->kind == OP_MOV_U && p1->b == op->b + 1u,
+        pend = RS_HAS(bs->vpend, k) || RS_HAS(bs->vpend, k + 1u);
     return (m0 && m1 && !pend) ? 1 : 0;
 }
 
-static int32_t dedup_try_mov_u_pair(DedupPassCtx *ctx, const DedupBlkState *bs, size_t i)
+static int32_t dedup_try_mov_u_pair(sk_deduppassctx_p ctx, sk_cdedupblkstat_p bs, size_t i)
 {
-    const CodeOp *op = ctx->kc->ops[i];
-    int32_t align_ok = (op->kind == OP_MOV_U && (op->a & 1u) == 0u && op->a < 254u);
-    int32_t ur_ok = ((op->b & 1u) == 0u && op->b < 62u);
-    int32_t dst_ok = (!rset_has(&bs->vpend, op->a + 1u) && bs->mwar[op->a + 1u] == 0u);
+    sk_copp op = ctx->kc->ops[i];
+    int32_t align_ok = op->kind == OP_MOV_U && (op->a & 1u) == 0u && op->a < 254u,
+        ur_ok = (op->b & 1u) == 0u && op->b < 62u;
+    int32_t dst_ok = !RS_HAS(bs->vpend, op->a + 1u) && bs->mwar[op->a + 1u] == 0u;
     if (!align_ok || !ur_ok || !dst_ok)
         return 0;
     uint32_t rd2 = 0u;
-    size_t bb_e = ctx->cl.bb_e[bs->b];
-    size_t mp = find_mov_u_mate(ctx->kc, i, bb_e, op->b, &rd2);
+    size_t bb_e = ctx->cl.bb_e[bs->b], mp = find_mov_u_mate(ctx->kc, i, bb_e, op->b, &rd2);
     if (mp >= bb_e || rd2 != op->a)
         return 0;
     for (size_t q = i + 1u; q < mp; ++q)
@@ -367,7 +354,7 @@ static int32_t dedup_try_mov_u_pair(DedupPassCtx *ctx, const DedupBlkState *bs, 
             return 0;
         }
     }
-    DedupPairInfo pi = {bs->b, i, mp, rd2, 0u, 0u};
+    DedupPairInfo pi = {bs->b, i, mp, 0u, rd2, 0u};
     for (uint32_t k = 0u; k < 254u; k += 2u)
     {
         if (k != rd2 && dedup_pair_match(bs, op, k))
@@ -382,20 +369,19 @@ static int32_t dedup_try_mov_u_pair(DedupPassCtx *ctx, const DedupBlkState *bs, 
     return 0;
 }
 
-static int32_t dedup_try_cse_fwd(DedupPassCtx *ctx, const DedupBlkState *bs, size_t i)
+static int32_t dedup_try_cse_fwd(sk_deduppassctx_p ctx, sk_cdedupblkstat_p bs, size_t i)
 {
-    CodeOp *op = ctx->kc->ops[i];
+    sk_opp op = ctx->kc->ops[i];
     size_t bb_e = ctx->cl.bb_e[bs->b];
-    const RegSet *lout = &ctx->cl.lout[bs->b];
+    sk_crsp lout = &ctx->cl.lout[bs->b];
     for (uint32_t k = 0u; k < 255u; ++k)
     {
-        const CodeOp *pk = bs->pdef[k];
-        if (k == op->a || !pk || pk->var_lat || rset_has(&bs->vpend, k))
+        sk_copp pk = bs->pdef[k];
+        if (k == op->a || !pk || pk->var_lat || RS_HAS(bs->vpend, k))
         {
             continue;
         }
-        int32_t imm_eq = (op->kind == OP_MOV_I && pk->kind == OP_MOV_I && pk->imm == op->imm);
-        if (!imm_eq && !opt_pure_cse_eq(op, pk))
+        if (!(op->kind == OP_MOV_I && pk->kind == OP_MOV_I && pk->imm == op->imm) && !opt_pure_cse_eq(op, pk))
         {
             continue;
         }
@@ -412,10 +398,13 @@ static int32_t dedup_try_cse_fwd(DedupPassCtx *ctx, const DedupBlkState *bs, siz
     return 0;
 }
 
-static int32_t dedup_try_fold_op(DedupPassCtx *ctx, DedupBlkState *bs, size_t i)
+static int32_t dedup_try_fold_op(sk_deduppassctx_p ctx, sk_dedupblkstat_p bs, size_t i)
 {
-    CodeOp *op = ctx->kc->ops[i];
-    if (!dedup_op_eligible(bs, op))
+    sk_opp op = ctx->kc->ops[i];
+    int32_t ok1 = op->pred == ISA_PT && !op->forced_wait && !op->is_store && !op->is_bar,
+        ok2 = !op->is_branch && !op->is_exit && !op->pwrites && !op->uwrites;
+    int32_t ok3 = is_single_gpr_wr(op) && bs->mwar[op->a] == 0u && !RS_HAS(bs->vpend, op->a);
+    if (!(ok1 && ok2 && ok3))
     {
         return 0;
     }
@@ -430,8 +419,8 @@ static int32_t dedup_try_fold_op(DedupPassCtx *ctx, DedupBlkState *bs, size_t i)
     {
         return 1;
     }
-    int32_t imm_ok = (op->kind == OP_MOV_I && op->imm != 0u) || op->kind != OP_MOV_I;
-    if (op->var_lat || rset_has(&op->reads, op->a) || !imm_ok)
+    int32_t imm_ok = (op->kind == OP_MOV_I && op->imm) || op->kind != OP_MOV_I;
+    if (op->var_lat || OP_RD(op, op->a) || !imm_ok)
     {
         return 0;
     }
@@ -442,32 +431,31 @@ static int32_t dedup_try_fold_op(DedupPassCtx *ctx, DedupBlkState *bs, size_t i)
     return dedup_try_cse_fwd(ctx, bs, i);
 }
 
-static void dedup_clobber_gpr(DedupBlkState *bs, const CodeOp *op, uint32_t w)
+static void dedup_clobber_gpr(sk_dedupblkstat_p bs, sk_copp op, uint32_t w)
 {
     if (w >= 255u)
         return;
-    CodeOp *pdw = bs->pdef[w];
-    int32_t keep_u_or_i = (pdw && (pdw->kind == OP_MOV_U || pdw->kind == OP_MOV_I));
-    CodeOp *pw = (!rset_has(&bs->vpend, w) && keep_u_or_i) ? pdw : NULL;
+    sk_opp pdw = bs->pdef[w];
+    int32_t keep_u_or_i = pdw && (pdw->kind == OP_MOV_U || pdw->kind == OP_MOV_I);
+    sk_opp pw = (!RS_HAS(bs->vpend, w) && keep_u_or_i) ? pdw : NULL;
     bs->pdef[w] = NULL;
     for (uint32_t k = 0u; k < 255u; ++k)
     {
-        CodeOp *pk = bs->pdef[k];
-        if (pk && rset_has(&pk->reads, w))
+        sk_opp pk = bs->pdef[k];
+        if (pk && OP_RD(pk, w))
         {
-            int32_t fwd = (!rset_has(&op->writes, k) && pw && pk->kind == OP_MOV_R && pk->b == w);
-            bs->pdef[k] = fwd ? pw : NULL;
+            bs->pdef[k] = ((!OP_WR(op, k) && pw && pk->kind == OP_MOV_R && pk->b == w)) ? pw : NULL;
         }
     }
 }
 
-static void dedup_clobber_pred_ur(DedupBlkState *bs, const CodeOp *op)
+static void dedup_clobber_pred_ur(sk_dedupblkstat_p bs, sk_copp op)
 {
     if (!op->pwrites && !op->uwrites)
         return;
     for (uint32_t k = 0u; k < 255u; ++k)
     {
-        CodeOp *pk = bs->pdef[k];
+        sk_opp pk = bs->pdef[k];
         if (pk && ((pk->preads & op->pwrites) || (pk->ureads & op->uwrites)))
         {
             bs->pdef[k] = NULL;
@@ -475,46 +463,46 @@ static void dedup_clobber_pred_ur(DedupBlkState *bs, const CodeOp *op)
     }
 }
 
-static void dedup_update_pdef(DedupBlkState *bs, CodeOp *op)
+static void dedup_update_pdef(sk_dedupblkstat_p bs, sk_opp op)
 {
     if (op->pred == ISA_PT)
     {
-        rset_sub(&bs->vpend, &op->reads);
-        rset_sub(&bs->vpend, &op->writes);
+        RS_SUB(bs->vpend, op->reads);
+        RS_SUB(bs->vpend, op->writes);
     }
     if (op->var_lat)
-        rset_or(&bs->vpend, &op->writes);
+        RS_OR(bs->vpend, op->writes);
     if (op->kind == OP_BAR_SYNC)
         rset_clear(&bs->vpend);
     dedup_clobber_pred_ur(bs, op);
     for (uint32_t wi = 0u; wi < 4u; ++wi)
     {
-        for (uint64_t wm = op->writes.w[wi]; wm != 0u; wm &= wm - 1u)
+        for (uint64_t wm = op->writes.w[wi]; wm; wm &= wm - 1u)
         {
             uint32_t w = (wi << 6u) + (uint32_t)__builtin_ctzll(wm);
             dedup_clobber_gpr(bs, op, w);
         }
     }
-    int32_t r1 = (op->pred == ISA_PT && !op->var_lat && !op->is_store && !op->is_bar);
-    int32_t r2 = (!op->is_branch && !op->is_exit && op->kind != OP_CS2R_GT && op->kind != OP_VOTE_ANY);
-    int32_t r3 = (op->pwrites == 0u && op->uwrites == 0u && is_single_gpr_wr(op) && !rset_has(&op->reads, op->a));
+    int32_t r1 = op->pred == ISA_PT && !op->var_lat && !op->is_store && !op->is_bar,
+        r2 = !op->is_branch && !op->is_exit && op->kind != OP_CS2R_GT && op->kind != OP_VOTE_ANY,
+        r3 = !op->pwrites && !op->uwrites && is_single_gpr_wr(op) && !OP_RD(op, op->a);
     if (r1 && r2 && r3)
         bs->pdef[op->a] = op;
 }
 
-static void dedup_save_pd_out(DedupPassCtx *ctx, const DedupBlkState *bs)
+static void dedup_save_pd_out(sk_deduppassctx_p ctx, sk_cdedupblkstat_p bs)
 {
     if (!ctx->pd_out)
         return;
     for (uint32_t r = 0u; r < 255u; ++r)
     {
-        CodeOp *pd = bs->pdef[r];
-        if (!pd || rset_has(&bs->vpend, r) || rset_intersects(&pd->reads, &bs->vpend) || pd->preads != 0u)
+        sk_opp pd = bs->pdef[r];
+        if (!pd || RS_HAS(bs->vpend, r) || RS_INT(pd->reads, bs->vpend) || pd->preads)
         {
             continue;
         }
-        int32_t k_mov = (pd->kind == OP_MOV_R && pd->b < 255u && pd->b != r);
-        int32_t k_imm = (pd->kind == OP_MOV_I && pd->imm != 0u);
+        int32_t k_mov = pd->kind == OP_MOV_R && pd->b < 255u && pd->b != r,
+            k_imm = pd->kind == OP_MOV_I && pd->imm;
         if (pd->kind == OP_MOV_U || k_mov || k_imm || opt_pure_cse_eq(pd, pd))
         {
             ctx->pd_out[bs->b][r] = pd;
@@ -522,16 +510,16 @@ static void dedup_save_pd_out(DedupPassCtx *ctx, const DedupBlkState *bs)
     }
 }
 
-static void dedup_run_block(DedupPassCtx *ctx, size_t b)
+static void dedup_run_block(sk_deduppassctx_p ctx, size_t b)
 {
     DedupBlkState bs;
-    memset(&bs, 0, sizeof(bs));
+    SK_ZERO(bs);
     bs.b = b;
     if (ctx->pd_out)
         seed_phys_dom_pdef(&ctx->cl, ctx->bwr, ctx->buwr, ctx->idom, ctx->pd_out, b, bs.pdef);
     for (size_t i = ctx->cl.bb_s[b]; i < ctx->cl.bb_e[b]; ++i)
     {
-        CodeOp *op = ctx->kc->ops[i];
+        sk_opp op = ctx->kc->ops[i];
         if (op->kind == OP_LABEL || dedup_is_self_mov(op))
         {
             continue;
@@ -552,20 +540,21 @@ static void dedup_run_block(DedupPassCtx *ctx, size_t b)
     dedup_save_pd_out(ctx, &bs);
 }
 
-static int32_t dedup_can_drop_op(const CodeOp *op, uint64_t u_used)
+static int32_t dedup_can_drop_op(sk_copp op, uint64_t u_used)
 {
-    if (dedup_is_self_mov(op) && op->forced_wait == 0u)
+    if (dedup_is_self_mov(op) && !op->forced_wait)
     {
         return 1;
     }
-    int32_t ur_only = (rset_empty(&op->writes) && !op->pwrites && op->uwrites && !(op->uwrites & u_used));
-    int32_t no_fx = (!op->is_store && !op->is_bar && !op->is_branch && !op->is_exit);
-    int32_t no_mem = (!op->forced_wait && rset_empty(&op->mem_addr_reads));
+    int32_t ur_only = RS_EMP(op->writes) && !op->pwrites && op->uwrites && !(op->uwrites & u_used),
+        no_fx = !op->is_store && !op->is_bar && !op->is_branch && !op->is_exit,
+        no_mem = !op->forced_wait && RS_EMP(op->mem_addr_reads);
     return (ur_only && no_fx && no_mem) ? 1 : 0;
 }
 
-static void dedup_clean_dead_ur(KernelCompiler *kc, int32_t *any)
+static void dedup_clean_dead_ur(sk_kcp kc, sk_i32p any)
 {
+    sk_oppp ops_ = kc->ops;
     int32_t uchg = 1;
     while (uchg)
     {
@@ -574,18 +563,18 @@ static void dedup_clean_dead_ur(KernelCompiler *kc, int32_t *any)
         uchg = 0;
         for (size_t i = 0u; i < kc->op_len; ++i)
         {
-            if (!dedup_is_self_mov(kc->ops[i]))
+            if (!dedup_is_self_mov(ops_[i]))
             {
-                u_used |= kc->ops[i]->ureads;
+                u_used |= ops_[i]->ureads;
             }
         }
         for (size_t i = 0u; i < kc->op_len; ++i)
         {
-            CodeOp *op = kc->ops[i];
-            if (dedup_is_self_mov(op) && op->forced_wait != 0u)
+            sk_opp op = ops_[i];
+            if (dedup_is_self_mov(op) && op->forced_wait)
             {
-                op = make_nop_op(kc->a, op->forced_wait, 1u);
-                kc->ops[i] = op;
+                op = MKNOP1(kc, op->forced_wait);
+                ops_[i] = op;
                 *any = 1;
             }
             if (dedup_can_drop_op(op, u_used))
@@ -594,22 +583,21 @@ static void dedup_clean_dead_ur(KernelCompiler *kc, int32_t *any)
                 uchg = 1;
                 continue;
             }
-            kc->ops[uw++] = op;
+            ops_[uw++] = op;
         }
         kc->op_len = uw;
     }
 }
 
-static int32_t dedup_run_pass(KernelCompiler *kc, int32_t *any)
+static int32_t dedup_run_pass(sk_kcp kc, sk_i32p any)
 {
     DedupPassCtx ctx;
-    memset(&ctx, 0, sizeof(ctx));
+    SK_ZERO(ctx);
     ctx.kc = kc;
     kc_build_live1(kc, &ctx.cl);
     if (ctx.cl.nb > 1u && ctx.cl.nb <= CFG_DOM_MAX)
         dedup_init_dom(&ctx);
-    size_t max_dp = (ctx.depth) ? ctx.cl.nb : 1u;
-    for (size_t dp = 1u; dp <= max_dp; ++dp)
+    for (size_t dp = 1u; dp <= ((ctx.depth) ? ctx.cl.nb : 1u); ++dp)
     {
         for (size_t b = 0u; b < ctx.cl.nb; ++b)
         {
@@ -629,7 +617,7 @@ static int32_t dedup_run_pass(KernelCompiler *kc, int32_t *any)
     return pany;
 }
 
-static void opt_dedup_phys(KernelCompiler *kc)
+static void opt_dedup_phys(sk_kcp kc)
 {
     if (!kc->op_len)
         return;
@@ -648,4 +636,3 @@ static void opt_dedup_phys(KernelCompiler *kc)
         opt_clean_cfg(kc);
 }
 
-#endif

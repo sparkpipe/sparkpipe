@@ -1,30 +1,30 @@
-static void canon_expr_json(const Skl2Expr *, Skl2Buf *);
-static void canon_stmt_json(const Skl2Stmt *, Skl2Buf *, int32_t);
-static void canon_stmts_json(sk_ct11 *, Skl2Buf *, int32_t);
-static void canon_kv_block_json(sk_ct23 *, Skl2Buf *);
-static void canon_attrs_json(sk_ct12 *, Skl2Buf *);
-static void canon_params_json(sk_ct13 *, size_t, Skl2Buf *);
+static void canon_expr_json(sk_cexp , sk_bfp);
+static void canon_stmt_json(sk_cstp , sk_bfp , int32_t);
+static void canon_stmts_json(sk_cslp , sk_bfp , int32_t);
+static void canon_kv_block_json(sk_ckbp , sk_bfp);
+static void canon_attrs_json(sk_cattrp , sk_bfp);
+static void canon_params_json(sk_cpdefp , size_t, sk_bfp);
 
-static void canon_double_json(double v, Skl2Buf *out) {
+static void canon_double_json(double v, sk_bfp out) {
     char buf[64];
     uint64_t bits = 0u;
     if (!isfinite(v)) {
-        memcpy(&bits, &v, sizeof(bits));
+        memcpy(&bits, &v, sizeof bits);
         skl2_buf_printf(out, "\"0x%016" PRIx64 "\"", bits);
         return;
     }
     for (int32_t prec = 15; prec <= 17; ++prec) {
-        snprintf(buf, sizeof(buf), "%.*g", prec, v);
+        snprintf(buf, sizeof buf, "%.*g", prec, v);
         if (strtod(buf, NULL) == v)
             break;
     }
-    if (!strchr(buf, '.') && !strchr(buf, 'e') && !strchr(buf, 'E')) {
+    if (!strchr(buf, '.') && !strchr(buf, 'e') && !strchr(buf, 'E'))
         skl2_buf_printf(out, "%s.0", buf);
-    } else
+    else
         skl2_buf_puts(out, buf);
 }
 
-static void json_str_list(Skl2Buf *out, sk_ch *const *ss, size_t n) {
+static void json_str_list(sk_bfp out, sk_ch *const *ss, size_t n) {
     skl2_buf_push_u8(out, '[');
     for (size_t i = 0u; i < n; ++i) {
         if (i)
@@ -34,7 +34,7 @@ static void json_str_list(Skl2Buf *out, sk_ch *const *ss, size_t n) {
     skl2_buf_push_u8(out, ']');
 }
 
-static void canon_fmt(Skl2Buf *out, sk_ch *fmt, ...) {
+static void canon_fmt(sk_bfp out, sk_cstr fmt, ...) {
     va_list ap;
     va_start(ap, fmt);
     for (; *fmt; ++fmt) {
@@ -44,17 +44,17 @@ static void canon_fmt(Skl2Buf *out, sk_ch *fmt, ...) {
         }
         char sp = *++fmt;
         if (sp == 's')
-            json_escape(out, va_arg(ap, sk_ch *)); else if (sp == 'r')
-            skl2_buf_puts(out, va_arg(ap, sk_ch *)); else if (sp == 'e')
-            canon_expr_json(va_arg(ap, const Skl2Expr *), out); else if (sp == 't') {
-            const Skl2Stmt *s = va_arg(ap, const Skl2Stmt *);
+            json_escape(out, va_arg(ap, sk_cstr)); else if (sp == 'r')
+            skl2_buf_puts(out, va_arg(ap, sk_cstr)); else if (sp == 'e')
+            canon_expr_json(va_arg(ap, sk_cexp), out); else if (sp == 't') {
+            sk_cstp s = va_arg(ap, sk_cstp);
             canon_stmt_json(s, out, va_arg(ap, int32_t));
         } else if (sp == 'L') {
-            sk_ct11 *l = va_arg(ap, sk_ct11 *);
+            sk_cslp l = va_arg(ap, sk_cslp);
             canon_stmts_json(l, out, va_arg(ap, int32_t));
         } else if (sp == 'A')
-            canon_attrs_json(va_arg(ap, sk_ct12 *), out); else if (sp == 'P') {
-            sk_ct13 *ps = va_arg(ap, sk_ct13 *);
+            canon_attrs_json(va_arg(ap, sk_cattrp), out); else if (sp == 'P') {
+            sk_cpdefp ps = va_arg(ap, sk_cpdefp);
             canon_params_json(ps, va_arg(ap, size_t), out);
         } else if (sp == 'S') {
             sk_ch *const *ss = va_arg(ap, sk_ch *const *);
@@ -67,9 +67,9 @@ static void canon_fmt(Skl2Buf *out, sk_ch *fmt, ...) {
     va_end(ap);
 }
 
-static void canon_kv_val_json(const Skl2KvVal *, Skl2Buf *);
+static void canon_kv_val_json(sk_ckvp , sk_bfp);
 
-static void canon_kv_policy_json(sk_ct20 *pol, Skl2Buf *out) {
+static void canon_kv_policy_json(sk_cpolp pol, sk_bfp out) {
     skl2_buf_puts(out, "{\"default\":");
     if (pol->default_target)
         json_escape(out, pol->default_target); else {
@@ -84,7 +84,7 @@ static void canon_kv_policy_json(sk_ct20 *pol, Skl2Buf *out) {
     skl2_buf_puts(out, "]}");
 }
 
-static void canon_kv_list_or_call(const Skl2KvVal *v, Skl2Buf *out) {
+static void canon_kv_list_or_call(sk_ckvp v, sk_bfp out) {
     if (v->kind == KV_CALL) {
         skl2_buf_puts(out, "{\"args\":");
     }
@@ -100,7 +100,7 @@ static void canon_kv_list_or_call(const Skl2KvVal *v, Skl2Buf *out) {
     }
 }
 
-static void canon_kv_coll_json(const Skl2KvVal *v, Skl2Buf *out) {
+static void canon_kv_coll_json(sk_ckvp v, sk_bfp out) {
     switch (v->kind) {
     case KV_LIST:
     case KV_CALL:
@@ -133,7 +133,7 @@ static void canon_kv_coll_json(const Skl2KvVal *v, Skl2Buf *out) {
     }
 }
 
-static void canon_kv_val_json(const Skl2KvVal *v, Skl2Buf *out) {
+static void canon_kv_val_json(sk_ckvp v, sk_bfp out) {
     if (!v || v->kind == KV_NULL) {
         skl2_buf_puts(out, "null");
         return;
@@ -152,22 +152,22 @@ static void canon_kv_val_json(const Skl2KvVal *v, Skl2Buf *out) {
     }
 }
 
-static void canon_kv_block_json(sk_ct23 *blk, Skl2Buf *out) {
+static void canon_kv_block_json(sk_ckbp blk, sk_bfp out) {
     size_t kn = 0u;
-    sk_ch **keys = map_sorted_keys(&blk->fields, 1, &kn);
+    sk_cstrp keys = map_sorted_keys(&blk->fields, 1, &kn);
     skl2_buf_push_u8(out, '{');
     for (size_t i = 0u; i < kn; ++i) {
         if (i)
             skl2_buf_push_u8(out, ',');
         json_escape(out, keys[i]);
         skl2_buf_push_u8(out, ':');
-        canon_kv_val_json((const Skl2KvVal *)skl2_map_get(&blk->fields, keys[i]), out);
+        canon_kv_val_json((sk_ckvp)SK_MG(blk->fields, keys[i]), out);
     }
     skl2_buf_push_u8(out, '}');
     skl2_xfree(keys);
 }
 
-static void canon_expr_json(const Skl2Expr *e, Skl2Buf *out) {
+static void canon_expr_json(sk_cexp e, sk_bfp out) {
     if (!e) {
         skl2_buf_puts(out, "null");
         return;
@@ -213,7 +213,7 @@ static void canon_expr_json(const Skl2Expr *e, Skl2Buf *out) {
     }
 }
 
-static void canon_stmts_json(sk_ct11 *list, Skl2Buf *out, int32_t with_line) {
+static void canon_stmts_json(sk_cslp list, sk_bfp out, int32_t with_line) {
     skl2_buf_push_u8(out, '[');
     for (size_t i = 0u; i < list->len; ++i) {
         if (i)
@@ -223,8 +223,8 @@ static void canon_stmts_json(sk_ct11 *list, Skl2Buf *out, int32_t with_line) {
     skl2_buf_push_u8(out, ']');
 }
 
-static void canon_stmt_json(const Skl2Stmt *st, Skl2Buf *out, int32_t with_line) {
-    sk_ch *stg = st->storage ? st->storage : "reg";
+static void canon_stmt_json(sk_cstp st, sk_bfp out, int32_t with_line) {
+    sk_cstr stg = st->storage ? st->storage : "reg";
     switch (st->kind) {
     case STMT_SHARED:
         canon_fmt(out, "[\"shared\",%s,%s,%e", st->vtype, st->name, st->e1);
@@ -269,7 +269,7 @@ static void canon_stmt_json(const Skl2Stmt *st, Skl2Buf *out, int32_t with_line)
     }
 }
 
-static void canon_attrs_json(sk_ct12 *at, Skl2Buf *out) {
+static void canon_attrs_json(sk_cattrp at, sk_bfp out) {
     skl2_buf_push_u8(out, '{');
     int32_t first = 1;
     if (at->has_cluster) {
@@ -292,7 +292,7 @@ static void canon_attrs_json(sk_ct12 *at, Skl2Buf *out) {
     skl2_buf_push_u8(out, '}');
 }
 
-static void canon_params_json(sk_ct13 *ps, size_t n, Skl2Buf *out) {
+static void canon_params_json(sk_cpdefp ps, size_t n, sk_bfp out) {
     skl2_buf_push_u8(out, '[');
     for (size_t i = 0u; i < n; ++i) {
         if (i)
@@ -309,29 +309,29 @@ static void canon_params_json(sk_ct13 *ps, size_t n, Skl2Buf *out) {
     skl2_buf_push_u8(out, ']');
 }
 
-static void canon_sha256_kv_block(sk_ct23 *blk, char out[SKL2_SHA256_HEX_LEN]) {
+static void canon_sha256_kv_block(sk_ckbp blk, char out[SKL2_SHA256_HEX_LEN]) {
     Skl2Buf b = {0};
     canon_kv_block_json(blk, &b);
-    skl2_sha256_hex(b.data ? b.data : (sk_cu8 *)"", b.len, out);
+    skl2_sha256_hex(b.data ? b.data : (sk_cu8p)"", b.len, out);
     skl2_buf_free(&b);
 }
 
-static void canon_map_entry(sk_cvd *val, int32_t kind, Skl2Buf *cb) {
+static void canon_map_entry(sk_cvp val, int32_t kind, sk_bfp cb) {
     if (!kind)
-        canon_kv_block_json((sk_ct23 *)val, cb); else if (kind == 1)
-        canon_expr_json(((sk_ct17 *)val)->expr, cb); else if (kind == 2) {
-        sk_ct15 *md = (sk_ct15 *)val;
+        canon_kv_block_json((sk_ckbp)val, cb); else if (kind == 1)
+        canon_expr_json(((sk_ccdp)val)->expr, cb); else if (kind == 2) {
+        sk_cmdp md = (sk_cmdp)val;
         canon_fmt(cb, "{\"attrs\":%A,\"body\":%L,\"params\":%S}",
             &md->attrs, &md->body, 0, md->params, md->param_count);
     } else if (kind == 3 || kind == 5) {
-        sk_ct14 *kd = (sk_ct14 *)val;
+        sk_ckdp kd = (sk_ckdp)val;
         canon_fmt(cb, "{\"attrs\":%A,\"block\":%e,\"body\":%L,\"params\":%P,\"regs\":%e",
             &kd->attrs, kd->block_expr, &kd->body, 0, kd->params, kd->param_count, kd->regs_expr);
         if (kind == 3)
             canon_fmt(cb, ",\"tparams\":%S", kd->tparams, kd->tparam_count);
         skl2_buf_push_u8(cb, '}');
     } else if (kind == 4) {
-        sk_ct16 *id = (sk_ct16 *)val;
+        sk_cidp id = (sk_cidp)val;
         skl2_buf_puts(cb, "{\"args\":[");
         for (size_t j = 0u; j < id->arg_count; ++j) {
             if (j)
@@ -342,16 +342,16 @@ static void canon_map_entry(sk_cvd *val, int32_t kind, Skl2Buf *cb) {
     }
 }
 
-static void emit_sorted_kv_sha_map(sk_ct5 *m, int32_t kind, Skl2Buf *out) {
+static void emit_sorted_kv_sha_map(sk_cmpp m, int32_t kind, sk_bfp out) {
     size_t n = 0u;
-    sk_ch **keys = map_sorted_keys(m, 0, &n);
+    sk_cstrp keys = map_sorted_keys(m, 0, &n);
     skl2_buf_push_u8(out, '{');
     Skl2Buf cb = {0};
     for (size_t i = 0u; i < n; ++i) {
         char hex[SKL2_SHA256_HEX_LEN];
         cb.len = 0u;
         canon_map_entry(skl2_map_get(m, keys[i]), kind, &cb);
-        skl2_sha256_hex(cb.data ? cb.data : (sk_cu8 *)"", cb.len, hex);
+        skl2_sha256_hex(cb.data ? cb.data : (sk_cu8p)"", cb.len, hex);
         skl2_buf_puts(out, i ? ",\n    " : "\n    ");
         json_escape(out, keys[i]);
         skl2_buf_puts(out, ": ");
@@ -362,16 +362,16 @@ static void emit_sorted_kv_sha_map(sk_ct5 *m, int32_t kind, Skl2Buf *out) {
     skl2_xfree(keys);
 }
 
-static void emit_extra_versions_json(sk_ct5 *vers, int32_t is_model, Skl2Buf *out) {
+static void emit_extra_versions_json(sk_cmpp vers, int32_t is_model, sk_bfp out) {
     if (!vers || vers->len <= 1u)
         return;
     size_t vn = 0u;
-    sk_ch **vks = map_sorted_keys(vers, 0, &vn);
+    sk_cstrp vks = map_sorted_keys(vers, 0, &vn);
     skl2_buf_puts(out, ",\n      \"versions\": {");
     for (size_t j = 0u; j < vn; ++j) {
-        void *vo = skl2_map_get(vers, vks[j]);
+        sk_vp vo = skl2_map_get(vers, vks[j]);
         char vhex[SKL2_SHA256_HEX_LEN];
-        canon_sha256_kv_block(is_model ? ((Skl2ModelDef *)vo)->spec : ((Skl2PrimDef *)vo)->spec, vhex);
+        canon_sha256_kv_block(is_model ? ((Skl2ModelDef *)vo)->spec : ((sk_pdp)vo)->spec, vhex);
         skl2_buf_puts(out, j ? ", " : " ");
         json_escape(out, vks[j]);
         skl2_buf_puts(out, ": ");
@@ -381,17 +381,17 @@ static void emit_extra_versions_json(sk_ct5 *vers, int32_t is_model, Skl2Buf *ou
     skl2_xfree(vks);
 }
 
-static void emit_versioned_lock_map(Skl2Arena *a, Skl2Err *err, sk_ct5 *tbl,
-    int32_t is_model, Skl2Buf *out) {
-    sk_ch *kind = is_model ? "model" : "primitive";
+static void emit_versioned_lock_map(sk_arp a, sk_erp err, sk_cmpp tbl,
+    int32_t is_model, sk_bfp out) {
+    sk_cstr kind = is_model ? "model" : "primitive";
     size_t n = 0u;
-    sk_ch **ks = map_sorted_keys(tbl, 0, &n);
+    sk_cstrp ks = map_sorted_keys(tbl, 0, &n);
     skl2_buf_push_u8(out, '{');
     for (size_t i = 0u; i < n; ++i) {
-        void *obj = NULL;
-        sk_ch *v = skl2_resolve_version(err, tbl, ks[i], "latest", kind, &obj);
+        sk_vp obj = NULL;
+        sk_cstr v = skl2_resolve_version(err, tbl, ks[i], "latest", kind, &obj);
         char hex[SKL2_SHA256_HEX_LEN];
-        canon_sha256_kv_block(is_model ? ((Skl2ModelDef *)obj)->spec : ((Skl2PrimDef *)obj)->spec, hex);
+        canon_sha256_kv_block(is_model ? ((Skl2ModelDef *)obj)->spec : ((sk_pdp)obj)->spec, hex);
         skl2_buf_puts(out, i ? ",\n    " : "\n    ");
         json_escape(out, ks[i]);
         skl2_buf_puts(out, ": {");
@@ -408,21 +408,21 @@ static void emit_versioned_lock_map(Skl2Arena *a, Skl2Err *err, sk_ct5 *tbl,
         json_escape(out, hex);
         skl2_buf_puts(out, ",\n      \"version\": ");
         json_escape(out, v);
-        emit_extra_versions_json((Skl2Map *)skl2_map_get(tbl, ks[i]), is_model, out);
+        emit_extra_versions_json((sk_mpp)skl2_map_get(tbl, ks[i]), is_model, out);
         skl2_buf_puts(out, "\n    }");
     }
     skl2_buf_puts(out, n ? "\n  }" : "}");
     skl2_xfree(ks);
 }
 
-static void emit_resolved_models_lock(sk_ct37 *plan, Skl2Buf *out_json) {
+static void emit_resolved_models_lock(sk_cmmp plan, sk_bfp out_json) {
     if (!plan)
         return;
     size_t rn = 0u;
-    sk_ch **rmk = map_sorted_keys(&plan->models, 0, &rn);
+    sk_cstrp rmk = map_sorted_keys(&plan->models, 0, &rn);
     skl2_buf_puts(out_json, ",\n  \"resolved_models\": {");
     for (size_t i = 0u; i < rn; ++i) {
-        Skl2ResolvedModel *rm = skl2_map_get(&plan->models, rmk[i]);
+        sk_rmp rm = SK_MG(plan->models, rmk[i]);
         skl2_buf_puts(out_json, i ? ",\n    " : "\n    ");
         json_escape(out_json, rmk[i]);
         skl2_buf_puts(out_json, ": {\n      \"inheritance\": ");
@@ -437,9 +437,9 @@ static void emit_resolved_models_lock(sk_ct37 *plan, Skl2Buf *out_json) {
     skl2_xfree(rmk);
 }
 
-void skl2_build_lock_req(Skl2Arena *a, Skl2Err *err, sk_ct47 *req, Skl2Buf *out_json) {
-    sk_ct27 *unit = req->unit;
-    Skl2ModelPlan *plan = unit->models.len
+void skl2_build_lock_req(sk_arp a, sk_erp err, sk_ct47 *req, sk_bfp out_json) {
+    sk_cunp unit = req->unit;
+    sk_mmp plan = unit->models.len
         ? skl2_resolve_models(a, err, unit, req->model_names, req->model_count) : NULL;
     skl2_buf_puts(out_json, "{\n  \"codecs\": ");
     emit_sorted_kv_sha_map(&unit->codecs, 0, out_json);
@@ -450,18 +450,18 @@ void skl2_build_lock_req(Skl2Arena *a, Skl2Err *err, sk_ct47 *req, Skl2Buf *out_
     Skl2Map imap = {0}, kmap = {0};
     for (size_t i = 0u; i < unit->instantiations.len; ++i) {
         Skl2InstDef *id = (Skl2InstDef *)unit->instantiations.items[i];
-        skl2_map_set(&imap, id->name, id);
+        SK_MS(imap, id->name, id);
     }
     for (size_t i = 0u; i < unit->kernels.len; ++i) {
-        Skl2KernelDef *kd = (Skl2KernelDef *)unit->kernels.items[i];
-        skl2_map_set(&kmap, kd->name, kd);
+        sk_kdp kd = (sk_kdp)unit->kernels.items[i];
+        SK_MS(kmap, kd->name, kd);
     }
     skl2_buf_puts(out_json, ",\n  \"instantiations\": ");
     emit_sorted_kv_sha_map(&imap, 4, out_json);
     skl2_buf_puts(out_json, ",\n  \"kernels\": ");
     emit_sorted_kv_sha_map(&kmap, 5, out_json);
-    skl2_map_free(&imap);
-    skl2_map_free(&kmap);
+    SK_MF(imap);
+    SK_MF(kmap);
     skl2_buf_puts(out_json, ",\n  \"macros\": ");
     emit_sorted_kv_sha_map(&unit->macros, 2, out_json);
     skl2_buf_puts(out_json, ",\n  \"models\": ");
@@ -474,10 +474,9 @@ void skl2_build_lock_req(Skl2Arena *a, Skl2Err *err, sk_ct47 *req, Skl2Buf *out_
     skl2_buf_puts(out_json, "\n}\n");
 }
 
-static sk_ch *next_json_tok_ch(sk_ch *p, int32_t *in_str, int32_t *esc) {
-    while (*p && !*in_str && isspace((uint8_t)*p)) {
+static sk_cstr next_json_tok_ch(sk_cstr p, sk_i32p in_str, sk_i32p esc) {
+    while (*p && !*in_str && isspace((uint8_t)*p))
         ++p;
-    }
     if (!*p)
         return p;
     if (*in_str) {
@@ -490,7 +489,7 @@ static sk_ch *next_json_tok_ch(sk_ch *p, int32_t *in_str, int32_t *esc) {
     return p;
 }
 
-static int32_t json_eq_no_ws(sk_ch *a, sk_ch *b) {
+static int32_t json_eq_no_ws(sk_cstr a, sk_cstr b) {
     int32_t sa = 0, ea = 0, sb = 0, eb = 0;
     for (;;) {
         a = next_json_tok_ch(a, &sa, &ea);
@@ -504,22 +503,22 @@ static int32_t json_eq_no_ws(sk_ch *a, sk_ch *b) {
     }
 }
 
-void skl2_verify_lockfile(Skl2Arena *a, Skl2Err *err, sk_ct27 *unit, sk_ch *lock_json_text) {
+void skl2_verify_lockfile(sk_arp a, sk_erp err, sk_cunp unit, sk_cstr lock_json_text) {
     Skl2Buf cur = {0};
     skl2_build_lockfile_json(a, err, unit, NULL, 0u, &cur);
-    int32_t same = json_eq_no_ws(cur.data ? (sk_ch *)cur.data : "", lock_json_text ? lock_json_text : "");
+    int32_t same = json_eq_no_ws(cur.data ? (sk_cstr)cur.data : "", lock_json_text ? lock_json_text : "");
     skl2_buf_free(&cur);
     if (!same)
         skl2_fail(err, "E_LOCK_MISMATCH", "<lockfile>", 1, "lockfile does not match current source unit");
 }
 
-void skl2_emit_plan_json(Skl2Arena *a, sk_ct37 *plan, Skl2Buf *out_json) {
+void skl2_emit_plan_json(sk_arp a, sk_cmmp plan, sk_bfp out_json) {
     (void)a;
     size_t mn = 0u;
-    sk_ch **mk = map_sorted_keys(&plan->models, 0, &mn);
+    sk_cstrp mk = map_sorted_keys(&plan->models, 0, &mn);
     skl2_buf_printf(out_json, "{\n  \"dedup_ratio\": %.4g,\n  \"models\": {", plan->dedup_ratio);
     for (size_t i = 0u; i < mn; ++i) {
-        Skl2ResolvedModel *rm = skl2_map_get(&plan->models, mk[i]);
+        sk_rmp rm = SK_MG(plan->models, mk[i]);
         skl2_buf_puts(out_json, i ? ",\n    " : "\n    ");
         json_escape(out_json, mk[i]);
         skl2_buf_puts(out_json, ": {\n      \"compiled_kernels\": ");
@@ -540,11 +539,11 @@ void skl2_emit_plan_json(Skl2Arena *a, sk_ct37 *plan, Skl2Buf *out_json) {
     skl2_xfree(mk);
     skl2_buf_puts(out_json, mn ? "\n  },\n  \"shared_kernels\": {" : "},\n  \"shared_kernels\": {");
     for (size_t i = 0u; i < plan->shared_kernels.len; ++i) {
-        sk_ch *kn = plan->shared_kernels.order[i];
+        sk_cstr kn = plan->shared_kernels.order[i];
         skl2_buf_puts(out_json, i ? ",\n    " : "\n    ");
         json_escape(out_json, kn);
         skl2_buf_puts(out_json, ": ");
-        json_str_vec_pretty(out_json, (sk_ct3 *)skl2_map_get(&plan->shared_kernels, kn), 4);
+        json_str_vec_pretty(out_json, (sk_cvcp)SK_MG(plan->shared_kernels, kn), 4);
     }
     skl2_buf_puts(out_json, plan->shared_kernels.len ? "\n  },\n  \"unique_kernels\": " : "},\n  \"unique_kernels\": ");
     json_str_vec_pretty(out_json, &plan->unique_kernels, 2);

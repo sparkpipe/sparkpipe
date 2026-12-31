@@ -2,15 +2,15 @@
 #include <dirent.h>
 #include <sys/stat.h>
 #include <unistd.h>
-static void write_if_changed(sk_ch *path, sk_cvd *data, size_t len) {
+static void write_if_changed(sk_cstr path, sk_cvp data, size_t len) {
     size_t old_len = 0u;
-    char *old = skl2_read_file(path, &old_len);
-    if (old) { int32_t same = old_len == len && (len == 0u || memcmp(old, data, len) == 0);
+    sk_str old = skl2_read_file(path, &old_len);
+    if (old) { int32_t same = old_len == len && (!len || memcmp(old, data, len) == 0);
     skl2_xfree(old);
     if (same) return; }
     char tmp_path[SKL2_PATH_CAP + 64u];
-    int32_t n = snprintf(tmp_path, sizeof(tmp_path), "%s.tmp.%" PRId64, path, (int64_t)getpid());
-    if (n < 0 || (size_t)n >= sizeof(tmp_path)) { fprintf(stderr, "skl2c: output path too long: '%s'\n", path);
+    int32_t n = snprintf(tmp_path, sizeof tmp_path, "%s.tmp.%" PRId64, path, (int64_t)getpid());
+    if (n < 0 || (size_t)n >= sizeof tmp_path) { fprintf(stderr, "skl2c: output path too long: '%s'\n", path);
     exit(1); }
     FILE *wf = fopen(tmp_path, "wb");
     if (!wf) { fprintf(stderr, "skl2c: cannot write '%s': %s\n", tmp_path, strerror(errno));
@@ -26,20 +26,20 @@ static void write_if_changed(sk_ch *path, sk_cvd *data, size_t len) {
     fprintf(stderr, "skl2c: cannot rename '%s' to '%s': %s\n", tmp_path, path, strerror(errno));
     exit(1);
     } }
-static int32_t dir_exists(sk_ch *path) { struct stat st;
+static int32_t dir_exists(sk_cstr path) { struct stat st;
 return stat(path, &st) == 0 && S_ISDIR(st.st_mode); }
-static int32_t try_root_cand(sk_ch *base, sk_ch *sub, char *out, size_t cap) {
+static int32_t try_root_cand(sk_cstr base, sk_cstr sub, sk_str out, size_t cap) {
     char cand[SKL2_PATH_CAP + 32u];
-    int32_t n = snprintf(cand, sizeof(cand), "%s%s/models", base, sub);
-    if (n < 0 || n >= (int32_t)sizeof(cand) || !dir_exists(cand))
+    int32_t n = snprintf(cand, sizeof cand, "%s%s/models", base, sub);
+    if (n < 0 || n >= (int32_t)sizeof cand || !dir_exists(cand))
         return 0;
     int32_t w = snprintf(out, cap, "%s%s", base, sub);
     return (w >= 0 && w < (int32_t)cap) ? 1 : -1;
 }
 
-static int32_t scan_parent_roots(char *rp, char *out, size_t cap) {
+static int32_t scan_parent_roots(sk_str rp, sk_str out, size_t cap) {
     for (int32_t up = 0; up < 4; ++up) {
-        char *sl = strrchr(rp, '/');
+        sk_str sl = strrchr(rp, '/');
         if (!sl)
             return 0;
         *sl = '\0';
@@ -53,7 +53,7 @@ static int32_t scan_parent_roots(char *rp, char *out, size_t cap) {
     return 0;
 }
 
-static void find_skl2_root(sk_ch *argv0, char *out, size_t cap) {
+static void find_skl2_root(sk_cstr argv0, sk_str out, size_t cap) {
     char rp[SKL2_PATH_CAP];
     if (dir_exists("skl2/models") && dir_exists("skl2/stdlib")) {
         snprintf(out, cap, "%s", realpath("skl2", rp) != NULL ? rp : "skl2");
@@ -64,7 +64,7 @@ static void find_skl2_root(sk_ch *argv0, char *out, size_t cap) {
     snprintf(out, cap, "skl2");
 }
 
-static void append_skl2_glob(Skl2Arena *a, sk_ch *dir, Skl2Vec *out) {
+static void append_skl2_glob(sk_arp a, sk_cstr dir, sk_vcp out) {
     DIR *dp = opendir(dir);
     if (!dp)
         return;
@@ -75,22 +75,21 @@ static void append_skl2_glob(Skl2Arena *a, sk_ch *dir, Skl2Vec *out) {
         if (!de)
             break;
         size_t n = strlen(de->d_name);
-        if (n > 5u && skl2_streq(de->d_name + n - 5u, ".skl2")) {
-            skl2_vec_push(&tmp, skl2_arena_sprintf(a, "%s/%s", dir, de->d_name));
-        }
+        if (n > 5u && skl2_streq(de->d_name + n - 5u, ".skl2"))
+            SK_VP(tmp, skl2_arena_sprintf(a, "%s/%s", dir, de->d_name));
     }
     closedir(dp);
     if (tmp.len > 1u)
-        qsort(tmp.items, tmp.len, sizeof(void *), skl2_str_cmp_ptr);
+        qsort(tmp.items, tmp.len, sizeof(sk_vp), skl2_str_cmp_ptr);
     for (size_t i = 0u; i < tmp.len; ++i)
         skl2_vec_push(out, tmp.items[i]);
-    skl2_vec_free(&tmp);
+    SK_VF(tmp);
 }
-static void emit_deps_file(sk_ch *deps_path, sk_ch *target, sk_ct3 *files) {
+static void emit_deps_file(sk_cstr deps_path, sk_cstr target, sk_cvcp files) {
     Skl2Buf b;
     skl2_buf_init(&b);
     skl2_buf_printf(&b, "%s:", target);
-    for (size_t i = 0u; i < files->len; ++i) skl2_buf_printf(&b, " %s", (sk_ch *)files->items[i]);
+    for (size_t i = 0u; i < files->len; ++i) skl2_buf_printf(&b, " %s", (sk_cstr)files->items[i]);
     skl2_buf_push_u8(&b, '\n');
     write_if_changed(deps_path, b.data, b.len);
     skl2_buf_free(&b); }
@@ -101,15 +100,13 @@ typedef struct {
     sk_ch *output, *manifest_path, *arch, *emit_model_manifest, *emit_deps, *emit_c_header;
     sk_ch *emit_embedded_h, *emit_policy_h, *emit_bundle, *fallback_include, *prefix, *audit_repo_dir;
     sk_ch *verify_lock_path, *dump_ir_path, *bundle_prim_name, *bundle_prim_ver;
-    Skl2Vec inputs, only_list;
-    Skl2Vec rename_list, model_list;
-    Skl2Vec prim_list;
-    Skl2Map renames, only_set;
-    Skl2Map avail;
+    Skl2Vec inputs, only_list, rename_list, model_list, prim_list;
+    Skl2Map renames, only_set, avail;
     Skl2Unit *unit;
     Skl2ModelPlan *model_plan;
     char skl2_root[SKL2_PATH_CAP];
 } Skl2CliCtx;
+typedef Skl2CliCtx *sk_skl2clictx_p;
 
 typedef struct {
     sk_ch *a, *b, **dst;
@@ -120,36 +117,20 @@ typedef struct {
     Skl2Vec *dst;
 } Skl2VecOpt;
 
-static void cli_ctx_init(Skl2CliCtx *ctx) {
-    memset(ctx, 0, sizeof(*ctx));
-    skl2_arena_init(&ctx->arena);
-    ctx->arch = "sm121";
-    ctx->prefix = "Skl2Embedded";
-    ctx->bundle_prim_name = "";
-    ctx->bundle_prim_ver = "";
-    skl2_vec_init(&ctx->inputs);
-    skl2_vec_init(&ctx->only_list);
-    skl2_vec_init(&ctx->rename_list);
-    skl2_vec_init(&ctx->model_list);
-    skl2_vec_init(&ctx->prim_list);
-    skl2_map_init(&ctx->renames);
-    skl2_map_init(&ctx->only_set);
-    skl2_map_init(&ctx->avail);
-}
 
-static void cli_ctx_free(Skl2CliCtx *ctx) {
-    skl2_map_free(&ctx->only_set);
-    skl2_map_free(&ctx->avail);
-    skl2_map_free(&ctx->renames);
-    skl2_vec_free(&ctx->inputs);
-    skl2_vec_free(&ctx->only_list);
-    skl2_vec_free(&ctx->rename_list);
-    skl2_vec_free(&ctx->model_list);
-    skl2_vec_free(&ctx->prim_list);
+static void cli_ctx_free(sk_skl2clictx_p ctx) {
+    SK_MF(ctx->only_set);
+    SK_MF(ctx->avail);
+    SK_MF(ctx->renames);
+    SK_VF(ctx->inputs);
+    SK_VF(ctx->only_list);
+    SK_VF(ctx->rename_list);
+    SK_VF(ctx->model_list);
+    SK_VF(ctx->prim_list);
     skl2_arena_free(&ctx->arena);
 }
 
-static int32_t match_str_opt(const Skl2StrOpt *opt, sk_ch *arg, sk_ch *next) {
+static int32_t match_str_opt(const Skl2StrOpt *opt, sk_cstr arg, sk_cstr next) {
     int32_t hit = skl2_streq(arg, opt->a);
     if (!hit && opt->b)
         hit = skl2_streq(arg, opt->b);
@@ -161,7 +142,7 @@ static int32_t match_str_opt(const Skl2StrOpt *opt, sk_ch *arg, sk_ch *next) {
     return 1;
 }
 
-static int32_t match_any_str_opt(Skl2CliCtx *ctx, sk_ch *arg, sk_ch *next) {
+static int32_t match_any_str_opt(sk_skl2clictx_p ctx, sk_cstr arg, sk_cstr next) {
     const Skl2StrOpt str_opts[] = {
         { "-o", "--output", &ctx->output },
         { "--manifest", NULL, &ctx->manifest_path },
@@ -186,7 +167,7 @@ static int32_t match_any_str_opt(Skl2CliCtx *ctx, sk_ch *arg, sk_ch *next) {
     return 0;
 }
 
-static int32_t match_any_vec_opt(Skl2CliCtx *ctx, sk_ch *arg, sk_ch *next) {
+static int32_t match_any_vec_opt(sk_skl2clictx_p ctx, sk_cstr arg, sk_cstr next) {
     const Skl2VecOpt vec_opts[] = {
         { "--only", &ctx->only_list },
         { "--rename", &ctx->rename_list },
@@ -198,14 +179,14 @@ static int32_t match_any_vec_opt(Skl2CliCtx *ctx, sk_ch *arg, sk_ch *next) {
     size_t count = ARRAY_LEN(vec_opts);
     for (size_t i = 0u; i < count; ++i) {
         if (skl2_streq(arg, vec_opts[i].a)) {
-            skl2_vec_push(vec_opts[i].dst, (void *)next);
+            skl2_vec_push(vec_opts[i].dst, (sk_vp)next);
             return 1;
         }
     }
     return 0;
 }
 
-static int32_t parse_cli_args(Skl2CliCtx *ctx, int32_t argc, char **argv) {
+static int32_t parse_cli_args(sk_skl2clictx_p ctx, int32_t argc, sk_strp argv) {
     int32_t idx = 1;
     if (idx < argc && skl2_streq(argv[idx], "lock")) {
         ctx->is_lock = 1;
@@ -217,20 +198,20 @@ static int32_t parse_cli_args(Skl2CliCtx *ctx, int32_t argc, char **argv) {
             idx++;
             continue;
         }
-        if (skl2_streq(arg, "--check")) {
+        if (skl2_streq(arg, "--check"))
             ctx->check_flag = 1;
-        } else if (skl2_streq(arg, "--stats")) {
+        else if (skl2_streq(arg, "--stats"))
             ctx->stats_flag = 1;
-        } else if (arg[0] == '-') {
+        else if (arg[0] == '-') {
             fprintf(stderr, "skl2c: unknown or incomplete option: %s\n", arg);
             return 2;
         } else
-            skl2_vec_push(&ctx->inputs, (void *)arg);
+            SK_VP(ctx->inputs, (sk_vp)arg);
     }
     return 0;
 }
 
-static int32_t validate_cli_opts(Skl2CliCtx *ctx) {
+static int32_t validate_cli_opts(sk_skl2clictx_p ctx) {
     if (!sklc_arch_info(ctx->arch, NULL, &ctx->arch, NULL)) {
         fprintf(stderr, "skl2c: invalid --arch: %s\n", ctx->arch);
         return 2;
@@ -244,96 +225,96 @@ static int32_t validate_cli_opts(Skl2CliCtx *ctx) {
 
 
 
-static int32_t resolve_inputs(Skl2CliCtx *ctx) {
+static int32_t resolve_inputs(sk_skl2clictx_p ctx) {
+    sk_str skl2_root_ = ctx->skl2_root;
     if (ctx->inputs.len > 0u)
         return 0;
     if (ctx->model_list.len > 0u) {
-        char *fam = skl2_arena_sprintf(&ctx->arena, "%s/models/families.skl2", ctx->skl2_root);
-        skl2_vec_push(&ctx->inputs, fam);
+        sk_str fam = skl2_arena_sprintf(&ctx->arena, "%s/models/families.skl2", skl2_root_);
+        SK_VP(ctx->inputs, fam);
         if (ctx->need_lower)
-            append_skl2_glob(&ctx->arena, skl2_arena_sprintf(&ctx->arena, "%s/kernels", ctx->skl2_root), &ctx->inputs);
+            append_skl2_glob(&ctx->arena, skl2_arena_sprintf(&ctx->arena, "%s/kernels", skl2_root_), &ctx->inputs);
         return 0;
     }
     if (ctx->prim_list.len > 0u) {
-        append_skl2_glob(&ctx->arena, skl2_arena_sprintf(&ctx->arena, "%s/stdlib", ctx->skl2_root), &ctx->inputs);
+        append_skl2_glob(&ctx->arena, skl2_arena_sprintf(&ctx->arena, "%s/stdlib", skl2_root_), &ctx->inputs);
         if (ctx->need_lower)
-            append_skl2_glob(&ctx->arena, skl2_arena_sprintf(&ctx->arena, "%s/kernels", ctx->skl2_root), &ctx->inputs);
+            append_skl2_glob(&ctx->arena, skl2_arena_sprintf(&ctx->arena, "%s/kernels", skl2_root_), &ctx->inputs);
         return 0;
     }
     fprintf(stderr, "skl2c: error: the following arguments are required: inputs\n");
     return 2;
 }
 
-static int32_t parse_renames(Skl2CliCtx *ctx) {
+static int32_t parse_renames(sk_skl2clictx_p ctx) {
     for (size_t i = 0u; i < ctx->rename_list.len; ++i) {
-        sk_ch *spec = (sk_ch *)ctx->rename_list.items[i];
-        sk_ch *eq = strchr(spec, '=');
+        sk_cstr spec = (sk_cstr)ctx->rename_list.items[i], eq = strchr(spec, '=');
         if (!eq || eq == spec || eq[1] == '\0') {
             fprintf(stderr, "invalid --rename spec (expected SRC=DST): '%s'\n", spec);
             return 1;
         }
-        char *key = skl2_arena_strndup(&ctx->arena, spec, (size_t)(eq - spec));
-        skl2_map_set(&ctx->renames, key, (void *)(eq + 1));
+        sk_str key = skl2_arena_strndup(&ctx->arena, spec, SK_SZ(eq - spec));
+        SK_MS(ctx->renames, key, (sk_vp)(eq + 1));
     }
     return 0;
 }
 
-static void load_and_verify_unit(Skl2CliCtx *ctx) {
-    sk_ch *roots[1] = { ctx->skl2_root };
-    size_t bytes = ctx->inputs.len * sizeof(sk_ch *);
-    sk_ch **in_paths = skl2_arena_alloc(&ctx->arena, bytes);
+static void load_and_verify_unit(sk_skl2clictx_p ctx) {
+    sk_cstr verify_lock_path_ = ctx->verify_lock_path;
+    sk_cstr roots[1] = { ctx->skl2_root };
+    size_t bytes = ctx->inputs.len * sizeof(sk_cstr);
+    sk_cstrp in_paths = skl2_arena_alloc(&ctx->arena, bytes);
     for (size_t i = 0u; i < ctx->inputs.len; ++i)
-        in_paths[i] = (sk_ch *)ctx->inputs.items[i];
+        in_paths[i] = (sk_cstr)ctx->inputs.items[i];
     ctx->unit = skl2_load_unit(&ctx->arena, &ctx->err, in_paths, ctx->inputs.len, roots, 1u);
-    if (!ctx->verify_lock_path)
+    if (!verify_lock_path_)
         return;
     size_t llen = 0u;
-    char *ltxt = skl2_read_file(ctx->verify_lock_path, &llen);
+    sk_str ltxt = skl2_read_file(verify_lock_path_, &llen);
     if (!ltxt)
-        skl2_fail(&ctx->err, "E_IO", ctx->verify_lock_path, 1, "cannot read lockfile");
+        skl2_fail(&ctx->err, "E_IO", verify_lock_path_, 1, "cannot read lockfile");
     if (llen > 0u && memchr(ltxt, '\0', llen) != NULL) {
         skl2_xfree(ltxt);
-        skl2_fail(&ctx->err, "E_LOCKFILE", ctx->verify_lock_path, 1, "embedded NUL byte in lockfile");
+        skl2_fail(&ctx->err, "E_LOCKFILE", verify_lock_path_, 1, "embedded NUL byte in lockfile");
     }
     skl2_verify_lockfile(&ctx->arena, &ctx->err, ctx->unit, ltxt);
     skl2_xfree(ltxt);
 }
 
-static int32_t handle_lock_or_model(Skl2CliCtx *ctx) {
-    int32_t has_all_model = 0;
+static int32_t handle_lock_or_model(sk_skl2clictx_p ctx) {
+    int32_t is_lock_ = ctx->is_lock, has_all_model = 0;
     for (size_t i = 0u; i < ctx->model_list.len; ++i) {
-        if (strcmp((sk_ch *)ctx->model_list.items[i], "all") == 0) {
+        if (skl2_streq((sk_cstr)ctx->model_list.items[i], "all"))
             has_all_model = 1;
-        }
     }
     int32_t use_filter = ctx->model_list.len > 0u && !has_all_model;
-    sk_ch **mfilter = use_filter ? (sk_ch **)ctx->model_list.items : NULL;
+    sk_cstrp mfilter = use_filter ? (sk_cstrp)ctx->model_list.items : NULL;
     size_t mfilter_n = use_filter ? ctx->model_list.len : 0u;
-    if (!ctx->is_lock && ctx->model_list.len == 0u && !ctx->emit_model_manifest)
+    if (!is_lock_ && !ctx->model_list.len && !ctx->emit_model_manifest)
         return 0;
     Skl2Buf jout;
     skl2_buf_init(&jout);
-    if (ctx->is_lock)
+    if (is_lock_)
         skl2_build_lockfile_json(&ctx->arena, &ctx->err, ctx->unit, mfilter, mfilter_n, &jout); else {
         ctx->model_plan = skl2_resolve_models(&ctx->arena, &ctx->err, ctx->unit, mfilter, mfilter_n);
         skl2_emit_model_plan_json(&ctx->arena, ctx->model_plan, &jout);
     }
-    sk_ch *dst_p = ctx->is_lock ? ctx->output : ctx->emit_model_manifest;
+    sk_cstr dst_p = is_lock_ ? ctx->output : ctx->emit_model_manifest;
     if (dst_p)
         write_if_changed(dst_p, jout.data, jout.len); else if (!ctx->need_lower && !ctx->emit_policy_h)
         fwrite(jout.data, 1u, jout.len, stdout);
     skl2_buf_free(&jout);
-    return ctx->is_lock || (!ctx->need_lower && !ctx->emit_policy_h);
+    return is_lock_ || (!ctx->need_lower && !ctx->emit_policy_h);
 }
 
-static int32_t handle_policy_header(Skl2CliCtx *ctx) {
+static int32_t handle_policy_header(sk_skl2clictx_p ctx) {
     if (!ctx->emit_policy_h)
         return 0;
     sk_ch *p_name = NULL, *p_ver = "latest";
     if (ctx->prim_list.len > 1u)
         skl2_fail(&ctx->err, "E_REF", "<cli>", 1, "--emit-policy-h accepts at most one --primitive");
     if (ctx->prim_list.len == 1u)
-        skl2_split_ver_spec(&ctx->arena, (sk_ch *)ctx->prim_list.items[0], &p_name, &p_ver);
+        skl2_split_ver_spec(&ctx->arena, (sk_cstr)ctx->prim_list.items[0], &p_name, &p_ver);
     Skl2Buf pout;
     skl2_buf_init(&pout);
     skl2_emit_policy_header(&ctx->arena, &ctx->err, ctx->unit, p_name, p_ver,
@@ -345,75 +326,70 @@ static int32_t handle_policy_header(Skl2CliCtx *ctx) {
     return !ctx->need_lower;
 }
 
-static void populate_avail_and_only(Skl2CliCtx *ctx) {
-    for (size_t i = 0u; i < ctx->unit->kernels.len; ++i) {
-        Skl2KernelDef *kd = (Skl2KernelDef *)ctx->unit->kernels.items[i];
-        skl2_map_set(&ctx->avail, kd->name, (void *)1);
+static void populate_avail_and_only(sk_skl2clictx_p ctx) {
+    sk_unp unit_ = ctx->unit;
+    for (size_t i = 0u; i < unit_->kernels.len; ++i) {
+        sk_kdp kd = (sk_kdp)unit_->kernels.items[i];
+        SK_MS(ctx->avail, kd->name, (sk_vp)1);
     }
-    for (size_t i = 0u; i < ctx->unit->instantiations.len; ++i) {
-        Skl2InstDef *id = (Skl2InstDef *)ctx->unit->instantiations.items[i];
-        skl2_map_set(&ctx->avail, id->name, (void *)1);
+    for (size_t i = 0u; i < unit_->instantiations.len; ++i) {
+        Skl2InstDef *id = (Skl2InstDef *)unit_->instantiations.items[i];
+        SK_MS(ctx->avail, id->name, (sk_vp)1);
     }
     for (size_t i = 0u; i < ctx->only_list.len; ++i) {
-        sk_ch *onm = (sk_ch *)ctx->only_list.items[i];
-        if (!skl2_map_has(&ctx->avail, onm)) {
+        sk_cstr onm = (sk_cstr)ctx->only_list.items[i];
+        if (!SK_MH(ctx->avail, onm))
             skl2_fail(&ctx->err, "E_UNDEF", "<cli>", 1, "unknown --only kernel '%s'", onm);
-        }
-        skl2_map_set(&ctx->only_set, onm, (void *)1);
+        SK_MS(ctx->only_set, onm, (sk_vp)1);
     }
 }
 
-static void collect_pinned_primitives(Skl2CliCtx *ctx, Skl2Map *pinned) {
+static void collect_pinned_primitives(sk_skl2clictx_p ctx, sk_mpp pinned) {
     if (!ctx->model_plan || ctx->model_plan->models.len != 1u)
         return;
-    Skl2ResolvedModel *rm = skl2_map_get(
-        &ctx->model_plan->models, ctx->model_plan->models.order[0]);
+    sk_rmp rm = SK_MG(ctx->model_plan->models, ctx->model_plan->models.order[0]);
     for (size_t i = 0u; i < rm->resolved_primitives.len; ++i) {
-        sk_ch *pn = rm->resolved_primitives.order[i];
-        sk_ch *pv = skl2_map_get(&rm->resolved_primitives, pn), *col = strchr(pv, ':');
-        void *val = col ? (void *)skl2_arena_strndup(&ctx->arena, pv, (size_t)(col - pv)) : (void *)pv;
+        sk_cstr pn = rm->resolved_primitives.order[i];
+        sk_ch *pv = SK_MG(rm->resolved_primitives, pn), *col = strchr(pv, ':');
+        sk_vp val = col ? (sk_vp)skl2_arena_strndup(&ctx->arena, pv, SK_SZ(col - pv)) : (sk_vp)pv;
         skl2_map_set(pinned, pn, val);
     }
 }
 
-static int32_t can_emit_fallback(Skl2CliCtx *ctx, int32_t all_latest) {
+static int32_t can_emit_fallback(sk_skl2clictx_p ctx, int32_t all_latest) {
     if (!ctx->emit_embedded_h || !ctx->fallback_include || !all_latest)
         return 0;
-    if (ctx->output || ctx->emit_bundle)
-        return 0;
-    return !ctx->emit_c_header && !ctx->dump_ir_path;
+    return (ctx->output || ctx->emit_bundle) ? 0 : !ctx->emit_c_header && !ctx->dump_ir_path;
 }
 
 
 
-static int32_t select_primitive_kernels(Skl2CliCtx *ctx) {
+static int32_t select_primitive_kernels(sk_skl2clictx_p ctx) {
     Skl2Map pinned;
-    skl2_map_init(&pinned);
+    SK_MI(pinned);
     collect_pinned_primitives(ctx, &pinned);
-    size_t bytes = ctx->prim_list.len * sizeof(sk_ch *);
-    sk_ch **pspecs = skl2_arena_alloc(&ctx->arena, bytes);
+    size_t bytes = ctx->prim_list.len * sizeof(sk_cstr);
+    sk_cstrp pspecs = skl2_arena_alloc(&ctx->arena, bytes);
     int32_t all_latest = 1;
     for (size_t i = 0u; i < ctx->prim_list.len; ++i) {
-        sk_ch *s = (sk_ch *)ctx->prim_list.items[i];
-        if (strchr(s, '@') != NULL) {
+        sk_cstr s = (sk_cstr)ctx->prim_list.items[i];
+        if (strchr(s, '@') != NULL)
             pspecs[i] = s;
-        } else {
-            sk_ch *pv = skl2_map_has(&pinned, s) ? (sk_ch *)skl2_map_get(&pinned, s) : "latest";
+        else {
+            sk_cstr pv = SK_MH(pinned, s) ? SK_MG(pinned, s) : "latest";
             pspecs[i] = skl2_arena_sprintf(&ctx->arena, "%s@%s", s, pv);
         }
-        sk_ch *at = strchr(pspecs[i], '@');
-        sk_ch *pn = skl2_arena_strndup(&ctx->arena, pspecs[i], (size_t)(at - pspecs[i]));
-        sk_ch *v1 = skl2_resolve_version(&ctx->err, &ctx->unit->primitives, pn, at + 1, "primitive", NULL);
-        sk_ch *vl = skl2_resolve_version(&ctx->err, &ctx->unit->primitives, pn, "latest", "primitive", NULL);
+        sk_cstr at = strchr(pspecs[i], '@'), pn = skl2_arena_strndup(&ctx->arena, pspecs[i], SK_SZ(at - pspecs[i])),
+            v1 = skl2_resolve_version(&ctx->err, &ctx->unit->primitives, pn, at + 1, "primitive", NULL),
+            vl = skl2_resolve_version(&ctx->err, &ctx->unit->primitives, pn, "latest", "primitive", NULL);
         if (!i) {
             ctx->bundle_prim_name = pn;
             ctx->bundle_prim_ver = v1;
         }
-        if (!skl2_streq(v1, vl)) {
+        if (!skl2_streq(v1, vl))
             all_latest = 0;
-        }
     }
-    skl2_map_free(&pinned);
+    SK_MF(pinned);
     if (can_emit_fallback(ctx, all_latest)) {
         {
 Skl2Buf _i44_fb;
@@ -431,85 +407,78 @@ Skl2Buf _i44_fb;
     return 0;
 }
 
-static void match_model_bundle(Skl2CliCtx *ctx) {
+static void match_model_bundle(sk_skl2clictx_p ctx) {
     for (size_t i = 0u; i < ctx->model_plan->models.len; ++i) {
-        Skl2ResolvedModel *rm = skl2_map_get(
-            &ctx->model_plan->models, ctx->model_plan->models.order[i]);
+        sk_rmp rm = SK_MG(ctx->model_plan->models, ctx->model_plan->models.order[i]);
         if (!i) {
             ctx->bundle_prim_name = rm->name;
             ctx->bundle_prim_ver = rm->version;
         }
-        Skl2KvVal *bs = skl2_map_get(&rm->spec->fields, "bundle_select");
+        sk_kvp bs = SK_MG(rm->spec->fields, "bundle_select");
         if (bs && bs->kind == KV_LIST)
             skl2_match_bundle_patterns(&ctx->avail, bs->items, bs->count, &ctx->only_set);
     }
 }
 
-static void select_model_kernels(Skl2CliCtx *ctx) {
+static void select_model_kernels(sk_skl2clictx_p ctx) {
     if (ctx->emit_embedded_h || ctx->emit_bundle)
         match_model_bundle(ctx);
     if (ctx->only_set.len)
         return;
     for (size_t i = 0u; i < ctx->model_plan->models.len; ++i) {
-        Skl2ResolvedModel *rm = skl2_map_get(
-            &ctx->model_plan->models, ctx->model_plan->models.order[i]);
+        sk_rmp rm = SK_MG(ctx->model_plan->models, ctx->model_plan->models.order[i]);
         for (size_t j = 0u; j < rm->compiled_kernels.len; ++j) {
-            sk_ch *kn = (sk_ch *)rm->compiled_kernels.items[j];
-            if (skl2_map_has(&ctx->avail, kn)) {
-                skl2_map_set(&ctx->only_set, kn, (void *)1);
-            }
+            sk_cstr kn = (sk_cstr)rm->compiled_kernels.items[j];
+            if (SK_MH(ctx->avail, kn))
+                SK_MS(ctx->only_set, kn, (sk_vp)1);
         }
     }
 }
 
-static int32_t emit_dump_ir(Skl2CliCtx *ctx, Skl2LoweredProg *prog) {
+static int32_t emit_dump_ir(sk_skl2clictx_p ctx, sk_lprp prog) {
     if (!ctx->dump_ir_path)
         return 0;
     Skl2Buf irb;
     skl2_buf_init(&irb);
     skl2_dump_ir_json(prog, &irb);
-    if (skl2_streq(ctx->dump_ir_path, "-")) {
+    if (skl2_streq(ctx->dump_ir_path, "-"))
         fwrite(irb.data, 1u, irb.len, stdout);
-    } else
+    else
         write_if_changed(ctx->dump_ir_path, irb.data, irb.len);
     skl2_buf_free(&irb);
     return !ctx->need_compile;
 }
 
-static void collect_manifest_inputs(Skl2CliCtx *ctx, Skl2Buf *combined, Skl2Buf *src_lbl) {
-    for (size_t i = 0u; i < ctx->unit->files.len; ++i) {
-        if (i > 0u)
-            skl2_buf_push_u8(combined, '\n');
-        size_t flen = 0u;
-        char *fdata = skl2_read_file((sk_ch *)ctx->unit->files.items[i], &flen);
-        if (fdata) {
-            skl2_buf_push(combined, fdata, flen);
-            skl2_xfree(fdata);
-        }
-    }
-    for (size_t i = 0u; i < ctx->inputs.len; ++i) {
-        if (i > 0u)
-            skl2_buf_push_u8(src_lbl, ',');
-        skl2_buf_puts(src_lbl, (sk_ch *)ctx->inputs.items[i]);
-    }
-}
 
-static void emit_manifest_outputs(Skl2CliCtx *ctx, Skl2KernelImage **images, size_t img_count, sk_ct2 *cubin) {
-    Skl2Buf combined, src_lbl;
-    Skl2Buf manifest;
+static void emit_manifest_outputs(sk_skl2clictx_p ctx, sk_kipp images, size_t img_count, sk_cbfp cubin) {
+    Skl2Buf combined, src_lbl, manifest;
     skl2_buf_init(&combined);
     skl2_buf_init(&src_lbl);
     skl2_buf_init(&manifest);
-    collect_manifest_inputs(ctx, &combined, &src_lbl);
+    for (size_t i_ = 0u; i_ < ctx->unit->files.len; ++i_) {
+        if (i_ > 0u)
+            skl2_buf_push_u8(&combined, '\n');
+        size_t flen = 0u;
+        sk_str fdata = skl2_read_file((sk_cstr)ctx->unit->files.items[i_], &flen);
+        if (fdata) {
+            skl2_buf_push(&combined, fdata, flen);
+            skl2_xfree(fdata);
+        }
+    }
+    for (size_t i_ = 0u; i_ < ctx->inputs.len; ++i_) {
+        if (i_ > 0u)
+            skl2_buf_push_u8(&src_lbl, ',');
+        skl2_buf_puts(&src_lbl, (sk_cstr)ctx->inputs.items[i_]);
+    }
     sklc_build_manifest(images, img_count, cubin->data, cubin->len,
-                        (sk_ch *)src_lbl.data, combined.data, combined.len, ctx->arch, &manifest);
+                        (sk_cstr)src_lbl.data, combined.data, combined.len, ctx->arch, &manifest);
     if (ctx->manifest_path)
         write_if_changed(ctx->manifest_path, manifest.data, manifest.len);
     if (ctx->emit_embedded_h) {
         Skl2Buf eh;
         skl2_buf_init(&eh);
         skl2_emit_embedded_c_header(&ctx->arena, &ctx->err, images, img_count, cubin->data, cubin->len,
-                                    (sk_ch *)manifest.data, manifest.len, ctx->prefix, ctx->arch, &eh);
+                                    (sk_cstr)manifest.data, manifest.len, ctx->prefix, ctx->arch, &eh);
         write_if_changed(ctx->emit_embedded_h, eh.data, eh.len);
         skl2_buf_free(&eh);
     }
@@ -517,7 +486,7 @@ static void emit_manifest_outputs(Skl2CliCtx *ctx, Skl2KernelImage **images, siz
         Skl2Buf bnd;
         skl2_buf_init(&bnd);
         sklc_emit_bundle(&ctx->err, images, img_count, cubin->data, cubin->len,
-                         (sk_ch *)manifest.data, manifest.len, ctx->arch,
+                         (sk_cstr)manifest.data, manifest.len, ctx->arch,
                          ctx->bundle_prim_name, ctx->bundle_prim_ver, &bnd);
         write_if_changed(ctx->emit_bundle, bnd.data, bnd.len);
         skl2_buf_free(&bnd);
@@ -527,7 +496,7 @@ static void emit_manifest_outputs(Skl2CliCtx *ctx, Skl2KernelImage **images, siz
     skl2_buf_free(&combined);
 }
 
-static sk_ch *pick_deps_target(const Skl2CliCtx *ctx) {
+static sk_cstr pick_deps_target(const Skl2CliCtx *ctx) {
     if (ctx->emit_embedded_h)
         return ctx->emit_embedded_h;
     if (ctx->emit_bundle)
@@ -536,39 +505,35 @@ static sk_ch *pick_deps_target(const Skl2CliCtx *ctx) {
         return ctx->output;
     if (ctx->emit_c_header)
         return ctx->emit_c_header;
-    if (ctx->emit_policy_h)
-        return ctx->emit_policy_h;
-    return "skl2.out";
+    return ctx->emit_policy_h ? ctx->emit_policy_h : "skl2.out";
 }
 
 
 
 static int32_t can_emit_empty_metal(const Skl2CliCtx *ctx) {
-    if (!skl2_streq(ctx->arch, "metal4.0"))
-        return 0;
-    return ctx->only_list.len == 0u && !ctx->model_plan && ctx->prim_list.len == 0u;
+    return !skl2_streq(ctx->arch, "metal4.0") ? 0 : !ctx->only_list.len && !ctx->model_plan && !ctx->prim_list.len;
 }
 
-static void compile_and_emit(Skl2CliCtx *ctx, Skl2LoweredProg *prog) {
-    if (prog->kernel_count == 0u && !can_emit_empty_metal(ctx)) {
+static void compile_and_emit(sk_skl2clictx_p ctx, sk_lprp prog) {
+    sk_cstr arch_ = ctx->arch;
+    if (!prog->kernel_count && !can_emit_empty_metal(ctx))
         skl2_fail(&ctx->err, "E_EMPTY", "<cli>", 1, "no kernels selected to compile");
-    }
     size_t img_count = 0u;
     Skl2Buf cubin;
     skl2_buf_init(&cubin);
-    Skl2KernelImage **images = NULL;
-    if (skl2_streq(ctx->arch, "metal4.0")) {
+    sk_kipp images = NULL;
+    if (skl2_streq(arch_, "metal4.0"))
         images = sklc_compile_metal_program(&ctx->arena, &ctx->err, prog, &cubin, &img_count);
-    } else {
+    else {
         images = sklc_compile_program(&ctx->arena, &ctx->err, prog, 1, &img_count);
-        sklc_build_cubin(&ctx->err, images, img_count, ctx->arch, &cubin);
+        sklc_build_cubin(&ctx->err, images, img_count, arch_, &cubin);
     }
     if (ctx->output)
         write_if_changed(ctx->output, cubin.data, cubin.len);
     if (ctx->emit_c_header) {
         Skl2Buf ch;
         skl2_buf_init(&ch);
-        skl2_emit_c_header(&ctx->arena, &ctx->err, images, img_count, ctx->model_plan, ctx->arch, ctx->unit, &ch);
+        skl2_emit_c_header(&ctx->arena, &ctx->err, images, img_count, ctx->model_plan, arch_, ctx->unit, &ch);
         write_if_changed(ctx->emit_c_header, ch.data, ch.len);
         skl2_buf_free(&ch);
     }
@@ -581,19 +546,18 @@ static void compile_and_emit(Skl2CliCtx *ctx, Skl2LoweredProg *prog) {
 char _i48_hex[SKL2_SHA256_HEX_LEN];
     skl2_sha256_hex((cubin).data, (cubin).len, _i48_hex);
     _i48_hex[12] = '\0';
-    printf("skl2c: %zu kernels compiled for %s (%zuB, sha256=%s)\n", img_count, ctx->arch, (cubin).len, _i48_hex);
-    for (size_t _i48_i = 0u; _i48_i < img_count; ++_i48_i) {
+    printf("skl2c: %zu kernels compiled for %s (%zuB, sha256=%s)\n", img_count, arch_, (cubin).len, _i48_hex);
+    for (size_t _i48_i = 0u; _i48_i < img_count; ++_i48_i)
         printf("  %s: insns=%zu regs=%u block=%u smem=%u barriers=%u\n",
                images[_i48_i]->name, images[_i48_i]->insn_count, images[_i48_i]->registers,
                images[_i48_i]->max_threads, images[_i48_i]->smem_bytes, images[_i48_i]->barriers);
-    }
 }
     skl2_buf_free(&cubin);
 }
 
 
 
-static int32_t run_pipeline(Skl2CliCtx *ctx, sk_ch *argv0) {
+static int32_t run_pipeline(sk_skl2clictx_p ctx, sk_cstr argv0) {
     if (ctx->audit_repo_dir) {
         {
 Skl2Buf _i42_out_json;
@@ -604,11 +568,10 @@ Skl2Buf _i42_out_json;
 }
         return 0;
     }
-    find_skl2_root(argv0, ctx->skl2_root, sizeof(ctx->skl2_root));
+    find_skl2_root(argv0, ctx->skl2_root, sizeof ctx->skl2_root);
     {
 int32_t _i50_out_flag = ctx->output || ctx->check_flag || ctx->emit_c_header;
-    int32_t _i50_emb_flag = ctx->emit_embedded_h || ctx->emit_bundle;
-    ctx->need_compile = _i50_out_flag || _i50_emb_flag;
+    ctx->need_compile = _i50_out_flag || (ctx->emit_embedded_h || ctx->emit_bundle);
     ctx->need_lower = ctx->need_compile || ctx->dump_ir_path;
 }
     int32_t rc = resolve_inputs(ctx);
@@ -621,23 +584,36 @@ int32_t _i50_out_flag = ctx->output || ctx->check_flag || ctx->emit_c_header;
     if (handle_lock_or_model(ctx) || handle_policy_header(ctx))
         return 0;
     populate_avail_and_only(ctx);
-    if (ctx->only_set.len == 0u && ctx->prim_list.len > 0u) {
+    if (!ctx->only_set.len && ctx->prim_list.len > 0u) {
         if (select_primitive_kernels(ctx))
             return 0;
-    } else if (ctx->only_set.len == 0u && ctx->model_plan && !ctx->emit_c_header)
+    } else if (!ctx->only_set.len && ctx->model_plan && !ctx->emit_c_header)
         select_model_kernels(ctx);
-    Skl2Map *only_arg = ctx->only_set.len > 0u ? &ctx->only_set : NULL;
-    int32_t strict_sel = ctx->only_set.len > 0u || ctx->dump_ir_path;
-    Skl2LoweredProg *prog = skl2_lower_unit(&ctx->arena, &ctx->err, ctx->unit, only_arg, &ctx->renames, strict_sel);
+    sk_lprp prog = skl2_lower_unit(&ctx->arena, &ctx->err, ctx->unit, (ctx->only_set.len > 0u ? &ctx->only_set
+        : NULL), &ctx->renames,
+        (ctx->only_set.len > 0u || ctx->dump_ir_path));
     if (emit_dump_ir(ctx, prog))
         return 0;
     compile_and_emit(ctx, prog);
     return 0;
 }
 
-int main(int argc, char **argv) {
+int main(int argc, sk_strp argv) {
     Skl2CliCtx ctx;
-    cli_ctx_init(&ctx);
+    SK_ZERO(ctx);
+    skl2_arena_init(&ctx.arena);
+    ctx.arch = "sm121";
+    ctx.prefix = "Skl2Embedded";
+    ctx.bundle_prim_name = "";
+    ctx.bundle_prim_ver = "";
+    skl2_vec_init(&ctx.inputs);
+    skl2_vec_init(&ctx.only_list);
+    skl2_vec_init(&ctx.rename_list);
+    skl2_vec_init(&ctx.model_list);
+    skl2_vec_init(&ctx.prim_list);
+    SK_MI(ctx.renames);
+    SK_MI(ctx.only_set);
+    SK_MI(ctx.avail);
     int32_t rc = parse_cli_args(&ctx, (int32_t)argc, argv);
     if (!rc)
         rc = validate_cli_opts(&ctx);
