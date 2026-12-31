@@ -21,6 +21,8 @@ macro moe_grouped_rank_groups(groups, top_groups, per_g, s_keys, s_gkey) {
             }
         }
          
+         
+         
         reg f32 f0 = u32_as_f32(b0 ^ (((b0 >> 31) != 0) ? 0x80000000 : 0xFFFFFFFF));
         reg f32 f1 = u32_as_f32(b1 ^ (((b1 >> 31) != 0) ? 0x80000000 : 0xFFFFFFFF));
         reg u32 gk;
@@ -55,21 +57,20 @@ macro moe_grouped_rank_groups(groups, top_groups, per_g, s_keys, s_gkey) {
     shared u32 tile_inc[32];
     acqbulk();
     reg u32 has_bias = selection_bias[0] | selection_bias[1];
-    reg u32 per_g = 0;
-    reg u32 gr = 0;
+    reg u32 per_g;
+    reg u32 gr;
     u32_divmod(experts, groups, per_g, gr);
     reg u32 tid = tid_x();
-    reg u32 wid = warp_id();
     reg u32 lane = lane_id();
     for (u32 row = 0; row < rows; row += 1) {
         reg u32 base = row * experts;
     reg u32 z1_kv = 0;
     if (tid < experts) {
-        reg f32 z1_sg = 0.0f;
+        reg f32 z1_sg;
         sigmoid_exact_f32(u32_as_f32(ldg32_persist(ptr_add(scores, base + tid, 4))), z1_sg);
         reg f32 z1_bv = 0.0f;
         if (has_bias != 0) {
-            z1_bv = u32_as_f32(ldg32_persist(ptr_add(selection_bias, tid, 4)));
+            ldpf32_g(z1_bv, selection_bias, tid);
         }
         route_f32_sort_key(z1_sg + z1_bv, z1_kv);
     }
@@ -77,8 +78,8 @@ macro moe_grouped_rank_groups(groups, top_groups, per_g, s_keys, s_gkey) {
     barrier();
     moe_grouped_rank_groups(groups, top_groups, per_g, s_keys, s_gkey);
     if (tid < experts) {
-        reg u32 z1_g_id = 0;
-        reg u32 z1_g_rm = 0;
+        reg u32 z1_g_id;
+        reg u32 z1_g_rm;
         u32_divmod(tid, per_g, z1_g_id, z1_g_rm);
         if (lds32(s_gkey, z1_g_id) == 0xFFFFFFFF) {
             sts32(s_keys, tid, 0);
@@ -86,7 +87,7 @@ macro moe_grouped_rank_groups(groups, top_groups, per_g, s_keys, s_gkey) {
     }
     barrier();
 
-        if (wid == 0) {
+        if (warp_id() == 0) {
             reg u32 ck[8];
             unroll (sl = 0..8) {
                 ck[sl] = lds32(s_keys, lane + (sl << 5));
@@ -97,19 +98,19 @@ macro moe_grouped_rank_groups(groups, top_groups, per_g, s_keys, s_gkey) {
             reg f32 wv = 0.0f;
             if (lane < 8) {
                 sigmoid_exact_f32(u32_as_f32(ldg32_persist(ptr_add(scores, base + chosen, 4))), val);
-                stg32(ptr_add(route_expert, (row << 3) + lane, 4), chosen);
+                stg32_g(route_expert, (row << 3) + lane, chosen);
                 sts32(s_exp, (row << 3) + lane, chosen);
             }
             warp_norm_sum_f32(val, lane, wv);
             if (lane < 8) {
-                stg32(ptr_add(route_weight, (row << 3) + lane, 4), f32_as_u32(wv * mixture_scale));
+                stgf32_g(route_weight, (row << 3) + lane, wv * mixture_scale);
             }
         }
         barrier();
     }
     ureg u64 sb_[10];
         lin_set_quad(sb_, route_packed_row, route_source_token, route_expert, route_weight);
-        lin_set_tail(sb_, u64_pack(rows << 3, 8), u64_pack(tile_m, experts), group_row_offset);
+        set_trio_at(4, sb_, u64_pack(rows << 3, 8), u64_pack(tile_m, experts), group_row_offset);
         sb_[7] = tile_prefix_up;
         sb_[8] = tile_prefix_down;
         sb_[9] = u64_pack(n_up, n_down);
@@ -146,15 +147,15 @@ macro moe_grouped_rank_groups(groups, top_groups, per_g, s_keys, s_gkey) {
     ru_[4] = score_transform;
     route_topk_load_scores(rp_, ru_, s_score, s_keys);
     if (groups > 1 && groups > top_groups) {
-        reg u32 per_g = 0;
-        reg u32 gr = 0;
+        reg u32 per_g;
+        reg u32 gr;
         u32_divmod(n, groups, per_g, gr);
         moe_grouped_rank_groups(groups, top_groups, per_g, s_keys, s_gkey);
         unroll (j = 0..4) {
             reg u32 e = tid_x() + (j << 8);
             if (e < n) {
-                reg u32 gid = 0;
-                reg u32 grm = 0;
+                reg u32 gid;
+                reg u32 grm;
                 u32_divmod(e, per_g, gid, grm);
                 if (lds32(s_gkey, gid) == 0xFFFFFFFF) {
                     sts32(s_keys, e, 0);
@@ -192,7 +193,7 @@ macro moe_grouped_rank_groups(groups, top_groups, per_g, s_keys, s_gkey) {
     acqbulk();
     if (tid_x() == 0) {
         stg32(offsets, 0);
-        stg32(ptr_add(offsets, 1, 4), rows);
+        stg32_g(offsets, 1, rows);
     }
     preexit();
 }
@@ -201,17 +202,13 @@ macro moe_grouped_rank_groups(groups, top_groups, per_g, s_keys, s_gkey) {
     u32 width) {
     shared f32 s_red[8];
     acqbulk();
-     
-     
-     
-    reg u32 lane = lane_id();
     reg u64 in_row = ptr_add(logits, ctaid_x(), width << 1);
-    reg u64 out_row = ptr_add(probs, ctaid_x(), width << 2);
+     
     reg f32 top = u32_as_f32(0xFF800000);
     for (u32 i = tid_x(); i < width; i += MOE_BLK256) {
         top = maxf(top, bf16_lo(ldg16_persist(ptr_add(in_row, i, 2))));
     }
-    block_reduce_max_exact(top, s_red, warp_id(), lane, top);
+    block_reduce_max_exact(top, s_red, warp_id(), lane_id(), top);
     barrier();
     reg f32 sum = 0.0f;
     for (u32 i = tid_x(); i < width; i += MOE_BLK256) {
@@ -219,7 +216,7 @@ macro moe_grouped_rank_groups(groups, top_groups, per_g, s_keys, s_gkey) {
         exp_exact_f32(bf16_lo(ldg16_persist(ptr_add(in_row, i, 2))) - top, ev);
         sum += ev;
     }
-    block_reduce_sum_exact(sum, s_red, warp_id(), lane, sum);
+    block_reduce_sum_exact(sum, s_red, warp_id(), lane_id(), sum);
     reg f32 inv_s;
     rcp_nr1_f32(sum, inv_s);
     for (u32 i = tid_x(); i < width; i += MOE_BLK256) {
@@ -227,7 +224,7 @@ macro moe_grouped_rank_groups(groups, top_groups, per_g, s_keys, s_gkey) {
         exp_exact_f32(bf16_lo(ldg16_persist(ptr_add(in_row, i, 2))) - top, ev);
         reg f32 q;
         div_nr1_f32(ev, sum, inv_s, q);
-        stg32(ptr_add(out_row, i, 4), f32_as_u32(q));
+        stgf32_g(ptr_add(probs, ctaid_x(), width << 2), i, q);
     }
     preexit();
 }

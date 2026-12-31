@@ -1,0 +1,751 @@
+import "stdlib/codecs.skl2";
+import "stdlib/rq_quant_ops.skl2";
+import "stdlib/math.skl2";
+import "kernels/head_pool_util.skl2";
+const BLOCK = 256;
+import "stdlib/head_cert_ops.skl2";
+
+@pdl @concept(head) template kernel[THREADS, REGS] hd__tk17_tpl<TILE_M, M_SHIFT, TILE_N, THREADS, WARPS_M,
+    WN_SHIFT, REGS>(u16* hidden_bf16, u8* shadow_payload, f32* shadow_scale_f32, f32* cert_norm_f32,
+        f32* hidden_norm_f32, f32* coarse_scores, f32* bounds, u64 row_stride, u32 rows, u32 candidate_count,
+            u32 hidden_dimension) {
+    shared u32 sm_a[2 * TILE_M * 32];
+    shared u32 sm_b[2 * TILE_N * 16];
+    shared f32 sm_sc[2 * TILE_N * 2];
+    shared f32 sm_cn[2 * TILE_N * 2];
+    acqbulk();
+    reg u32 n_block;
+    reg u32 m_block;
+    u32_divmod(ctaid_x(), (rows + TILE_M - 1) >> M_SHIFT, n_block, m_block);
+    ureg u32 row0 = shfl_idx(m_block << M_SHIFT, 0);
+    ureg u32 col0 = shfl_idx(n_block * TILE_N, 0);
+    guard_cta(row0 >= rows || col0 >= candidate_count);
+    ureg u32 rows_u = rows;
+    ureg u32 cand_u = candidate_count;
+    ureg u32 hdim_u = hidden_dimension;
+    ureg u64 rstr_u = row_stride;
+    ureg u64 hb_u = hidden_bf16;
+    ureg u64 sp_u = shadow_payload;
+    ureg u64 ss_u = shadow_scale_f32;
+    ureg u64 cn_u = cert_norm_f32;
+    ureg u64 hn_u = hidden_norm_f32;
+    ureg u32 warp_m = warp_id() >> WN_SHIFT;
+    ureg u32 wnb = (warp_id() & ((1 << WN_SHIFT) - 1)) * (TILE_N >> WN_SHIFT);
+    ureg u32 k_tiles = hdim_u >> 6;
+    ureg u32 total_grps = hdim_u >> 5;
+    reg u32 a_row = (warp_m << 4) + (lane_id() & 15);
+    reg u32 r0 = row0 + (warp_m << 4) + (lane_id() >> 2);
+    reg u32 bl0 = ((wnb + (lane_id() >> 2)) << 4) + ((lane_id() & 3) >> 1);
+    reg u32 sl0 = (wnb + ((lane_id() & 3) << 1)) << 1;
+    reg f32x4 acc[(TILE_N >> WN_SHIFT) >> 3];
+    reg f32x4 bnd[(TILE_N >> WN_SHIFT) >> 3];
+    unroll (j = 0..((TILE_N >> WN_SHIFT) >> 3)) {
+        clear_fvec(acc[j]);
+        clear_fvec(bnd[j]);
+    }
+    ureg u64 _ups[4];
+    lin_set_quad(_ups, ss_u, cn_u, u64_pack(col0, cand_u), u64_pack(total_grps, 0));
+    if (k_tiles > 0) {
+        hd_mma_stg_tile((0) | ((TILE_M) << 1) | ((THREADS) << 12), pack_u32x4(row0, rows_u, hdim_u, 0), hb_u,
+            smem_base(sm_a));
+        hd_mma_stg_tile((1) | ((TILE_N) << 1) | ((THREADS) << 12), pack_u32x4(col0, cand_u, hdim_u, 0), sp_u,
+            smem_base(sm_b));
+        hd_mma_stg_sc(TILE_N, _ups, sm_sc, sm_cn);
+    }
+    ureg u32 cur = 0;
+    for (ureg u32 kt = 0; kt < k_tiles; kt += 1) {
+        if (kt + 1 < k_tiles) {
+            ureg u32 nck = (cur ^ 1) | ((kt + 1) << 1);
+            _ups[3] = u64_pack(total_grps, nck);
+            hd_mma_stg_tile((0) | ((TILE_M) << 1) | ((THREADS) << 12), pack_u32x4(row0, rows_u, hdim_u, nck), hb_u,
+                smem_base(sm_a));
+            hd_mma_stg_tile((1) | ((TILE_N) << 1) | ((THREADS) << 12), pack_u32x4(col0, cand_u, hdim_u, nck), sp_u,
+                smem_base(sm_b));
+            hd_mma_stg_sc(TILE_N, _ups, sm_sc, sm_cn);
+            depbar_le(1);
+        } else {
+            depbar_le(0);
+        }
+        barrier();
+        hd_mma_comp_acc((TILE_N >> WN_SHIFT) >> 3,
+            pack_u32x4(smem_base(sm_a) + cur * (TILE_M << 7) + (a_row << 7), cur * (TILE_N << 4) + bl0, cur
+                * (TILE_N << 1) + sl0, ((a_row & 7) ^ ((lane_id() >> 4) & 1)) | ((lane_id() & 1) << 3)),
+            sm_b, sm_sc, acc);
+        hd_mma_comp_bnd((TILE_N >> WN_SHIFT) >> 3,
+            pack_u32x4(u64_lo(hn_u), u64_hi(hn_u), u64_lo(rstr_u), u64_hi(rstr_u)),
+            pack_u32x4(r0, rows_u, kt, cur * (TILE_N << 1) + sl0), sm_cn, bnd);
+        cur = cur ^ 1;
+        barrier();
+    }
+    reg f32 g;
+    head_cert_gamma_f32(total_grps + 6, g);
+    reg f32 bsc = 1.0f + g;
+    reg u32 c0 = col0 + wnb + ((lane_id() & 3) << 1);
+    reg u64 ro0 = u32_to_u64(r0) * rstr_u + u32_to_u64(c0);
+    reg u64 ro1 = ro0 + (rstr_u << 3);
+    unroll (j = 0..((TILE_N >> WN_SHIFT) >> 3)) {
+        reg u32 c = c0 + (j << 3);
+        head_cert_mma_store_row(ptr_add(coarse_scores, ro0 + u32_to_u64(j << 3), 4), ptr_add(bounds, ro0
+            + u32_to_u64(j << 3), 4),
+            pack_u32x4(r0, rows_u, c, cand_u), pack_u32x4(f32_as_u32(acc[j][0]), f32_as_u32(acc[j][1]),
+                f32_as_u32(bnd[j][0]), f32_as_u32(bnd[j][1])), bsc);
+        head_cert_mma_store_row(ptr_add(coarse_scores, ro1 + u32_to_u64(j << 3), 4), ptr_add(bounds, ro1
+            + u32_to_u64(j << 3), 4),
+            pack_u32x4(r0 + 8, rows_u, c, cand_u), pack_u32x4(f32_as_u32(acc[j][2]), f32_as_u32(acc[j][3]),
+                f32_as_u32(bnd[j][2]), f32_as_u32(bnd[j][3])), bsc);
+    }
+    preexit();
+}
+
+macro head_screen_compact_chunk(_uc, WARPS, out_ids, s_wcnt, s_cur) {
+    reg u32 mask_ = ballot(_uc[0] != 0);
+    reg u32 loff_ = popc(mask_ & ((1 << lane_id()) - 1));
+    if (lane_id() == 0) {
+        sts32(s_wcnt, warp_id(), popc(mask_));
+    }
+    barrier();
+    if (warp_id() == 0) {
+        reg u32 wc_ = 0;
+        if (lane_id() < WARPS) {
+            wc_ = lds32(s_wcnt, lane_id());
+        }
+        reg u32 cur_ = lds32(s_cur, 0);
+        reg u32 pref_ = wc_;
+        warp_prefix_u32(pref_, lane_id());
+        if (lane_id() < WARPS) {
+            sts32(s_wcnt, lane_id(), cur_ + pref_ - wc_);
+        }
+        if (lane_id() == WARPS - 1) {
+            sts32(s_cur, 0, cur_ + pref_);
+        }
+    }
+    barrier();
+    if (_uc[0] != 0) {
+        stg32_g(out_ids, lds32(s_wcnt, warp_id()) + loff_, _uc[1]);
+    }
+    barrier();
+    }
+@pdl @concept(head) template kernel[BLK, 40] head_certified_screen_t<BATCHED, BLK>(f32* coarse_scores, f32* bounds,
+    if (BATCHED == 1) u64 row_stride, u32* candidate_ids, u32* candidate_count, u32 vocabulary_count,
+        if (BATCHED == 1) u32 rows) {
+    shared f32 s_wlow[BLK / 32];
+    shared u32 s_wcnt[BLK / 32];
+    shared u32 s_cur[1];
+    reg u32 row = 0;
+    head_cert_prologue(BATCHED, rows, row);
+    reg u32 tid = tid_x();
+    reg u32 lane = lane_id();
+    reg u64 row_b = (BATCHED == 1) ? ((u32_to_u64(row) * row_stride) << 2) : 0;
+    reg u64 cs = ptr_add(coarse_scores, row_b, 1);
+    reg u64 bn = ptr_add(bounds, row_b, 1);
+    ureg u32 vocab = vocabulary_count;
+    reg u64 out_ids = (BATCHED == 1) ? ptr_add(candidate_ids, mul_wide_u32(row, vocab) << 2, 1) : candidate_ids;
+    reg f32 low = -3.0e38f;
+    pipeline(4) for (u32 idx = tid; idx < vocab; idx += BLK) {
+        reg u32 cs_b = ldg32_stream(ptr_add(cs, idx, 4));
+        reg u32 bn_b = ldg32_stream(ptr_add(bn, idx, 4));
+        reg f32 dl;
+        head_nextafter_down_f32(u32_as_f32(cs_b) - u32_as_f32(bn_b), dl);
+        maxf_to(low, dl);
+    }
+    low = warp_max(low);
+    if (lane == 0) {
+        sts32(s_wlow, warp_id(), low);
+    }
+    barrier();
+    if (warp_id() == 0) {
+        reg f32 v = -3.0e38f;
+        if (lane < (BLK / 32)) {
+            v = lds32(s_wlow, lane);
+        }
+        v = warp_max(v);
+        if (lane == 0) {
+            sts32(s_wlow, 0, v);
+            sts32(s_cur, 0, 0);
+        }
+    }
+    barrier();
+    reg f32 thresh = lds32(s_wlow, 0);
+    for (ureg u32 base = 0; base < vocab; base += BLK) {
+        reg u32 idx = base + tid;
+        reg u32 keep = 0;
+        if (idx < vocab) {
+            reg u32 ub;
+            head_nextafter_up_u32(u32_as_f32(ldg32_stream(ptr_add(cs, idx, 4)))
+                + u32_as_f32(ldg32_stream(ptr_add(bn, idx, 4))), ub);
+            if (u32_as_f32(ub) >= thresh) {
+                keep = 1;
+            }
+        }
+        reg u32 _uc12[2];
+        _uc12[0] = keep;
+        _uc12[1] = idx;
+        head_screen_compact_chunk(_uc12, BLK / 32, out_ids, s_wcnt, s_cur);
+        }
+    if (tid == 0) {
+        stg32((BATCHED == 1) ? ptr_add(candidate_count, row, 4) : candidate_count, lds32(s_cur, 0));
+    }
+    preexit();
+    }
+@export macro sample_key_u64(val_f, tok, out_key) {
+    reg u32 b_ = f32_as_u32(val_f);
+    reg u32 ord_ = 0;
+    if ((b_ & 0x7FFFFFFF) <= 0x7F800000) {
+        ord_ = b_ ^ (((b_ >> 31) != 0) ? 0xFFFFFFFF : 0x80000000);
+    }
+    out_key = u64_pack(0xFFFFFFFF - tok, ord_);
+}
+macro sample_mass_u64(logit, maximum, inv_t, out_m) {
+    reg f32 sc_ = (logit - maximum) * inv_t;
+    out_m = 0;
+    if (sc_ >= -30.0f) {
+        reg f32 e_;
+        exp_exact_f32(sc_, e_);
+        reg u32 eb_ = f32_as_u32(e_);
+        reg u32 xp_ = (eb_ >> 23) & 0xFF;
+        if (xp_ >= 127) {
+            out_m = u64_pack(0, 1);
+        } else if (xp_ > 95) {
+            reg u32 mt_ = (eb_ & 0x007FFFFF) | 0x00800000;
+            reg u32 sh_ = xp_ - 95;
+            out_m = u64_pack((sh_ >= 23) ? (mt_ << (sh_ - 23)) : (mt_ >> (23 - sh_)), 0);
+        }
+        }
+        }
+macro sample_target_u64(total, nucleus, out_t) {
+    reg u32 nb_ = f32_as_u32(nucleus);
+    reg u32 nxp_ = (nb_ >> 23) & 0xFF;
+    reg u32 nmt_ = (nb_ & 0x007FFFFF) | 0x00800000;
+    reg u32 sh_ = 150 - nxp_;
+    reg u64 plo_ = mul_wide_u32(u64_lo(total), nmt_);
+    reg u64 phi_ = mul_wide_u32(u64_hi(total), nmt_) + u32_to_u64(u64_hi(plo_));
+    reg u32 p0_ = u64_lo(plo_);
+    reg u32 p1_ = u64_lo(phi_);
+    reg u32 p2_ = u64_hi(phi_);
+    if (sh_ == 0) {
+        out_t = u64_pack(p0_, p1_);
+    } else if (sh_ < 32) {
+        reg u32 rs_ = 32 - sh_;
+        out_t = u64_pack((p0_ >> sh_) | (p1_ << rs_), (p1_ >> sh_) | (p2_ << rs_));
+    }
+    else if (sh_ == 32) {
+        out_t = phi_;
+    } else if (sh_ < 64) {
+        reg u32 s_ = sh_ - 32;
+        out_t = u64_pack((p1_ >> s_) | (p2_ << (32 - s_)), p2_ >> s_);
+    } else {
+        out_t = 0;
+    }
+    if (out_t == 0) {
+        out_t = 1;
+    }
+    }
+@export macro sample_load_logit(row_logits, shard_stride, zpk8, out_val) {
+    reg u32 shard_tokens = zpk8[0];
+    reg u32 tok = zpk8[2];
+    reg u32 sh_ = 0;
+    reg u32 off_ = tok;
+    if (tok >= shard_tokens) {
+        u32_divmod_rcp(tok, shard_tokens, (zpk8[1]), sh_, off_);
+    }
+    out_val = u32_as_f32(ldg32_stream(ptr_add(row_logits, u32_to_u64(sh_) * shard_stride + u32_to_u64(off_), 4)));
+}
+macro sample_load_logit_pair(_uc, row_logits, shard_stride, lg_out, v_out) {
+    unroll (u_ = 0..2) {
+        lg_out[u_] = u32_as_f32(_uc[5]);
+        v_out[u_] = (_uc[2] + u_ * _uc[3] < _uc[4]) ? 1 : 0;
+        if (v_out[u_] != 0) {
+            sample_load_logit(row_logits, shard_stride, pack_u32x4(_uc[0], _uc[1], _uc[2] + u_ * _uc[3], 0),
+                lg_out[u_]);
+        }
+    }
+}
+macro sample_warp_reduce_u64(IS_MAX, val) {
+    unroll (s_ = 0..5) {
+        reg u64 ot_ = u64_pack(shfl_down(u64_lo(val), 16 >> s_), shfl_down(u64_hi(val), 16 >> s_));
+        if constexpr (IS_MAX == 1) {
+            if (ot_ > val) {
+                val = ot_;
+            }
+        } else {
+            val = val + ot_;
+        }
+    }
+}
+@export macro sample_block_reduce_u64(SINGLE, IS_MAX, val, s_red64, out_v) {
+    reg u64 vu_ = val;
+    if constexpr (SINGLE == 1) {
+        out_v = shfl_idx_u64(vu_, 0);
+    } else {
+        sample_warp_reduce_u64(IS_MAX, vu_);
+        if (lane_id() == 0) {
+            sts64(s_red64, warp_id(), vu_);
+        }
+        barrier();
+        if (warp_id() == 0) {
+            reg u64 bv_ = 0;
+            if (lane_id() < 8) {
+                bv_ = lds64(s_red64, lane_id());
+            }
+            sample_warp_reduce_u64(IS_MAX, bv_);
+            if (lane_id() == 0) {
+                sts64(s_red64, 0, bv_);
+            }
+        }
+        barrier();
+        out_v = lds64(s_red64, 0);
+        }
+        }
+macro sample_block_reduce_f32(SINGLE, IS_MAX, val, s_redf, out_v) {
+    if constexpr (SINGLE == 1) {
+        out_v = shfl_idx(val, 0);
+    } else if constexpr (IS_MAX == 1) {
+        block_reduce_max_exact(val, s_redf, warp_id(), lane_id(), out_v);
+        barrier();
+    } else {
+        block_reduce_sum_exact(val, s_redf, warp_id(), lane_id(), out_v);
+    }
+}
+macro hd_hist_fallback(s_hist, ch_out) {
+    reg u32 fnd_ = 0;
+    for (ureg u32 dg_ = 0; dg_ < 256; dg_ += 1) {
+        if (lds64(s_hist, dg_) != 0 && fnd_ == 0) {
+            ch_out = dg_;
+            fnd_ = 1;
+        }
+    }
+}
+macro hd_hist_scan256(s_hist, target, run_io, ch_out) {
+    ch_out = 0;
+    reg u32 fnd_ = 0;
+    for (ureg u32 dg_ = 0; dg_ < 256; dg_ += 1) {
+        ureg u32 rev_ = 255 - dg_;
+        reg u64 hv_ = lds64(s_hist, rev_);
+        if (hv_ != 0 && fnd_ == 0) {
+            if (run_io + hv_ >= target) {
+                ch_out = rev_;
+                fnd_ = 1;
+            }
+            else {
+                run_io += hv_;
+            }
+        }
+    }
+    if (fnd_ == 0) {
+        hd_hist_fallback(s_hist, ch_out);
+    }
+}
+macro sample_hist_pick(_uc, _up, SINGLE, s_hist, s_red64) {
+    if constexpr (SINGLE == 0) {
+        reg u32 td_ = tid_x();
+        reg u64 hs_ = lds64(s_hist, td_);
+        unroll (w_ = 1..8) {
+            hs_ += lds64(s_hist, (w_ << 8) + td_);
+        }
+        sts64(s_hist, td_, hs_);
+        barrier();
+    }
+    reg u64 np_ = 0;
+    reg u64 nr_ = 0;
+    reg u32 uq_ = 0;
+    if (tid_x() == 0) {
+        reg u64 run_ = _up[1];
+        reg u32 ch_;
+        hd_hist_scan256(s_hist, _up[2], run_, ch_);
+        if (_uc[0] == 0 && _uc[1] >= 16 && lds64(s_hist, ch_) == 1) {
+            uq_ = 1;
+        }
+        np_ = _up[0] | u64_pack((_uc[1] < 32) ? (ch_ << _uc[1]) : 0, (_uc[1] >= 32) ? (ch_ << (_uc[1] - 32)) : 0);
+        nr_ = run_;
+        if constexpr (SINGLE == 0) {
+            sts64(s_red64, 8, np_);
+            sts64(s_red64, 9, nr_);
+            sts64(s_red64, 31, u32_to_u64(uq_));
+        }
+    }
+    if constexpr (SINGLE == 1) {
+        _up[0] = shfl_idx_u64(np_, 0);
+        _up[1] = shfl_idx_u64(nr_, 0);
+        _uc[2] = shfl_idx(uq_, 0);
+    } else {
+        barrier();
+        _up[0] = lds64(s_red64, 8);
+        _up[1] = lds64(s_red64, 9);
+        _uc[2] = u64_lo(lds64(s_red64, 31));
+    }
+}
+macro sample_select_key_match(HAS_FLOOR, _ups, _io, ky_out) {
+    reg u32 tok_ = _io[0];
+    reg f32 lg_;
+    sample_load_logit(_ups[0], _ups[1], pack_u32x4(u64_lo(_ups[6]), u64_hi(_ups[6]), tok_, 0), lg_);
+    ky_out = 0;
+    sample_key_u64(lg_, tok_, ky_out);
+    reg u32 ge_ = 1;
+    if constexpr (HAS_FLOOR == 1) {
+        ge_ = (ky_out < _ups[2]) ? 0 : 1;
+    }
+    _io[0] = (ge_ != 0 && (ky_out & _ups[4]) == _ups[5]) ? 1 : 0;
+    _io[1] = f32_as_u32(lg_);
+}
+macro sample_select_eval(HAS_FLOOR, _ups, z_ts, _out, wt_out) {
+    reg u32 io_[2];
+    io_[0] = z_ts[0];
+    io_[1] = 0;
+    reg u64 ky_ = 0;
+    sample_select_key_match(HAS_FLOOR, _ups, io_, ky_);
+    if (io_[0] != 0) {
+        wt_out = 1;
+        if (u64_hi(_ups[7]) != 0) {
+            sample_mass_u64(u32_as_f32(io_[1]), u32_as_f32(u64_lo(_ups[8])), u32_as_f32(u64_hi(_ups[8])), wt_out);
+        }
+        if (wt_out != 0) {
+            _out[0] = 1;
+            _out[1] = (((z_ts[1] >= 32) ? u64_hi(ky_) : u64_lo(ky_)) >> (z_ts[1] & 31)) & 255;
+        }
+    }
+}
+macro sample_select_unique_scan(SINGLE, HAS_FLOOR, _ups, s_red64) {
+    reg u32 vocab_ = u64_lo(_ups[7]);
+    reg u64 best_k_ = 0;
+    for (ureg u32 base_ = 0; base_ < vocab_; base_ += ((SINGLE == 1) ? 1 : 256)) {
+        reg u32 tok_ = base_ + tid_x();
+        if ((SINGLE == 0 || tid_x() == 0) && tok_ < vocab_) {
+            reg u32 io_[2];
+            io_[0] = tok_;
+            io_[1] = 0;
+            reg u64 ky_ = 0;
+            sample_select_key_match(HAS_FLOOR, _ups, io_, ky_);
+            best_k_ = (io_[0] != 0 && ky_ > best_k_) ? ky_ : best_k_;
+        }
+    }
+    reg u64 out_p_ = 0;
+    sample_block_reduce_u64(SINGLE, 1, best_k_, s_red64, out_p_);
+    _ups[5] = out_p_;
+}
+macro hd_sel_accum(SINGLE, s_hist, by_mass, z_od, wt) {
+    if constexpr (SINGLE == 1) {
+        if (z_od[0] != 0) {
+            sts64(s_hist, z_od[1], lds64(s_hist, z_od[1]) + wt);
+        }
+    } else {
+        reg u32 m_ = ballot(z_od[0] != 0);
+        while (m_ != 0) {
+            reg u32 dd_ = shfl_idx(z_od[1] & 255, ctz(m_)) & 255;
+            reg u32 eq_ = ballot(z_od[0] != 0 && z_od[1] == dd_);
+            reg u64 add_ = u32_to_u64(popc(eq_));
+            if (by_mass != 0) {
+                reg u64 lv_ = (z_od[0] != 0 && z_od[1] == dd_) ? wt : 0;
+                sample_warp_reduce_u64(0, lv_);
+                add_ = lv_;
+            }
+            if (lane_id() == 0) {
+                sts64(s_hist, (warp_id() << 8) + dd_, lds64(s_hist, (warp_id() << 8) + dd_) + add_);
+            }
+            m_ = m_ & (~eq_);
+        }
+    }
+}
+macro hd_sel_pass_scan(SINGLE, HAS_FLOOR, _ups, sh, s_hist) {
+    reg u32 vocab_ = u64_lo(_ups[7]);
+    reg u32 by_mass_ = u64_hi(_ups[7]);
+    for (ureg u32 base_ = 0; base_ < vocab_; base_ += ((SINGLE == 1) ? 1 : 256)) {
+        reg u32 tok_ = base_ + tid_x();
+        reg u32 od_[2];
+        od_[0] = 0;
+        od_[1] = 0;
+        reg u64 wt_ = 0;
+        if ((SINGLE == 0 || tid_x() == 0) && tok_ < vocab_) {
+            sample_select_eval(HAS_FLOOR, _ups, pack_u32x4(tok_, sh, 0, 0), od_, wt_);
+        }
+        hd_sel_accum(SINGLE, s_hist, by_mass_, pack_u32x4(od_[0], od_[1], 0, 0), wt_);
+    }
+}
+macro sample_select_u64(SINGLE, HAS_FLOOR, _ups, s_hist, s_red64) {
+    reg u32 by_mass_ = u64_hi(_ups[7]);
+    _ups[4] = 0;
+    _ups[5] = 0;
+    reg u64 abv_ = 0;
+    reg u32 uq_ = 0;
+    for (ureg u32 pass_ = 0; pass_ < 8; pass_ += 1) {
+        ureg u32 sh_ = 56 - (pass_ << 3);
+        unroll (w_ = 0..4) {
+            sts128_addr(smem_base(s_hist) + ((w_ * ((SINGLE == 1) ? 32 : 256) + tid_x()) << 4), pack_u32x4(0, 0, 0, 0));
+        }
+        if constexpr (SINGLE == 1) {
+            warpsync();
+        } else {
+            barrier();
+        }
+        hd_sel_pass_scan(SINGLE, HAS_FLOOR, _ups, sh_, s_hist);
+        if constexpr (SINGLE == 0) {
+            barrier();
+        }
+        reg u32 uch_[3];
+        uch_[0] = by_mass_;
+        uch_[1] = sh_;
+        uch_[2] = uq_;
+        reg u64 uph_[3];
+        uph_[0] = _ups[5];
+        uph_[1] = abv_;
+        uph_[2] = _ups[3];
+        sample_hist_pick(uch_, uph_, SINGLE, s_hist, s_red64);
+        uq_ = uch_[2];
+        _ups[5] = uph_[0];
+        abv_ = uph_[1];
+        _ups[4] = (_ups[4] >> 8) | u64_pack(0, 0xFF000000);
+        if (uq_ != 0) {
+            break;
+        }
+    }
+    if (uq_ != 0) {
+        sample_select_unique_scan(SINGLE, HAS_FLOOR, _ups, s_red64);
+    }
+    if constexpr (SINGLE == 0) {
+        barrier();
+    }
+}
+macro sample_top_logprobs_prefix(off, s_meta) {
+    reg u32 v_ = 0;
+    if (lane_id() < 8) {
+        v_ = lds32(s_meta, off + lane_id());
+    }
+    reg u32 cu_ = lds32(s_meta, 8);
+    reg u32 p_ = v_;
+    warp_prefix_u32(p_, lane_id());
+    if (lane_id() < 8) {
+        sts32(s_meta, off + lane_id(), cu_ + p_ - v_);
+    }
+    if (lane_id() == 7) {
+        sts32(s_meta, 8, cu_ + p_);
+    }
+}
+macro sample_top_logprobs_sort_write(zpk23, zpk22, out_ptr, s_red64, s_meta) {
+    ureg u64 row_logits = u64_pack(zpk23[0], zpk23[1]);
+    ureg u64 shard_stride = u64_pack(zpk23[2], zpk23[3]);
+    reg u32 cnt_ = lds32(s_meta, 8);
+    if (cnt_ > zpk22[2]) {
+        cnt_ = zpk22[2];
+    }
+    for (u32 i_ = 0; i_ < cnt_; i_ += 1) {
+        for (u32 j_ = i_ + 1; j_ < cnt_; j_ += 1) {
+            reg u64 ki_ = lds64(s_red64, 10 + i_);
+            reg u64 kj_ = lds64(s_red64, 10 + j_);
+            if (kj_ > ki_) {
+                sts64(s_red64, 10 + i_, kj_);
+                sts64(s_red64, 10 + j_, ki_);
+            }
+        }
+        reg u32 tk_ = 0xFFFFFFFF - u64_lo(lds64(s_red64, 10 + i_));
+        reg f32 lg_;
+        sample_load_logit(row_logits, shard_stride, pack_u32x4(zpk22[0], zpk22[1], tk_, 0), lg_);
+        stg_k(4, out_ptr, i_ << 3, tk_);
+        stg32(ptr_add(out_ptr, (i_ << 3) + 4, 1), f32_as_u32(lg_ - u32_as_f32(zpk22[3])));
+    }
+}
+macro hd_top_lp_lane(_upt, thresh, s_red64, s_meta) {
+    if (tid_x() == 0) {
+        reg u32 pk_ = 0;
+        reg u32 vocab_ = u64_lo(_upt[4]);
+        reg u32 lim_ = u64_hi(_upt[4]);
+        for (ureg u32 tok_ = 0; tok_ < vocab_; tok_ += 1) {
+            reg f32 lg_;
+            sample_load_logit(_upt[0], _upt[1], pack_u32x4(u64_lo(_upt[3]), u64_hi(_upt[3]), tok_, 0), lg_);
+            reg u64 ky_;
+            sample_key_u64(lg_, tok_, ky_);
+            if (ky_ >= thresh && pk_ < lim_) {
+                sts64(s_red64, 10 + pk_, ky_);
+                pk_ += 1;
+            }
+        }
+        sts32(s_meta, 8, pk_);
+        sample_top_logprobs_sort_write(pack_u32x4(u64_lo(_upt[0]), u64_hi(_upt[0]), u64_lo(_upt[1]), u64_hi(_upt[1])),
+            pack_u32x4(u64_lo(_upt[3]), u64_hi(_upt[3]), lim_, u64_lo(_upt[5])), _upt[2], s_red64, s_meta);
+    }
+}
+macro hd_top_lp_cta(_upt, thresh, s_red64, s_meta) {
+    reg u32 vocab_ = u64_lo(_upt[4]);
+    reg u32 lim_ = u64_hi(_upt[4]);
+    if (tid_x() == 0) {
+        sts32(s_meta, 8, 0);
+    }
+    barrier();
+    for (ureg u32 base_ = 0; base_ < vocab_; base_ += 256) {
+        reg u32 tok_ = base_ + tid_x();
+        reg u32 keep_ = 0;
+        reg u64 ky_ = 0;
+        if (tok_ < vocab_) {
+            reg f32 lg_;
+            sample_load_logit(_upt[0], _upt[1], pack_u32x4(u64_lo(_upt[3]), u64_hi(_upt[3]), tok_, 0), lg_);
+            sample_key_u64(lg_, tok_, ky_);
+            keep_ = (ky_ >= thresh) ? 1 : 0;
+        }
+        reg u32 mk_ = ballot(keep_ != 0);
+        reg u32 lo_ = popc(mk_ & ((1 << lane_id()) - 1));
+        if (lane_id() == 0) {
+            sts32(s_meta, warp_id(), popc(mk_));
+        }
+        barrier();
+        if (warp_id() == 0) {
+            sample_top_logprobs_prefix(0, s_meta);
+        }
+        barrier();
+        if (keep_ != 0 && lds32(s_meta, warp_id()) + lo_ < lim_) {
+            sts64(s_red64, 10 + lds32(s_meta, warp_id()) + lo_, ky_);
+        }
+        barrier();
+    }
+    if (tid_x() == 0) {
+        sample_top_logprobs_sort_write(pack_u32x4(u64_lo(_upt[0]), u64_hi(_upt[0]), u64_lo(_upt[1]), u64_hi(_upt[1])),
+            pack_u32x4(u64_lo(_upt[3]), u64_hi(_upt[3]), lim_, u64_lo(_upt[5])), _upt[2], s_red64, s_meta);
+    }
+    barrier();
+}
+@export macro sample_top_logprobs(SINGLE, _upt, s_hist, s_red64, s_meta) {
+    reg u64 ups_[9];
+    lin_set_quad(ups_, _upt[0], _upt[1], 0, u32_to_u64(u64_hi(_upt[4])));
+    ups_[4] = 0;
+    ups_[5] = 0;
+    ups_[6] = _upt[3];
+    ups_[7] = u64_pack(u64_lo(_upt[4]), 0);
+    ups_[8] = 0;
+    sample_select_u64(SINGLE, 0, ups_, s_hist, s_red64);
+    if constexpr (SINGLE == 1) {
+        hd_top_lp_lane(_upt, ups_[5], s_red64, s_meta);
+    }
+    else {
+        hd_top_lp_cta(_upt, ups_[5], s_red64, s_meta);
+    }
+}
+macro hd_smax_pass(_uc, SINGLE, row_logits, shard_stride, s_redf) {
+    reg f32 mx_ = u32_as_f32(0xFF800000);
+    ureg u32 step_ = (SINGLE == 1) ? 1 : 256;
+    ureg u32 lim_ = ((SINGLE == 0 || tid_x() == 0) && _uc[3] != 0) ? _uc[2] : 0;
+    for (ureg u32 b_ = 0; b_ < lim_; b_ += step_ * 2) {
+        reg f32 lg_[2];
+        reg u32 v_[2];
+        reg u32 uc2_[6];
+        lin_set_quad(uc2_, _uc[0], _uc[1], b_ + tid_x(), step_);
+        uc2_[4] = _uc[2];
+        uc2_[5] = f32_as_u32(mx_);
+        sample_load_logit_pair(uc2_, row_logits, shard_stride, lg_, v_);
+        maxf_to(mx_, maxf(lg_[0], lg_[1]));
+    }
+    if (_uc[3] != 0) {
+        sample_block_reduce_f32(SINGLE, 1, mx_, s_redf, mx_);
+    }
+    _uc[5] = f32_as_u32(mx_);
+}
+macro hd_slse_pass(_uc, SINGLE, row_logits, shard_stride, s_redf) {
+    reg f32 mx_ = u32_as_f32(_uc[5]);
+    reg f32 sm_ = 0.0f;
+    ureg u32 step_ = (SINGLE == 1) ? 1 : 256;
+    ureg u32 lim_ = (SINGLE == 0 || tid_x() == 0) ? _uc[2] : 0;
+    for (ureg u32 b_ = 0; b_ < lim_; b_ += step_ * 2) {
+        reg f32 lg_[2];
+        reg u32 v_[2];
+        reg u32 uc2_[6];
+        lin_set_quad(uc2_, _uc[0], _uc[1], b_ + tid_x(), step_);
+        uc2_[4] = _uc[2];
+        uc2_[5] = 0;
+        sample_load_logit_pair(uc2_, row_logits, shard_stride, lg_, v_);
+        unroll (u_ = 0..2) {
+            if (v_[u_] != 0) {
+                reg f32 ex_;
+                exp_exact_f32(lg_[u_] - mx_, ex_);
+                sm_ += ex_;
+            }
+        }
+    }
+    sample_block_reduce_f32(SINGLE, 0, sm_, s_redf, sm_);
+    reg f32 ln_;
+    log_exact_f32(sm_, ln_);
+    _uc[6] = f32_as_u32(mx_ + ln_);
+}
+@export macro sample_max_lse(_uc, SINGLE, row_logits, shard_stride, s_redf) {
+    hd_smax_pass(_uc, SINGLE, row_logits, shard_stride, s_redf);
+    _uc[6] = _uc[5];
+    if (_uc[4] != 0) {
+        hd_slse_pass(_uc, SINGLE, row_logits, shard_stride, s_redf);
+    }
+}
+@export macro sample_pick_nucleus(_uc, _up, SINGLE, s_hist, s_red64) {
+    reg u64 flr_io = _up[2];
+    ureg u32 step_ = (SINGLE == 1) ? 1 : 256;
+    reg u64 tot_ = 0;
+    for (ureg u32 b_ = 0; b_ < ((SINGLE == 0 || tid_x() == 0) ? _uc[2] : 0); b_ += step_) {
+        reg u32 tk_ = b_ + tid_x();
+        if (tk_ < _uc[2]) {
+            reg f32 lg_;
+            sample_load_logit(_up[0], _up[1], pack_u32x4(_uc[0], _uc[1], tk_, 0), lg_);
+            reg u64 ky_;
+            sample_key_u64(lg_, tk_, ky_);
+            if (ky_ >= flr_io) {
+                reg u64 ms_;
+                sample_mass_u64(lg_, u32_as_f32(_uc[5]), u32_as_f32(_uc[3]), ms_);
+                tot_ += ms_;
+            }
+        }
+    }
+    sample_block_reduce_u64(SINGLE, 0, tot_, s_red64, tot_);
+    reg u64 tgt_;
+    sample_target_u64(tot_, u32_as_f32(_uc[4]), tgt_);
+    reg u64 ups_[9];
+    lin_set_quad(ups_, _up[0], _up[1], flr_io, tgt_);
+    ups_[4] = 0;
+    ups_[5] = 0;
+    ups_[6] = u64_pack(_uc[0], _uc[1]);
+    ups_[7] = u64_pack(_uc[2], 1);
+    ups_[8] = u64_pack(_uc[5], _uc[3]);
+    sample_select_u64(SINGLE, 1, ups_, s_hist, s_red64);
+    _up[2] = (ups_[5] > flr_io) ? ups_[5] : flr_io;
+}
+@export macro sample_pick_greedy(_uc, SINGLE, row_logits, shard_stride, out_best) {
+    ureg u32 lim_ = (SINGLE == 0 || _uc[3] == 0) ? _uc[2] : 0;
+    for (ureg u32 b_ = 0; b_ < lim_; b_ += _uc[4] * 2) {
+        reg u32 tk_ = b_ + _uc[3];
+        reg f32 lg_[2];
+        reg u32 v_[2];
+        reg u32 uc2_[6];
+        lin_set_quad(uc2_, _uc[0], _uc[1], tk_, _uc[4]);
+        uc2_[4] = _uc[2];
+        uc2_[5] = 0;
+        sample_load_logit_pair(uc2_, row_logits, shard_stride, lg_, v_);
+        unroll (u_ = 0..2) {
+            if (v_[u_] != 0) {
+                reg u64 ky_;
+                sample_key_u64(lg_[u_], tk_ + u_ * _uc[4], ky_);
+                out_best = (ky_ > out_best) ? ky_ : out_best;
+            }
+        }
+    }
+}
+@export macro hd_pick_gumbel(SINGLE, _uc, _up, flr, out_best) {
+    ureg u32 step_ = (SINGLE == 1) ? 1 : 256;
+    for (ureg u32 b_ = 0; b_ < ((SINGLE == 0 || tid_x() == 0) ? _uc[2] : 0); b_ += step_) {
+        reg u32 tk_ = b_ + tid_x();
+        if (tk_ < _uc[2]) {
+            reg f32 lg_;
+            sample_load_logit(_up[0], _up[1], pack_u32x4(_uc[0], _uc[1], tk_, 0), lg_);
+            reg u64 ky_;
+            sample_key_u64(lg_, tk_, ky_);
+            if (ky_ >= flr) {
+                reg f32 gn_;
+                gumbel_noise_f32(_up[2], _uc[7], tk_, gn_);
+                reg u64 gk_;
+                sample_key_u64(fma(lg_, u32_as_f32(_uc[4]), gn_), tk_, gk_);
+                out_best = (gk_ > out_best) ? gk_ : out_best;
+            }
+        }
+    }
+}
+@export macro hd_pick_topk_flr(SINGLE, _uc, _up, s_hist, s_red64) {
+    _up[3] = 0;
+    if (_uc[6] != 0 && _uc[6] < _uc[2]) {
+        reg u64 ups_[9];
+        lin_set_quad(ups_, _up[0], _up[1], 0, u32_to_u64(_uc[6]));
+        set_mid_quad(ups_, 0, 0, u64_pack(_uc[0], _uc[1]), u64_pack(_uc[2], 0));
+        ups_[8] = 0;
+        sample_select_u64(SINGLE, 0, ups_, s_hist, s_red64);
+        _up[3] = ups_[5];
+    }
+}

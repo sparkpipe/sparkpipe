@@ -164,17 +164,17 @@ macro mgemm_kda_guard_pipe(TILE_M, sbase, aw_ptr, dims, acc_g) {
         mgemm_kda_guard_iss(TILE_M, ab_sm_m, ab_src, pack_u32x4((kt + 1 << 6) + c0_e < dims[2] ? 1 : 0, sp_, kt
             + 1, 0));
         sp_ = sp_ ^ st_b;
-        wait_one();
+        wait_depbar(1);
         reg u32x2 ss_;
-        seed_pair(sc_, st_b, ss_);
+        set_pair(ss_, sc_, st_b);
         mgemm_kda_guard_kstep(TILE_M / 16, ss_, a_off, bg_off, acc_g);
         sc_ = ss_.x;
         sync_when(kt + 2 < k_tiles);
     }
     if (k_tiles > 0) {
-        wait_zero();
+        wait_depbar(0);
         reg u32x2 ss_;
-        seed_pair(sc_, st_b, ss_);
+        set_pair(ss_, sc_, st_b);
         mgemm_kda_guard_kstep(TILE_M / 16, ss_, a_off, bg_off, acc_g);
     }
     depbar_le(0);
@@ -199,7 +199,7 @@ macro mgemm_store_flt_pair(sc_b, r, tc_rem, vp) {
         stg32(dst_, vp.x);
     }
     if ((al_ ? tc_rem.y : 1) > 1) {
-        emit_word(dst_, 1, vp.y);
+        stg32_g(dst_, 1, vp.y);
     }
 }
 macro mgemm_kda_st_proj(CFG, args2, r0_c0, pr, acc_g) {
@@ -228,17 +228,17 @@ macro mgemm_kda_st_proj(CFG, args2, r0_c0, pr, acc_g) {
     reg u32 tile_idx = ctaid_x();
     reg u32 tc = 0;
     reg u64 aw[2];
-    seed_pair(0, 0, aw);
+    set_pair(aw, 0, 0);
     dims[4] = 0;
     if constexpr (MODE == 0) {
-        rq_set_quad(dims, tile_idx * TILE_N, rows1, in_dim1, out_dim1);
-        seed_pair(act1, weight1, aw);
+        lin_set_quad(dims, tile_idx * TILE_N, rows1, in_dim1, out_dim1);
+        set_pair(aw, act1, weight1);
     }
     else if constexpr (MODE == 1) {
         reg u32x4 plp;
         mgemm_kda_part(args2, tile_idx, plp, aw[1]);
         part = plp[0];
-        rq_set_quad(dims, plp[1] * TILE_N, param_u32(args2, 104), k_dim2, plp[2]);
+        lin_set_quad(dims, plp[1] * TILE_N, param_u32(args2, 104), k_dim2, plp[2]);
         dims[4] = k_dim2 >> 6;
         aw[0] = param_u64(args2, 24);
     } else {
@@ -253,7 +253,7 @@ macro mgemm_kda_st_proj(CFG, args2, r0_c0, pr, acc_g) {
         u32_divmod(param_u32(args3, 92) * (ctaid_y() + 1), param_u32(args3, 96), ke, kr);
         dims[4] = ke - kb;
         guard_cta(dims[4] == 0);
-        rq_set_quad(dims, (tile_idx - (part == 0 ? param_u32(args3, 36) : param_u32(args3, 76))) * TILE_N,
+        lin_set_quad(dims, (tile_idx - (part == 0 ? param_u32(args3, 36) : param_u32(args3, 76))) * TILE_N,
             param_u32(args3, 100), param_u32(args3, 104), part == 0 ? param_u32(args3, 24) : param_u32(args3, 64));
         tc = param_u32(args3, 88);
         aw[0] = ptr_add(param_u64(args3, 112), kb << 6, 2);
@@ -352,7 +352,7 @@ macro mgemm_situ_pair(out_ptr, rcc, gu, betas) {
         reg u64 g_src = ptr_add(ptr_add(scratch1, row, channels1 << 3), col, 4);
         reg u64 u_src = ptr_add(g_src, channels1, 4);
         reg f32x4 gu;
-        clear_fvec(gu);
+        clear_uvec(1, gu);
         for (u32 sk = 0; sk < split_k1; sk += 1) {
             reg u32x2 gv = ldg64_stream(ptr_add(g_src, sk * rows1, channels1 << 3));
             reg u32x2 uv = ldg64_stream(ptr_add(u_src, sk * rows1, channels1 << 3));
@@ -447,7 +447,7 @@ macro mgemm_pref_run(CFG, act_ptr, w_ptr, dims, acc_g) {
     reg u64 w_ptr = 0;
     mgemm_kda_part(args, mn.y, plp, w_ptr);
     reg u32 dims[7];
-    rq_set_quad(dims, mn.x << 7, plp.y << 7, rows, k_dim);
+    lin_set_quad(dims, mn.x << 7, plp.y << 7, rows, k_dim);
     dims[4] = plp.z;
     reg f32x4 acc_g[16];
     mgemm_pref_run(128 << 21 | 128 << 11 | 16 << 6 | 5 << 3 | 6, param_u64(args, 24), w_ptr, dims, acc_g);
@@ -464,7 +464,7 @@ macro mgemm_pref_run(CFG, act_ptr, w_ptr, dims, acc_g) {
     mgemm_band_tile(8, ctaid_x(), rows + 63 >> 6, tiles0 + (router_n + 63 >> 6), mn);
     reg u32 part = mn.y < tiles0 ? 0 : 1;
     reg u32 dims[7];
-    rq_set_quad(dims, mn.x << 6, (part == 0 ? mn.y : mn.y - tiles0) << 6, rows, k_dim);
+    lin_set_quad(dims, mn.x << 6, (part == 0 ? mn.y : mn.y - tiles0) << 6, rows, k_dim);
     dims[4] = part == 0 ? down_n : router_n;
     reg f32x4 acc_g[4];
     mgemm_pref_run(64 << 21 | 64 << 11 | 4 << 6 | 4 << 3 | 5, activation, part == 0 ? w_down : w_router, dims,
@@ -530,7 +530,7 @@ macro mgemm_add_step(DO_PREF, sc_off, ab_off, ab_cur_nxt, acc) {
     mgemm_add_load(sc_off, 1, ab_off, a1, b1);
     reg u32x4 a0[2];
     reg u32x4 b0[4];
-    seed_pair(ab_cur_nxt[0], ab_cur_nxt[1], a0);
+    set_pair(a0, ab_cur_nxt[0], ab_cur_nxt[1]);
     unroll (j = 0..4) {
         b0[j] = ab_cur_nxt[2 + j];
     }
@@ -538,10 +538,10 @@ macro mgemm_add_step(DO_PREF, sc_off, ab_off, ab_cur_nxt, acc) {
     mgemm_zero_vec(1, au_);
     qmma_mma_step(0, 2, 4, a0, b0, b0, acc, au_);
     if constexpr (DO_PREF == 1) {
-        wait_one();
+        wait_depbar(1);
         qmma_adv_stage(3, 16384, sc_off);
         mgemm_add_load(sc_off, 0, ab_off, a0, b0);
-        seed_pair(a0[0], a0[1], ab_cur_nxt);
+        set_pair(ab_cur_nxt, a0[0], a0[1]);
         unroll (j = 0..4) {
             ab_cur_nxt[2 + j] = b0[j];
         }
@@ -604,9 +604,9 @@ macro mgemm_add_issue(sp_off, ab_sm, ab_src, am_bm, k_idx) {
         ldgdepbar();
         qmma_adv_stage(3, 16384, sp_);
     }
-    wait_one();
+    wait_depbar(1);
     mgemm_add_load(sc_, 0, ab_off, a0, b0);
-    seed_pair(a0[0], a0[1], ab_f);
+    set_pair(ab_f, a0[0], a0[1]);
     unroll (j = 0..4) {
         ab_f[2 + j] = b0[j];
     }

@@ -1,0 +1,739 @@
+import "stdlib/codecs.skl2";
+import "stdlib/rq_quant_ops.skl2";
+import "stdlib/math.skl2";
+import "kernels/head_pool_util.skl2";
+const BLOCK = 256;
+import "stdlib/head_cert_ops.skl2";
+import "stdlib/head_sample_ops.skl2";
+import "stdlib/head_proj_ops.skl2";
+import "stdlib/head_draft_ops.skl2";
+
+macro draft_ds41_sample_pick(_up, bef, stoks, svals, s_b) {
+    reg u32 rk_ = (warp_id() << 5) + lane_id();
+    reg u32 topk_ = ldg32_persist(_up[0]);
+    reg u32 keep_ = (rk_ == 0) ? 1 : 0;
+    reg u32 n_ok_ = 1;
+    if (u32_as_f32(u64_hi(_up[3])) > 0.0f) {
+        n_ok_ = (lds32(bef, rk_) < u32_as_f32(u64_hi(_up[3]))) ? 1 : 0;
+    }
+    if ((n_ok_ & ((topk_ == 0) ? 1 : ((rk_ < topk_) ? 1 : 0))) != 0) {
+        keep_ = 1;
+    }
+    reg f32 sc_ = u32_as_f32(0xFF800000);
+    if (keep_ != 0) {
+        reg f32 gn_;
+        gumbel_noise_f32(ldg64_u64(_up[1]), ldg32_persist(_up[2]) + u64_lo(_up[3]), lds32(stoks, rk_), gn_);
+        sc_ = lds32(svals, rk_) + gn_;
+    }
+    reg u64 kk_;
+    draft_sample_key(sc_, rk_, kk_);
+    subwarp_max_u64(32, kk_);
+    if (lane_id() == 0) {
+        sts64(s_b, warp_id(), kk_);
+    }
+    }
+@concept(head) @pdl template kernel[1024, 64] hd__k7_tpl<M>(u64* seed_ptr, u32* pos0_ptr, u32* topk_ptr,
+    f32* invt_ptr, f32* nuc_ptr, f32* row, u32* candidates, f32* partials, u32* p_toks, u32* p_alt_toks,
+        f32* p_alt_sc, u32 step, u32 blocks) {
+    shared f32 vals[64];
+    shared u32 toks[64];
+    shared f32 svals[64];
+    shared u32 stoks[64];
+    shared f32 red[32];
+    shared f32 bef[64];
+    shared u64 s_b[2];
+    acqbulk();
+    reg u32 tid = tid_x();
+    reg f32 inv_t = u32_as_f32(ldg32_persist(invt_ptr));
+    reg f32 nuc = u32_as_f32(ldg32_persist(nuc_ptr));
+    
+    if (tid < 64) {
+        reg u32 q28_tk_;
+    ldp32_g(q28_tk_, candidates, tid);
+        sts32(toks, tid, q28_tk_);
+        sts32(vals, tid, u32_as_f32(ldg32_persist(ptr_add(row, q28_tk_, 4))) * inv_t);
+    }
+    barrier();
+    if (tid < 64) {
+        reg f32 q28_v_ = lds32(vals, tid);
+        reg u32 q28_t_ = lds32(toks, tid);
+        reg u32 q28_rk_ = 0;
+        for (u32 q28_o_ = 0; q28_o_ < 64; q28_o_ += 1) {
+            reg f32 q28_ov_ = lds32(vals, q28_o_);
+            if (q28_ov_ > q28_v_ || (q28_ov_ == q28_v_ && lds32(toks, q28_o_) < q28_t_)) {
+                q28_rk_ = q28_rk_ + 1;
+            }
+        }
+        sts32(svals, q28_rk_, q28_v_);
+        sts32(stoks, q28_rk_, q28_t_);
+    }
+    barrier();
+    reg f32 top = lds32(svals, 0);
+    reg f32 lsum;
+    draft_partials_exp_sum(partials, blocks, top, 1024, lsum);
+    reg f32 sum = 0.0f;
+    block_reduce_sum_1024(lsum, red, warp_id(), lane_id(), sum);
+    if (tid == 0) {
+        reg f32 run = 0.0f;
+        reg f32 inv_s;
+        rcp_nr1_f32(sum, inv_s);
+        for (u32 r = 0; r < 64; r += 1) {
+            reg f32 ex;
+            exp_exact_f32(lds32(svals, r) - top, ex);
+            reg f32 pr;
+            div_nr1_f32(ex, sum, inv_s, pr);
+            sts32(bef, r, run);
+            run = run + pr;
+        }
+    }
+    barrier();
+    if (warp_id() < 2) {
+        reg u64 _up65[4];
+        lin_set_quad(_up65, topk_ptr, seed_ptr, pos0_ptr, u64_pack(step, f32_as_u32(nuc)));
+        draft_ds41_sample_pick(_up65, bef, stoks, svals, s_b);
+    }
+    barrier();
+    if (tid == 0) {
+        reg u64 k0 = lds64(s_b, 0);
+        reg u64 k1 = lds64(s_b, 1);
+        reg u32 win = 0xFFFFFFFF - u64_lo((k1 > k0) ? k1 : k0);
+        reg u32 runr = (win == 0) ? 1 : 0;
+        stg32_g(p_toks, step, lds32(stoks, win));
+        stg32_g(p_alt_toks, step, lds32(stoks, runr));
+        reg f32 alt_sc;
+        draft_exp_div_f32(lds32(svals, runr) - top, sum, alt_sc);
+        stgf32_g(p_alt_sc, step, alt_sc);
+        }
+    preexit();
+    }
+@concept(head) @pdl template kernel[256, 64] hd__k8_tpl<M>(u32* anchor_ptr, u32* greedy_ptr, u32* tree_ptr,
+    u64* p_keys, u64* p_alt_keys, u32* p_toks, f32* p_sc, u32* p_alt_toks, f32* p_alt_sc, u32* hidden,
+        u32* m_embed, u32* weight, f32* partials, u32 blocks) {
+    shared f32 red[8];
+    acqbulk();
+    reg u32 slot = ctaid_x();
+    reg u32 tid = tid_x();
+    reg u32 greedy = ldg32_persist(greedy_ptr);
+    reg u32 prev = 0;
+    reg u32 _uc60[3];
+    _uc60[0] = slot;
+    _uc60[1] = greedy;
+    _uc60[2] = prev;
+    draft_ds41_prev_tok(_uc60, anchor_ptr, p_keys, p_toks);
+    prev = _uc60[2];
+    reg f32 ldot = 0.0f;
+    draft_conf_dot(pack_u32x4(u64_lo(hidden), u64_hi(hidden), u64_lo(m_embed), u64_hi(m_embed)), weight,
+        pack_u32x4(slot, prev, 5120, 256), 256, ldot);
+    reg f32 dot = 0.0f;
+    block_reduce_sum_exact(ldot, red, warp_id(), lane_id(), dot);
+    if (tid == 0) {
+        reg f32 sg;
+        sigmoid_exact_f32(dot, sg);
+        stgf32_g(p_sc, slot, sg);
+    }
+    if (greedy != 0) {
+        reg u64 pk;
+    ldg_k(4, pk, p_keys, slot);
+        if (ldg32_persist(tree_ptr) != 0) {
+            reg u64 ak;
+    ldg_k(4, ak, p_alt_keys, slot);
+            reg f32 top;
+            draft_key_f32(pk, top);
+            reg f32 alt;
+            draft_key_f32(ak, alt);
+            reg f32 lsum;
+            draft_partials_exp_sum(ptr_add(partials, slot * (blocks << 1), 4), blocks, top, 256, lsum);
+            barrier();
+            reg f32 sum = 0.0f;
+            block_reduce_sum_exact(lsum, red, warp_id(), lane_id(), sum);
+            if (tid == 0) {
+                stg32_g(p_toks, slot, 0xFFFFFFFF - u64_lo(pk));
+                stg32_g(p_alt_toks, slot, 0xFFFFFFFF - u64_lo(ak));
+                reg f32 alt_sc;
+                draft_exp_div_f32(alt - top, sum, alt_sc);
+                stgf32_g(p_alt_sc, slot, alt_sc);
+            }
+        } else if (tid == 0) {
+            stg32_g(p_toks, slot, 0xFFFFFFFF - u64_lo(pk));
+            stg32_g(p_alt_toks, slot, 0);
+            stg32_g(p_alt_sc, slot, 0);
+        }
+        }
+    preexit();
+    }
+@concept(head) @pdl template kernel[256, 48] hd__k9_tpl<M>(u32* greedy_ptr, f32* invt_ptr, u32* bfork, u32* blen,
+    u32* btoks, f32* bsc, u64* bkeys, f32* partials, u32 offset, u32 drafts, u32 blocks) {
+    shared f32 red[8];
+    acqbulk();
+    reg u32 br = ctaid_x();
+    reg u32 fk;
+    ldp32_g(fk, bfork, br);
+    if (fk < drafts && fk + offset < drafts) {
+        reg f32 sc = 1.0f;
+        if (ldg32_persist(greedy_ptr) == 0) {
+            sc = u32_as_f32(ldg32_persist(invt_ptr));
+        }
+        reg u64 key;
+    ldg_k(4, key, bkeys, br);
+        reg f32 kv;
+        draft_key_f32(key, kv);
+        reg f32 lsum;
+        draft_partials_exp_sum(ptr_add(partials, br * (blocks << 1), 4), blocks, kv * sc, 256, lsum);
+        reg f32 sum = 0.0f;
+        block_reduce_sum_exact(lsum, red, warp_id(), lane_id(), sum);
+        if (tid_x() == 0) {
+            reg f32 sc_o = 0.0f;
+            if (sum > 0.0f) {
+                rcp_nr2_f32(sum, sc_o);
+            }
+            stg32_g(btoks, br * 3 + offset, 0xFFFFFFFF - u64_lo(key));
+            stgf32_g(bsc, br * 3 + offset, sc_o);
+            stg32_g(blen, br, offset + 1);
+            stg_k(2, bkeys, br, 0);
+        }
+        }
+    preexit();
+    }
+@concept(head) @pdl template kernel[256, 64] hd__k10_tpl<M>(u32* logits, u32* candidates, f32* unary, f32* tail,
+    u32 vocab) {
+    shared f32 s_red[8];
+    shared u32 s_tok[16];
+    shared f32 s_val[16];
+    acqbulk();
+    reg u32 step = ctaid_x();
+    reg u32 tid = tid_x();
+    reg u64 row = ptr_add(logits, mul_wide_u32(step, vocab), 2);
+    reg f32 lmax = u32_as_f32(0xFF800000);
+    ureg u32 v8 = ((row[0] & 15) == 0) ? (vocab >> 3) : 0;
+    pipeline(2) for (u32 v = tid; v < v8; v += 256) {
+        reg u32x4 rv = ldg128_persist(ptr_add(row, v, 16));
+        unroll (k = 0..4) {
+            maxf_to(lmax, maxf(bf16_lo(rv[k]), bf16_hi(rv[k])));
+        }
+    }
+    for (u32 i = (v8 << 3) + tid; i < vocab; i += 256) {
+        maxf_to(lmax, bf16_lo(ldg16_persist(ptr_add(row, i, 2))));
+    }
+    reg f32 rmax = 0.0f;
+    block_reduce_max_exact(lmax, s_red, warp_id(), lane_id(), rmax);
+    barrier();
+    reg f32 lsum = 0.0f;
+    pipeline(2) for (u32 v = tid; v < v8; v += 256) {
+        reg u32x4 rv = ldg128_persist(ptr_add(row, v, 16));
+        unroll (k = 0..4) {
+            reg f32 e0 = 0.0f;
+            reg f32 e1 = 0.0f;
+            exp_exact_f32(bf16_lo(rv[k]) - rmax, e0);
+            exp_exact_f32(bf16_hi(rv[k]) - rmax, e1);
+            lsum = lsum + e0 + e1;
+        }
+    }
+    for (u32 i = (v8 << 3) + tid; i < vocab; i += 256) {
+        reg f32 ex;
+        exp_exact_f32(bf16_lo(ldg16_persist(ptr_add(row, i, 2))) - rmax, ex);
+        lsum = lsum + ex;
+    }
+    reg f32 rsum = 0.0f;
+    block_reduce_sum_exact(lsum, s_red, warp_id(), lane_id(), rsum);
+    reg f32 lrsum;
+    log_exact_f32(rsum, lrsum);
+    reg f32 total = rmax + lrsum;
+    if (tid < 16) {
+        reg u32 tk = ldg32_persist(ptr_add(candidates, (step << 4) + tid, 4));
+        sts32(s_tok, tid, tk);
+        sts32(s_val, tid, bf16_lo(ldg16_persist(ptr_add(row, tk, 2))));
+    }
+    barrier();
+    if (tid == 0) {
+        for (u32 i = 0; i < 16; i += 1) {
+            reg u32 best = i;
+            reg f32 bv = lds32(s_val, i);
+            reg u32 bt = lds32(s_tok, i);
+            for (u32 j = i + 1; j < 16; j += 1) {
+                reg f32 jv = lds32(s_val, j);
+                reg u32 jt = lds32(s_tok, j);
+                if (jv > bv || (jv == bv && jt < bt)) {
+                    best = j;
+                    bv = jv;
+                    bt = jt;
+                }
+            }
+            if (best != i) {
+                sts32(s_val, best, lds32(s_val, i));
+                sts32(s_tok, best, lds32(s_tok, i));
+                sts32(s_val, i, bv);
+                sts32(s_tok, i, bt);
+            }
+            }
+        reg f32 tmax = u32_as_f32(0xFF800000);
+        reg f32 tsum = 0.0f;
+        for (u32 i = 0; i < 16; i += 1) {
+            reg f32 vi = lds32(s_val, i);
+            stg32_g(candidates, (step << 4) + i, lds32(s_tok, i));
+            stgf32_g(unary, (step << 4) + i, vi);
+            maxf_to(tmax, vi);
+        }
+        for (u32 i = 0; i < 16; i += 1) {
+            reg f32 ex;
+            exp_exact_f32(lds32(s_val, i) - tmax, ex);
+            tsum = tsum + ex;
+        }
+        reg f32 lts;
+        log_exact_f32(tsum, lts);
+        reg f32 er;
+        exp_exact_f32((tmax + lts) - total, er);
+        reg f32 lp = 0.0f;
+        log1p_exact_f32(0.0f - minf(er, 0.9999999f), lp);
+        stgf32_g(tail, step, total + lp);
+        }
+    preexit();
+    }
+macro draft_prev_cand16(row, slot, anchor_ptr, candidates, out_tok) {
+    out_tok = ldg32_persist((row == 0) ? anchor_ptr : ptr_add(candidates, ((row - 1) << 4) + slot, 4));
+}
+@concept(head) @pdl template kernel[256, 48] hd__k11_tpl<M>(u32* anchor_ptr, u32* candidates, f32* unary,
+    u32* sel_hidden, u32* preds, u32* succs, f32* edges) {
+    shared f32 gate[256];
+    acqbulk();
+    reg u32 step = ctaid_x() >> 4;
+    reg u32 pslot = ctaid_x() & 15;
+    reg u32 tid = tid_x();
+    if (step != 0 || pslot == 0) {
+        reg u32 ptok;
+        draft_prev_cand16(step, pslot, anchor_ptr, candidates, ptok);
+        sts32(gate, tid, bf16_lo(ldg16_persist(ptr_add(preds, (ptok << 8) + tid, 2)))
+            * bf16_lo(ldg16_persist(ptr_add(sel_hidden, (step << 8) + tid, 2))));
+        barrier();
+        for (u32 c = warp_id(); c < 16; c += 8) {
+            reg u32 stok = ldg32_persist(ptr_add(candidates, (step << 4) + c, 4));
+            reg f32 dot = 0.0f;
+            hd__m2_smem(gate, 0, ptr_add(succs, stok << 8, 2), 256, dot);
+            if (lane_id() == 0) {
+                stgf32_g(edges, (((step << 4) + pslot) << 4) + c, u32_as_f32(ldg32_persist(ptr_add(unary,
+                    (step << 4) + c, 4))) + dot);
+            }
+            }
+            }
+    preexit();
+    }
+macro draft_load_walk_cfg(_upw, wc, fc, seed) {
+    acqbulk();
+    wc[0] = lane_id();
+    wc[1] = wc[0] & 15;
+    wc[5] = ldg32_persist(_upw[6]);
+    wc[3] = ldg32_persist(_upw[2]);
+    seed = ldg64_u64(_upw[0]);
+    wc[2] = ldg32_persist(_upw[1]);
+    wc[4] = ldg32_persist(_upw[3]);
+    fc[0] = u32_as_f32(ldg32_persist(_upw[4]));
+    fc[1] = u32_as_f32(ldg32_persist(_upw[5]));
+}
+macro draft_subwarp16_argmax_sum(val, lane, out_top, out_sum, out_lane) {
+    out_top = val;
+    subwarp16_max_f32(out_top);
+    reg u64 bk_;
+    draft_sample_key(val, lane, bk_);
+    subwarp_max_u64(16, bk_);
+    out_sum = 0.0f;
+    exp_exact_f32(val - out_top, out_sum);
+    subwarp16_sum_f32(out_sum);
+    out_lane = 0xFFFFFFFF - u64_lo(bk_);
+}
+@concept(head) @pdl template kernel[32, 64] hd__k12_tpl<M>(u64* seed_ptr, u32* pos0_ptr, u32* greedy_ptr,
+    u32* topk_ptr, f32* invt_ptr, f32* nuc_ptr, u32* tree_ptr, u32* candidates, f32* tail, f32* edges, u32* p_toks,
+        f32* p_sc, u32* p_btoks, f32* p_bsc) {
+    reg u32 wc[6];
+    reg f32 fc[2];
+    reg u64 seed = 0;
+    reg u64 _upw0[8];
+    lin_set_quad(_upw0, seed_ptr, pos0_ptr, greedy_ptr, topk_ptr);
+    set_mid_quad(_upw0, invt_ptr, nuc_ptr, tree_ptr, 0);
+    draft_load_walk_cfg(_upw0, wc, fc, seed);
+    reg u32 prev = 0;
+    for (u32 step = 0; step < 7; step += 1) {
+        reg f32 rval = u32_as_f32(ldg32_persist(ptr_add(edges, (((step << 4) + prev) << 4) + wc[1], 4)));
+        reg u32 ctok = ldg32_persist(ptr_add(candidates, (step << 4) + wc[1], 4));
+        reg f32 rmax = rval;
+        subwarp16_max_f32(rmax);
+        reg f32 rsum;
+        exp_exact_f32(rval - rmax, rsum);
+        subwarp16_sum_f32(rsum);
+        reg f32 lrs;
+        log_exact_f32(rsum, lrs);
+        reg f32 norm;
+        logaddexp_f32(rmax + lrs, u32_as_f32(ldg32_persist(ptr_add(tail, step, 4))), norm);
+        reg u32 choice = 0;
+        reg u32 dummy_r = 0;
+        reg f32 dummy_p = 0.0f;
+        if (wc[3] != 0) {
+            reg u64 kk;
+            draft_sample_key(rval, wc[1], kk);
+            subwarp_max_u64(16, kk);
+            choice = 0xFFFFFFFF - u64_lo(kk);
+        } else {
+            draft_subwarp16_sample(rval * fc[0], ctok, wc[1], seed, wc[2] + step, fc[1], wc[4], choice, dummy_p,
+                dummy_r, dummy_p);
+        }
+        reg u64 rk;
+        draft_sample_key((wc[1] == choice) ? u32_as_f32(0xFF800000) : rval, wc[1], rk);
+        subwarp_max_u64(16, rk);
+        reg u32 runner = 0xFFFFFFFF - u64_lo(rk);
+        reg f32 cval = shfl_idx(rval, choice);
+        reg f32 ruval = shfl_idx(rval, runner);
+        if (wc[0] == 0) {
+            reg f32 cs;
+            exp_exact_f32(cval - norm, cs);
+            reg f32 rs;
+            exp_exact_f32(ruval - norm, rs);
+            stg32_g(p_toks, step, ldg32_persist(ptr_add(candidates, (step << 4) + choice, 4)));
+            stgf32_g(p_sc, step, cs);
+            stg32_g(p_btoks, step << 2, ldg32_persist(ptr_add(candidates, (step << 4) + runner, 4)));
+            stgf32_g(p_bsc, step << 2, rs);
+        }
+        if (wc[5] != 0) {
+    reg u32 q30_bl_ = runner;
+    for (u32 q30_k_ = 1; q30_k_ < 4 && step + q30_k_ < 7; q30_k_ += 1) {
+        reg u32 q30_ns_ = step + q30_k_;
+        reg f32 q30_bv_ = u32_as_f32(ldg32_persist(ptr_add(edges, (((q30_ns_ << 4) + q30_bl_) << 4) + wc[1], 4)));
+        reg f32 q30_bm_ = 0.0f;
+        reg f32 q30_bs_ = 0.0f;
+        draft_subwarp16_argmax_sum(q30_bv_, wc[1], q30_bm_, q30_bs_, q30_bl_);
+        reg f32 q30_lbs_;
+        log_exact_f32(q30_bs_, q30_lbs_);
+        reg f32 q30_bn_;
+        logaddexp_f32(q30_bm_ + q30_lbs_, u32_as_f32(ldg32_persist(ptr_add(tail, q30_ns_, 4))), q30_bn_);
+        reg f32 q30_bbv_ = shfl_idx(q30_bv_, q30_bl_);
+        if (wc[0] == 0) {
+            reg f32 q30_bsc_;
+            exp_exact_f32(q30_bbv_ - q30_bn_, q30_bsc_);
+            stg32_g(p_btoks, (step << 2) + q30_k_, ldg32_persist(ptr_add(candidates, (q30_ns_ << 4)
+                + q30_bl_, 4)));
+            stgf32_g(p_bsc, (step << 2) + q30_k_, q30_bsc_);
+        }
+        }
+        }
+        prev = choice;
+        }
+    preexit();
+    }
+@concept(head) @pdl template kernel[256, 64] hd_ek2_tpl<_M>(u32* pooled, u32* normed, u32* head, u32* candidates) {
+    shared u32 chsn[16];
+    shared u32 toks[64];
+    shared u32 srtd[64];
+    shared f32 exct[64];
+    acqbulk();
+    reg u32 row = ctaid_x();
+    reg u32 tid = tid_x();
+    reg u64 own = ptr_add(normed, (row + 1) * 5120, 2);
+    if (tid < 64) {
+        sts32(toks, tid, ldg32_persist(ptr_add(pooled, (row << 6) + tid, 4)));
+    }
+    barrier();
+    if (tid < 64) {
+        reg u32 tv = 0;
+        reg u32 rk = 0;
+        draft_rank_u32_smem(toks, 64, tid, tv, rk);
+        sts32(srtd, rk, tv);
+    }
+    barrier();
+    for (u32 it = warp_id(); it < 64; it += 8) {
+        reg u64 wt = ptr_add(head, lds32(srtd, it) * 5120, 2);
+        reg f32 dot = 0.0f;
+        draft_q38_pool_dot(own, wt, lane_id(), dot);
+        if (lane_id() == 0) {
+            sts32(exct, it, bf16_lo(f32_to_bf16(dot)));
+        }
+    }
+    barrier();
+    draft_q38_pool_rank(exct, srtd, chsn, tid);
+    if (tid < 16) {
+        reg u32 cv = 0;
+        reg u32 rk = 0;
+        draft_rank_u32_smem(chsn, 16, tid, cv, rk);
+        stg32_g(candidates, (row << 4) + rk, cv);
+    }
+    preexit();
+}
+macro draft_q38_greedy_pick(_uc, _up, sc) {
+    reg f32 div_ = maxf(u32_as_f32(_uc[0]), 1.0e-6f);
+    reg f32 inv_d_;
+    rcp_nr1_f32(div_, inv_d_);
+    reg f32 best_ = lds32(sc, tid_x() << 4);
+    reg f32 sec_ = u32_as_f32(0xFF800000);
+    reg u32 pk_ = 0;
+    reg u32 apk_ = 1;
+    for (u32 c_ = 1; c_ < 16; c_ += 1) {
+        reg f32 v_ = lds32(sc, (tid_x() << 4) + c_);
+        if (v_ > best_) {
+            sec_ = best_;
+            apk_ = pk_;
+            best_ = v_;
+            pk_ = c_;
+        } else if (v_ > sec_) {
+            sec_ = v_;
+            apk_ = c_;
+        }
+    }
+    reg f32 tot_ = 0.0f;
+    for (u32 c_ = 0; c_ < 16; c_ += 1) {
+        reg f32 q_;
+        div_nr1_f32(lds32(sc, (tid_x() << 4) + c_) - best_, div_, inv_d_, q_);
+        reg f32 ex_;
+        exp_exact_f32(q_, ex_);
+        tot_ = tot_ + ex_;
+    }
+    reg f32 inv_t_;
+    rcp_nr2_f32(tot_, inv_t_);
+    reg f32 qs_;
+    div_nr1_f32(sec_ - best_, div_, inv_d_, qs_);
+    reg f32 exs_;
+    exp_exact_f32(qs_, exs_);
+    reg f32 ac_;
+    div_nr1_f32(exs_, tot_, inv_t_, ac_);
+    reg u32 oidx_ = (_uc[1] << 4) + tid_x();
+    stg32_g(_up[0], oidx_, pk_);
+    stg32_g(_up[1], oidx_, apk_);
+    stgf32_g(_up[2], oidx_, inv_t_);
+    stgf32_g(_up[3], oidx_, ac_);
+    }
+@concept(head) @pdl template kernel[256, 64] hd__k13_tpl<M>(u32* anchor_ptr, u32* candidates, u32* raw, f32* rms,
+    u32* query, u32* norm, u32* head, u32* tg, u32* tsv, u32* bias, u32* table, u32* alt_table, f32* conf,
+        f32* alt_conf) {
+    shared f32 msg[8192];
+    shared f32 sc[256];
+    acqbulk();
+    reg u32 row = ctaid_x();
+    reg u32 src = row + 1;
+    reg f32 scale;
+    ldpf32_g(scale, rms, src);
+    reg u32 lane = lane_id();
+    for (u32 it = warp_id(); it < 16; it += 8) {
+        reg u64 wt = ptr_add(head, ldg32_persist(ptr_add(candidates, (row << 4) + it, 4)) * 5120, 2);
+        reg f32 dot = 0.0f;
+        if (((wt[0] | raw[0] | norm[0]) & 15) == 0) {
+             
+            pipeline(2) for (u32 v = lane; v < 640; v += 32) {
+                reg u32x4 wv = ldg128_persist(ptr_add(wt, v, 16));
+                reg u32x4 rv = ldg128_persist(ptr_add((ptr_add(raw, src * 5120, 2)), v, 16));
+                reg u32x4 nv = ldg128_persist(ptr_add(norm, v, 16));
+                unroll (k = 0..4) {
+                    fma_to(dot, bf16_lo(wv[k]), bf16_lo(rv[k]) * bf16_lo(nv[k]));
+                    fma_to(dot, bf16_hi(wv[k]), bf16_hi(rv[k]) * bf16_hi(nv[k]));
+                }
+                }
+        } else {
+            for (u32 i = lane; i < 5120; i += 32) {
+                dot = fma(bf16_lo(ldg16_persist(ptr_add(wt, i, 2))), bf16_lo(ldg16_persist(ptr_add(raw, src
+                    * 5120 + i, 2))) * bf16_lo(ldg16_persist(ptr_add(norm, i, 2))), dot);
+            }
+        }
+        dot = warp_sum(dot);
+        if (lane == 0) {
+            sts32(sc, it, dot);
+        }
+        }
+    for (u32 idx = tid_x(); idx < 8192; idx += 256) {
+        reg u32 snd = idx >> 9;
+        reg u32 col = idx & 511;
+        reg u32 stok;
+        draft_prev_cand16(row, snd, anchor_ptr, candidates, stok);
+        reg u64 pr = ptr_add(tsv, stok << 10, 2);
+        reg f32 sg;
+        sigmoid_exact_f32(bf16_lo(ldg16_persist(ptr_add(query, src * 1536 + col, 2)))
+            + bf16_lo(ldg16_persist(ptr_add(pr, col, 2))) + bf16_lo(ldg16_persist(ptr_add(bias, col, 2))), sg);
+        sts32(msg, idx, sg * bf16_lo(ldg16_persist(ptr_add(pr, 512 + col, 2))));
+        }
+    barrier();
+    reg f32 b_ch = lds32(sc, lane & 15);
+    barrier();
+    for (u32 it = warp_id(); it < 256; it += 8) {
+        reg u32 snd = it >> 4;
+        reg u32 ch = it & 15;
+        reg f32 dot = 0.0f;
+        hd__m2_smem(msg, snd << 9, ptr_add(tg, ldg32_persist(ptr_add(candidates, (row << 4) + ch, 4)) << 9, 2),
+            512, dot);
+        reg f32 bv = shfl_idx(b_ch, ch);
+        if (lane == 0) {
+            sts32(sc, it, fma(scale, dot, bv));
+        }
+    }
+    barrier();
+    if (tid_x() < 16) {
+        reg u32 _uc68[2];
+        _uc68[0] = f32_as_u32(scale);
+        _uc68[1] = row;
+        reg u64 _up68[4];
+        lin_set_quad(_up68, table, alt_table, conf, alt_conf);
+        draft_q38_greedy_pick(_uc68, _up68, sc);
+    }
+    preexit();
+    }
+@concept(head) @pdl template kernel[256, 64] hd__k14_tpl<M>(u32* anchor_ptr, u32* candidates, u32* raw, f32* rms,
+    u32* query, u32* codebook, u32* snd_w, u32* val_w, u32* bias, u32* write_w, u32* norm, u32* head,
+        f32* ref_table, f32 eps) {
+    shared f32 msg[512];
+    shared f32 ref[5120];
+    shared f32 red[8];
+    acqbulk();
+    reg u32 row = ctaid_x() >> 4;
+    reg u32 snd = ctaid_x() & 15;
+    guard_cta(row == 0 && snd != 0);
+    reg u32 tid = tid_x();
+    reg u32 wid = warp_id();
+    reg u32 lane = lane_id();
+    reg u32 src = row + 1;
+    reg u32 tok;
+    draft_prev_cand16(row, snd, anchor_ptr, candidates, tok);
+    reg f32 scale;
+    ldpf32_g(scale, rms, src);
+    for (u32 i = tid; i < 1024; i += 256) {
+        sts32(ref, i, 32.0f * bf16_lo(ldg16_persist(ptr_add(codebook, (tok << 10) + i, 2))));
+    }
+    barrier();
+    for (u32 o = wid; o < 512; o += 8) {
+        reg u64 gr = ptr_add(snd_w, o << 10, 2);
+        reg u64 vr = ptr_add(val_w, o << 10, 2);
+        reg f32 g = 0.0f;
+        reg f32 v = 0.0f;
+        if (((gr[0] | vr[0]) & 15) == 0) {
+            for (u32 vi = lane; vi < 128; vi += 32) {
+                reg u32x4 gv;
+    ldg_k(1, gv, gr, vi);
+                reg u32x4 vv = ldg128_persist(ptr_add(vr, vi, 16));
+                reg f32x4 c0 = lds128(ref, vi << 3);
+                reg f32x4 c1 = lds128(ref, (vi << 3) + 4);
+                g = fma(c0[0], bf16_lo(gv[0]), fma(c0[1], bf16_hi(gv[0]), fma(c0[2], bf16_lo(gv[1]), fma(c0[3],
+                    bf16_hi(gv[1]), g))));
+                g = fma(c1[0], bf16_lo(gv[2]), fma(c1[1], bf16_hi(gv[2]), fma(c1[2], bf16_lo(gv[3]), fma(c1[3],
+                    bf16_hi(gv[3]), g))));
+                v = fma(c0[0], bf16_lo(vv[0]), fma(c0[1], bf16_hi(vv[0]), fma(c0[2], bf16_lo(vv[1]), fma(c0[3],
+                    bf16_hi(vv[1]), v))));
+                v = fma(c1[0], bf16_lo(vv[2]), fma(c1[1], bf16_hi(vv[2]), fma(c1[2], bf16_lo(vv[3]), fma(c1[3],
+                    bf16_hi(vv[3]), v))));
+                }
+        } else {
+            for (u32 i = lane; i < 1024; i += 32) {
+                reg f32 c = lds32(ref, i);
+                g = fma(c, bf16_lo(ldg16_persist(ptr_add(gr, i, 2))), g);
+                v = fma(c, bf16_lo(ldg16_persist(ptr_add(vr, i, 2))), v);
+            }
+        }
+        g = warp_sum(g);
+        v = warp_sum(v);
+        if (lane == 0) {
+            reg f32 sg;
+            sigmoid_exact_f32(bf16_lo(ldg16_persist(ptr_add(query, src * 1536 + o, 2))) + g
+                + bf16_lo(ldg16_persist(ptr_add(bias, o, 2))), sg);
+            sts32(msg, o, sg * v);
+        }
+        }
+    barrier();
+    for (u32 o = wid; o < 5120; o += 8) {
+        reg f32 dot = 0.0f;
+        hd__m2_smem(msg, 0, ptr_add(write_w, o << 9, 2), 512, dot);
+        if (lane == 0) {
+            sts32(ref, o, fma(scale, dot, bf16_lo(ldg16_persist(ptr_add(raw, src * 5120 + o, 2)))));
+        }
+    }
+    barrier();
+    reg f32 tot = 0.0f;
+    for (u32 i = tid; i < 5120; i += 256) {
+        reg f32 rv = lds32(ref, i);
+        fma_to(tot, rv, rv);
+    }
+    reg f32 ssq = 0.0f;
+    block_reduce_sum_exact(tot, red, wid, lane, ssq);
+    reg f32 inv;
+    rsqrt_exact_div(ssq, 5120.0f, eps, inv);
+    for (u32 i = tid; i < 5120; i += 256) {
+        sts32(ref, i, lds32(ref, i) * inv * bf16_lo(ldg16_persist(ptr_add(norm, i, 2))));
+    }
+    barrier();
+    for (u32 ch = wid; ch < 16; ch += 8) {
+        reg f32 dot = 0.0f;
+        hd__m2_smem(ref, 0, ptr_add(head, ldg32_persist(ptr_add(candidates, (row << 4) + ch, 4)) * 5120, 2), 5120, dot);
+        if (lane == 0) {
+            stgf32_g(ref_table, (((row << 4) + snd) << 4) + ch, dot);
+        }
+    }
+    preexit();
+    }
+macro hd_q38_cbr_stoch(_up, z_q, nr, bl_io) {
+    reg f32 v_ = u32_as_f32(ldg32_persist(ptr_add(_up[3], (((nr << 4) + bl_io) << 4) + z_q[2], 4)))
+        * u32_as_f32(z_q[3]);
+    reg f32 top_ = 0.0f;
+    reg f32 den_ = 0.0f;
+    draft_subwarp16_argmax_sum(v_, z_q[2], top_, den_, bl_io);
+    if (z_q[1] == 0) {
+        reg f32 bsc_ = 0.0f;
+        if (den_ > 0.0f) {
+            rcp_nr2_f32(den_, bsc_);
+        }
+        reg u32 slot_ = ((z_q[0] & 255) << 2) + (nr - (z_q[0] & 255));
+        stg32_g(_up[4], slot_, ldg32_persist(ptr_add(_up[0], (nr << 4) + bl_io, 4)));
+        stgf32_g(_up[5], slot_, bsc_);
+    }
+}
+macro draft_q38_chain_branch(_up, z_q) {
+    reg u32 row_ = z_q[0] & 255;
+    reg u32 bl_ = (z_q[0] >> 8) & 255;
+    reg u32 greedy_ = z_q[0] >> 16;
+    for (u32 k_ = 1; k_ < 4 && row_ + k_ < 15; k_ += 1) {
+        reg u32 nr_ = row_ + k_;
+        if (greedy_ != 0 && z_q[1] == 0) {
+            reg u32 na_ = (nr_ << 4) + bl_;
+            ldp32_g(bl_, _up[1], na_);
+            stg32_g(_up[4], (row_ << 2) + k_, ldg32_persist(ptr_add(_up[0], (nr_ << 4) + bl_, 4)));
+            stg32(ptr_add(_up[5], (row_ << 2) + k_, 4), ldg32_persist(ptr_add(_up[2], na_, 4)));
+        } else if (greedy_ == 0) {
+            hd_q38_cbr_stoch(_up, z_q, nr_, bl_);
+        }
+    }
+}
+@concept(head) @pdl template kernel[32, 64] hd__k15_tpl<M>(u64* seed_ptr, u32* pos0_ptr, u32* greedy_ptr,
+    u32* topk_ptr, f32* invt_ptr, f32* nuc_ptr, u32* tree_ptr, u32* candidates, u32* table, u32* alt_table,
+        f32* conf, f32* alt_conf, f32* ref_table, u32* p_toks, f32* p_sc, u32* p_btoks, f32* p_bsc) {
+    reg u32 wc[6];
+    reg f32 fc[2];
+    reg u64 seed = 0;
+    reg u64 _upw0[8];
+    lin_set_quad(_upw0, seed_ptr, pos0_ptr, greedy_ptr, topk_ptr);
+    set_mid_quad(_upw0, invt_ptr, nuc_ptr, tree_ptr, 0);
+    draft_load_walk_cfg(_upw0, wc, fc, seed);
+    reg u32 choice = ldg32_persist(table);
+    reg u32 prev = 0;
+    reg u32 slane = 0;
+    for (u32 row = 0; row < 15; row += 1) {
+        reg u32 tok = ldg32_persist(ptr_add(candidates, (row << 4) + choice, 4));
+        reg f32 sc = u32_as_f32(ldg32_persist(ptr_add(conf, (row << 4) + prev, 4)));
+        reg u32 alane = ldg32_persist(ptr_add(alt_table, (row << 4) + prev, 4));
+        reg u32 atok = ldg32_persist(ptr_add(candidates, (row << 4) + alane, 4));
+        reg f32 asc = u32_as_f32(ldg32_persist(ptr_add(alt_conf, (row << 4) + prev, 4)));
+        if (wc[3] == 0) {
+            reg f32 val = u32_as_f32(ldg32_persist(ptr_add(ref_table, (((row << 4) + slane) << 4) + wc[1], 4))) * fc[0];
+            draft_subwarp16_sample(val, ldg32_persist(ptr_add(candidates, (row << 4) + wc[1], 4)), wc[1], seed,
+                wc[2] + row, fc[1], wc[4], slane, sc, alane, asc);
+            ldp32_g(tok, candidates, (row << 4) + slane);
+            ldp32_g(atok, candidates, (row << 4) + alane);
+        }
+        if (wc[0] == 0) {
+            stg32_g(p_toks, row, tok);
+            stgf32_g(p_sc, row, sc);
+            stg32_g(p_btoks, row << 2, atok);
+            stgf32_g(p_bsc, row << 2, asc);
+        }
+        if (wc[5] != 0) {
+            reg u64 _up69[6];
+            lin_set_quad(_up69, candidates, table, conf, ref_table);
+            _up69[4] = p_btoks;
+            _up69[5] = p_bsc;
+            draft_q38_chain_branch(_up69, pack_u32x4(row | (alane << 8) | (wc[3] << 16), wc[0], wc[1],
+                f32_as_u32(fc[0])));
+        }
+        prev = choice;
+        if (row + 1 < 15) {
+            ldp32_g(choice, table, ((row + 1) << 4) + choice);
+        }
+        }
+    preexit();
+    }

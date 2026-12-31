@@ -1,3 +1,5 @@
+import "stdlib/codecs.skl2";
+import "codecs.skl2";
 import "stdlib/math.skl2";
 const HC_BLK256 = 256;
 const HC_BLK128 = 128;
@@ -19,22 +21,24 @@ macro hc_wave_sq_step(MODE, ptrs, cfg, sq_wave, out_staged) {
     reg u32 off = cfg[0] + (tid_x() << 3);
     if (off < cfg[1]) {
         reg u64 ra = u64_pack(ptrs[0], ptrs[1]);
-        reg u32x4 va = ldg128_stream(ptr_add(ra, off, 2));
+        reg u32x4 va;
+    ldg_str_k(0, va, ra, off, 2);
         reg u32x4 res = va;
         reg f32 sc = u32_as_f32(cfg[2]);
         if constexpr (MODE == 1) {
-            reg u32x4 vb = ldg128_stream(ptr_add(u64_pack(ptrs[2], ptrs[3]), off, 2));
+            reg u32x4 vb;
+    ldg_str_k(0, vb, u64_pack(ptrs[2], ptrs[3]), off, 2);
             unroll (k = 0..4) {
                 res[k] = pack_bf16x2(bf16_lo(va[k]) + bf16_lo(f32_to_bf16(bf16_lo(vb[k]) * sc)), bf16_hi(va[k])
                     + bf16_lo(f32_to_bf16(bf16_hi(vb[k]) * sc)));
             }
-            stg128(ptr_add(ra, off, 2), res);
+            stg_str_k(0, ra, off, 2, res);
         }
         else if constexpr (MODE == 2) {
             unroll (k = 0..4) {
                 res[k] = pack_bf16x2(sc * bf16_lo(va[k]), sc * bf16_hi(va[k]));
             }
-            stg128(ptr_add(u64_pack(ptrs[2], ptrs[3]), off, 2), res);
+            stg_str_k(0, u64_pack(ptrs[2], ptrs[3]), off, 2, res);
         }
         unroll (k = 0..4) {
             reg f32 q0 = bf16_lo(res[k]);
@@ -44,11 +48,12 @@ macro hc_wave_sq_step(MODE, ptrs, cfg, sq_wave, out_staged) {
         }
         out_staged = res;
     } else {
-        out_staged = pack_u32x4(0, 0, 0, 0);
+        zero_vec128(out_staged);
     }
 }
 macro hc_norm_pack8(vec, group_weight, offset, scale, out_v) {
-    reg u32x4 wlo = ldg128_persist(ptr_add(group_weight, offset, 4));
+    reg u32x4 wlo;
+    ldg_str_k(1, wlo, group_weight, offset, 4);
     reg u32x4 whi = ldg128_persist(ptr_add(group_weight, offset + 4, 4));
     unroll (k_ = 0..2) {
         out_v[k_] = pack_bf16x2((bf16_lo(vec[k_]) * scale) * u32_as_f32(wlo[k_ * 2]), (bf16_hi(vec[k_]) * scale)
@@ -68,7 +73,7 @@ macro hc_norm_store_waves(SLOTS, staged, ptrs, reduction, cfg) {
         if (off < cfg[0]) {
             reg u32x4 ov;
             hc_norm_pack8(staged[sl], u64_pack(ptrs[0], ptrs[1]), off, scale, ov);
-            stg128(ptr_add(u64_pack(ptrs[2], ptrs[3]), off, 2), ov);
+            stg_str_k(0, u64_pack(ptrs[2], ptrs[3]), off, 2, ov);
         }
     }
 }
@@ -87,7 +92,7 @@ macro hc_norm_store_waves(SLOTS, staged, ptrs, reduction, cfg) {
     reg f32 weight = 0.0f;
     if constexpr (DO_INJECT == 1) {
         part_row = ptr_add(partial_bf16, ctaid_y(), width << 1);
-        weight = u32_as_f32(ldg32_persist(ptr_add(inject, rg, 4)));
+        ldpf32_g(weight, inject, rg);
     }
     reg u32x4 staged[SLOTS];
     reg f32 total = 0.0f;
@@ -109,15 +114,12 @@ macro hc_norm_store_waves(SLOTS, staged, ptrs, reduction, cfg) {
     shared f32 partial[(THREADS / 32) * RG];
     acqbulk();
     ureg u32 chunks = (streams * width) >> 3;
-    reg u32 n0_r = 0;
-    reg u32 rg_r = 0;
+    reg u32 n0_r;
+    reg u32 rg_r;
     u32_divmod(ctaid_x(), (rows + RG - 1) >> ((RG == 1) ? 0 : ((RG == 4) ? 2 : 3)), n0_r, rg_r);
     ureg u32 n0 = shfl_idx(n0_r, 0);
     ureg u32 first_row = shfl_idx(rg_r, 0) * RG;
-    if (n0 >= low_rank + (((inject_w[0] | inject_w[1]) != 0) ? streams : 0)) {
-        preexit();
-        return;
-    }
+    guard_cta(n0 >= low_rank + (((inject_w[0] | inject_w[1]) != 0) ? streams : 0));
     ureg u32 count = (rows - first_row < RG) ? (rows - first_row) : RG;
     ureg u32 row_b = chunks << 4;
     ureg u64 w0 = (n0 < low_rank) ? ptr_add(down, n0 * chunks, 16) : ptr_add(inject_w, (n0 - low_rank) * chunks, 16);
@@ -144,7 +146,7 @@ macro hc_norm_store_waves(SLOTS, staged, ptrs, reduction, cfg) {
         acc[r] = warp_sum(acc[r]);
     }
     reg f32 s_f = u32_to_f32(streams);
-    reg f32 inv_s = 0.0f;
+    reg f32 inv_s;
     rcp_nr1_f32(s_f, inv_s);
     if constexpr (THREADS > 32) {
         if (lane_id() == 0) {
@@ -168,11 +170,11 @@ macro hc_norm_store_waves(SLOTS, staged, ptrs, reduction, cfg) {
                 if (n0 < low_rank) {
                     reg f32 gv = 0.0f;
                     hyper_gate_f32(v0, s_f, inv_s, gv);
-                    stg16(ptr_add(ptr_add(hc_low, first_row + r, low_rank << 1), n0, 2), f32_to_bf16(gv));
+                    stg_k(0, ptr_add(hc_low, first_row + r, low_rank << 1), n0, f32_to_bf16(gv));
                 } else {
                     reg f32 iv = 0.0f;
                     hyper_inject_weight_f32(v0, s_f, inv_s, iv);
-                    stg32(ptr_add(ptr_add(hc_inject, first_row + r, streams << 2), n0 - low_rank, 4), f32_as_u32(iv));
+                    stgf32_g(ptr_add(hc_inject, first_row + r, streams << 2), n0 - low_rank, iv);
                 }
             }
         }
@@ -185,29 +187,26 @@ macro hc_norm_store_waves(SLOTS, staged, ptrs, reduction, cfg) {
     shared u32 s_low[RG * 256];
     acqbulk();
     ureg u32 chunks = low_rank >> 3;
-    reg u32 cb_r = 0;
-    reg u32 rg_r = 0;
+    reg u32 cb_r;
+    reg u32 rg_r;
     u32_divmod(ctaid_x(), (rows + RG - 1) >> ((RG == 1) ? 0 : 2), cb_r, rg_r);
     ureg u32 cb_c = shfl_idx(cb_r, 0) * (HC_BLK256 / LANES);
     ureg u32 first_row = shfl_idx(rg_r, 0) * RG;
     ureg u32 count = (rows - first_row < RG) ? (rows - first_row) : RG;
-    reg u32 tid = tid_x();
-    reg u32 col = cb_c + (tid >> (3 + (LANES >> 4)));
+     
+    reg u32 col = cb_c + (tid_x() >> (3 + (LANES >> 4)));
     ureg u32 wcol = cb_c + ((warp_id() << 5) >> (3 + (LANES >> 4)));
-    reg u32 sub = tid & (LANES - 1);
+    reg u32 sub = tid_x() & (LANES - 1);
     
     for (u32 z1_idx = tid_x(); z1_idx < count * chunks; z1_idx += HC_BLK256) {
-        reg u32 z1_rr = 0;
-        reg u32 z1_cc = 0;
+        reg u32 z1_rr;
+        reg u32 z1_cc;
         u32_divmod(z1_idx, chunks, z1_rr, z1_cc);
         sts128(s_low, (z1_rr * chunks + z1_cc) * 4, ldg128_persist(ptr_add(ptr_add(hc_low, first_row + z1_rr,
             chunks << 4), z1_cc, 16)));
     }
     barrier();
- if (wcol >= width) {
-     preexit();
-     return;
- }
+ guard_cta(wcol >= width);
  reg u32 c0 = (col < width) ? col : wcol;
     ureg u32 st_u = streams;
     ureg u32 w_u = width;
@@ -218,13 +217,13 @@ macro hc_norm_store_waves(SLOTS, staged, ptrs, reduction, cfg) {
         total[r] = 0.0f;
     }
     for (ureg u32 si = 0; si < st_u; si += 1) {
-        reg u64 w_s = ptr_add(up_u, (si * w_u + c0) * chunks, 16);
+         
         reg f32 acc[RG];
         unroll (r = 0..RG) {
             acc[r] = 0.0f;
         }
         pipeline(RG == 1 ? 4 : 2) for (u32 c = sub; c < chunks; c += LANES) {
-            reg u32x4 vw = ldg128_stream(ptr_add(w_s, c, 16));
+            reg u32x4 vw = ldg128_stream(ptr_add(ptr_add(up_u, (si * w_u + c0) * chunks, 16), c, 16));
             reg u32 ci = c;
             if constexpr (RG == 1) {
                 bf16_dot8_acc(acc[0], vw, lds128(s_low, ci * 4));
@@ -253,13 +252,13 @@ macro hc_norm_store_waves(SLOTS, staged, ptrs, reduction, cfg) {
     }
     if (sub == 0 && col < w_u) {
         reg f32 s_f = u32_to_f32(st_u);
-        reg f32 inv_s = 0.0f;
+        reg f32 inv_s;
         rcp_nr1_f32(s_f, inv_s);
         unroll (r = 0..RG) {
             if (r < count) {
-                reg f32 q = 0.0f;
+                reg f32 q;
                 div_nr1_f32(total[r], s_f, inv_s, q);
-                stg16(ptr_add(ptr_add(mixed, first_row + r, w_u << 1), col, 2), f32_to_bf16(q));
+                stg_k(0, ptr_add(mixed, first_row + r, w_u << 1), col, f32_to_bf16(q));
             }
         }
     }
@@ -279,8 +278,8 @@ macro hc_norm_store_waves(SLOTS, staged, ptrs, reduction, cfg) {
     if constexpr (IS_INJ == 0) {
         reg u32 vecs = width >> 3;
         reg u64 bp0 = ptr_add(p0, mul_wide_u32(row, streams), vecs << 4);
-        reg u64 bp1 = ptr_add(p1, mul_wide_u32(row, streams), vecs << 4);
-        reg u64 out_r = ptr_add(mixed_bf16, row, vecs << 4);
+         
+         
         for (u32 v = tid; v < vecs; v += HC_BLK256) {
             reg f32 tot[8];
             unroll (k = 0..8) {
@@ -288,8 +287,10 @@ macro hc_norm_store_waves(SLOTS, staged, ptrs, reduction, cfg) {
             }
             for (u32 si = 0; si < streams; si += 1) {
                 reg u32 at = si * vecs + v;
-                reg u32x4 uv = ldg128_stream(ptr_add(bp0, at, 16));
-                reg u32x4 nv = ldg128_stream(ptr_add(bp1, at, 16));
+                reg u32x4 uv;
+    ldg_k(0, uv, bp0, at);
+                reg u32x4 nv;
+    ldg_k(0, nv, ptr_add(p1, mul_wide_u32(row, streams), vecs << 4), at);
                 unroll (k = 0..4) {
                     reg f32 t0;
                     reg f32 t1;
@@ -301,26 +302,25 @@ macro hc_norm_store_waves(SLOTS, staged, ptrs, reduction, cfg) {
             }
             reg u32x4 ov;
             bf16x8_div_pack(tot, s_f, inv_s, ov);
-            stg128(ptr_add(out_r, v, 16), ov);
+            stg_k(1, ptr_add(mixed_bf16, row, vecs << 4), v, ov);
         }
         preexit();
     } else {
-         
-        reg u32 lane = lane_id();
         reg u32 total_v = (streams * width) >> 3;
-        reg u64 src_row = ptr_add(p0, row, total_v << 4);
+         
         for (u32 si = 0; si < streams; si += 1) {
-            reg u64 w_s = ptr_add(p1, si, total_v << 4);
+             
             reg f32 acc = 0.0f;
             for (u32 c = tid; c < total_v; c += HC_BLK256) {
-                bf16_dot8_acc(acc, ldg128_stream(ptr_add(w_s, c, 16)), ldg128_persist(ptr_add(src_row, c, 16)));
+                bf16_dot8_acc(acc, ldg128_stream(ptr_add(ptr_add(p1, si, total_v << 4), c, 16)),
+                    ldg128_persist(ptr_add(ptr_add(p0, row, total_v << 4), c, 16)));
             }
             reg f32 total;
-            block_reduce_sum_exact(acc, reduction, warp_id(), lane, total);
+            block_reduce_sum_exact(acc, reduction, warp_id(), lane_id(), total);
             if (tid == 0) {
                 reg f32 iv;
                 hyper_inject_weight_f32(bf16_lo(f32_to_bf16(total)), s_f, inv_s, iv);
-                stg32(ptr_add(ptr_add(inject, row, streams << 2), si, 4), f32_as_u32(iv));
+                stgf32_g(ptr_add(inject, row, streams << 2), si, iv);
             }
             if (si + 1 < streams) {
                 barrier();

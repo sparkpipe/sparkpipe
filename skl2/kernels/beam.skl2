@@ -1,3 +1,4 @@
+import "stdlib/codecs.skl2";
 import "stdlib/concepts.skl2";
 import "stdlib/math.skl2";
 
@@ -25,7 +26,7 @@ macro beam_load_head(gathered, cfg, hidx, out_v) {
 macro beam_store_head(dst, hidx, val) {
     reg u64 _p = ptr_add(ptr_add(dst, lane_id(), 4), mul_wide_u32(hidx, 64), 4);
     stg32(_p, val[0]);
-    stg32(ptr_add(_p, 32, 4), val[1]);
+    stg32_g(_p, 32, val[1]);
 }
 
 macro beam_qk_finish(MODE, ptrs, fpos, p0, p1) {
@@ -39,9 +40,9 @@ macro beam_qk_finish(MODE, ptrs, fpos, p0, p1) {
         reg f32 _sc;
         exp_exact_f32(0.1f * _lp, _sc);
         p0[0] *= _sc;
-        p0[1] = p0[1] * _sc;
+        p0[1] *= _sc;
         p1[0] *= _sc;
-        p1[1] = p1[1] * _sc;
+        p1[1] *= _sc;
     }
 }
 
@@ -56,8 +57,10 @@ macro beam_prep_qk(MODE, ptrs, cfg, fcfg, out_v) {
     reg f32 _inv = rsqrt(fma(_sq, 0.0078125f, fcfg[1]));
      
     reg u64 _nw = ((MODE & 1) != 0) ? ptrs[1] : ptrs[2];
-    reg u32x2 _w0 = ldg64_persist(ptr_add(_nw, lane_id(), 8));
-    reg u32x2 _w1 = ldg64_persist(ptr_add(_nw, 32 + lane_id(), 8));
+    reg u32x2 _w0;
+    ldg_k(3, _w0, _nw, lane_id());
+    reg u32x2 _w1;
+    ldg_k(3, _w1, _nw, 32 + lane_id());
     reg f32 _p0[2];
     reg f32 _p1[2];
     _p0[0] = bf16_lo(f32_to_bf16((_x0 * _inv) * u32_as_f32(_w0[0])));
@@ -105,7 +108,7 @@ macro beam_run_kv(USE_ROPE, ptrs, cfg, fcfg, kv_idx) {
     reg u32 cfg[10];
     reg f32 fcfg[2];
     attn_prep_row_guard(IS_LOCAL, rows, eps, cfg, fcfg);
-    rq_set_quad(ptrs, gathered, q_norm, k_norm, turns_hi);
+    lin_set_quad(ptrs, gathered, q_norm, k_norm, turns_hi);
     attn_prep_geom(cfg, tp_deg, local_hpr, heads, kvh);
     if constexpr (IS_LOCAL == 0) {
         ptrs[4] = turns_lo;
@@ -155,10 +158,13 @@ instantiate beam_attn_prep_store_tpl<1, 0> as beam_attn_prep_store_local_nope;
      
     if (ctaid_x() < rows) {
         for (u32 lh = warp_id(); lh < local_heads; lh += 4) {
-            reg f32 b = u32_as_f32(ldg32_persist(ptr_add(gate_bias, lh, 4)));
+            reg f32 b;
+    ldpf32_g(b, gate_bias, lh);
             reg u32 off = ((ctaid_x() * local_heads + lh) << 5) + lane_id();
-            reg u32x2 mv = ldg64_stream(ptr_add(merged_bf16, off, 8));
-            reg u32x2 gv = ldg64_stream(ptr_add(gate_bf16, off, 8));
+            reg u32x2 mv;
+    ldg_k(2, mv, merged_bf16, off);
+            reg u32x2 gv;
+    ldg_k(2, gv, gate_bf16, off);
             unroll (k = 0..2) {
                 reg f32 s0 = 0.0f;
                 reg f32 s1 = 0.0f;
@@ -168,7 +174,7 @@ instantiate beam_attn_prep_store_tpl<1, 0> as beam_attn_prep_store_local_nope;
                 reg f32 m1 = bf16_hi(mv[k]) * bf16_lo(f32_to_bf16(s1));
                 mv[k] = pack_bf16x2(m0, m1);
             }
-            stg64(ptr_add(merged_bf16, off, 8), mv);
+            stg_k(2, merged_bf16, off, mv);
         }
     }
     preexit();
@@ -187,7 +193,8 @@ instantiate beam_attn_prep_store_tpl<1, 0> as beam_attn_prep_store_local_nope;
         reg u64 rrow = ptr_add(residual_bf16, mul_wide_u32(ctaid_x(), hidden), 2);
         reg f32 sq = 0.0f;
         for (u32 c = tid_x(); c < vec4; c += 256) {
-            reg u32x2 bv = ldg64_stream(ptr_add(brow, c, 8));
+            reg u32x2 bv;
+    ldg_k(2, bv, brow, c);
             unroll (k = 0..2) {
                 reg f32 bl = bf16_lo(bv[k]);
                 reg f32 bh = bf16_hi(bv[k]);
@@ -199,9 +206,12 @@ instantiate beam_attn_prep_store_tpl<1, 0> as beam_attn_prep_store_local_nope;
         reg f32 inv;
         rsqrt_exact_div(tot, u32_to_f32(hidden), eps, inv);
         for (u32 c = tid_x(); c < vec4; c += 256) {
-            reg u32x2 bv = ldg64_stream(ptr_add(brow, c, 8));
-            reg u32x4 wt = ldg128_persist(ptr_add(norm_w, c, 16));
-            reg u32x2 rv = ldg64_stream(ptr_add(rrow, c, 8));
+            reg u32x2 bv;
+    ldg_k(2, bv, brow, c);
+            reg u32x4 wt;
+    ldg_k(1, wt, norm_w, c);
+            reg u32x2 rv;
+    ldg_k(2, rv, rrow, c);
             unroll (k = 0..2) {
                 reg f32 n0 = bf16_lo(f32_to_bf16((bf16_lo(bv[k]) * inv) * u32_as_f32(wt[k << 1])));
                 reg f32 n1 = bf16_lo(f32_to_bf16((bf16_hi(bv[k]) * inv) * u32_as_f32(wt[(k << 1) + 1])));
@@ -209,7 +219,7 @@ instantiate beam_attn_prep_store_tpl<1, 0> as beam_attn_prep_store_local_nope;
                 reg f32 r1 = fma(n1, h_scale, bf16_hi(rv[k]) * r_scale);
                 rv[k] = pack_bf16x2(r0, r1);
             }
-            stg64(ptr_add(rrow, c, 8), rv);
+            stg_k(2, rrow, c, rv);
         }
     }
     preexit();

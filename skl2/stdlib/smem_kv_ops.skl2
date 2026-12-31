@@ -1,0 +1,659 @@
+import "stdlib/codecs.skl2";
+import "stdlib/rq_quant_ops.skl2";
+import "stdlib/math.skl2";
+import "stdlib/smem_embed_ops.skl2";
+import "stdlib/smem_conv_ops.skl2";
+import "stdlib/smem_ring_ops.skl2";
+import "stdlib/smem_lin_ops.skl2";
+import "stdlib/smem_idx_ops.skl2";
+@pdl @concept(elementwise) template kernel[128, 32] sm_ek6_tpl<M_>(u32* heads_bf16, u16* gate_bf16, u32 total_heads,
+    u32 value_dim) {
+    acqbulk();
+    reg u32 item = (ctaid_x() << 3) + (tid_x() >> 4);
+    reg u32 lane = tid_x() & 15;
+    if (item < total_heads) {
+        reg f32 sg;
+        sigmoid_exact_f32(bf16_lo(ldg16_persist(ptr_add(gate_bf16, item, 2))), sg);
+        reg f32 gate = bf16_lo(f32_to_bf16(sg));
+        reg u32 vecs = value_dim >> 3;
+        reg u64 base = ptr_add(heads_bf16, item * vecs, 16);
+        for (u32 c = lane; c < vecs; c += 16) {
+            reg u32x4 v = ldg128_persist(ptr_add(base, c, 16));
+            unroll (i = 0..4) {
+                v[i] = pack_bf16x2(bf16_lo(v[i]) * gate, bf16_hi(v[i]) * gate);
+            }
+            stg_k(1, base, c, v);
+        }
+        }
+        preexit();
+        }
+@pdl @concept(elementwise) template kernel[BLOCK, 40] ling_silu_clamp_tpl<IS_PACKED>(u32* gate_src,
+    if (IS_PACKED == 1) u32* up_src, if (IS_PACKED == 1) f32* weight, if (IS_PACKED == 1) u32* group_row_offset,
+        if (IS_PACKED == 1) u32 local_experts, u32* output, u32 width, u32 flags, f32 limit) {
+    acqbulk();
+    reg u32 row = (IS_PACKED == 1) ? ctaid_y() : ctaid_x();
+    if constexpr (IS_PACKED == 1) {
+        guard_cta((row) >= (ldg32_persist(ptr_add(group_row_offset, local_experts, 4))));
+    }
+    reg u32 vecs = width >> 3;
+    reg f32 wt = 1.0f;
+    if constexpr (IS_PACKED == 1) {
+        if (((flags >> 1) & 1) != 0) {
+            ldpf32_g(wt, weight, row);
+        }
+    }
+    reg u64 gp = (IS_PACKED == 1) ? ptr_add(gate_src, row * vecs, 16) : ptr_add(gate_src, row * (vecs << 1), 16);
+    reg u64 up = (IS_PACKED == 1) ? ptr_add(up_src, row * vecs, 16) : ptr_add(gate_src, row * (vecs << 1) + vecs, 16);
+     
+    reg u32 c0 = (IS_PACKED == 1) ? (ctaid_x() * BLOCK + tid_x()) : tid_x();
+    reg u32 step = (IS_PACKED == 1) ? (grid_x() * BLOCK) : BLOCK;
+    for (u32 c = c0; c < vecs; c += step) {
+        reg u32x4 gv = ldg128_stream(ptr_add(gp, c, 16));
+        reg u32x4 uv = ldg128_stream(ptr_add(up, c, 16));
+        unroll (i = 0..4) {
+            reg f32 g0 = bf16_lo(gv[i]);
+            reg f32 g1 = bf16_hi(gv[i]);
+            if (((flags >> 2) & 1) != 0) {
+                g0 = minf(g0, limit);
+                g1 = minf(g1, limit);
+            }
+            reg f32 s0 = 0.0f;
+            reg f32 s1 = 0.0f;
+            silu_exact_f32(g0, s0);
+            silu_exact_f32(g1, s1);
+            if ((flags & 1) != 0) {
+                s0 = bf16_lo(f32_to_bf16(s0));
+                s1 = bf16_lo(f32_to_bf16(s1));
+            }
+            reg f32 o0 = minf(s0, limit) * minf(maxf(bf16_lo(uv[i]), 0.0f - limit), limit);
+            reg f32 o1 = minf(s1, limit) * minf(maxf(bf16_hi(uv[i]), 0.0f - limit), limit);
+            if constexpr (IS_PACKED == 1) {
+                if (((flags >> 1) & 1) != 0) {
+                    o0 *= wt;
+                    o1 *= wt;
+                }
+            }
+            gv[i] = pack_bf16x2(o0, o1);
+            }
+        stg_k(1, (ptr_add(output, row * vecs, 16)), c, gv);
+        }
+        preexit();
+        }
+@export macro ling_copy_72v(dst, src) {
+    for (u32 c_ = lane_id(); c_ < 72; c_ += 32) {
+        stg128(ptr_add(dst, c_, 16), ldg128_persist(ptr_add(src, c_, 16)));
+    }
+}
+@export macro ling_copy_gqa_kv_slot(dst, slot, kh, kvh) {
+    if (lane_id() < 16) {
+        stg128(ptr_add(dst, lane_id(), 16), ldg128_persist(ptr_add(slot, (kh << 4) + lane_id(), 16)));
+        stg128(ptr_add(dst, 16 + lane_id(), 16), ldg128_persist(ptr_add(slot, ((kvh + kh) << 4) + lane_id(), 16)));
+    }
+}
+@export macro ling_gqa_direct(kv_view, seq_of_row, out_buf, zpk1, zpk2) {
+    reg u32 idx = (ctaid_x() << 2) + warp_id();
+     
+    if (idx < zpk1[2] && ctaid_y() < zpk2[2]) {
+        reg u32 seq = zpk1[0];
+        if (zpk1[1] != 0) {
+            seq = ldg32_persist(seq_of_row);
+        }
+        reg u64 slot = 0;
+        reg u32 ok = 0;
+        kv_shard_slot_addr(kv_view, seq, idx, zpk2[0] << 9, slot, ok);
+        if (ok != 0) {
+            ling_copy_gqa_kv_slot(ptr_add(out_buf, (ctaid_y() * zpk2[3] + zpk1[3] + idx) << 5, 16), slot, zpk2[1]
+                + ctaid_y(),
+                zpk2[0]);
+        }
+    }
+}
+@export macro ling_gqa_pack_emit(slot, _up, _uc, peer, idx) {
+    reg u32 pkf;
+    reg u32 prem;
+    u32_divmod(peer * _uc[6], _uc[9], pkf, prem);
+    reg u64 pd = ptr_add(_up[0], peer, _up[1]);
+    for (u32 lh = 0; lh < _uc[7]; lh += 1) {
+        ling_copy_gqa_kv_slot(ptr_add(pd, (lh * _uc[8] + _uc[3] + idx) << 5, 16), slot, pkf + lh, _uc[5]);
+    }
+}
+@export macro ling_gqa_pack(kv_view, seq_of_row, _up, _uc) {
+    reg u32 idx = (ctaid_x() << 2) + warp_id();
+     
+    reg u32 deg = param_u32(kv_view, 40);
+    reg u32 pos = _uc[2];
+    if (idx < _uc[4] && ctaid_y() < deg) {
+        kv_shard_local_pos(deg, param_u32(kv_view, 44), param_u32(kv_view, 48), idx, pos);
+    }
+    if (pos < _uc[2]) {
+        reg u32 seq = _uc[0];
+        if (_uc[1] != 0) {
+            seq = ldg32_persist(seq_of_row);
+        }
+        reg u64 slot = 0;
+        reg u32 ok = 0;
+        kv_shard_slot_addr(kv_view, seq, pos, _uc[5] << 9, slot, ok);
+        if (ok != 0) {
+            ling_gqa_pack_emit(slot, _up, _uc, ctaid_y(), idx);
+        }
+    }
+}
+@export macro ling_gqa_unpack(_up, zpk1, zpk2, total_peer) {
+    reg u32 idx = (ctaid_x() << 2) + warp_id();
+     
+    reg u32 pos = zpk1[2];
+    if (idx < zpk2[1] && ctaid_y() < zpk1[0]) {
+        kv_shard_local_pos(zpk1[0], ctaid_y(), zpk1[1], idx, pos);
+    }
+    if (pos < zpk1[2]) {
+        reg u64 sb = ptr_add(_up[0], ctaid_y(), _up[1]);
+        for (u32 lh = 0; lh < zpk2[2]; lh += 1) {
+            stg128(ptr_add(ptr_add(_up[2], (lh * zpk2[3] + zpk1[3] + pos) << 5, 16), lane_id(), 16),
+                ldg128_persist(ptr_add(ptr_add(sb, (lh * total_peer + zpk2[0] + idx) << 5, 16), lane_id(), 16)));
+        }
+    }
+}
+@pdl @concept(stage_mem) template kernel[128, 64] ling_prior_kv_tpl<MODE>(if (MODE != 2 && MODE != 5) blob[56,
+    8] kv_view, if (MODE != 2 && MODE != 5) u32* seq_of_row, if (MODE == 2 || MODE == 5) u32 degree,
+        if (MODE == 2 || MODE == 5) u32 grain, if (MODE == 2 || MODE == 5) u8* recv_bytes, if (MODE == 2
+            || MODE == 5) u64 rank_stride, u8* out_buf, u32 seq_id, u32 use_seq_row, u32 old_ctx, u32 dst_off,
+                if (MODE != 0 && MODE != 3) u32 peer_off, if (MODE != 0 && MODE != 3) u32 peer_keys,
+                    if (MODE >= 3) u32 kvh, if (MODE >= 3) u32 kv_first_or_rh, if (MODE >= 3) u32 local_kvh,
+                        if (MODE == 3 || MODE == 5) u32 total_prior, if (MODE == 4 || MODE == 5) u32 total_peer,
+                            if (MODE == 4) u32 group, if (MODE == 4) u64 a2a_stride) {
+    acqbulk();
+    reg u32 idx = (ctaid_x() << 2) + warp_id();
+    if constexpr (MODE < 3) {
+    if constexpr (MODE == 0) {
+        if (idx < old_ctx) {
+            reg u32 q14_seq_ = seq_id;
+            if (use_seq_row != 0) {
+                q14_seq_ = ldg32_persist(seq_of_row);
+            }
+            reg u64 q14_slot_ = 0;
+            reg u32 q14_ok_ = 0;
+            kv_shard_slot_addr(kv_view, q14_seq_, idx, 1152, q14_slot_, q14_ok_);
+            if (q14_ok_ != 0) {
+                ling_copy_72v(ptr_add(out_buf, (dst_off + idx) * 72, 16), q14_slot_);
+            }
+        }
+    }
+    else if constexpr (MODE == 1) {
+        if (idx < peer_keys) {
+            reg u32 q14_pos_ = 0;
+            kv_shard_local_pos(param_u32(kv_view, 40), param_u32(kv_view, 44), param_u32(kv_view, 48), idx, q14_pos_);
+            if (q14_pos_ < old_ctx) {
+                reg u32 q14_seq_ = seq_id;
+                if (use_seq_row != 0) {
+                    q14_seq_ = ldg32_persist(seq_of_row);
+                }
+                reg u64 q14_slot_ = 0;
+                reg u32 q14_ok_ = 0;
+                kv_shard_slot_addr(kv_view, q14_seq_, q14_pos_, 1152, q14_slot_, q14_ok_);
+                if (q14_ok_ != 0) {
+                    ling_copy_72v(ptr_add(out_buf, (peer_off + idx) * 72, 16), q14_slot_);
+                }
+            }
+        }
+    }
+    else {
+         
+        if (idx < peer_keys && ctaid_y() < degree) {
+            reg u32 q14_pos_ = 0;
+            kv_shard_local_pos(degree, ctaid_y(), grain, idx, q14_pos_);
+            if (q14_pos_ < old_ctx) {
+                ling_copy_72v(ptr_add(out_buf, (dst_off + q14_pos_) * 72, 16), ptr_add(ptr_add(recv_bytes,
+                    ctaid_y(), rank_stride), (peer_off + idx) * 72, 16));
+            }
+        }
+    }
+    }
+    else if constexpr (MODE == 3) {
+        ling_gqa_direct(kv_view, seq_of_row, out_buf, pack_u32x4(seq_id, use_seq_row, old_ctx, dst_off),
+            pack_u32x4(kvh, kv_first_or_rh, local_kvh, total_prior));
+    } else if constexpr (MODE == 4) {
+        reg u64 _up_m4[2];
+        _up_m4[0] = out_buf;
+        _up_m4[1] = a2a_stride;
+        reg u32 _uc_m4[10];
+        lin_set_quad(_uc_m4, seq_id, use_seq_row, old_ctx, peer_off);
+        set_trio_at(4, _uc_m4, peer_keys, kvh, kv_first_or_rh);
+        _uc_m4[7] = local_kvh;
+        _uc_m4[8] = total_peer;
+        _uc_m4[9] = group;
+        ling_gqa_pack(kv_view, seq_of_row, _up_m4, _uc_m4);
+    } else {
+        reg u64 _up_m5[3];
+        skinny_set_cr3(_up_m5, recv_bytes, rank_stride, out_buf);
+        ling_gqa_unpack(_up_m5, pack_u32x4(degree, grain, old_ctx, dst_off), pack_u32x4(peer_off, peer_keys, local_kvh,
+            total_prior), total_peer);
+    }
+    preexit();
+    }
+@pdl @concept(stage_mem) template kernel[BLOCK, 56] ling_gqa_prep_store_tpl<IS_LOCAL>(u32* gathered,
+    u32* positions, u32* seq_of_row, blob[56, 8] kv_view, u32* q_out, if (IS_LOCAL == 1) u32* kv_cur, u32 rows,
+        u32 local_v, u32 q_v, u32 kvh, if (IS_LOCAL == 1) u32 q_first, if (IS_LOCAL == 1) u32 rank_heads,
+            if (IS_LOCAL == 1) u32 kv_first, if (IS_LOCAL == 1) u32 local_kvh) {
+    acqbulk();
+    reg u32 row = ctaid_y();
+    reg u32 idx;
+    gtid_1d(idx, BLOCK);
+    reg u32 k_v = kvh << 4;
+    reg u32 slot_v = k_v << 1;
+    reg u32 q_cnt = q_v;
+    if constexpr (IS_LOCAL == 1) {
+        q_cnt = rank_heads << 4;
+    }
+    guard_cta(row >= rows || idx >= q_cnt + slot_v);
+    if (idx < q_cnt) {
+        reg u32 v = idx;
+        if constexpr (IS_LOCAL == 1) {
+            v = (q_first << 4) + idx;
+        }
+        reg u32 rk;
+        reg u32 el;
+        u32_divmod(v, local_v, rk, el);
+        stg128(ptr_add(q_out, row * q_cnt + idx, 16), ldg128_persist(ptr_add(gathered, (rk * rows + row)
+            * local_v + el, 16)));
+    }
+    else {
+        reg u32 kv_i = idx - q_cnt;
+        reg u64 slot = 0;
+        reg u32 owns = 0;
+        kv_shard_slot_addr(kv_view, ldg32_persist(ptr_add(seq_of_row, row, 4)), ldg32_persist(ptr_add(positions,
+            row, 4)), slot_v << 4, slot, owns);
+        reg u32 need = 0;
+        reg u32 is_v = 0;
+        reg u32 hd = 0;
+        reg u32 vc = 0;
+        if constexpr (IS_LOCAL == 1) {
+            is_v = (kv_i >= k_v) ? 1 : 0;
+            reg u32 rem = (is_v != 0) ? (kv_i - k_v) : kv_i;
+            hd = rem >> 4;
+            vc = rem & 15;
+            if (hd >= kv_first && hd < kv_first + local_kvh) {
+                need = 1;
+            }
+        }
+        if ((owns | need) != 0) {
+            reg u32 rk;
+            reg u32 el;
+            u32_divmod(q_v + kv_i, local_v, rk, el);
+            reg u32x4 val = ldg128_persist(ptr_add(gathered, (rk * rows + row) * local_v + el, 16));
+            if (owns != 0) {
+                stg_k(1, slot, kv_i, val);
+            }
+            if constexpr (IS_LOCAL == 1) {
+                if (need != 0) {
+                    stg_k(1, kv_cur, (((hd - kv_first) * rows + row) << 5) + (is_v << 4) + vc, val);
+                }
+            }
+            }
+            }
+    preexit();
+    }
+@pdl @concept(stage_mem) template kernel[BLOCK, 32] sm_ek7_tpl<M_>(u32* positions, u32* list, u32 rows) {
+    acqbulk();
+     
+     
+    if (ctaid_x() < rows && tid_x() < 129) {
+        reg u32 pos = ldg32_persist(ptr_add(positions, ctaid_x(), 4));
+        reg u32 first = (pos + 1 >= 129) ? (pos - 128) : 0;
+        reg u32 v = first + tid_x();
+        stg32_g(list, ctaid_x() * 129 + tid_x(), (v <= pos) ? v : pos);
+    }
+    preexit();
+    }
+@export macro prior_kv_copy_gqa_head(slot, kh, k_v, dst_head) {
+    if (lane_id() < 24) {
+        stg128(ptr_add(dst_head, lane_id(), 16), ldg128_persist(ptr_add(slot, kh * 24 + lane_id(), 16)));
+    }
+    if (lane_id() < 16) {
+        stg128(ptr_add(dst_head, 24 + lane_id(), 16), ldg128_persist(ptr_add(slot, k_v + kh * 16 + lane_id(), 16)));
+    }
+}
+@export macro prior_kv_direct(IS_GQA, kv_view, seq_of_row, dst_buf, _uc) {
+    reg u32 in_b = (_uc[2] < _uc[3]) ? 1 : 0;
+    if constexpr (IS_GQA == 1) {
+        if (_uc[7] >= _uc[6]) {
+            in_b = 0;
+        }
+    } else {
+        if (tid_x() >= 72) {
+            in_b = 0;
+        }
+    }
+    reg u64 slot = 0;
+    reg u32 ok = 0;
+    if (in_b != 0) {
+        kv_shard_slot_addr(kv_view, ldg32_persist(seq_of_row), _uc[1] + _uc[2], IS_GQA == 1 ? _uc[0] : 1152, slot, ok);
+    }
+    if (ok != 0) {
+        if constexpr (IS_GQA == 1) {
+            prior_kv_copy_gqa_head(slot, _uc[5] + _uc[7], _uc[4], ptr_add(dst_buf, (_uc[7] * _uc[3] + _uc[2])
+                * 40, 16));
+        } else {
+            stg128(ptr_add(dst_buf, _uc[2] * 72 + tid_x(), 16), ldg128_persist(ptr_add(slot, tid_x(), 16)));
+        }
+    }
+}
+@export macro prior_kv_pack_gqa(slot, _up, _uc) {
+    reg u32 pkf;
+    reg u32 pkr;
+    u32_divmod(_uc[10] * _uc[7], _uc[8], pkf, pkr);
+    reg u64 pdst = ptr_add(_up[0], _uc[10], _up[1]);
+    for (u32 lh = 0; lh < _uc[9]; lh += 1) {
+        prior_kv_copy_gqa_head(slot, pkf + lh, _uc[6], ptr_add(pdst, (lh * _uc[5] + _uc[4]) * 40, 16));
+    }
+}
+@export macro prior_kv_pack(IS_GQA, kv_view, seq_of_row, _up, _uc) {
+    reg u32 deg = param_u32(kv_view, 40);
+    reg u32 pos = 0;
+    prior_kv_sharded_pos(_uc[3], param_u32(kv_view, 44), deg, param_u32(kv_view, 48), _uc[4], pos);
+    reg u32 in_b = (_uc[4] < _uc[5] && pos >= _uc[1] && pos < _uc[2]) ? 1 : 0;
+    if constexpr (IS_GQA == 1) {
+        if (_uc[10] >= deg) {
+            in_b = 0;
+        }
+    } else {
+        if (tid_x() >= 72) {
+            in_b = 0;
+        }
+    }
+    reg u64 slot = 0;
+    reg u32 ok = 0;
+    if (in_b != 0) {
+        kv_shard_slot_addr(kv_view, ldg32_persist(seq_of_row), pos, IS_GQA == 1 ? _uc[0] : 1152, slot, ok);
+    }
+    if (ok != 0) {
+        if constexpr (IS_GQA == 1) {
+            prior_kv_pack_gqa(slot, _up, _uc);
+        } else {
+            stg128(ptr_add(_up[0], _uc[4] * 72 + tid_x(), 16), ldg128_persist(ptr_add(slot, tid_x(), 16)));
+        }
+    }
+}
+@export macro prior_kv_unpack_gqa(sbase, kv_prior, k_idx, uc) {
+    reg u32 lane = lane_id();
+    for (u32 lh = 0; lh < uc[8]; lh += 1) {
+        reg u64 s4 = ptr_add(sbase, (lh * uc[5] + uc[4]) * 40, 16);
+        reg u64 d4 = ptr_add(kv_prior, (lh * uc[9] + k_idx) * 40, 16);
+        stg128(ptr_add(d4, lane, 16), ldg128_persist(ptr_add(s4, lane, 16)));
+        if (lane < 8) {
+            stg128(ptr_add(d4, 32 + lane, 16), ldg128_persist(ptr_add(s4, 32 + lane, 16)));
+        }
+    }
+}
+@export macro prior_kv_unpack(IS_GQA, recv_b, stride_b, kv_prior, uc) {
+    reg u32 pos = 0;
+    prior_kv_sharded_pos(uc[0], uc[1], uc[2], uc[3], uc[4], pos);
+    if (uc[4] < uc[5] && uc[1] < uc[2] && (pos - uc[6]) < (uc[7] - uc[6])) {
+        reg u32 k_idx = pos - uc[6];
+        reg u64 sbase = ptr_add(recv_b, uc[1], stride_b);
+        if constexpr (IS_GQA == 1) {
+            prior_kv_unpack_gqa(sbase, kv_prior, k_idx, uc);
+        } else if (tid_x() < 72) {
+            stg128(ptr_add(kv_prior, k_idx * 72 + tid_x(), 16), ldg128_persist(ptr_add(sbase, uc[4] * 72 + tid_x(),
+                16)));
+        }
+    }
+}
+@pdl @concept(stage_mem) template kernel[BLK, REGS] prior_kv_xfer_tpl<OP, IS_GQA, BLK, REGS>(if (OP != 2) blob[56,
+    8] kv_view, if (OP != 2) u32* sequence_of_row, if (OP == 2) u32 degree_in, if (OP == 2) u32 grain_in,
+        if (OP == 2) u8* recv_bytes, if (OP == 2) u64 stride_bytes, u32 win_begin, if (OP == 0) u32 prior_keys0,
+            if (OP != 0) u32 old_ctx, if (OP != 0) u32 b0, if (OP != 0) u32 max_peer_keys, if (OP == 2
+                && IS_GQA == 1) u32 prior_keys2, if (OP != 2 && IS_GQA == 1) u32 k_v, if (OP != 2
+                    && IS_GQA == 1) u32 slot_bytes, if (OP == 0 && IS_GQA == 1) u32 kv_first, if (OP == 1
+                        && IS_GQA == 1) u32 rank_heads, if (OP == 1 && IS_GQA == 1) u32 group,
+                            if (IS_GQA == 1) u32 local_kvh, if (OP == 1 && IS_GQA == 1) u64 a2a_stride_bytes,
+                                if (OP == 1) u8* send_buf, if (OP != 1) u32* kv_prior) {
+    acqbulk();
+    reg u32 idx = ctaid_x();
+    if constexpr (IS_GQA == 1) {
+        idx = (ctaid_x() << 3) + warp_id();
+    }
+     
+    if constexpr (OP == 0) {
+        reg u32 _uc_p0[8];
+        lin_set_quad(_uc_p0, 1152, win_begin, idx, prior_keys0);
+        set_trio_at(4, _uc_p0, 0, 0, 0);
+        _uc_p0[7] = ctaid_y();
+        if constexpr (IS_GQA == 1) {
+            _uc_p0[0] = slot_bytes;
+            set_trio_at(4, _uc_p0, k_v, kv_first, local_kvh);
+        }
+        prior_kv_direct(IS_GQA, kv_view, sequence_of_row, kv_prior, _uc_p0);
+    } else if constexpr (OP == 1) {
+        reg u64 _up_p1[2];
+        _up_p1[0] = send_buf;
+        _up_p1[1] = 0;
+        reg u32 _uc_p1[11];
+        lin_set_quad(_uc_p1, 1152, win_begin, old_ctx, b0);
+        set_trio_at(4, _uc_p1, idx, max_peer_keys, 0);
+        _uc_p1[7] = 0;
+        _uc_p1[8] = 1;
+        _uc_p1[9] = 0;
+        _uc_p1[10] = ctaid_y();
+        if constexpr (IS_GQA == 1) {
+            _up_p1[1] = a2a_stride_bytes;
+            _uc_p1[0] = slot_bytes;
+            _uc_p1[6] = k_v;
+            _uc_p1[7] = rank_heads;
+            _uc_p1[8] = group;
+            _uc_p1[9] = local_kvh;
+        }
+        prior_kv_pack(IS_GQA, kv_view, sequence_of_row, _up_p1, _uc_p1);
+    } else {
+        reg u32 _uc_p2[10];
+        lin_set_quad(_uc_p2, b0, ctaid_y(), degree_in, grain_in);
+        set_trio_at(4, _uc_p2, idx, max_peer_keys, win_begin);
+        _uc_p2[7] = old_ctx;
+        _uc_p2[8] = 0;
+        _uc_p2[9] = 0;
+        if constexpr (IS_GQA == 1) {
+            _uc_p2[8] = local_kvh;
+            _uc_p2[9] = prior_keys2;
+        }
+        prior_kv_unpack(IS_GQA, recv_bytes, stride_bytes, kv_prior, _uc_p2);
+    }
+    preexit();
+    }
+@export macro hy4_shard_owns_pos(_uc) {
+    reg u32 out_keep = _uc[5];
+    out_keep = 0;
+    if (_uc[3] <= _uc[4]) {
+        if (_uc[0] <= 1) {
+            out_keep = 1;
+        } else {
+            reg u32 qg;
+            reg u32 rg;
+            u32_divmod(_uc[3], _uc[2], qg, rg);
+            reg u32 qd;
+            reg u32 own;
+            u32_divmod(qg, _uc[0], qd, own);
+            if (own == _uc[1]) {
+                out_keep = 1;
+            }
+        }
+    }
+    _uc[5] = out_keep;
+}
+@pdl @concept(stage_mem) template kernel[BLOCK, 48] sm_k24_tpl<M>(u32 degree, u32 rank, u32 grain, u32* selected,
+    u32* sequence_of_row, u32* context_length, u32* positions, u32 topk, u32* split_positions, u32* split_offsets) {
+    shared u32 tally[8];
+    acqbulk();
+    reg u32 row = ctaid_x();
+     
+     
+    reg u32 below = (1 << lane_id()) - 1;
+    reg u32 pos;
+    ldp32_g(pos, positions, row);
+    reg u32 bound = 0;
+    row_active_keys(row, sequence_of_row, context_length, positions, bound);
+    reg u32 count = 0;
+    if (bound > topk) {
+         
+         
+        for (u32 base = 0; base < topk; base += BLOCK) {
+            reg u32 idx = base + tid_x();
+            reg u32 val = STG_NO_ROW;
+            reg u32 keep = 0;
+            if (idx < topk) {
+                ldp32_g(val, (ptr_add(selected, row * topk, 4)), idx);
+                reg u32 _uc46[6];
+                lin_set_quad(_uc46, degree, rank, grain, val);
+                _uc46[4] = pos;
+                _uc46[5] = keep;
+                hy4_shard_owns_pos(_uc46);
+                keep = _uc46[5];
+            }
+            reg u32 mask = ballot(keep != 0);
+            if (lane_id() == 0) {
+                sts32(tally, warp_id(), popc(mask));
+            }
+            barrier();
+            reg u32 before = 0;
+            reg u32 tot = 0;
+            unroll (w = 0..8) {
+                reg u32 tv = lds32(tally, w);
+                if (w < warp_id()) {
+                    before += tv;
+                }
+                tot += tv;
+            }
+            if (keep != 0) {
+                stg32_g((ptr_add(split_positions, row * topk, 4)), count + before + popc(mask & below), val);
+            }
+            count += tot;
+            if (base + BLOCK < topk) {
+                barrier();
+            }
+            }
+            }
+    if (tid_x() == 0) {
+        reg u64 off = ptr_add(split_offsets, row * (degree + 1) + rank, 4);
+        stg32(off, 0);
+        stg32_g(off, 1, count);
+    }
+    preexit();
+    }
+@pdl @concept(stage_mem) template kernel[BLOCK, 32] sm_ek8_tpl<M_>(u32* arrays, u32 rows_a, u32 rows_b) {
+    acqbulk();
+    reg u32 idx;
+    gtid_1d(idx, BLOCK);
+    if (idx == 0) {
+        reg u32x4 hdr = pack_u32x4(0, rows_a, 0, rows_b);
+        stg128(arrays, hdr);
+        stg_str_k(0, arrays, 4, 4, hdr);
+    }
+    if (idx < rows_a + rows_b) {
+        stg32_g(arrays, 16 + idx, idx);
+    }
+    preexit();
+    }
+@pdl @concept(stage_mem) template kernel[BLOCK, 32] sm_k25_tpl<M>(blob[112, 8] plan) {
+    acqbulk();
+    reg u32 first;
+    gtid_1d(first, BLOCK);
+    reg u32 stride = grid_x() * BLOCK;
+    reg u32 count = param_u32(plan, 96);
+    reg u32 folded = 0;
+    unroll (r = 0..8) {
+        if (r < count) {
+            reg u64 base = param_u64(plan, r * 8);
+            reg u32 vecs = param_u32(plan, 64 + r * 4) >> 4;
+            for (u32 i = first; i < vecs; i += stride) {
+                reg u32x4 v = ldg128_persist(ptr_add(base, i, 16));
+                folded = folded ^ v[0] ^ v[1] ^ v[2] ^ v[3];
+            }
+        }
+    }
+    if (folded == 0x9E3779B9 && count > 8) {
+        stg32(param_u64(plan, 0), folded);
+    }
+    preexit();
+    }
+@pdl @concept(allreduce) template kernel[BLOCK, 48] k3_streamed_cast_tpl<IS_TO_BF16>(u32* dst, u32* src,
+    if (IS_TO_BF16 == 0) u64 elems64, if (IS_TO_BF16 == 0) u32 first, if (IS_TO_BF16 == 1) u32 elems32) {
+    acqbulk();
+    reg u32 idx;
+    gtid_1d(idx, BLOCK);
+    if constexpr (IS_TO_BF16 == 0) {
+        reg u64 idx64 = mul_wide_u32(ctaid_x(), BLOCK) + u32_to_u64(tid_x());
+        if (((dst[0] & 15) | (src[0] & 7) | (elems64[0] & 3)) == 0) {
+            if (idx64 < (elems64 >> 2)) {
+                reg u32x2 pk = ldg64_stream(ptr_add(src, idx64, 8));
+                reg f32 v0 = bf16_lo(pk[0]);
+                reg f32 v1 = bf16_hi(pk[0]);
+                reg f32 v2 = bf16_lo(pk[1]);
+                reg f32 v3 = bf16_hi(pk[1]);
+                if (first == 0) {
+                    reg u32x4 c = ldg128_stream(ptr_add(dst, idx64, 16));
+                    v0 += u32_as_f32(c[0]);
+                    v1 += u32_as_f32(c[1]);
+                    v2 += u32_as_f32(c[2]);
+                    v3 += u32_as_f32(c[3]);
+                }
+                stg_k(1, dst, idx64, pack_u32x4(f32_as_u32(v0), f32_as_u32(v1), f32_as_u32(v2),
+                    f32_as_u32(v3)));
+            }
+        } else if (idx64 < elems64) {
+            reg f32 v = bf16_lo(ldg16_stream(ptr_add(src, idx64, 2)));
+            if (first == 0) {
+                v += u32_as_f32(ldg32_stream(ptr_add(dst, idx64, 4)));
+            }
+            stgf32_g(dst, idx64, v);
+        }
+    } else if ((((dst[0] | src[0]) & 15) | (elems32 & 7)) == 0) {
+        if (idx < (elems32 >> 3)) {
+            reg u32x4 lo = ldg128_stream(ptr_add(src, idx << 1, 16));
+            reg u32x4 hi = ldg128_stream(ptr_add(src, (idx << 1) + 1, 16));
+            stg_k(1, dst, idx, pack_u32x4(pack_bf16x2(u32_as_f32(lo[0]), u32_as_f32(lo[1])),
+                pack_bf16x2(u32_as_f32(lo[2]), u32_as_f32(lo[3])), pack_bf16x2(u32_as_f32(hi[0]),
+                    u32_as_f32(hi[1])), pack_bf16x2(u32_as_f32(hi[2]), u32_as_f32(hi[3]))));
+        }
+    } else if (idx < elems32) {
+        stg16(ptr_add(dst, idx, 2), f32_to_bf16(u32_as_f32(ldg32_stream(ptr_add(src, idx, 4)))));
+    }
+    preexit();
+    }
+@concept(stage_mem) @pdl template kernel[256, 48] draft_embed_tpl<MODE>(u32* embed, u32* anchor_ptr, u32* mask_ptr,
+    u32* out, u32 hidden) {
+    acqbulk();
+    reg u32 row = ctaid_x();
+    reg u32 tid = tid_x();
+    reg u32 tok = 0;
+    if (row == 0) {
+        tok = ldg32_persist(anchor_ptr);
+    } else {
+        tok = ldg32_persist(mask_ptr);
+    }
+    reg u32 vecs = hidden >> 3;
+    reg u64 src = ptr_add(embed, tok, hidden << 1);
+    if constexpr (MODE == 0) {
+         
+        for (u32 v = tid; v < vecs; v += 256) {
+            stg128(ptr_add((ptr_add(out, row * hidden, 2)), v, 16), ldg128_persist(ptr_add(src, v, 16)));
+        }
+    }
+    else if constexpr (MODE == 1) {
+        reg u64 dst = ptr_add(out, row * hidden, 4);
+        for (u32 v = tid; v < vecs; v += 256) {
+            reg u32x4 p = ldg128_persist(ptr_add(src, v, 16));
+            stg_k(1, dst, v << 1, pack_u32x4(f32_as_u32(bf16_lo(p[0])), f32_as_u32(bf16_hi(p[0])),
+                f32_as_u32(bf16_lo(p[1])), f32_as_u32(bf16_hi(p[1]))));
+            stg128(ptr_add(dst, (v << 1) + 1, 16), pack_u32x4(f32_as_u32(bf16_lo(p[2])), f32_as_u32(bf16_hi(p[2])),
+                f32_as_u32(bf16_lo(p[3])), f32_as_u32(bf16_hi(p[3]))));
+        }
+    }
+    else {
+         
+        for (u32 v = tid; v < vecs; v += 256) {
+            reg u32x4 p = ldg128_persist(ptr_add(src, v, 16));
+            unroll (s = 0..4) {
+                stg_k(1, (ptr_add(out, row * (hidden << 2), 2)), s * vecs + v, p);
+            }
+        }
+    }
+    preexit();
+    }

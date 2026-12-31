@@ -1811,7 +1811,7 @@ instantiate sh_attn_latent_merge_tpl<1> as sh_attn_latent_fold_256;
         for (reg u32 sp = 0; sp < split_count; sp += 1) {
             reg u64 sp_p = ptr_add(sbase, u32_to_u64(sp) * split_stride, 4); reg f32 wt = 0.0f; if (sp < 32) { wt = lds32(sw, sp); } else { reg f32 lm = u32_as_f32(ldg32_persist(sp_p)); if (mx > u32_as_f32(ATTN_NEG_INF) && lm > u32_as_f32(ATTN_NEG_INF)) { wt = expf_fast(lm - mx); } } val = fma(u32_as_f32(ldg32_persist(ptr_add(sp_p, 2 + e, 4))), wt, val);
         }
-        stg32(ptr_add(dbase, 2 + e, 4), f32_as_u32(val));
+        stgf32_g(dbase, 2 + e, val);
     }
     preexit();
 }

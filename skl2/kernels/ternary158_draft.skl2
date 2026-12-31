@@ -1,3 +1,4 @@
+import "stdlib/codecs.skl2";
 import "stdlib/math.skl2";
 
 const BLOCK_TERNARY = 128;
@@ -39,19 +40,6 @@ macro tern_wred_sum(acc_pair, out_sum) {
     out_sum = ls_;
 }
 
-macro mlgru_epi_store(z_fcg, h_state, out_bf16, out_idx) {
-    reg f32 fg_ = 0.0f;
-    reg f32 cg_ = 0.0f;
-    reg f32 gg_ = 0.0f;
-    sigmoid_exact_f32(z_fcg[0], fg_);
-    silu_exact_f32(z_fcg[1], cg_);
-    silu_exact_f32(z_fcg[2], gg_);
-    reg f32 hp_ = u32_as_f32(ldg32_persist(ptr_add(h_state, out_idx, 4)));
-    reg f32 hn_ = fma(fg_, hp_, (1.0f - fg_) * cg_);
-    stg32(ptr_add(h_state, out_idx, 4), hn_);
-    stg16(ptr_add(out_bf16, out_idx, 2), f32_to_bf16(gg_ * hn_));
-}
-
 @pdl @concept(recurrent) template kernel[BLOCK_TERNARY, REGS] tern_swar_tpl<IS_MLGRU, REGS>(
     u32* act_i8, f32* act_scale, u32* w0_tern,
     if (IS_MLGRU == 1) u32* wc_tern, if (IS_MLGRU == 1) u32* wg_tern,
@@ -61,29 +49,29 @@ macro mlgru_epi_store(z_fcg, h_state, out_bf16, out_idx) {
     acqbulk();
     ureg u32 b_row = ctaid_y();
     ureg u32 col = (ctaid_x() << 2) + warp_id();
-    if (b_row >= batch_rows || col >= cols) {
-        preexit();
-        return;
-    }
+    guard_cta(b_row >= batch_rows || col >= cols);
      
-    reg u64 x_p = ptr_add(act_i8, b_row * (k_blocks512 << 7), 4);
-    reg u32 w_off = col * (k_blocks512 << 5);
-    reg u64 w0_p = ptr_add(w0_tern, w_off, 4);
+     
+    ureg u32 w_off = col * (k_blocks512 << 5);
+    ureg u64 w0_p = ptr_add(w0_tern, w_off, 4);
+    ureg u64 x_p = ptr_add(act_i8, b_row * (k_blocks512 << 7), 4);
     reg u32 a0 = 0;
     reg u32 ac = 0;
     reg u32 ag = 0;
     for (ureg u32 kb = 0; kb < k_blocks512; kb += 1) {
         reg u32 wi = (kb << 5) + lane_id();
-        reg u32 wp0 = ldg32_persist(ptr_add(w0_p, wi, 4));
+        reg u32 wp0;
+    ldp32_g(wp0, w0_p, wi);
         reg u32 wpc = 0;
         reg u32 wpg = 0;
         if constexpr (IS_MLGRU == 1) {
-            wpc = ldg32_persist(ptr_add(wc_tern, w_off + wi, 4));
-            wpg = ldg32_persist(ptr_add(wg_tern, w_off + wi, 4));
+            ldp32_g(wpc, wc_tern, w_off + wi);
+            ldp32_g(wpg, wg_tern, w_off + wi);
         }
         reg u32 base = (kb << 7) + lane_id();
         unroll (q_ = 0..4) {
-            reg u32 xq = ldg32_persist(ptr_add(x_p, base + (q_ << 5), 4));
+            reg u32 xq;
+    ldp32_g(xq, x_p, base + (q_ << 5));
             reg u32 sh = q_ << 1;
             tern_swar_quad(xq, wp0 >> sh, a0);
             if constexpr (IS_MLGRU == 1) {
@@ -104,19 +92,31 @@ macro mlgru_epi_store(z_fcg, h_state, out_bf16, out_idx) {
         reg u32 bias = k_blocks512 << 16;
         reg f32 bias_f = u32_to_f32(bias);
         reg u32 out_idx = b_row * cols + col;
-        reg f32 asc = u32_as_f32(ldg32_persist(ptr_add(act_scale, b_row, 4)));
+        reg f32 asc;
+    ldpf32_g(asc, act_scale, b_row);
         if constexpr (IS_MLGRU == 0) {
-            stg32(ptr_add(out_dot_i32, out_idx, 4), s0_u - bias);
+            stg32_g(out_dot_i32, out_idx, s0_u - bias);
              
              
-            stg16(ptr_add(out_bf16, out_idx, 2), f32_to_bf16((u32_to_f32(s0_u) - bias_f) * (asc
-                * (u32_as_f32(ldg32_persist(ptr_add(scales, col, 4)))))));
+            reg u32 sc_u = ldg32_persist(ptr_add(scales, col, 4));
+            stg_k(0, out_bf16, out_idx, f32_to_bf16((u32_to_f32(s0_u) - bias_f) * (asc * u32_as_f32(sc_u))));
         } else {
             reg f32 z_[3];
             z_[0] = (u32_to_f32(s0_u) - bias_f) * (asc * u32_as_f32(ldg32_persist(ptr_add(scales, col * 3, 4))));
             z_[1] = (u32_to_f32(sc_u) - bias_f) * (asc * u32_as_f32(ldg32_persist(ptr_add(scales, col * 3 + 1, 4))));
             z_[2] = (u32_to_f32(sg_u) - bias_f) * (asc * u32_as_f32(ldg32_persist(ptr_add(scales, col * 3 + 2, 4))));
-            mlgru_epi_store(z_, h_state, out_bf16, out_idx);
+            
+    reg f32 z1_fg_ = 0.0f;
+    reg f32 z1_cg_ = 0.0f;
+    reg f32 z1_gg_ = 0.0f;
+    sigmoid_exact_f32(z_[0], z1_fg_);
+    silu_exact_f32(z_[1], z1_cg_);
+    silu_exact_f32(z_[2], z1_gg_);
+     
+    reg f32 z1_hn_ = fma(z1_fg_, (u32_as_f32(ldg32_persist(ptr_add(h_state, out_idx, 4)))), (1.0f - z1_fg_) * z1_cg_);
+    stg32_g(h_state, out_idx, z1_hn_);
+    stg_k(0, out_bf16, out_idx, f32_to_bf16(z1_gg_ * z1_hn_));
+
         }
     }
     preexit();
@@ -133,14 +133,17 @@ instantiate tern_swar_tpl<1, 40> as ternary158_swar_mlgru_draft_step;
     ureg u32 o_col = (ctaid_x() << 2) + warp_id();
      
     if (o_col < out_cols && ctaid_y() < batch_rows) {
-        reg u64 x_p = ptr_add(act_bf16x2, ctaid_y() * (k_blocks512 << 8), 4);
-        reg u64 w_p = ptr_add(w_crumb_packed, o_col * (k_blocks512 << 5), 4);
+         
+         
+        ureg u64 w_p = ptr_add(w_crumb_packed, o_col * (k_blocks512 << 5), 4);
+        ureg u64 x2_p = ptr_add(act_bf16x2, ctaid_y() * (k_blocks512 << 8), 4);
         reg f32 acc_f = 0.0f;
         for (ureg u32 kb = 0; kb < k_blocks512; kb += 1) {
-            reg u32 wp = ldg32_persist(ptr_add(w_p, (kb << 5) + lane_id(), 4));
+            reg u32 wp;
+            ldp32_g(wp, w_p, (kb << 5) + lane_id());
             reg u32 xbase = (kb << 8) + (lane_id() << 1);
             unroll (q_ = 0..4) {
-                reg u32x2 xpair = ldg64_persist(ptr_add(x_p, xbase + (q_ << 6), 4));
+                reg u32x2 xpair = ldg64_persist(ptr_add(x2_p, xbase + (q_ << 6), 4));
                 reg u32 wc = wp >> (q_ << 3);
                 tern_bf_addsub(xpair[0], wc, acc_f);
                 tern_bf_addsub(xpair[1], wc >> 4, acc_f);

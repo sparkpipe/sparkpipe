@@ -5,11 +5,11 @@ import "stdlib/idx_radix_ops.skl2";
     acqbulk();
     for (u32 e = tid_x(); e < keep; e += IDX_BLK256) {
         reg u32 loc;
-        pull_word(local_selected, ctaid_x() * keep + e, loc);
+        ldp32_g(loc, local_selected, ctaid_x() * keep + e);
         reg u32 sb = 0xFF800000;
         reg u32 pos = 0xFFFFFFFF;
         if (loc < score_stride) {
-            pull_word(local_scores, mul_wide_u32(ctaid_x(), score_stride) + loc, sb);
+            ldp32_g(sb, local_scores, mul_wide_u32(ctaid_x(), score_stride) + loc);
             if (u32_as_f32(sb) > u32_as_f32(0xFF800000)) {
                 kv_shard_local_pos(deg, rk, gr, loc, pos);
             }
@@ -23,7 +23,7 @@ import "stdlib/idx_radix_ops.skl2";
     acqbulk();
     reg u64 srow = ptr_add(scores, ctaid_x(), score_stride << 2);
     for (u32 i = tid_x(); i < score_stride; i += IDX_BLK256) {
-        emit_word(srow, i, 0xFF800000);
+        stg32_g(srow, i, 0xFF800000);
     }
     barrier();
     reg u64 rp = ptr_add(gathered, ctaid_x() * keep, 8);
@@ -31,7 +31,7 @@ import "stdlib/idx_radix_ops.skl2";
         for (u32 j = tid_x(); j < keep; j += IDX_BLK256) {
             reg u32x2 c = ldg64_persist(ptr_add(rp, j, 8));
             if (c.y < score_stride) {
-                emit_word(srow, c.y, c.x);
+                stg32_g(srow, c.y, c.x);
             }
         }
         rp = ptr_add(rp, rank_stride, 8);
@@ -129,7 +129,7 @@ macro idx_bitonic_sort(arr, padded) {
     }
 }
 macro idx_merge_take(rp, j, tcfg, out_tp) {
-    seed_pair(0, 0xFFFFFFFF, out_tp);
+    set_pair(out_tp, 0, 0xFFFFFFFF);
     if (j < tcfg[1]) {
         reg u32x2 c_ = ldg64_persist(ptr_add(rp, j, 8));
         out_tp[1] = c_.y;
@@ -146,9 +146,9 @@ macro idx_merge_take(rp, j, tcfg, out_tp) {
 macro idx_warp_cnt_scan(s_wc, wid, out_wb) {
     reg u32x4 wc0_ = lds128(s_wc, 0);
     reg u32x4 wc1_ = lds128(s_wc, 4);
-    seed_pair((0 < wid ? wc0_.x : 0) + (1 < wid ? wc0_.y : 0) + (2 < wid ? wc0_.z : 0) + (3 < wid ? wc0_.w : 0)
+    set_pair(out_wb, (0 < wid ? wc0_.x : 0) + (1 < wid ? wc0_.y : 0) + (2 < wid ? wc0_.z : 0) + (3 < wid ? wc0_.w : 0)
         + ((4 < wid ? wc1_.x : 0) + (5 < wid ? wc1_.y : 0) + (6 < wid ? wc1_.z : 0) + (7 < wid ? wc1_.w : 0)),
-            wc0_.x + wc0_.y + wc0_.z + wc0_.w + wc1_.x + wc1_.y + wc1_.z + wc1_.w, out_wb);
+            wc0_.x + wc0_.y + wc0_.z + wc0_.w + wc1_.x + wc1_.y + wc1_.z + wc1_.w);
 }
 macro idx_merge_collect(ptrs, tcfg, mrg_sm, s_wc, out_cnt) {
     reg u32 wid = warp_id();
@@ -187,7 +187,7 @@ macro idx_merge_fill_step(cnt, v_val, io_cn, mrg_sm) {
 macro idx_merge_fill(cnt, k, bound, mrg_sm) {
     if (tid_x() == 0) {
         reg u32x2 io_cn;
-        seed_pair(0, cnt, io_cn);
+        set_pair(io_cn, 0, cnt);
         for (u32 v_ = 0; v_ < bound; v_ += 1) {
             if (io_cn.y < k) {
                 idx_merge_fill_step(cnt, v_, io_cn, mrg_sm);
@@ -200,16 +200,16 @@ macro idx_merge_radix_step(pass_i, ptrs, rcfg, mrg_sm, s_st) {
     ureg u32 is_tie_ = pass_i >> 3;
     ureg u32 sh_ = 28 - ((pass_i & 7) << 2);
     reg u32x8 io_n;
-    put_quad(lds32(s_st, is_tie_ == 0 ? 4 : 7), lds32(s_st, is_tie_ == 0 ? 5 : 8), lds32(s_st, 10), 0, io_n);
+    lin_set_quad(io_n, lds32(s_st, is_tie_ == 0 ? 4 : 7), lds32(s_st, is_tie_ == 0 ? 5 : 8), lds32(s_st, 10), 0);
     io_n[4] = lds32(s_st, 9);
     reg u32x8 hcfg;
-    rq_set_quad(hcfg, rcfg[0], rcfg[1], rcfg[2], io_n.y);
+    lin_set_quad(hcfg, rcfg[0], rcfg[1], rcfg[2], io_n.y);
     hcfg[4] = io_n.x;
     hcfg[5] = lds32(s_st, 4);
     hcfg[6] = sh_;
     idx_merge_hist_pass(is_tie_, ptrs[0], ptrs[2], hcfg, mrg_sm);
     reg u32x4 ncfg;
-    rq_set_quad(ncfg, is_tie_ == 0 ? 1 : 0, pass_i == 0 ? 1 : 0, rcfg[3], sh_);
+    lin_set_quad(ncfg, is_tie_ == 0 ? 1 : 0, pass_i == 0 ? 1 : 0, rcfg[3], sh_);
     idx_merge_nibble(ncfg, mrg_sm, s_st, io_n);
     if (tid_x() == 0) {
         sts32(s_st, 10, io_n.z);
@@ -259,7 +259,7 @@ macro idx_merge_radix_step(pass_i, ptrs, rcfg, mrg_sm, s_st) {
     reg u64 ptrs[3];
     skinny_set_cr3(ptrs, ptr_add(gathered, row * keep, 8), ptr_add(selected, row * k, 4), rank_stride);
     reg u32x8 bcfg;
-    rq_set_quad(bcfg, degree, span, bound, k);
+    lin_set_quad(bcfg, degree, span, bound, k);
     bcfg[4] = do_fill;
     reg u32x8 st_;
     if (tid_x() == 0) {
@@ -282,8 +282,8 @@ macro idx_merge_radix_step(pass_i, ptrs, rcfg, mrg_sm, s_st) {
     }
     barrier();
     reg u32 tcfg[10];
-    rq_set_quad(tcfg, bcfg.x, bcfg.y, bcfg.z, st_[5]);
-    fill_high(st_.y, st_.x, st_.z, st_[4], tcfg);
+    lin_set_quad(tcfg, bcfg.x, bcfg.y, bcfg.z, st_[5]);
+    set_mid_quad(tcfg, st_.y, st_.x, st_.z, st_[4]);
     tcfg[8] = st_.w;
     tcfg[9] = bcfg.w;
     reg u32 cnt_ = 0;
@@ -308,7 +308,7 @@ macro idx_merge_radix_step(pass_i, ptrs, rcfg, mrg_sm, s_st) {
         idx_bitonic_sort(mrg_sm, pad_);
     }
     for (u32 i_ = tid_x(); i_ < bcfg.w; i_ += IDX_BLK256) {
-        emit_word(ptrs[1], i_, lds32(mrg_sm, i_));
+        stg32_g(ptrs[1], i_, lds32(mrg_sm, i_));
     }
     preexit();
 }
@@ -349,10 +349,10 @@ macro idx_merge_radix_step(pass_i, ptrs, rcfg, mrg_sm, s_st) {
     }
     if (lane == 0) {
         if constexpr (IS_QUERY == 1) {
-            emit_real(dst_scales, item, bf16_lo(ldg16_persist(ptr_add(head_weight_bf16, item, 2))) * sc
+            stgf32_g(dst_scales, item, bf16_lo(ldg16_persist(ptr_add(head_weight_bf16, item, 2))) * sc
                 * weight_scale);
         } else {
-            emit_real(dst_scales, item, sc);
+            stgf32_g(dst_scales, item, sc);
         }
     }
     preexit();

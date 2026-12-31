@@ -761,7 +761,7 @@ instantiate hy4_index_prep_store_tpl<1> as hy4_flash_index_tok_store_128;
         else if constexpr (MODE == 2) { reg f32 b = 0.0f; if (has_in1 != 0) { b = bf16_lo(f32_to_bf16(u32_as_f32(ldg32_stream(ptr_add(in1, off, 4))))); } else { b = bf16_lo(ldg16_persist(ptr_add(in0, off, 2))); } reg u32 s16 = f32_to_bf16(b + bf16_lo(ldg16_persist(ptr_add(in2, off, 2)))); stg16(ptr_add(out0, off, 2), s16); v = bf16_lo(s16); }
         else if constexpr (MODE == 4) { reg u32 s16 = f32_to_bf16(bf16_lo(ldg16_persist(ptr_add(in0, off, 2))) + bf16_lo(ldg16_persist(ptr_add(in1, off, 2)))); stg16(ptr_add(out0, off, 2), s16); v = bf16_lo(s16); }
         else { v = bf16_lo(ldg16_persist(ptr_add(in0, off, 2))); }
-        total = fma(v, v, total);
+        fma_to(total, v, v);
     }
     reg f32 sum_sq = 0.0f; reg f32 scale = 0.0f; block_reduce_sum_exact(total, red, wid, lane, sum_sq);
     if constexpr (MODE == 4) { reg f32 inv_d = 0.0f; rcp_nr1_f32(u32_to_f32(dim), inv_d); reg f32 mean = 0.0f; div_nr1_f32(sum_sq, u32_to_f32(dim), inv_d, mean); reg f32 rms = 0.0f; sqrt_nr1_f32(maxf(mean, 1.1754943508222875e-38f), rms); if (tid == 0) { stg32(ptr_add(weight, row, 4), f32_as_u32(rms)); } rcp_nr2_f32(rms + eps, scale); }

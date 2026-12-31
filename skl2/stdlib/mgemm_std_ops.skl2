@@ -31,9 +31,9 @@ macro mgemm_bftail_ld(ptrs, ucfg, ks) {
         reg u32 pr_ = ucfg[2] + lr_;
         reg u32 gn_ = ucfg[5] + lr_;
         reg u32x4 av_;
-        zero_uvec(av_);
+        zero_vec128(av_);
         reg u32x4 bv_;
-        zero_uvec(bv_);
+        zero_vec128(bv_);
         if (pr_ < ucfg[3] && ke_ < ucfg[4]) {
             reg u32 sr_ = pr_;
             pull_when(ucfg[0], ptrs[1], pr_, sr_);
@@ -165,7 +165,7 @@ macro mgemm_qsc_bytes(CFG, sc_grp, sr_k_rs, out_v) {
     for (ureg u32 c_ = 0; c_ < CFG >> 16; c_ += 1) {
         reg u32 b_ = (CFG & 0xFFFF) != 0 ? 0xFF : 0;
         if (sr_k_rs.y + c_ < sr_k_rs.z) {
-            pull_byte(sc_grp, sr_k_rs.x + sr_k_rs.y + c_, b_);
+            ldg_k(13, b_, sc_grp, sr_k_rs.x + sr_k_rs.y + c_);
         }
         out_v |= b_ << (c_ << 3);
     }
@@ -282,7 +282,7 @@ macro mgemm_qinit_wgt_fp(CFG, w_grp, n_io, b_smr, b_src) {
     b_smr[3] = bbase + (n_io[1] + (lane_id() >> 2) << 6) + ((lane_id() & 3) >> 1 << 2);
 }
 @export macro mgemm_qinit_wgt(CFG, w_grp, n_io, b_smr, b_src) {
-    seed_trio(0, 0, 0, b_smr);
+    skinny_set_cr3(b_smr, 0, 0, 0);
     if constexpr (CFG >> 24 <= 2) {
         mgemm_qinit_wgt_fp(CFG, w_grp, n_io, b_smr, b_src);
     } else {
@@ -301,11 +301,11 @@ macro mgemm_qfppair_sc(CFG, sc_grp, rv01, blk, acc) {
     unroll (ni_ = 0..2) {
         reg f32 s0_ = 1.0f;
         if ((rv01_4 >> ni_ & 1) != 0) {
-            read_real(sc_grp, rv01[ni_] + (rv01_4 >> 8), s0_);
+            ldpf32_g(s0_, sc_grp, rv01[ni_] + (rv01_4 >> 8));
         }
         reg f32 s1_ = 1.0f;
         if ((rv01_4 >> 2 + ni_ & 1) != 0) {
-            read_real(sc_grp, rv01[2 + ni_] + (rv01_4 >> 8), s1_);
+            ldpf32_g(s1_, sc_grp, rv01[2 + ni_] + (rv01_4 >> 8));
         }
         unroll (mi_ = 0..CFG & 255) {
             acc[((CFG >> 8) + mi_) * 2 + ni_] = pack_f32x4(fma(blk[mi_ * 2 + ni_][0], s0_, acc[((CFG >> 8)
@@ -316,7 +316,7 @@ macro mgemm_qfppair_sc(CFG, sc_grp, rv01, blk, acc) {
     }
 }
 @export macro mgemm_qfppair_m(MH_MF, sc_grp, rv01, st_ab, acc) {
-    wait_one();
+    wait_depbar(1);
     reg f32x4 blk_[4];
     reg u32 dmy_[1];
     dmy_[0] = 0;
@@ -326,7 +326,7 @@ macro mgemm_qfppair_sc(CFG, sc_grp, rv01, blk, acc) {
         reg u32 a_cur = st_ab.z + mh_ * ((MH_MF & 255) << 11);
         mgemm_qcons_tile(1 << 16 | (MH_MF & 255) << 8 | 2, dmy_, pack_u32x4(st_ab.x, a_cur, st_ab.w, 0), bsw, blk_);
         if constexpr (mh_ == 0) {
-            wait_zero();
+            wait_depbar(0);
         }
         if ((rv01[4] >> 4 & 1) != 0) {
             mgemm_qcons_tile(1 << 16 | (MH_MF & 255) << 8 | 2, dmy_, pack_u32x4(st_ab.y, a_cur, st_ab.w, 0), bsw,
@@ -389,7 +389,7 @@ macro mgemm_qloop_fp(sc_grp, rv01, ab_src, lcfg, acc) {
 macro mgemm_qloop_pipe(CFG, sc_grp, ab_src, lcfg, acc) {
     reg u32x8 sc_out_;
     reg u32x8 sc_rv_;
-    seed_trio(0, 0, 0, sc_out_);
+    skinny_set_cr3(sc_out_, 0, 0, 0);
     unroll (z_ = 0..5) {
         sc_out_[3 + z_] = 0;
         sc_rv_[z_] = lcfg[18 + z_];
@@ -474,7 +474,7 @@ macro mgemm_qrun_prep(CODEC, ptrs, st, dims, lcfg) {
     reg u32 ar_ = (CODEC == 1 ? 0 : st[3]) + (st_2 & 15);
     reg u32 swz_ = 0;
     mgemm_swz_bf(ar_, st_2 >> 4 & 1, swz_);
-    rq_set_quad(lcfg, dims[3] + 63 >> 6, dims[3] >> 6, dims[3], st[0] & 7);
+    lin_set_quad(lcfg, dims[3] + 63 >> 6, dims[3] >> 6, dims[3], st[0] & 7);
     lcfg[4] = CODEC <= 2 ? st[0] & 3 : st[0] & 1;
     lcfg[6] = swz_;
     lcfg[8] = CODEC <= 2 ? st_2 >> 3 & 3 : st_2 >> 4 & 1;
@@ -485,7 +485,7 @@ macro mgemm_qrun_prep(CODEC, ptrs, st, dims, lcfg) {
 macro mgemm_qrun_grp(CFG, smem, ptrs, st, dims) {
     reg u32 b_smr_[4];
     reg u64 b_src_[2];
-    seed_pair(ptrs[3], ptrs[3], b_src_);
+    set_pair(b_src_, ptrs[3], ptrs[3]);
     mgemm_qinit_wgt(CFG >> 8 << 24 | 8192 << 4 | 5, ptrs[3], pack_u32x4(st[11], CFG >> 8 == 1 ? st[1] << 4
         : st[4], dims[3], dims[4]), b_smr_, b_src_);
     reg u32 lcfg[32];
@@ -502,7 +502,7 @@ macro mgemm_qrun_grp(CFG, smem, ptrs, st, dims) {
         reg u64 a_src_[4];
         reg u32 am_ = 0;
         reg u32 ucfg[6];
-        rq_set_quad(ucfg, st[5], dims[2], rb_, st[8]);
+        lin_set_quad(ucfg, st[5], dims[2], rb_, st[8]);
         ucfg[4] = dims[3];
         ucfg[5] = st[0];
         mgemm_qinit_act(ptrs, ucfg, a_sm_, a_src_, am_);
@@ -533,8 +533,8 @@ macro mgemm_qrun_grp(CFG, smem, ptrs, st, dims) {
     guard_cta(st[10] == 0);
     ureg u32 u_grp = shfl_idx(st[6], 0);
     ureg u64 ptrs[8];
-    rq_set_quad(ptrs, act, src_map, frame_error, ptr_add(weight, u_grp << 4, w_grp_chunks));
-    fill_high(out_bf16, out_f32, accum_bf16, scale_data, ptrs);
+    lin_set_quad(ptrs, act, src_map, frame_error, ptr_add(weight, u_grp << 4, w_grp_chunks));
+    set_mid_quad(ptrs, out_bf16, out_f32, accum_bf16, scale_data);
     if constexpr (CODEC == 1) {
         ptrs[7] = ptr_add(scale_data, u_grp, sc_grp_stride << 2);
     }
@@ -544,7 +544,7 @@ macro mgemm_qrun_grp(CFG, smem, ptrs, st, dims) {
     if constexpr (CODEC == 0) {
         shared u32 smem[STAGES * 4096];
         ureg u32 d0[5];
-        rq_set_quad(d0, src_row_count, in_dim, out_dim, out_row_stride);
+        lin_set_quad(d0, src_row_count, in_dim, out_dim, out_row_stride);
         d0[4] = out_col_off;
         reg u32 bcfg[17];
         reg u64 b_src_[4];
@@ -563,7 +563,7 @@ macro mgemm_qrun_grp(CFG, smem, ptrs, st, dims) {
         reg u32x2 bg_off_;
         reg u32 bu_off_[1];
         qmma_init_foffs(0, 2, 2, 64, 64, st[3], st[4], st[2], a_off_, bg_off_, bu_off_);
-        fill_high(a_off_.x, a_off_.y, bg_off_.x, bg_off_.y, bcfg);
+        set_mid_quad(bcfg, a_off_.x, a_off_.y, bg_off_.x, bg_off_.y);
         bcfg[9] = ((d0[1] & 7) == 0 && (ptrs[0][0] & 15) == 0 && (ptrs[3][0] & 15) == 0 ? 1 : 0) ? d0[1] >> 6 : 0;
         bcfg[10] = smem_base(smem);
         reg u32 k_tail_ = bcfg[9] << 6;
@@ -571,15 +571,16 @@ macro mgemm_qrun_grp(CFG, smem, ptrs, st, dims) {
             reg f32x4 acc_[8];
             std_mma_zero_acc(acc_);
             bcfg[11] = st[5];
-            bind_top(d0[0], rb_, st[8], d0[1], bcfg);
+            set_pair_at(12, bcfg, d0[0], rb_);
+            set_pair_at(14, bcfg, st[8], d0[1]);
             bcfg[16] = st[0];
             if (bcfg[9] > 0) {
                 mgemm_bfrun_pipe(STAGES, ptrs, b_src_, bcfg, acc_);
             }
             if (k_tail_ < d0[1]) {
                 reg u32 ucfg[9];
-                rq_set_quad(ucfg, st[5], d0[0], rb_, st[8]);
-                fill_high(d0[1], st[11], d0[2], k_tail_, ucfg);
+                lin_set_quad(ucfg, st[5], d0[0], rb_, st[8]);
+                set_mid_quad(ucfg, d0[1], st[11], d0[2], k_tail_);
                 ucfg[8] = bcfg[10];
                 for (u32 k0_ = ucfg[7]; k0_ < ucfg[4]; k0_ += 32) {
                     barrier();
@@ -596,11 +597,11 @@ macro mgemm_qrun_grp(CFG, smem, ptrs, st, dims) {
         shared u32 smem[STAGES * (CODEC <= 2 ? 3072 : 2560)];
         reg f32 gsc = 1.0f;
         if constexpr (CODEC == 4) {
-            gsc = u32_as_f32(ldg32_persist(ptr_add(scale_global, st[6], 4)));
+            ldpf32_g(gsc, scale_global, st[6]);
         }
         ureg u32 dq[9];
-        rq_set_quad(dq, sc_row_stride, sc_row_grp, src_row_count, in_dim);
-        fill_high(out_dim, out_row_stride, out_col_off, shfl_idx(f32_as_u32(gsc), 0), dq);
+        lin_set_quad(dq, sc_row_stride, sc_row_grp, src_row_count, in_dim);
+        set_mid_quad(dq, out_dim, out_row_stride, out_col_off, shfl_idx(f32_as_u32(gsc), 0));
         mgemm_qrun_grp(CODEC << 8 | STAGES, smem, ptrs, st, dq);
     }
     preexit();

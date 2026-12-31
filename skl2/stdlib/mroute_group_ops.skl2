@@ -13,7 +13,7 @@ import "stdlib/mroute_fin_ops.skl2";
         if (e >= lo_ && e < hi_) {
             reg f32 v = u32_as_f32(kh[j]);
             m2 = (v > m1) ? m1 : maxf(m2, v);
-            m1 = maxf(m1, v);
+            maxf_to(m1, v);
         }
     }
     unroll (sh = 0..5) {
@@ -24,7 +24,7 @@ import "stdlib/mroute_fin_ops.skl2";
             m1 = om1;
         }
         else {
-            m2 = maxf(m2, om1);
+            maxf_to(m2, om1);
         }
     }
     out_sum = m1 + m2;
@@ -170,9 +170,9 @@ import "stdlib/mroute_fin_ops.skl2";
         sc[j] = 0.0f;
         ck[j] = 0;
         if (e < exp) {
-            sc[j] = u32_as_f32(ldg32_persist(ptr_add(mp[0], rbase + e, 4)));
+            ldpf32_g(sc[j], mp[0], rbase + e);
             if (hb != 0) {
-                ck[j] = ldg32_persist(ptr_add(mp[1], e, 4));
+                ldp32_g(ck[j], mp[1], e);
             }
         }
     }
@@ -244,10 +244,10 @@ import "stdlib/mroute_fin_ops.skl2";
 }
 @export macro g4_moe_ld_logit(logits, idx, bf16_in, out_lv) {
     if (bf16_in != 0) {
-        out_lv = bf16_lo(ldg16_persist(ptr_add(logits, idx, 2)));
+        ldc_k(4, out_lv, logits, idx);
     }
     else {
-        out_lv = u32_as_f32(ldg32_persist(ptr_add(logits, idx, 4)));
+        ldpf32_g(out_lv, logits, idx);
     }
 }
 @export macro g4_moe_sig_prep(gp, gu, sc, ck) {
@@ -276,8 +276,8 @@ import "stdlib/mroute_fin_ops.skl2";
         reg u32 e_ = lane_id() + (j_ << 5);
         sc[j_] = u32_as_f32(0xFF800000);
         if (j_ < gu[3] && e_ < gu[1]) {
-            sc[j_] = bf16_lo(ldg16_persist(ptr_add(logits, gu[0] * gu[1] + e_, 2)));
-            top_ = maxf(top_, sc[j_]);
+            ldc_k(4, sc[j_], logits, gu[0] * gu[1] + e_);
+            maxf_to(top_, sc[j_]);
         }
     }
     top_ = warp_max(top_);
@@ -329,8 +329,8 @@ import "stdlib/mroute_fin_ops.skl2";
             wt_ = qv_ * u32_as_f32(ldg32_persist(ptr_add(gp[1], chosen_, 4)));
         }
         reg u32 il = (chosen_ >= gu[4] && chosen_ < gu[4] + gu[5]) ? 1 : 0;
-        stg32(ptr_add(gp[3], gu[0] * gu[2] + lane, 4), (il != 0) ? (chosen_ - gu[4]) : gu[5]);
-        stg32(ptr_add(gp[4], gu[0] * gu[2] + lane, 4), (il != 0) ? f32_as_u32(wt_) : 0);
+        stg32_g(gp[3], gu[0] * gu[2] + lane, (il != 0) ? (chosen_ - gu[4]) : gu[5]);
+        stg32_g(gp[4], gu[0] * gu[2] + lane, (il != 0) ? f32_as_u32(wt_) : 0);
     }
 }
 @export macro g4_moe_topk_warp(IS_SIGMOID, gp, gu) {
@@ -381,10 +381,10 @@ import "stdlib/mroute_fin_ops.skl2";
     reg u32x4 _b_hix = hix;
     reg f32 raw_ = 0.0f;
     if (_b_hix[0] == 0) {
-        raw_ = u32_as_f32(ldg32_persist(ptr_add(scores, _b_hix[1], 4)));
+        ldpf32_g(raw_, scores, _b_hix[1]);
     }
     if (_b_hix[0] != 0) {
-        raw_ = bf16_lo(ldg16_persist(ptr_add(logits_bf16, _b_hix[1], 2)));
+        ldc_k(4, raw_, logits_bf16, _b_hix[1]);
     }
     out_val = raw_;
     if ((f32_as_u32(raw_) & 0x7FFFFFFF) <= 0x7F800000 && _b_hix[2] != 0) {
@@ -405,7 +405,7 @@ import "stdlib/mroute_fin_ops.skl2";
             sts32(s_score, e_, val_);
             reg f32 bv_ = 0.0f;
             if (ru[1] != 0) {
-                bv_ = u32_as_f32(ldg32_persist(ptr_add(rp[2], e_, 4)));
+                ldpf32_g(bv_, rp[2], e_);
             }
             reg u32 kv_;
             route_f32_sort_key(val_ + bv_ + 0.0f, kv_);
@@ -454,8 +454,7 @@ import "stdlib/mroute_fin_ops.skl2";
     reg f32 nw;
     warp_norm_sum_f32((lane < ru5[2]) ? sc : 0.0f, lane, nw);
     if (lane < ru5[2]) {
-        stg32(ptr_add(out_v, ru5[0] * ru5[2] + lane, 4),
-            f32_as_u32(((ru5[3] != 0) ? nw : sc) * u32_as_f32(ru5[4])));
+        stgf32_g(out_v, ru5[0] * ru5[2] + lane, ((ru5[3] != 0) ? nw : sc) * u32_as_f32(ru5[4]));
     }
 }
 @export macro route_topk_store_out(op3, ru5, s_score, s_chosen) {
@@ -470,7 +469,7 @@ import "stdlib/mroute_fin_ops.skl2";
             if (ch < ru5[1]) {
                 sc = lds32(s_score, ch);
             }
-            stg32(ptr_add(op3[0], ru5[0] * ru5[2] + lane_id(), 4), ch);
+            stg32_g(op3[0], ru5[0] * ru5[2] + lane_id(), ch);
         }
         if ((u64_lo(op3[1]) | u64_hi(op3[1])) != 0) {
             route_topk_write_vals(op3[1], ru5, sc);
@@ -486,7 +485,7 @@ import "stdlib/mroute_fin_ops.skl2";
             route_topk_read_val(rp[0], rp[1], pack_u32x4(ru[0], ru[2] + e_, ru[4], 0), val_);
             reg f32 bv_ = 0.0f;
             if (ru[1] != 0) {
-                bv_ = u32_as_f32(ldg32_persist(ptr_add(rp[2], e_, 4)));
+                ldpf32_g(bv_, rp[2], e_);
             }
             route_f32_sort_key(val_ + bv_ + 0.0f, ck[sl_]);
         }
@@ -504,10 +503,10 @@ import "stdlib/mroute_fin_ops.skl2";
             }
         }
         reg u32 pk = lds32(s_off, mine) + rank;
-        stg32(ptr_add(pu[4], tid, 4), pk);
-        stg32(ptr_add(pu[5], pk, 4), tid >> 3);
-        stg32(ptr_add(pu[6], pk, 4), f32_as_u32(lds32(s_wt, tid)));
-        stg32(ptr_add(pu[7], pk, 4), mine);
+        stg32_g(pu[4], tid, pk);
+        stg32_g(pu[5], pk, tid >> 3);
+        stgf32_g(pu[6], pk, lds32(s_wt, tid));
+        stg32_g(pu[7], pk, mine);
     }
 }
 @export macro ling_pack_small(s_exp, s_wt, s_cnt, s_off, pu) {
@@ -522,8 +521,8 @@ import "stdlib/mroute_fin_ops.skl2";
     if (tid_x() == 0) {
         for (u32 i = 0; i < routes; i += 1) {
             reg u32 e = lds32(s_exp, i);
-            stg32(ptr_add(pu[0], i, 4), e);
-            stg32(ptr_add(pu[1], i, 4), f32_as_u32(lds32(s_wt, i)));
+            stg32_g(pu[0], i, e);
+            stgf32_g(pu[1], i, lds32(s_wt, i));
             sts32(s_cnt, e, lds32(s_cnt, e) + 1);
         }
         reg u32 acc = 0;
@@ -532,7 +531,7 @@ import "stdlib/mroute_fin_ops.skl2";
             sts32(s_off, e, acc);
             reg u32 c = lds32(s_cnt, e);
             if (c != 0 && e < lexp) {
-                stg32(ptr_add(pu[2], 1 + act, 4), e);
+                stg32_g(pu[2], 1 + act, e);
                 act += 1;
             }
             acc += c;
@@ -542,7 +541,7 @@ import "stdlib/mroute_fin_ops.skl2";
     }
     barrier();
     for (u32 e = tid_x(); e <= slots; e += 256) {
-        stg32(ptr_add(pu[3], e, 4), lds32(s_off, e));
+        stg32_g(pu[3], e, lds32(s_off, e));
     }
     ling_pack_emit(s_exp, s_wt, s_off, pu);
 }
@@ -585,11 +584,11 @@ import "stdlib/mroute_fin_ops.skl2";
             skinny_set_cr3(lp_, logits, bias, fault);
             ureg u32 lu_[7];
             lin_set_quad(lu_, row, experts, groups, topk_groups);
-            lin_set_tail(lu_, expert_first, local_experts, f32_as_u32(scale));
+            set_trio_at(4, lu_, expert_first, local_experts, f32_as_u32(scale));
             ling_group_topk_warp(lp_, lu_, pe, pw);
             if (lane < 8) {
-                stg32(ptr_add(route_expert, (row << 3) + lane, 4), pe);
-                stg32(ptr_add(route_weight, (row << 3) + lane, 4), f32_as_u32(pw));
+                stg32_g(route_expert, (row << 3) + lane, pe);
+                stgf32_g(route_weight, (row << 3) + lane, pw);
             }
         }
     } else {
@@ -606,7 +605,7 @@ import "stdlib/mroute_fin_ops.skl2";
                 lu_[2] = groups;
                 lu_[3] = topk_groups;
             }
-            lin_set_tail(lu_, expert_first, local_experts, f32_as_u32(scale));
+            set_trio_at(4, lu_, expert_first, local_experts, f32_as_u32(scale));
             ling_group_topk_warp(lp_, lu_, pe, pw);
             if (lane < 8) {
                 sts32(s_exp, (wid << 3) + lane, pe);
@@ -616,19 +615,19 @@ import "stdlib/mroute_fin_ops.skl2";
         if constexpr (MODE == 0) {
             ureg u64 pu0_[9];
             lin_set_quad(pu0_, route_expert, route_weight, active_experts, group_row_offset);
-            lin_set_tail(pu0_, route_packed_row, route_source_token, packed_weight);
+            set_trio_at(4, pu0_, route_packed_row, route_source_token, packed_weight);
             pu0_[7] = packed_expert;
             pu0_[8] = u64_pack(routes, local_experts);
             ling_pack_small(s_exp, s_wt, s_cnt, s_off, pu0_);
         } else {
             barrier();
             if (tid < routes) {
-                stg32(ptr_add(route_expert, tid, 4), lds32(s_exp, tid));
-                stg32(ptr_add(route_weight, tid, 4), f32_as_u32(lds32(s_wt, tid)));
+                stg32_g(route_expert, tid, lds32(s_exp, tid));
+                stgf32_g(route_weight, tid, lds32(s_wt, tid));
             }
             ureg u64 sb_[10];
         lin_set_quad(sb_, route_packed_row, route_source_token, packed_expert, packed_weight);
-        lin_set_tail(sb_, u64_pack(routes, 8), u64_pack(tile_m, local_experts + 1), group_row_offset);
+        set_trio_at(4, sb_, u64_pack(routes, 8), u64_pack(tile_m, local_experts + 1), group_row_offset);
         sb_[7] = tile_prefix_up;
         sb_[8] = tile_prefix_down;
         sb_[9] = u64_pack(n_up, n_down);
@@ -667,8 +666,8 @@ import "stdlib/mroute_fin_ops.skl2";
             reg u32 ew_[2];
             mimo_sigmoid_warp(PER_LANE, u64_pack(row, experts), mp_, ew_);
             if (lane < 8) {
-                stg32(ptr_add(route_expert, (row << 3) + lane, 4), ew_[0]);
-                stg32(ptr_add(route_weight, (row << 3) + lane, 4), ew_[1]);
+                stg32_g(route_expert, (row << 3) + lane, ew_[0]);
+                stg32_g(route_weight, (row << 3) + lane, ew_[1]);
             }
         }
     } else {
@@ -683,20 +682,20 @@ import "stdlib/mroute_fin_ops.skl2";
         }
         barrier();
         if (tid < routes) {
-            stg32(ptr_add(route_expert, tid, 4), lds32(s_exp, tid));
-            stg32(ptr_add(route_weight, tid, 4), f32_as_u32(lds32(s_wt, tid)));
+            stg32_g(route_expert, tid, lds32(s_exp, tid));
+            stgf32_g(route_weight, tid, lds32(s_wt, tid));
         }
         ureg u64 sb_[10];
         sb_[0] = route_packed_row;
         sb_[1] = route_source_token;
-        lin_set_tail(sb_, u64_pack(routes, 8), u64_pack(tile_m, local_experts + 1), group_row_offset);
+        set_trio_at(4, sb_, u64_pack(routes, 8), u64_pack(tile_m, local_experts + 1), group_row_offset);
         sb_[7] = tile_prefix_up;
         sb_[8] = tile_prefix_down;
         sb_[9] = u64_pack(n_up, n_down);
         moe_small_build(16, s_exp, s_wt, tile_inc, sb_);
         barrier();
         if (tid < routes) {
-            stg32(ptr_add(packed_expert, ldg32_persist(ptr_add(route_packed_row, tid, 4)), 4), lds32(s_exp, tid));
+            stg32_g(packed_expert, ldg32_persist(ptr_add(route_packed_row, tid, 4)), lds32(s_exp, tid));
         }
     }
     preexit();
@@ -726,10 +725,7 @@ import "stdlib/mroute_fin_ops.skl2";
     gp_[4] = route_weight;
     reg u32 gu_[8];
     lin_set_quad(gu_, 0, experts, top_k, 0);
-    gu_[4] = expert_first;
-    gu_[5] = local_experts;
-    gu_[6] = f32_as_u32(scale);
-    gu_[7] = bf16_in;
+    set_mid_quad(gu_, expert_first, local_experts, f32_as_u32(scale), bf16_in);
     if constexpr (IS_SMALL == 0) {
         reg u32 row = ctaid_x() * 8 + wid;
         if (row < rows) {
@@ -780,7 +776,7 @@ import "stdlib/mroute_fin_ops.skl2";
         if (lane_id() == 0) {
             reg f32 sv = 0.0f;
             sqrt_softplus_f32(tot, sv);
-            stg32(ptr_add(scores, (r << 7) + expert, 4), f32_as_u32(sv));
+            stgf32_g(scores, (r << 7) + expert, sv);
         }
     }
     preexit();
@@ -800,20 +796,23 @@ import "stdlib/mroute_fin_ops.skl2";
     reg u32 e1 = e3_[1];
     reg u32 e2 = e3_[2];
     if (lane < 3) {
-        reg f32 a = u32_as_f32(ldg32_persist(ptr_add(sc, e0, 4)));
-        reg f32 b = u32_as_f32(ldg32_persist(ptr_add(sc, e1, 4)));
-        reg f32 c = u32_as_f32(ldg32_persist(ptr_add(sc, e2, 4)));
+        reg f32 a;
+    ldpf32_g(a, sc, e0);
+        reg f32 b;
+    ldpf32_g(b, sc, e1);
+        reg f32 c;
+    ldpf32_g(c, sc, e2);
         reg u32 exp = (lane == 0) ? e0 : ((lane == 1) ? e1 : e2);
          
         reg u32 idx = warp_id() * 3 + lane;
-        stg32(ptr_add(route_expert, idx, 4), exp);
+        stg32_g(route_expert, idx, exp);
         sts32(sh_exp, idx, exp);
         reg f32 den = a + b + c + 1.0e-20f;
         reg f32 inv_d;
         rcp_nr1_f32(den, inv_d);
         reg f32 q;
         div_nr1_f32(((lane == 0) ? a : ((lane == 1) ? b : c)), den, inv_d, q);
-        stg32(ptr_add(route_weight, idx, 4), f32_as_u32(q * route_scale));
+        stgf32_g(route_weight, idx, q * route_scale);
     }
     barrier();
     if (tid_x() < 15) {
@@ -838,13 +837,13 @@ import "stdlib/mroute_fin_ops.skl2";
     if (z11_ex_ != 0xFFFFFFFF) {
         for (u32 z11_p_ = 0; z11_p_ < 15; z11_p_ += 1) {
             if (lds32(sh_exp, z11_p_) == z11_ex_) {
-                stg32(ptr_add(plan_pairs, tid_x() * 5 + z11_cnt_, 4), z11_p_);
+                stg32_g(plan_pairs, tid_x() * 5 + z11_cnt_, z11_p_);
                 z11_cnt_ += 1;
             }
         }
     }
-    stg32(ptr_add(plan_expert, tid_x(), 4), z11_ex_);
-    stg32(ptr_add(plan_count, tid_x(), 4), z11_cnt_);
+    stg32_g(plan_expert, tid_x(), z11_ex_);
+    stg32_g(plan_count, tid_x(), z11_cnt_);
  }
  preexit();
 }
@@ -858,17 +857,18 @@ import "stdlib/mroute_fin_ops.skl2";
     reg u32 route = ctaid_x() * MOE_BLK256 + tid_x();
     if (route < routes) {
         if constexpr (IS_PW == 1) {
-            stg32(ptr_add(packed_weight, ldg32_persist(ptr_add(p0, route, 4)), 4),
-                ldg32_persist(ptr_add(route_weight, route, 4)));
+            stg32_g(packed_weight, ldg32_persist(ptr_add(p0, route, 4)), ldg32_persist(ptr_add(route_weight, route,
+                4)));
         }
         else {
-            reg u32 ex = ldg32_persist(ptr_add(p0, route, 4));
-            stg32(ptr_add(route_global, route, 4), ex);
+            reg u32 ex;
+    ldp32_g(ex, p0, route);
+            stg32_g(route_global, route, ex);
             if (ex >= first_expert && ex < first_expert + local_experts) {
-                stg32(ptr_add(p0, route, 4), ex - first_expert);
+                stg32_g(p0, route, ex - first_expert);
             } else {
-                stg32(ptr_add(p0, route, 4), local_experts);
-                stg32(ptr_add(route_weight, route, 4), 0);
+                stg32_g(p0, route, local_experts);
+                stg32_g(route_weight, route, 0);
             }
         }
     }
@@ -881,10 +881,7 @@ import "stdlib/mroute_fin_ops.skl2";
     ureg u32 wid = warp_id();
     reg u32 lane = lane_id();
     reg u32 row = (ctaid_x() << 3) + wid;
-    if (row >= rows) {
-        preexit();
-        return;
-    }
+    guard_cta(row >= rows);
     reg u32 has_bf16 = ((logits_bf16[0] | logits_bf16[1]) != 0) ? 1 : 0;
     reg u32 has_bias = ((selection_bias[0] | selection_bias[1]) != 0) ? 1 : 0;
     reg u32 base = row * n;
@@ -907,13 +904,13 @@ import "stdlib/mroute_fin_ops.skl2";
         if (ch < n) {
             route_topk_read_val(scores, logits_bf16, pack_u32x4(has_bf16, base + ch, score_transform, 0), sc);
         }
-        stg32(ptr_add(out_indices, row * k + lane, 4), ch);
+        stg32_g(out_indices, row * k + lane, ch);
     }
     if ((out_values[0] | out_values[1]) != 0) {
         reg f32 nw = 0.0f;
         warp_norm_sum_f32((lane < k) ? sc : 0.0f, lane, nw);
         if (lane < k) {
-            stg32(ptr_add(out_values, row * k + lane, 4), f32_as_u32(((renormalise != 0) ? nw : sc) * mixture_scale));
+            stgf32_g(out_values, row * k + lane, ((renormalise != 0) ? nw : sc) * mixture_scale);
         }
     }
     preexit();

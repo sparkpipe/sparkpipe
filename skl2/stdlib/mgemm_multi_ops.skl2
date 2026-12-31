@@ -64,9 +64,9 @@ macro mgemm_kda_up_run(smem, aw_ptr, rcr, a_col_off, acc) {
         }
         ldgdepbar();
     }
-    wait_one();
+    wait_depbar(1);
     mgemm_bf_step(2, sb, a_off[0], b_off, acc);
-    wait_zero();
+    wait_depbar(0);
     mgemm_bf_step(2, sb + 16384, a_off[0], b_off, acc);
     barrier();
 }
@@ -82,7 +82,7 @@ macro mgemm_kda_ret_row(ptrs, rch, bh, gate_lower, vp) {
         } else {
             stg32(rp, f32_as_u32(d0));
             if (rch.z + 1 < rch.w) {
-                emit_word(rp, 1, f32_as_u32(d1));
+                stg32_g(rp, 1, f32_as_u32(d1));
             }
         }
     }
@@ -104,12 +104,12 @@ macro mgemm_kda_ret_row(ptrs, rch, bh, gate_lower, vp) {
                 reg f32 sv = 0.0f;
                 sigmoid_exact_f32(bf16_lo(ldg16_persist(ptr_add(beta_src, (row0 + r) * beta_stride
                     + beta_offset + h, 2))), sv);
-                emit_real(write_gate, (row0 + r) * heads + h, bf16_lo(f32_to_bf16(sv)));
+                stgf32_g(write_gate, (row0 + r) * heads + h, bf16_lo(f32_to_bf16(sv)));
             }
         }
     }
     reg u64 aw[2];
-    seed_pair(fused_dg, decay_up_w, aw);
+    set_pair(aw, fused_dg, decay_up_w);
     reg u32x4 rcr = pack_u32x4(row0, col0, rows, rank_qk);
     reg f32x4 acc[4];
     mgemm_kda_up_run(smem, aw, rcr, 0, acc);
@@ -194,8 +194,8 @@ macro mgemm_kv_val_row(qo_ptr, dims, rr_col, vp) {
     reg u64 ptrs[3];
     skinny_set_cr3(ptrs, in_bf16, w_bf16, ptr_add(w_bf16, head * out_dim + fo, in_dim << 1));
     reg u32 dims[10];
-    rq_set_quad(dims, heads, in_dim, rows, out_dim);
-    fill_high(fr, fo, head, q_head_dim, dims);
+    lin_set_quad(dims, heads, in_dim, rows, out_dim);
+    set_mid_quad(dims, fr, fo, head, q_head_dim);
     dims[8] = gate_off;
     dims[9] = has_gate;
     reg f32x4 acc[8];
@@ -213,18 +213,18 @@ macro mgemm_kv_val_row(qo_ptr, dims, rr_col, vp) {
     while (kt + 1 < k_tiles) {
         ureg u32 cur = kt & 1;
         mgemm_kv_val_issue(ptrs, dims, pack_u32x2(kt + 1, sbase + ((cur ^ 1) << 14)));
-        wait_one();
+        wait_depbar(1);
         mgemm_bf_step(4, sbase + (cur << 14), a_off[0], b_off, acc);
         barrier();
         kt += 1;
     }
     if (kt < k_tiles) {
-        wait_zero();
+        wait_depbar(0);
         mgemm_bf_step(4, sbase + ((kt & 1) << 14), a_off[0], b_off, acc);
     }
     reg u32 gr0 = fr + wm_r0 + (lane >> 2);
     reg u64 qo[2];
-    seed_pair(q_bf16, out_bf16, qo);
+    set_pair(qo, q_bf16, out_bf16);
     unroll (t = 0..8) {
         reg u32 col = fo + (t << 3) + ((lane & 3) << 1);
         if (col < out_dim) {
@@ -288,7 +288,7 @@ macro mgemm_qkv_fp_pipe(CFG, aws_ptr, dims, wmn, acc) {
     qmma_adv_stage(3, st_b, sp_);
     ureg u32 kt = 0;
     while (kt + 2 < k_tiles) {
-        wait_one();
+        wait_depbar(1);
         mgemm_qkv_fp_issue(CFG >> 16, aws_ptr, dims, pack_u32x2(kt + 2, sp_));
         qmma_adv_stage(3, st_b, sp_);
         moe_fp8_mma_k128_scale_acc(CFG >> 8 & 255, CFG & 255, sc_, sc_ + (CFG >> 16) * 256, wmn[0], wmn[1],
@@ -377,7 +377,7 @@ macro mgemm_qkv_st_cell(dst, r0, c, lim_so, gv) {
         reg u64 aws[3];
         skinny_set_cr3(aws, act, p_sel_0, p_sel_1);
         reg u32 fdims[5];
-        rq_set_quad(fdims, row0, d_sel_0, rows, k_dim);
+        lin_set_quad(fdims, row0, d_sel_0, rows, k_dim);
         fdims[4] = d_sel_1;
         mgemm_qkv_fp_pipe(TILE_M << 16 | TILE_M / WARPS_M / 16 << 8 | K2, aws, fdims, wmn, acc);
     }

@@ -20,7 +20,7 @@ import "stdlib/idx_radix_ops.skl2";
             skinny_set_cr3(bnds_, row, index_ratio, index_blocks);
             reg u32 blks = 0;
             ureg u32x2 rr_;
-            seed_pair(bnds_.x, bnds_.y, rr_);
+            set_pair(rr_, bnds_.x, bnds_.y);
             idx_row_blocks(seq_of_row, ctx_len, positions, rr_, blks);
             guard_cta(blks <= bnds_.z);
         }
@@ -30,27 +30,27 @@ import "stdlib/idx_radix_ops.skl2";
         reg f32 fcfg_0 = u32_to_f32(ldg32_persist(ptr_add(positions, row, 4)));
         reg f32 fcfg_2 = eps;
         reg u32x4 normed;
-        zero_uvec(normed);
+        zero_vec128(normed);
         reg f32 sq = 0.0f;
         reg u32x4 v;
-        zero_uvec(v);
+        zero_vec128(v);
         if (lane_id() < qcfg.x) {
-            stream_vec(qptrs_0, warp_id() * qcfg.x + lane_id(), v);
+            ldg_k(0, v, qptrs_0, warp_id() * qcfg.x + lane_id());
             unroll (k = 0..4) {
                 reg f32 x0 = bf16_lo(v[k]);
                 reg f32 x1 = bf16_hi(v[k]);
-                sq = fma(x0, x0, sq);
-                sq = fma(x1, x1, sq);
+                fma_to(sq, x0, x0);
+                fma_to(sq, x1, x1);
             }
         }
         warp_sum_down(sq);
         reg f32 scale = 0.0f;
         rsqrt_exact_div(shfl_idx(sq, 0), u32_to_f32(qcfg.y), fcfg_2, scale);
-        zero_uvec(normed);
+        zero_vec128(normed);
         if (lane_id() < qcfg.x) {
             reg u32x4 wlo = ldg128_persist(ptr_add(q_norm, lane_id() << 3, 4));
             reg u32x4 whi = ldg128_persist(ptr_add(q_norm, (lane_id() << 3) + 4, 4));
-            rq_set_quad(normed, pack_bf16x2(bf16_lo(v.x) * scale * u32_as_f32(wlo.x), bf16_hi(v.x) * scale
+            lin_set_quad(normed, pack_bf16x2(bf16_lo(v.x) * scale * u32_as_f32(wlo.x), bf16_hi(v.x) * scale
                 * u32_as_f32(wlo.y)), pack_bf16x2(bf16_lo(v.y) * scale * u32_as_f32(wlo.z), bf16_hi(v.y)
                     * scale * u32_as_f32(wlo.w)), pack_bf16x2(bf16_lo(v.z) * scale * u32_as_f32(whi.x),
                         bf16_hi(v.z) * scale * u32_as_f32(whi.y)), pack_bf16x2(bf16_lo(v.w) * scale
@@ -84,12 +84,13 @@ import "stdlib/idx_radix_ops.skl2";
             }
         }
         if (lane < d_v) {
-            emit_vec(index_query, (row * h_dim + warp_id()) * d_v + lane, normed);
+            stg_k(1, index_query, (row * h_dim + warp_id()) * d_v + lane, normed);
         }
     }
     else if constexpr (Q_ONLY == 0) {
         if (warp_id() == h_dim && lane < d_v) {
-            emit_vec(index_key, row * d_v + lane, ldg128_stream(ptr_add(src_row, h_dim * d_v + lane, 16)));
+            reg u32x4 ik_ = ldg128_stream(ptr_add(src_row, h_dim * d_v + lane, 16));
+            stg_k(1, index_key, row * d_v + lane, ik_);
         }
     }
     preexit();
@@ -172,7 +173,7 @@ import "stdlib/idx_radix_ops.skl2";
         reg f32 pv = lds32(s_normed, d < half ? d + half : d - half);
         out_v = fma(nv, cv, (d < half ? 0.0f - pv : pv) * sv);
     }
-    cast_half(slot, d, out_v);
+    stg_k(6, slot, d, out_v);
     preexit();
 }
 @pdl @concept(stage_mem) template kernel[IDX_BLK128, 64] idx_tail_tpl<M>(global u32* raw, global u32* tail,
@@ -235,12 +236,12 @@ import "stdlib/idx_radix_ops.skl2";
         kv_shard_slot_addr_gen(kv_view, seq, pos, page_slots, d_dim << 1, kptr, ok);
         if (ok) {
             for (u32 c = tid_x(); c < d_v; c += IDX_BLK256) {
-                emit_vec(dst, c, ldg128_stream(ptr_add(kptr, c, 16)));
+                stg128(ptr_add(dst, c, 16), ldg128_stream(ptr_add(kptr, c, 16)));
             }
         }
     } else {
         for (u32 c = tid_x(); c < d_v; c += IDX_BLK256) {
-            emit_vec(dst, c, pack_u32x4(0, 0, 0, 0));
+            stg_k(1, dst, c, pack_u32x4(0, 0, 0, 0));
         }
     }
     preexit();

@@ -1,12 +1,12 @@
 import "stdlib/math.skl2";
 
-macro attn_pv_pair(ah, b4, o_lo, o_hi) {
+@export macro attn_pv_pair(ah, b4, o_lo, o_hi) {
     reg u32x4 _s_b4 = b4;
     o_lo = hmma16816_bf16(ah, lo_u32x2(_s_b4), o_lo);
     o_hi = hmma16816_bf16(ah, hi_u32x2(_s_b4), o_hi);
 }
 
-macro attn_score_store4(ADD, base, stride, sc) {
+@export macro attn_score_store4(ADD, base, stride, sc) {
     if constexpr (ADD == 0) {
         dyn_sts32(base, f32_as_u32(sc[0]));
         dyn_sts32(base + 1, f32_as_u32(sc[1]));
@@ -20,7 +20,7 @@ macro attn_score_store4(ADD, base, stride, sc) {
     }
 }
 
-macro attn_mla_rescale_acc(resc_w, lane, out_t) {
+@export macro attn_mla_rescale_acc(resc_w, lane, out_t) {
     reg f32 lo_s_ = dyn_lds32_f32(resc_w + (lane >> 2));
     reg f32 hi_s_ = dyn_lds32_f32(resc_w + (lane >> 2) + 8);
     if (lo_s_ != 1.0f || hi_s_ != 1.0f) {
@@ -33,22 +33,22 @@ macro attn_mla_rescale_acc(resc_w, lane, out_t) {
     }
 }
 
-macro plan_read_u32(plan, base_off, idx, out_val) {
+@export macro plan_read_u32(plan, base_off, idx, out_val) {
     reg u32 _pi = idx;
     out_val = param_u32(plan, base_off + ((_pi < 64) ? (_pi << 2) : 0));
 }
 
 
-macro mla_mh8_step(q_all, kv, st, acc) {
+@export macro mla_mh8_step(q_all, kv, st, acc) {
     reg f32 d0 = fma(q_all[0], kv[0], q_all[16] * kv[16]);
     reg f32 d1 = fma(q_all[1], kv[1], q_all[17] * kv[17]);
     reg f32 d2 = q_all[2] * kv[2];
     reg f32 d3 = q_all[3] * kv[3];
     unroll (g = 1..4) {
-        d0 = fma(q_all[g * 4], kv[g * 4], d0);
-        d1 = fma(q_all[g * 4 + 1], kv[g * 4 + 1], d1);
-        d2 = fma(q_all[g * 4 + 2], kv[g * 4 + 2], d2);
-        d3 = fma(q_all[g * 4 + 3], kv[g * 4 + 3], d3);
+        fma_to(d0, q_all[g * 4], kv[g * 4]);
+        fma_to(d1, q_all[g * 4 + 1], kv[g * 4 + 1]);
+        fma_to(d2, q_all[g * 4 + 2], kv[g * 4 + 2]);
+        fma_to(d3, q_all[g * 4 + 3], kv[g * 4 + 3]);
     }
     reg f32 logit = warp_sum((d0 + d1) + (d2 + d3));
     reg f32 m_new = maxf(st[0], logit);
@@ -60,7 +60,7 @@ macro mla_mh8_step(q_all, kv, st, acc) {
         acc[i] = fma(p, kv[i], acc[i] * alpha);
     }
 }
-macro mla_mh8_stage_kv(kv_ptrs, tok_cfg, smem_kv_nope, smem_kv_rope) {
+@export macro mla_mh8_stage_kv(kv_ptrs, tok_cfg, smem_kv_nope, smem_kv_rope) {
     if (tok_cfg[0] < tok_cfg[1]) {
         reg u32 wid = warp_id();
         reg u32 lane = lane_id();
@@ -74,7 +74,7 @@ macro mla_mh8_stage_kv(kv_ptrs, tok_cfg, smem_kv_nope, smem_kv_rope) {
     }
 }
 
-macro attn_scalar_online_step(sc, rmax, rsum, out_keep, out_wt) {
+@export macro attn_scalar_online_step(sc, rmax, rsum, out_keep, out_wt) {
     reg f32 _s_sc = sc;
     reg f32 top_ = maxf(rmax, _s_sc);
     out_keep = (f32_as_u32(rmax) != 0xFF800000) ? exp2_ftz((rmax - top_) * 1.4426950408889634f) : 0.0f;
@@ -84,7 +84,7 @@ macro attn_scalar_online_step(sc, rmax, rsum, out_keep, out_wt) {
     rmax = top_;
 }
 
-macro sh_gqa_load_qv_step(qb0, qb1, m_bits, st, out_qv) {
+@export macro sh_gqa_load_qv_step(qb0, qb1, m_bits, st, out_qv) {
     reg u32 q00_ = ldg32_persist(ptr_add(qb0, st << 3, 4));
     reg u32 q02_ = ldg32_persist(ptr_add(qb0, (st << 3) + 4, 4));
     reg u32 q11_ = ldg32_persist(ptr_add(qb1, st << 3, 4));
@@ -94,7 +94,7 @@ macro sh_gqa_load_qv_step(qb0, qb1, m_bits, st, out_qv) {
     out_qv = pack_u32x4((m0_ != 0) ? q00_ : 0, (m1_ != 0) ? q11_ : 0, (m0_ != 0) ? q02_ : 0, (m1_ != 0) ? q13_ : 0);
 }
 
-macro mla_mh8_tile(smem_kv_nope, smem_kv_rope, q_all, st, acc) {
+@export macro mla_mh8_tile(smem_kv_nope, smem_kv_rope, q_all, st, acc) {
     reg u32 lane = lane_id();
     reg u32 t0 = f32_as_u32(st[2]);
     reg u32 kv_len = f32_as_u32(st[3]);
@@ -115,7 +115,7 @@ macro mla_mh8_tile(smem_kv_nope, smem_kv_rope, q_all, st, acc) {
     }
 }
 
-macro mla_mh8_init_q(q_nope_bf16, q_rope_bf16, head, slog2, q_all) {
+@export macro mla_mh8_init_q(q_nope_bf16, q_rope_bf16, head, slog2, q_all) {
     reg u32 lane = lane_id();
     reg u32x8 qnp = ldg256_persist(ptr_add(ptr_add(q_nope_bf16, head * 32, 32), lane, 32));
     reg u32 qrp = ldg32_persist(ptr_add(ptr_add(q_rope_bf16, head * 4, 32), lane, 4));

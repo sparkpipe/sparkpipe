@@ -1,3 +1,4 @@
+import "codecs.skl2";
 import "stdlib/epilogues.skl2";
 import "stdlib/math.skl2";
 
@@ -221,30 +222,27 @@ template kernel[256, 64] ar_combine_norm_tpl<M>(
     pdl_row_prologue(rows, row, tid, wid, lane);
     reg u32 off = row * chunks16;
     ureg u64 p0 = ptr_add(rank0_bf16, off, 32);
-    ureg u64 p1 = ptr_add(rank1_bf16, off, 32);
-    ureg u64 po = ptr_add(out_bf16, off, 32);
+     
+     
     reg f32 s0 = 0.0f;
     reg f32 s1 = 0.0f;
     pipeline(2) for (u32 c = tid; c < chunks16; c += 256) {
         reg u32x8 a = ldg256_stream(ptr_add(p0, c, 32));
-        reg u32x8 b = ldg256_stream(ptr_add(p1, c, 32));
+        reg u32x8 b = ldg256_stream(ptr_add(ptr_add(rank1_bf16, off, 32), c, 32));
         unroll (k = 0..8) {
             reg f32 lo = bf16_lo(a[k]) + bf16_lo(b[k]);
             reg f32 hi = bf16_hi(a[k]) + bf16_hi(b[k]);
-            s0 = fma(lo, lo, s0);
-            s1 = fma(hi, hi, s1);
+            fma_to(s0, lo, lo);
+            fma_to(s1, hi, hi);
             a[k] = pack_bf16x2(lo, hi);
         }
         stg256(ptr_add(p0, c, 32), a);
     }
     reg f32 wsum = warp_sum(s0 + s1);
-    if (lane == 0) {
-        sts32(smem, wid, wsum);
-    }
-    barrier();
+    sts_lane0_bar(lane, smem, wid, wsum);
     reg f32 bsum = 0.0f;
     unroll (w = 0..8) {
-        bsum = bsum + lds32(smem, w);
+        bsum += lds32(smem, w);
     }
     reg f32 ir = rsqrt(fma(bsum, inv_dim, eps));
     pipeline(2) for (u32 c = tid; c < chunks16; c += 256) {
@@ -253,7 +251,7 @@ template kernel[256, 64] ar_combine_norm_tpl<M>(
         unroll (k = 0..8) {
             hv[k] = pack_bf16x2(bf16_lo(hv[k]) * ir * bf16_lo(wv[k]), bf16_hi(hv[k]) * ir * bf16_hi(wv[k]));
         }
-        stg256(ptr_add(po, c, 32), hv);
+        stg256(ptr_add(ptr_add(out_bf16, off, 32), c, 32), hv);
     }
     preexit();
 }

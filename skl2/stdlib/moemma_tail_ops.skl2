@@ -41,24 +41,24 @@ import "stdlib/moemma_util_ops.skl2";
         moemma_zero_flt(5, dot_);
         for (u32 ch_ = lane_id(); ch_ < chunks; ch_ += 32) {
             reg u32x4 wv_;
-            cache_vec(ptrs_1, ch_, wv_);
+            ldg_k(1, wv_, ptrs_1, ch_);
             reg f32 fac_;
-            decode_exp(ptrs_2, ch_, fac_);
+            ldc_k(6, fac_, ptrs_2, ch_);
             unroll (r_a = 0..5) {
                 if (r_a < cnt) {
                     reg u32x4 av_[4];
                     reg u32 pv_ = lds32(s_pairs, r_a);
                     if constexpr (IS_DOWN == 1) {
                         reg u32 soff_ = r_a * 1152 + (ch_ << 4);
-                        put_quad(lds128(s_act, soff_), lds128(s_act, soff_ + 4), lds128(s_act, soff_ + 8),
-                            lds128(s_act, soff_ + 12), av_);
+                        lin_set_quad(av_, lds128(s_act, soff_), lds128(s_act, soff_ + 4), lds128(s_act, soff_ + 8),
+                            lds128(s_act, soff_ + 12));
                     } else {
                         reg u32 ridx_ = 0;
                         reg u32 rem_ = 0;
                         u32_divmod(pv_, 3, ridx_, rem_);
                         reg u64 ap_ = ptr_add(input, ridx_ * 5120 + (ch_ << 5), 2);
-                        put_quad(ldg128_persist(ap_), ldg128_persist(ptr_add(ap_, 1, 16)),
-                            ldg128_persist(ptr_add(ap_, 2, 16)), ldg128_persist(ptr_add(ap_, 3, 16)), av_);
+                        lin_set_quad(av_, ldg128_persist(ap_), ldg128_persist(ptr_add(ap_, 1, 16)),
+                            ldg128_persist(ptr_add(ap_, 2, 16)), ldg128_persist(ptr_add(ap_, 3, 16)));
                     }
                     mxfp4_dot32_acc(dot_[r_a], fac_, wv_, av_[0], av_[1], av_[2], av_[3]);
                 }
@@ -68,7 +68,8 @@ import "stdlib/moemma_util_ops.skl2";
             if (r_a < cnt) {
                 reg f32 tot_ = warp_sum(dot_[r_a]);
                 if (lane_id() == 0) {
-                    cast_half(ptrs_3, lds32(s_pairs, r_a) * out_dim + neuron, tot_);
+                    reg u32 pr_ = lds32(s_pairs, r_a);
+                    stg_k(6, ptrs_3, pr_ * out_dim + neuron, tot_);
                 }
             }
         }
@@ -103,7 +104,7 @@ macro moemma_std_init_a(ptrs, crd, a_rp, st_out) {
     st_out[6] = ok_m_;
 }
 macro moemma_std_gather_row(ap, av_out) {
-    zero_uvec(av_out);
+    zero_vec128(av_out);
     for (ureg u32 i_ = 0; i_ < 8; i_ += 1) {
         reg u32 v_ = (ldg16_persist(ptr_add(ap, i_, 2)) & 0xFFFF) << ((i_ & 1) << 4);
         reg u32 q_ = i_ >> 1;
@@ -118,7 +119,7 @@ macro moemma_std_commit_ab(s_a, s_b, a_rp, crd, wv) {
     ureg u32 sw_ = crd[0] << 10;
     for (ureg u32 p_ = 0; p_ < 2; p_ += 1) {
         reg u32x4 av_;
-        zero_uvec(av_);
+        zero_vec128(av_);
         if ((p_ == 0 ? crd[1] : crd[2]) != 0) {
             reg u64 ap_ = ptr_add(p_ == 0 ? a_rp[0] : a_rp[1], ke_, 2);
             if (crd[3] == 0) {
@@ -138,25 +139,25 @@ macro moemma_std_lc(s_a, s_b, sg_p, a_rp, st) {
     reg u32x4 wv;
     reg f32 sc = 0.0f;
     reg u32 crd_7 = tid_x();
-    zero_uvec(wv);
+    zero_vec128(wv);
     sc = 0.0f;
     if (crd_7 < 64 && st[3] + crd_7 < st[4]) {
         reg u32 lc_ = st[0] + (crd_7 >> 4);
         reg u32 r16_ = crd_7 & 15;
         if (st[2] == 32) {
             reg u64 ct_ = ptr_add(ptr_add(ptr_add(sg_p[0], sg_p[1], 1), st[9], st[1] * 272), lc_, 272);
-            stream_vec(ct_, r16_, wv);
+            ldg_k(0, wv, ct_, r16_);
             sc = ue8m0_to_f32(ldg8_stream(ptr_add(ct_, 256 + r16_, 1)));
         } else {
             reg u32 ks_ = (r16_ << 2) + (st[8] & 3);
             reg u64 ct_ = ptr_add(ptr_add(ptr_add(sg_p[0], sg_p[1], 1), st[8] >> 2, st[1] * 1088), lc_, 1088);
-            stream_vec(ct_, ks_, wv);
+            ldg_k(0, wv, ct_, ks_);
             sc = ue8m0_to_f32(ldg8_stream(ptr_add(ct_, 1024 + ks_, 1)));
         }
     }
     reg u32 cc[9];
-    put_quad(st[7], st[6] & 1, st[6] >> 1, st[5], cc);
-    fill_high(st[8] << 5, st[3], st[4], tid_x(), cc);
+    lin_set_quad(cc, st[7], st[6] & 1, st[6] >> 1, st[5]);
+    set_mid_quad(cc, st[8] << 5, st[3], st[4], tid_x());
     cc[8] = f32_as_u32(sc);
     moemma_std_commit_ab(s_a, s_b, a_rp, cc, wv);
 }
@@ -180,7 +181,7 @@ macro moemma_std_setup(group_row_offset, src_map, ic, u_out) {
         reg u32 st_11;
         std_mma_tile_setup(group_row_offset, src_map, ic[0], ic[1], ic[2], st_11, st_0, st_1, st_2, st_3, st_4,
             st_5, st_6, st_7, st_8, st_9, st_10);
-        put_quad(shfl_idx(st_11, 0), shfl_idx(st_6, 0), shfl_idx(st_7, 0), shfl_idx(st_8, 0), u_out);
+        lin_set_quad(u_out, shfl_idx(st_11, 0), shfl_idx(st_6, 0), shfl_idx(st_7, 0), shfl_idx(st_8, 0));
         u_out[4] = shfl_idx(st_9, 0);
         u_out[5] = shfl_idx(st_10, 0);
         reg u32 cs_r = 0;
@@ -204,7 +205,7 @@ macro moemma_std_setup(group_row_offset, src_map, ic, u_out) {
     ureg u64 seg0 = param_u64(seg_ptrs, 0);
     acqbulk();
     ureg u32 ic[4];
-    put_quad(mode_flags, groups_or_rows, out_dim, seg_cells, ic);
+    lin_set_quad(ic, mode_flags, groups_or_rows, out_dim, seg_cells);
     ureg u32 su[8];
     moemma_std_setup(group_row_offset, src_map, ic, su);
     guard_cta(su[5] == 0);
@@ -215,7 +216,7 @@ macro moemma_std_setup(group_row_offset, src_map, ic, u_out) {
     ureg u32 wn_n0 = (warp_id() & 1) << 5;
     if (tid_x() < 64) {
         reg u32x4 zv;
-        zero_uvec(zv);
+        zero_vec128(zv);
         unroll (q = 0..4) {
             sts128(s_b, (tid_x() << 4) + (q << 2), zv);
             sts128(s_b, 1024 + (tid_x() << 4) + (q << 2), zv);
@@ -236,19 +237,19 @@ macro moemma_std_setup(group_row_offset, src_map, ic, u_out) {
         reg f32x4 acc[8];
         std_mma_zero_acc(acc);
         reg u64 a_rp[2];
-        seed_pair(act, act, a_rp);
+        set_pair(a_rp, act, act);
         ureg u32 seg_i = su[6];
         ureg u32 seg_t = 0;
         ureg u64 sg_p[2];
-        seed_pair(seg_init, grp_off, sg_p);
+        set_pair(sg_p, seg_init, grp_off);
         reg u32 st[10];
-        put_quad(su[7], seg_cells, cell_k, su[0], st);
+        lin_set_quad(st, su[7], seg_cells, cell_k, su[0]);
         st[4] = out_dim;
         st[5] = unaln;
         st[6] = 0;
         if (k_tiles > 0) {
             reg u64 ap[3];
-            seed_trio(act, src_map, frame_error, ap);
+            skinny_set_cr3(ap, act, src_map, frame_error);
             moemma_std_init_a(ap, pack_u32x4(rb, su[3], src_row_count, in_dim << 1 | has_src), a_rp, st);
             st[7] = 0;
             st[8] = 0;

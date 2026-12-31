@@ -1,38 +1,21 @@
-static Skl2StmtList expand_stmts(
-    Expander *ex,
-    const Skl2StmtList *stmts,
-    const Skl2Map *rename);
+static Skl2StmtList expand_stmts(Expander *, sk_ct11 *, sk_ct5 *);
 
-static void rename_macro_locals(
-    Expander *ex,
-    const Skl2MacroDef *md,
-    Skl2Map *sub_ren) {
-    Skl2Map m_locals = {0};
-    walk_stmts(&md->body, collect_locals_cb, &m_locals);
-    for (size_t l = 0u; l < m_locals.len; ++l) {
-        const char *loc = m_locals.order[l];
-        if (!is_in_list(loc, md->params, md->param_count)) {
-            const char *an = skl2_arena_sprintf(ex->a, "__m%u_%s", ex->uid, loc);
-            skl2_map_set(sub_ren, loc, mk_sval(ex->a, EXPR_IDENT, an));
-        }
-    }
-    skl2_map_free(&m_locals);
-}
+
 
 static void expand_macro_call(
     Expander *ex,
     const Skl2Stmt *st,
-    const Skl2Map *rename,
+    sk_ct5 *rename,
     Skl2StmtList *out) {
     int32_t ln = st->line;
-    const char *mn = st->e1->sval;
+    sk_ch *mn = st->e1->sval;
     if (is_in_list(mn, ex->mstack, ex->mdepth)) {
-        skl2_fail(ex->err, "E_MACRO_RECURSION", ex->file, ln,
+        SKL2_CFAIL(ex, "E_MACRO_RECURSION", ln,
             "recursive macro expansion: %s", mn);
     }
-    Skl2MacroDef *md = (Skl2MacroDef *)skl2_map_get(ex->macros, mn);
+    Skl2MacroDef *md = skl2_map_get(ex->macros, mn);
     if (st->e1->arg_count != md->param_count) {
-        skl2_fail(ex->err, "E_MACRO_ARITY", ex->file, ln,
+        SKL2_CFAIL(ex, "E_MACRO_ARITY", ln,
             "macro %s expects %zu args, got %zu",
             mn, md->param_count, st->e1->arg_count);
     }
@@ -41,15 +24,27 @@ static void expand_macro_call(
     map_copy_vals(rename, &sub_ren, NULL);
     size_t acap = md->param_count ? md->param_count : 1u;
     Skl2Expr **sargs = ARENA_ARR(ex->a, Skl2Expr *, acap);
+    ex->in_macro_arg++;
     for (size_t p = 0u; p < md->param_count; ++p) {
         sargs[p] = sub_expr(ex, st->e1->args[p], rename, ln);
         skl2_map_set(&sub_ren, md->params[p], sargs[p]);
     }
+    ex->in_macro_arg--;
     check_macro_arg_aliasing(ex, md, &sub_ren, sargs, ln);
-    rename_macro_locals(ex, md, &sub_ren);
-    if (ex->mdepth >= 63u) {
-        skl2_fail(ex->err, "E_MACRO_RECURSION", ex->file, ln, "macro recursion too deep");
+    {
+Skl2Map _i6_m_locals = {0};
+    walk_stmts(&md->body, collect_locals_cb, &_i6_m_locals);
+    for (size_t _i6_l = 0u; _i6_l < _i6_m_locals.len; ++_i6_l) {
+        sk_ch *_i6_loc = _i6_m_locals.order[_i6_l];
+        if (!is_in_list(_i6_loc, md->params, md->param_count)) {
+            sk_ch *_i6_an = SKL2_ASPF(ex, "__m%u_%s", ex->uid, _i6_loc);
+            skl2_map_set((&sub_ren), _i6_loc, mk_sval(ex->a, EXPR_IDENT, _i6_an));
+        }
     }
+    skl2_map_free(&_i6_m_locals);
+}
+    if (ex->mdepth >= 63u)
+        SKL2_CFAIL(ex, "E_MACRO_RECURSION", ln, "macro recursion too deep");
     ex->mstack[ex->mdepth++] = mn;
     sl_consume(out, expand_stmts(ex, &md->body, &sub_ren));
     ex->mdepth--;
@@ -59,34 +54,36 @@ static void expand_macro_call(
 static void expand_reg_array(
     Expander *ex,
     const Skl2Stmt *st,
-    const Skl2Map *rename,
+    sk_ct5 *rename,
     Skl2StmtList *out) {
     int32_t ln = st->line;
-    const char *nm = ren_name(rename, st->name);
+    sk_ch *nm = ren_name(rename, st->name);
     int64_t szv = 0;
     char ebuf[256] = "";
     Skl2Expr *sxe = sub_expr(ex, st->e1, rename, ln);
     if (!eval_meta_int(ex->a, sxe, ex->env, &szv, ebuf, sizeof(ebuf))) {
-        skl2_fail(ex->err, "E_CONST", ex->file, ln,
+        SKL2_CFAIL(ex, "E_CONST", ln,
             "register array %s size must be compile-time constant: %s", nm, ebuf);
     }
     if (szv <= 0 || szv > 248) {
-        skl2_fail(ex->err, "E_VEC_INDEX", ex->file, ln,
+        SKL2_CFAIL(ex, "E_VEC_INDEX", ln,
             "register array %s size %" PRId64 " out of range 1..248", nm, szv);
     }
-    const char *pfx = nm;
+    sk_ch *pfx = nm;
     if (skl2_map_has(&ex->all_arrays, nm)) {
-        pfx = skl2_arena_sprintf(ex->a, "__ra%u_%s", ++ex->uid, nm);
+        pfx = SKL2_ASPF(ex, "__ra%u_%s", ++ex->uid, nm);
     }
     int64_t *nptr = ARENA_NEW(ex->a, int64_t);
+    Skl2RegArr *rai = ARENA_NEW(ex->a, Skl2RegArr);
     *nptr = szv;
-    skl2_map_set(&ex->active_arrays, nm, (void *)pfx);
+    *rai = (Skl2RegArr){ pfx, szv };
+    skl2_map_set(&ex->active_arrays, nm, rai);
     skl2_map_set(&ex->all_arrays, pfx, nptr);
     for (int64_t k = 0; k < szv; ++k) {
         Skl2Stmt *ns = mk_stmt(ex->a, STMT_DECL, ln);
         ns->storage = st->storage;
         ns->vtype = st->vtype;
-        ns->name = skl2_arena_sprintf(ex->a, "%s__%" PRId64, pfx, k);
+        ns->name = SKL2_ASPF(ex, "%s__%" PRId64, pfx, k);
         sl_append(out, ns);
     }
 }
@@ -94,16 +91,15 @@ static void expand_reg_array(
 static void expand_if_stmt(
     Expander *ex,
     const Skl2Stmt *st,
-    const Skl2Map *rename,
+    sk_ct5 *rename,
     Skl2StmtList *out) {
     int32_t ln = st->line;
     Skl2Expr *cond = sub_expr(ex, st->e1, rename, ln);
     Skl2MetaVal cv;
-    int32_t is_ce = (st->kind == STMT_IF_CONSTEXPR);
-    int32_t is_if = (st->kind == STMT_IF);
+    int32_t is_ce = (st->kind == STMT_IF_CONSTEXPR), is_if = (st->kind == STMT_IF);
     int32_t can_eval = is_ce || is_const_leaf(cond);
     if (can_eval && skl2_try_eval_meta(ex->a, cond, ex->env, &cv)) {
-        const Skl2StmtList *chosen = skl2_meta_truthy(&cv) ? &st->body : &st->else_body;
+        sk_ct11 *chosen = skl2_meta_truthy(&cv) ? &st->body : &st->else_body;
         Skl2StmtList body = is_if
             ? expand_scoped_stmts(ex, chosen, rename, NULL)
             : expand_stmts(ex, chosen, rename);
@@ -111,7 +107,7 @@ static void expand_if_stmt(
         return;
     }
     if (is_ce) {
-        skl2_fail(ex->err, "E_CONST", ex->file, ln,
+        SKL2_CFAIL(ex, "E_CONST", ln,
             "if constexpr condition is not compile-time constant");
     }
     Skl2StmtList tb = expand_scoped_stmts(ex, &st->body, rename, NULL);
@@ -126,7 +122,7 @@ static void unroll_const_body(
     Skl2StmtList *out,
     const int64_t *bounds) {
     int32_t ln = st->line;
-    const char *var = ren_name(sub_ren, st->name);
+    sk_ch *var = ren_name(sub_ren, st->name);
     int32_t had = skl2_map_has(ex->env, var);
     void *old = skl2_map_get(ex->env, var);
     for (int64_t iv = bounds[0]; iv < bounds[1]; ++iv) {
@@ -137,9 +133,8 @@ static void unroll_const_body(
         sl_append_maybe_wrap(ex->a, out,
             expand_scoped_stmts(ex, &st->body, sub_ren, var), 1, ln);
     }
-    if (had) {
-        skl2_map_set(ex->env, var, old);
-    } else {
+    if (had)
+        skl2_map_set(ex->env, var, old); else {
         skl2_map_del(ex->env, var);
     }
 }
@@ -150,19 +145,17 @@ static int32_t eval_unroll_bounds(
     Skl2Expr *ee,
     int32_t ln,
     int64_t *bounds) {
-    Skl2MetaVal sv;
-    Skl2MetaVal ev;
+    Skl2MetaVal sv, ev;
     int32_t ok_s = skl2_try_eval_meta(ex->a, se, ex->env, &sv);
     int32_t ok_e = ok_s && skl2_try_eval_meta(ex->a, ee, ex->env, &ev);
-    if (!ok_e || sv.kind != META_INT || ev.kind != META_INT) {
+    if (!ok_e || sv.kind != META_INT || ev.kind != META_INT)
         return 0;
-    }
     if (sv.is_u64 || ev.is_u64) {
-        skl2_fail(ex->err, "E_CONST", ex->file, ln,
+        SKL2_CFAIL(ex, "E_CONST", ln,
             "unroll bounds exceed signed 64-bit range");
     }
     if (ev.ival > sv.ival && (uint64_t)ev.ival - (uint64_t)sv.ival > 256ull) {
-        skl2_fail(ex->err, "E_COMPLEXITY", ex->file, ln,
+        SKL2_CFAIL(ex, "E_COMPLEXITY", ln,
             "unroll trip count exceeds max 256");
     }
     bounds[0] = sv.ival;
@@ -173,12 +166,11 @@ static int32_t eval_unroll_bounds(
 static void expand_unroll_stmt(
     Expander *ex,
     const Skl2Stmt *st,
-    const Skl2Map *rename,
+    sk_ct5 *rename,
     Skl2StmtList *out) {
     int32_t ln = st->line;
-    const char *var = ren_name(rename, st->name);
-    Skl2Expr *se = sub_expr(ex, st->e1, rename, ln);
-    Skl2Expr *ee = sub_expr(ex, st->e2, rename, ln);
+    sk_ch *var = ren_name(rename, st->name);
+    Skl2Expr *se = sub_expr(ex, st->e1, rename, ln), *ee = sub_expr(ex, st->e2, rename, ln);
     Skl2Map sub_ren = {0};
     map_copy_vals(rename, &sub_ren, st->name);
     int64_t bounds[2] = {0, 0};
@@ -208,10 +200,10 @@ static void expand_unroll_stmt(
 static void expand_for_stmt(
     Expander *ex,
     const Skl2Stmt *st,
-    const Skl2Map *rename,
+    sk_ct5 *rename,
     Skl2StmtList *out) {
     int32_t ln = st->line;
-    const char *vname = ren_name(rename, st->name);
+    sk_ch *vname = ren_name(rename, st->name);
     Skl2Map sub_ren = {0};
     map_copy_vals(rename, &sub_ren, NULL);
     skl2_map_set(&sub_ren, st->name, mk_sval(ex->a, EXPR_IDENT, vname));
@@ -232,9 +224,8 @@ static void expand_for_stmt(
     ns->body = expand_stmts(ex, &st->body, &sub_ren);
     skl2_map_free(&ex->active_arrays);
     ex->active_arrays = saved_a;
-    if (st->kind == STMT_FOR) {
+    if (st->kind == STMT_FOR)
         lower_loop_cond(ex, &ns->e2, &ns->body, ln);
-    }
     skl2_map_free(&sub_ren);
     sl_append(out, ns);
 }
@@ -242,25 +233,21 @@ static void expand_for_stmt(
 static void expand_other_stmt(
     Expander *ex,
     const Skl2Stmt *st,
-    const Skl2Map *rename,
+    sk_ct5 *rename,
     Skl2StmtList *out) {
     int32_t ln = st->line;
     Skl2Stmt *ns = mk_stmt(ex->a, st->kind, ln);
     ns->storage = st->storage;
     ns->vtype = st->vtype;
     ns->op = st->op;
-    if (st->name) {
+    if (st->name)
         ns->name = ren_name(rename, st->name);
-    }
-    if (st->e1) {
+    if (st->e1)
         ns->e1 = sub_expr(ex, st->e1, rename, ln);
-    }
-    if (st->e2) {
+    if (st->e2)
         ns->e2 = sub_expr(ex, st->e2, rename, ln);
-    }
-    if (st->kind == STMT_DECL || st->kind == STMT_SHARED) {
+    if (st->kind == STMT_DECL || st->kind == STMT_SHARED)
         skl2_map_del(&ex->active_arrays, ns->name);
-    }
     if (st->kind == STMT_WHILE) {
         ns->body = expand_scoped_stmts(ex, &st->body, rename, NULL);
         lower_loop_cond(ex, &ns->e1, &ns->body, ln);

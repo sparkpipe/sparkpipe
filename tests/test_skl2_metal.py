@@ -52,6 +52,7 @@ using std::log2;
 using std::sin;
 using std::cos;
 using std::isnan;
+using std::isfinite;
 using std::min;
 using std::max;
 
@@ -410,6 +411,122 @@ int main() {
                 f.write(strip_msl_for_cpp(msl_txt) + "\n" + harness)
             subprocess.run(["c++", "-std=c++17", "-O2", "-Werror", cpp_p, "-o", exe_p], check=True)
             subprocess.run([exe_p], check=True)
+
+
+    def test_negative_ptr_add_and_mbar_fences(self):
+        src = """
+const NEG_C = -3;
+kernel[64, 32] neg_mbar_k(u64 mid_ptr, u32 sel) {
+    shared u32 s_mb[8];
+    reg u32 tid = tid_x();
+    if (tid == 0) {
+        mbar_init(0, 1);
+        mbar_arrive_tx(0, 0);
+        sts32(s_mb, 4, 1);
+    }
+    mbar_wait_parity(0, 0);
+    if (tid == 0 && lds32(s_mb, 4) == 1) {
+        reg i32 dyn = -1;
+        stg32(ptr_add(mid_ptr, -2, 4), 111);
+        stg32(ptr_add(mid_ptr, NEG_C, 4), 222);
+        stg32(ptr_add(mid_ptr, dyn, 4), 333);
+        stg32(ptr_add(mid_ptr, (sel != 0) ? -4 : 1, 4), 444);
+    }
+}
+"""
+        with tempfile.TemporaryDirectory() as td:
+            sk_p = os.path.join(td, "neg_mbar.skl2")
+            msl_p = os.path.join(td, "neg_mbar.metal")
+            cpp_p = os.path.join(td, "neg_mbar.cpp")
+            exe_p = os.path.join(td, "neg_mbar_run")
+            with open(sk_p, "w", encoding="utf-8") as f:
+                f.write(src)
+            subprocess.run([SKL2C, "--arch", "metal", "-o", msl_p, sk_p], check=True)
+            with open(msl_p, "r", encoding="utf-8") as f:
+                msl_txt = f.read()
+            self.assertIn("inline void skl2_mbar_fence()", msl_txt)
+            self.assertGreaterEqual(msl_txt.count("skl2_mbar_fence();"), 8)
+            harness = """
+int main() {
+    alignas(16) uint32_t buf[8] = {0};
+    alignas(16) uint8_t pbuf[32] = {0};
+    uint8_t st[64] = {0};
+    uint8_t tg[128] = {0};
+    uint8_t ovf[256] = {0};
+    uint64_t mid = static_cast<uint64_t>(reinterpret_cast<uintptr_t>(&buf[4]));
+    uint32_t sel = 1u;
+    std::memcpy(pbuf + 0, &mid, 8);
+    std::memcpy(pbuf + 8, &sel, 4);
+    neg_mbar_k(pbuf, {0,0,0}, {1,1,1}, 0u, {64,1,1}, 0u, 0u);
+    if (buf[2] != 111u || buf[1] != 222u || buf[3] != 333u || buf[0] != 444u) return 1;
+    sel = 0u;
+    std::memcpy(pbuf + 8, &sel, 4);
+    neg_mbar_k(pbuf, {0,0,0}, {1,1,1}, 0u, {64,1,1}, 0u, 0u);
+    if (buf[5] != 444u) return 2;
+    skl2_sm_ctx c = { st, tg, ovf, 128u };
+    skl2_mbar_init(c, 0u, 1u);
+    skl2_mbar_arrive_tx(c, 0u, 16u);
+    skl2_mbar_complete_tx(c, 0u, 16u);
+    skl2_mbar_wait_parity(c, 0u, 0u);
+    return 0;
+}
+"""
+            with open(cpp_p, "w", encoding="utf-8") as f:
+                f.write(strip_msl_for_cpp(msl_txt) + "\n" + harness)
+            subprocess.run(["c++", "-std=c++17", "-O2", "-Werror", cpp_p, "-o", exe_p], check=True)
+            subprocess.run([exe_p], check=True)
+
+    def test_import_root_fail_closed_and_smem_war_64(self):
+        with tempfile.TemporaryDirectory() as td:
+            out_dir = os.path.join(td, "outside")
+            in_dir = os.path.join(td, "inside")
+            os.makedirs(out_dir)
+            os.makedirs(in_dir)
+            sec_p = os.path.join(out_dir, "sec.skl2")
+            with open(sec_p, "w", encoding="utf-8") as f:
+                f.write("const SECRET_X = 7;\n")
+            ent_p = os.path.join(in_dir, "ent.skl2")
+            with open(ent_p, "w", encoding="utf-8") as f:
+                f.write('import "../outside/sec.skl2";\nkernel[32, 16] k(u64 p) { stg32(p, SECRET_X); }\n')
+            res = subprocess.run([SKL2C, "--arch", "metal", "--check", ent_p], capture_output=True, text=True)
+            self.assertNotEqual(res.returncode, 0)
+            self.assertIn("E_IMPORT", res.stderr)
+
+            sh_macros = (
+                "macro sh1(t) { shared u32 sx[4]; sts32(sx, t & 3, t); }\n"
+                "macro sh6(t) { sh1(t); sh1(t); sh1(t); sh1(t); sh1(t); sh1(t); }\n"
+                "macro sh36(t) { sh6(t); sh6(t); sh6(t); sh6(t); sh6(t); sh6(t); }\n"
+            )
+            war40_p = os.path.join(td, "war40.skl2")
+            with open(war40_p, "w", encoding="utf-8") as f:
+                f.write(
+                    sh_macros +
+                    "kernel[64, 32] war40(u64 p) {\n"
+                    "    reg u32 t = tid_x();\n"
+                    "    sh36(t);\n"
+                    "    shared u32 s_target[4];\n"
+                    "    sts32(s_target, t & 3, t);\n"
+                    "    barrier();\n"
+                    "    reg u32 v = lds32(s_target, ((t + 32) >> 5) & 3);\n"
+                    "    sts32(s_target, (t >> 5) & 3, v + 1);\n"
+                    "    stg32(ptr_add(p, t, 4), v);\n}\n"
+                )
+            r_war = subprocess.run([SKL2C, "--arch", "sm_121", "--check", war40_p], capture_output=True, text=True)
+            self.assertNotEqual(r_war.returncode, 0)
+            self.assertIn("E_SMEM_WAR", r_war.stderr)
+
+            lim64_p = os.path.join(td, "lim64.skl2")
+            with open(lim64_p, "w", encoding="utf-8") as f:
+                f.write(
+                    sh_macros +
+                    "kernel[64, 32] lim64(u64 p) {\n"
+                    "    reg u32 t = tid_x();\n"
+                    "    sh36(t);\n    sh36(t);\n"
+                    "    stg32(p, t);\n}\n"
+                )
+            r_lim = subprocess.run([SKL2C, "--arch", "sm_121", "--check", lim64_p], capture_output=True, text=True)
+            self.assertNotEqual(r_lim.returncode, 0)
+            self.assertIn("E_COMPLEXITY", r_lim.stderr)
 
 
 if __name__ == "__main__":

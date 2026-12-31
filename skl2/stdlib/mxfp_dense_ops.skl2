@@ -3,7 +3,7 @@ import "stdlib/math.skl2";
 import "stdlib/rq_quant_ops.skl2";
 
 @export macro mx_set_oct(arr, lo_a, lo_b, hi_a, hi_b) {
-    lin_set_tail(arr, lo_a, lo_b, hi_a);
+    set_trio_at(4, arr, lo_a, lo_b, hi_a);
     arr[7] = hi_b;
     if constexpr (0 != 0) {
         arr[0] = 0;
@@ -17,20 +17,19 @@ import "stdlib/rq_quant_ops.skl2";
     }
 }
 
-macro mx_skip_row_bound(skip_len, skip_seq, skip_bound, r, out_b) {
-    out_b = ldg32_persist(ptr_add(skip_len, ldg32_persist(ptr_add(skip_seq, r, 4)), 4));
-    if ((skip_bound[0] | skip_bound[1]) != 0) {
-        reg u32 rp = ldg32_persist(ptr_add(skip_bound, r, 4));
-        reg u32 cl = (rp + 1 < out_b) ? (rp + 1) : out_b;
-        out_b = (rp == 0xFFFFFFFF) ? 0 : cl;
-    }
-}
-
 macro mx_skip_scan_rows(sptrs, scfg, out_any) {
     out_any = 0;
     for (u32 r = scfg[1]; r < scfg[2]; r += 1) {
         reg u32 b;
-        mx_skip_row_bound(sptrs[1], sptrs[0], sptrs[2], r, b);
+        
+    ldp32_g(b, sptrs[1], ldg32_persist(ptr_add(sptrs[0], r, 4)));
+    if ((sptrs[2][0] | sptrs[2][1]) != 0) {
+        reg u32 z1_rp;
+    ldp32_g(z1_rp, sptrs[2], r);
+        reg u32 z1_cl = (z1_rp + 1 < b) ? (z1_rp + 1) : b;
+        b = (z1_rp == 0xFFFFFFFF) ? 0 : z1_cl;
+    }
+
         if (b > scfg[0]) {
             out_any = 1;
             break;
@@ -220,7 +219,7 @@ macro mx_small_mma_stg(CFG, st, pcfg, total) {
     } else {
         stg32(dst_, f32_as_u32(v0));
         if (has_two != 0) {
-            stg32(ptr_add(dst_, 1, 4), f32_as_u32(v1));
+            stgf32_g(dst_, 1, v1);
         }
     }
 }
@@ -231,7 +230,7 @@ macro mx_store_bf_pair(dst_, has_two, v0, v1) {
     } else {
         stg16(dst_, f32_to_bf16(v0));
         if (has_two != 0) {
-            stg16(ptr_add(dst_, 1, 2), f32_to_bf16(v1));
+            stg_k(0, dst_, 1, f32_to_bf16(v1));
         }
     }
 }
@@ -331,7 +330,7 @@ macro mx_gemm_k_multi(CFG, STAGES, pcfg, ptrs, total) {
 @export macro mx_gemm_k_pipe(CFG, STAGES, pcfg, ptrs, total) {
     unroll (ij = 0..(((CFG >> 16) & 255) / (((CFG >> 4) & 15) * 16)) *
         (((CFG >> 8) & 255) / ((CFG & 15) * 8))) {
-        total[ij] = pack_f32x4(0.0f, 0.0f, 0.0f, 0.0f);
+        clear_fvec(total[ij]);
     }
     ureg u32 st_pc[2];
     st_pc[0] = 0;
@@ -366,13 +365,13 @@ macro mx_gemm_k_multi(CFG, STAGES, pcfg, ptrs, total) {
     lin_set_quad(ptrs, param_u64(desc, g8), param_u64(desc, 64 + g8), param_u64(desc, 128 + g8), param_u64(desc,
         192 + g8));
     out_pos[0] = param_u32(desc, 256 + (gm << 2));
-    reg u32 band = 0;
-    reg u32 within = 0;
+    reg u32 band;
+    reg u32 within;
     u32_divmod(tile, tcfg[3] << 3, band, within);
     reg u32 band_first = band << 3;
     reg u32 band_rows = (tcfg[2] - band_first < 8) ? (tcfg[2] - band_first) : 8;
-    reg u32 qn = 0;
-    reg u32 rm = 0;
+    reg u32 qn;
+    reg u32 rm;
     u32_divmod(within, band_rows, qn, rm);
     out_pos[1] = (band_first + rm) * tm;
     out_pos[2] = (((band & 1) != 0) ? (tcfg[3] - 1 - qn) : qn) * tn;
@@ -386,12 +385,12 @@ macro mx_dense_tile_reg(CFG, desc, out_bf16, tcfg, dcfg) {
      
     reg u32 wn_sh = ((CFG & 15) == 4) ? 2 : 1;
     reg u32 pcfg[9];
-    rq_set_quad(pcfg, dyn_smem_base(), dcfg[1] >> 7, warp_id() >> wn_sh, warp_id() & ((CFG & 15) - 1));
+    lin_set_quad(pcfg, dyn_smem_base(), dcfg[1] >> 7, warp_id() >> wn_sh, warp_id() & ((CFG & 15) - 1));
     mx_set_oct(pcfg, pos[1], pos[2], dcfg[0], dcfg[2]);
     pcfg[8] = dcfg[1];
     mx_gemm_k_pipe(CFG, 3, pcfg, ptrs, total);
     reg u32 scfg[8];
-    rq_set_quad(scfg, dcfg[0], dcfg[2], dcfg[3], pos[0]);
+    lin_set_quad(scfg, dcfg[0], dcfg[2], dcfg[3], pos[0]);
     mx_set_oct(scfg, pos[1], pos[2], pcfg[2], pcfg[3]);
     mx_small_store(((((CFG >> 16) & 255) / (((CFG >> 4) & 15) * 16)) << 24) |
         ((((CFG >> 8) & 255) / ((CFG & 15) * 8)) << 20) |
@@ -415,7 +414,7 @@ macro mx_dense_tile_reg(CFG, desc, out_bf16, tcfg, dcfg) {
      
     for (u32 whole = ctaid_x(); whole < total_tiles; whole += grid_x()) {
         reg u32 tcfg[5];
-        rq_set_quad(tcfg, whole, group_tiles, row_tiles, neuron_tiles);
+        lin_set_quad(tcfg, whole, group_tiles, row_tiles, neuron_tiles);
         tcfg[4] = count;
         mx_dense_tile_reg(CFG, desc, out_bf16, tcfg, dcfg);
         if (whole + grid_x() < total_tiles) {
@@ -454,7 +453,7 @@ macro mx_dense_tile_reg(CFG, desc, out_bf16, tcfg, dcfg) {
     cpts[0] = ptr_add(ptr_add(ptrs[0], (a_live != 0) ? (bcfg[0] + r_cp) : 0, bcfg[4]), c_cp << 4, 1);
     cpts[1] = ptr_add(ptr_add(ptrs[2], (b_live != 0) ? (bcfg[1] + r_cp) : 0, bcfg[4]), c_cp << 4, 1);
     reg u32 sa_dst = (r_cp << 7) + ((c_cp ^ (r_cp & 7)) << 4);
-    rq_set_quad(cp_cfg, r_cp, a_live, b_live, sa_dst);
+    lin_set_quad(cp_cfg, r_cp, a_live, b_live, sa_dst);
     cp_cfg[4] = 2048 + sa_dst;
     cp_cfg[5] = (tid < 16 + TILE_N) ? 1 : 0;
     reg u32 sc_cols = bcfg[4] >> 5;

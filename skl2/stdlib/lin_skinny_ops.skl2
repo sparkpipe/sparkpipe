@@ -44,7 +44,8 @@ macro skinny_wide_nib(wv_h, sc_, aq_h, cr3, acc) {
 }
 macro skinny_wide_loop(CODEC, ws, ab, cr3, acc) {
     for (u32 c = lane_id(); c < cr3[0]; c += 32) {
-        reg u32x4 wv = ldg128_stream(ptr_add(ws[0], c, 16));
+        reg u32x4 wv;
+    ldg_k(0, wv, ws[0], c);
         reg u32 ci_ = c;
         if constexpr (CODEC <= 2) {
             reg f32 sc_;
@@ -176,7 +177,7 @@ macro std_skinny_init_sc(IS_GRP, CODEC, sd_sg, u_gc_s, out_sr_gs) {
 macro std_skinny_grp_one(CODEC, ptrs, ucfg) {
     reg u32 dst_r = ucfg[1];
     if ((u64_lo(ptrs[1]) | u64_hi(ptrs[1])) != 0) {
-        dst_r = ldg32_persist(ptr_add(ptrs[1], dst_r, 4));
+        ldp32_g(dst_r, ptrs[1], dst_r);
     }
     reg u32 src_r = dst_r;
     if (ucfg[3] == 0) {
@@ -202,7 +203,7 @@ macro std_skinny_grp_four(CODEC, ptrs, ucfg) {
             ureg u32 pk = (r < cnt) ? (rb + r) : rb;
             reg u32 sr_r = pk;
             if (ucfg[3] == 0) {
-                sr_r = ldg32_persist(ptr_add(ptrs[1], pk, 4));
+                ldp32_g(sr_r, ptrs[1], pk);
             }
             ap[r] = ptr_add(ptrs[2], shfl_idx(sr_r, 0), ucfg[4] << 1);
             acc[r] = 0.0f;
@@ -222,8 +223,8 @@ macro std_skinny_grp_run(CODEC, ptrs, idx_a, grp, ucfg) {
         reg u32 rb_r = 0;
         reg u32 re_r = 1;
         if (ucfg[8] != 0) {
-            rb_r = ldg32_persist(ptr_add(idx_a, grp, 4));
-            re_r = ldg32_persist(ptr_add(idx_a, grp + 1, 4));
+            ldp32_g(rb_r, idx_a, grp);
+            ldp32_g(re_r, idx_a, grp + 1);
         }
         ureg u32 rb = shfl_idx(rb_r, 0);
         ureg u32 re = shfl_idx(re_r, 0);
@@ -255,9 +256,9 @@ macro skinny_gs_val(CODEC, sg, gs) {
 }
 macro skinny_stg_out(obf, r_idx, u5, val) {
     if ((u64_lo(obf[1]) | u64_hi(obf[1])) != 0) {
-        stg32(ptr_add(ptr_add(obf[1], r_idx, u5[3] << 2), u5[4], 4), f32_as_u32(val));
+        stgf32_g(ptr_add(obf[1], r_idx, u5[3] << 2), u5[4], val);
     } else {
-        stg16(ptr_add(ptr_add(obf[0], r_idx, u5[3] << 1), u5[4], 2), f32_to_bf16(val));
+        stg_k(0, ptr_add(obf[0], r_idx, u5[3] << 1), u5[4], f32_to_bf16(val));
     }
 }
 macro skinny_store_ep(CR, obf, u5, a) {
@@ -456,12 +457,12 @@ macro skinny_load_sc2(CODEC, sr, ci_, s0, s1) {
         ureg u32 is_grp = mode_flags & 1;
         reg u32 grp_r = iy;
         if (is_grp == 0) {
-            grp_r = ldg32_persist(ptr_add(idx_a, iy, 4));
+            ldp32_g(grp_r, idx_a, iy);
         }
         ureg u32 grp = shfl_idx(grp_r, 0);
         ureg u64 ptrs[7];
         lin_set_quad(ptrs, ptr_add(ptr_add(weight, grp << 4, w_grp_chunks), col, chunks << 4), idx_b, act, out_bf16);
-        lin_set_tail(ptrs, out_f32, 0, u32_to_u64(chunks));
+        set_trio_at(4, ptrs, out_f32, 0, u32_to_u64(chunks));
         reg u64 sd_sg[2];
         sd_sg[0] = scale_data;
         sd_sg[1] = scale_global;
@@ -472,7 +473,7 @@ macro skinny_load_sc2(CODEC, sr, ci_, s0, s1) {
         ptrs[5] = sr_gs[0];
         reg u32 ucfg[9];
         lin_set_quad(ucfg, u64_lo(sr_gs[1]), iy, 1, (mode_flags >> 1) & 1);
-        lin_set_tail(ucfg, top_k, out_row_stride, out_col_off + col);
+        set_trio_at(4, ucfg, top_k, out_row_stride, out_col_off + col);
         ucfg[7] = in_dim;
         ucfg[8] = is_grp;
         std_skinny_grp_run(CODEC, ptrs, idx_a, grp, ucfg);
@@ -497,20 +498,17 @@ macro skinny_multi_part(desc, bx, part, p_blk0) {
     8] desc, u16* act, u32* skip_seq, u32* skip_ctx, u32* skip_pos, u32 skip_max,
         u32 rows, u32 in_dim) {
     acqbulk();
-    ureg u32 bx = ctaid_x();
+     
     ureg u32 part;
     ureg u32 p_blk0;
-    skinny_multi_part(desc, bx, part, p_blk0);
+    skinny_multi_part(desc, ctaid_x(), part, p_blk0);
     if (((param_u32(desc, 212) >> part) & 1) != 0) {
         ureg u32 sk;
     skinny_skip_3p(skip_seq, skip_ctx, skip_pos, (rows == 1) ? skip_max : 0, sk);
-        if (sk != 0) {
-            preexit();
-            return;
-        }
+        guard_cta(sk != 0);
     }
     ureg u32 p4 = (part < 4) ? (part << 2) : 0;
-    ureg u32 col = ((bx - p_blk0) << 3) + warp_id();
+    ureg u32 col = ((ctaid_x() - p_blk0) << 3) + warp_id();
     ureg u32 r0 = ctaid_y() * ROWS;
     ureg u32 out_dim = param_u32(desc, 128 + p4);
     if (col < out_dim && r0 < rows) {
@@ -555,7 +553,8 @@ macro skinny_multi_part(desc, bx, part, p_blk0) {
                     }
                 }
                 else {
-                    reg f32 sc = u32_as_f32(ldg32_persist(ptr_add(sr, ci_ >> 3, 4)));
+                    reg f32 sc;
+    ldpf32_g(sc, sr, ci_ >> 3);
                     unroll (h_ = 0..2) {
                         reg f32x4 d2[2];
                         skinny_deq_pair(wv[h_ << 1], wv[(h_ << 1) + 1], sc, d2);
@@ -592,15 +591,12 @@ macro std_skinny_cell_kloop(ROWS, base, cfg, ap, acc) {
     u16* out_bf16, f32* out_f32, u32* skip_seq, u32* skip_ctx, u32* skip_pos,
         u32 skip_max, u32 rows, u32 in_dim, u32 out_dim, u32 out_row_stride, u32 out_col_off) {
     shared f32 s_part[8 * ROWS];
-    ureg u32 col = ctaid_x();
+     
     ureg u32 r0 = ctaid_y() * ROWS;
     acqbulk();
     ureg u32 do_skip;
     skinny_skip_3p(skip_seq, skip_ctx, skip_pos, (rows == 1) ? skip_max : 0, do_skip);
-    if (do_skip != 0 || col >= out_dim || r0 >= rows) {
-        preexit();
-        return;
-    }
+    guard_cta(do_skip != 0 || ctaid_x() >= out_dim || r0 >= rows);
     ureg u32 wid = warp_id();
     reg u32 lane = lane_id();
     ureg u32 cnt = (rows - r0 < ROWS) ? (rows - r0) : ROWS;
@@ -608,7 +604,7 @@ macro std_skinny_cell_kloop(ROWS, base, cfg, ap, acc) {
     ureg u32 first = (chunks * wid) >> 3;
     ureg u32 end = (chunks * (wid + 1)) >> 3;
     ureg u32 row_b = in_dim << 1;
-    ureg u64 w_row = ptr_add(weight, col, chunks << 4);
+    ureg u64 w_row = ptr_add(weight, ctaid_x(), chunks << 4);
     ureg u64 a_base = ptr_add(act, r0, row_b);
     reg f32 acc[ROWS];
     unroll (r = 0..ROWS) {
@@ -647,7 +643,7 @@ macro std_skinny_cell_kloop(ROWS, base, cfg, ap, acc) {
             tot += lds32(s_part, w * ROWS + lane);
         }
         skinny_store_out(out_f32, out_bf16, pack_u32x4(r0 + lane,
-            out_row_stride, out_col_off + col, 0), tot);
+            out_row_stride, out_col_off + ctaid_x(), 0), tot);
     }
     preexit();
 }
@@ -662,16 +658,12 @@ macro std_skinny_cell_kloop(ROWS, base, cfg, ap, acc) {
     reg u32 sub = tid & 15;
     reg u32 kgrp = tid >> 4;
     acqbulk();
-    if (ctaid_x() >= cells || grp >= groups) {
-        preexit();
-        return;
-    }
-    ureg u32 r_beg = ldg32_persist(ptr_add(group_row_offset, grp, 4));
-    ureg u32 r_end = ldg32_persist(ptr_add(group_row_offset, grp + 1, 4));
-    if (r_beg >= r_end) {
-        preexit();
-        return;
-    }
+    guard_cta(ctaid_x() >= cells || grp >= groups);
+    ureg u32 r_beg;
+    ldp32_g(r_beg, group_row_offset, grp);
+    ureg u32 r_end;
+    ldp32_g(r_end, group_row_offset, grp + 1);
+    guard_cta(r_beg >= r_end);
     ureg u32 use_sec = (grp >= primary_groups && (w_secondary[0] | w_secondary[1]) != 0) ? 1 : 0;
     ureg u64 base = ptr_add(ptr_add((use_sec != 0) ? w_secondary : w_primary, ((use_sec != 0) ? (grp
         - primary_groups) : grp) << 4, group_chunks), ctaid_x(), 272);
@@ -711,7 +703,7 @@ macro std_skinny_cell_kloop(ROWS, base, cfg, ap, acc) {
             unroll (k = 0..16) {
                 tot += lds32(red, (kgrp << 8) + (k << 4) + sub);
             }
-            stg16(ptr_add(ptr_add(out_u, rb + kgrp, od_u << 1), (ctaid_x() << 4) + sub, 2), f32_to_bf16(tot));
+            stg_k(0, ptr_add(out_u, rb + kgrp, od_u << 1), (ctaid_x() << 4) + sub, f32_to_bf16(tot));
         }
         if (rb + 4 < r_end) {
             barrier();
