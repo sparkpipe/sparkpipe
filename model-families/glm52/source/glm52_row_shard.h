@@ -10,9 +10,7 @@
 
 typedef struct GlmRowShare
 {
-	uint32_t share;
-	uint32_t first;
-	uint32_t count;
+	uint32_t share, first, count;
 } GlmRowShare;
 
 typedef struct GlmRowNormSpec

@@ -83,10 +83,7 @@ static uint32_t D4pPoolIdx(uint32_t i)
 
 static SparkIndexerShape D4pIdxShape(void)
 {
-	return (SparkIndexerShape){ .heads = D4P_IDX_HEADS, .head_dimension = D4P_IDX_DIM,
-		.key_norm = SPARK_INDEXER_NORM_NONE, .key_norm_epsilon = D4P_EPS, .score_scale = 1.0f,
-		.topk = D4P_IDX_TOPK, .key_ratio = 4u, .query_stride = D4P_IDX_WIDTH,
-		.weight_stride = D4P_IDX_HEADS, .heads_in_order = 1u, .round_bf16 = 1u, .key_stride = D4P_IDX_DIM };
+	return SparkIndexerDenseShape(D4P_IDX_HEADS, D4P_IDX_DIM, D4P_IDX_TOPK, 4u, D4P_EPS);
 }
 
 static SparkHeadRopeParams D4pTailRope(uint32_t heads, uint32_t width, const float *table, float sign)
@@ -226,23 +223,6 @@ static void D4pClose(void *model)
 	SparkDeviceStageClose(model);
 }
 
-static SparkStatus D4pBindT(SparkDeviceStage *st, const SparkStageRunnerDeviceWeights *w,
-	uint32_t i, const D4pTBind *b, uint32_t n)
-{
-	SparkStatus status = SPARK_STATUS_OK;
-	for ( uint32_t k = 0u; k < n && status == SPARK_STATUS_OK; k++ )
-		status = SparkDeviceStageLayerTensor(st, w, i, b[k].name, b[k].kind, b[k].bytes, b[k].out);
-	return status;
-}
-
-static SparkStatus D4pBindW(SparkDeviceStage *st, const SparkStageRunnerDeviceWeights *w,
-	uint32_t i, const D4pWBind *b, uint32_t n)
-{
-	SparkStatus status = SPARK_STATUS_OK;
-	for ( uint32_t k = 0u; k < n && status == SPARK_STATUS_OK; k++ )
-		status = SparkDeviceStageLayerWeight(st, w, i, b[k].name, b[k].rows, b[k].cols, b[k].out);
-	return status;
-}
 
 static SparkStatus D4pBindIdx(D4pState *s, const SparkStageRunnerDeviceWeights *w, uint32_t i)
 {
@@ -255,7 +235,7 @@ static SparkStatus D4pBindIdx(D4pState *s, const SparkStageRunnerDeviceWeights *
 		{ "ic_norm", "f32", D4P_IDX_DIM * 4u, &l->ic_norm },
 		{ "idx_weights", "bf16", (uint64_t)D4P_IDX_HEADS * D4P_HIDDEN * 2u, &l->idx_weights }
 	};
-	SparkStatus status = D4pBindT(st, w, i, it, 5u);
+	SparkStatus status = SdsBindLayerTensors(st, w, i, it, 5u);
 	SPARK_TRY(status, SparkDeviceStageLayerWeight(st, w, i, "idx_q_b", D4P_IDX_WIDTH, D4P_Q_LORA, &l->idx_q_b));
 	return status;
 }
@@ -297,7 +277,7 @@ static SparkStatus D4pBindBase(D4pState *s, const SparkStageRunnerDeviceWeights 
 		D4P_RESIDUAL, 3u, &l->hyper[0]);
 	SPARK_TRY(status, SparkDeviceStageBindLayerHyper(st, w, i, "ffn_hc", "_", SPARK_HC_COMB_MIXES,
 		D4P_RESIDUAL, 3u, &l->hyper[1]));
-	SPARK_TRY(status, D4pBindT(st, w, i, t, 10u));
+	SPARK_TRY(status, SdsBindLayerTensors(st, w, i, t, 10u));
 	return status;
 }
 
@@ -313,7 +293,7 @@ static SparkStatus D4pBindLayer(D4pState *s, const SparkStageRunnerDeviceWeights
 		{ "shared_down", D4P_HIDDEN, s->shared_rows, &l->shared_down }
 	};
 	SparkStatus status = D4pBindBase(s, w, i);
-	SPARK_TRY(status, D4pBindW(st, w, i, wb, 7u));
+	SPARK_TRY(status, SdsBindLayerWeights(st, w, i, wb, 7u));
 	if ( status == SPARK_STATUS_OK && D4pEven(i) != 0u )
 		status = D4pBindIdx(s, w, i);
 	SPARK_TRY(status, D4pBindMoe(s, w, i));

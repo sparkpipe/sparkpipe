@@ -92,15 +92,21 @@ static char *tok_read_whole_file_alloc(const char *path, uint32_t *bytes_out)
     return buf;
 }
 
+static int32_t tok_valid_file_cfg_hdr(
+    const SparkTokenizer *tok, const char *path, uint32_t abi,
+    uint32_t bytes_ok, uint32_t reserved_or)
+{
+    if (!tok || !path || abi != SPARK_TOKENIZER_ABI_VERSION || !bytes_ok)
+        return 0;
+    return reserved_or == 0u ? 1 : 0;
+}
+
 static int32_t tok_valid_tiktoken_cfg(
     const SparkTokenizer *tok, const SparkTokenizerTiktokenRanksConfiguration *cfg)
 {
-    if (!tok || !cfg || !cfg->ranks_path)
-        return 0;
-    if (cfg->abi_version != SPARK_TOKENIZER_ABI_VERSION ||
-        cfg->descriptor_bytes != SPARK_TOKENIZER_TIKTOKEN_RANKS_CONFIGURATION_DESCRIPTOR_BYTES)
-        return 0;
-    return (!cfg->reserved0 && !cfg->reserved1) ? 1 : 0;
+    return cfg ? tok_valid_file_cfg_hdr(tok, cfg->ranks_path, cfg->abi_version,
+        cfg->descriptor_bytes == SPARK_TOKENIZER_TIKTOKEN_RANKS_CONFIGURATION_DESCRIPTOR_BYTES,
+        cfg->reserved0 | cfg->reserved1) : 0;
 }
 
 static uint32_t tok_count_nonempty_lines(const char *text, uint32_t bytes)
@@ -265,12 +271,9 @@ static SparkStatus tok_bin_read_bytes_alloc(FILE *file, uint32_t bytes, char **o
 static int32_t tok_valid_compiled_cfg(
     const SparkTokenizer *tok, const SparkTokenizerCompiledFileConfiguration *cfg)
 {
-    if (!tok || !cfg || !cfg->compiled_tokenizer_path)
-        return 0;
-    if (cfg->abi_version != SPARK_TOKENIZER_ABI_VERSION ||
-        cfg->descriptor_bytes != SPARK_TOKENIZER_COMPILED_FILE_CONFIGURATION_DESCRIPTOR_BYTES)
-        return 0;
-    return (!cfg->reserved0 && !cfg->reserved1) ? 1 : 0;
+    return cfg ? tok_valid_file_cfg_hdr(tok, cfg->compiled_tokenizer_path, cfg->abi_version,
+        cfg->descriptor_bytes == SPARK_TOKENIZER_COMPILED_FILE_CONFIGURATION_DESCRIPTOR_BYTES,
+        cfg->reserved0 | cfg->reserved1) : 0;
 }
 
 static SparkStatus tok_write_word_list(FILE *file, const uint32_t *vals, uint32_t count)

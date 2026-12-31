@@ -391,11 +391,7 @@ static SparkStatus Gc4GatedNorm(Gc4DeviceState *state, SparkDeviceQueue *q, cons
 
 static uint32_t Gc4MaxPosition(const SparkDeviceFrame *frame)
 {
-	uint32_t best = 0u;
-	for ( uint32_t r = 0u; frame->t.host_positions != 0 && r < frame->t.rows; r++ )
-		if ( frame->t.host_positions[r] > best )
-			best = frame->t.host_positions[r];
-	return best;
+	return SdsFrameMaxPos(frame);
 }
 
 static SparkStatus Gc4StoreFullKv(

@@ -295,23 +295,6 @@ static SparkStatus rm_send_all(int32_t fd, const void *data, size_t bytes) {
     return SPARK_STATUS_OK;
 }
 
-static SparkStatus rm_write_fd_all(int32_t fd, const uint8_t *data, size_t bytes) {
-    size_t off = 0u;
-    while (off < bytes) {
-        ssize_t wr = write(fd, data + off, bytes - off);
-        if (wr < 0) {
-            if (errno == EINTR) {
-                continue;
-            }
-            return SPARK_STATUS_IO_ERROR;
-        }
-        if (wr == 0) {
-            return SPARK_STATUS_IO_ERROR;
-        }
-        off += (size_t)wr;
-    }
-    return SPARK_STATUS_OK;
-}
 
 static uint32_t rm_ascii_lower(char c) {
     return (c >= 'A' && c <= 'Z') ? (uint32_t)(c - 'A' + 'a') : (uint32_t)(uint8_t)c;
@@ -492,7 +475,7 @@ static SparkStatus rm_append_body_slice(int32_t tmp_fd, RmHttpRx *rx, const uint
     if (rx->has_cl == 0u || rx->body_bytes > rx->cl) {
         return SPARK_STATUS_IO_ERROR;
     }
-    return rm_write_fd_all(tmp_fd, buf, chunk);
+    return SparkWriteFdAll(tmp_fd, buf, chunk);
 }
 
 static SparkStatus rm_process_http_chunk(int32_t tmp_fd, RmHttpRx *rx, const uint8_t *buf, uint32_t rd) {

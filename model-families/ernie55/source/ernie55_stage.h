@@ -667,11 +667,10 @@ static inline uint32_t E55RecurrentParts(const void *model, CudaStageRecurrent *
 static inline uint32_t E55ReportFields(const void *model, CudaStageReportField *fields)
 {
 	const E55State *s = (const E55State *)model;
-	const CudaStageReportField extra[3] = {
-		{ "expert_codec", s->expert_codec }, { "has_flashindexer", s->has_flashindexer },
-		{ "partial_stride", s->partial_stride }
-	};
-	return CudaStageReportExtra(E55BaseC(s), fields, extra, 3u);
+	return CudaStageReportTriple(E55BaseC(s), fields,
+		(CudaStageReportField){ "expert_codec", s->expert_codec },
+		(CudaStageReportField){ "has_flashindexer", s->has_flashindexer },
+		(CudaStageReportField){ "partial_stride", s->partial_stride });
 }
 
 static inline void E55LaneSharedCopy(void *to_void, const void *from_void)

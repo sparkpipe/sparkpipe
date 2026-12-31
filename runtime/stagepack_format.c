@@ -125,76 +125,24 @@ int32_t SparkStageShapeGdn(
 	}
 }
 
-static int32_t HeaderMatchIdentity(
-	const SparkStagePackHeaderCommon *f, const SparkStagePackHeaderCommon *e)
-{
-	if ( f->magic != e->magic || f->format_version != e->format_version )
-		return(-1);
-	if ( f->header_bytes != e->header_bytes || f->directory_entry_bytes != e->directory_entry_bytes )
-		return(-1);
-	return(0);
-}
-
-static int32_t HeaderMatchCounts(
-	const SparkStagePackHeaderCommon *f, const SparkStagePackHeaderCommon *e)
-{
-	if ( f->tensor_count != e->tensor_count || f->hidden_dimension != e->hidden_dimension )
-		return(-2);
-	if ( f->layer_count != e->layer_count || f->first_layer_index != e->first_layer_index ||
-		f->total_layer_count != e->total_layer_count )
-		return(-2);
-	return(0);
-}
-
-static int32_t HeaderMatchGdn(
-	const SparkStagePackHeaderCommon *f, const SparkStagePackHeaderCommon *e)
-{
-	if ( f->attention_period != e->attention_period || f->full_attention_phase != e->full_attention_phase )
-		return(-3);
-	if ( f->gdn_key_head_count != e->gdn_key_head_count || f->gdn_value_head_count != e->gdn_value_head_count )
-		return(-3);
-	if ( f->gdn_head_key_dimension != e->gdn_head_key_dimension ||
-		f->gdn_head_value_dimension != e->gdn_head_value_dimension ||
-		f->gdn_conv_kernel != e->gdn_conv_kernel )
-		return(-3);
-	return(0);
-}
-
-static int32_t HeaderMatchAttn(
-	const SparkStagePackHeaderCommon *f, const SparkStagePackHeaderCommon *e)
-{
-	if ( f->attn_query_head_count != e->attn_query_head_count || f->attn_kv_head_count != e->attn_kv_head_count )
-		return(-4);
-	if ( f->attn_head_dimension != e->attn_head_dimension || f->attn_rope_dimension != e->attn_rope_dimension )
-		return(-4);
-	return(0);
-}
-
-static int32_t HeaderMatchMoe(
-	const SparkStagePackHeaderCommon *f, const SparkStagePackHeaderCommon *e)
-{
-	if ( f->routed_expert_count != e->routed_expert_count || f->experts_per_token != e->experts_per_token )
-		return(-5);
-	if ( f->expert_intermediate_dimension != e->expert_intermediate_dimension ||
-		f->output_vocab_count != e->output_vocab_count )
-		return(-5);
-	if ( f->mxfp4_group_size != e->mxfp4_group_size || f->mtp_layer_count != e->mtp_layer_count )
-		return(-5);
-	return(0);
-}
+_Static_assert(
+	offsetof(SparkStagePackHeaderCommon, directory_offset) == 26u * sizeof(uint32_t),
+	"SparkStagePackHeaderCommon contiguous u32 prefix");
 
 int32_t SparkStageHeaderMatch(
 	const SparkStagePackHeaderCommon *file_header,
 	const SparkStagePackHeaderCommon *expected)
 {
-	int32_t status = HeaderMatchIdentity(file_header, expected);
-	if ( status == 0 )
-		status = HeaderMatchCounts(file_header, expected);
-	if ( status == 0 )
-		status = HeaderMatchGdn(file_header, expected);
-	if ( status == 0 )
-		status = HeaderMatchAttn(file_header, expected);
-	if ( status == 0 )
-		status = HeaderMatchMoe(file_header, expected);
-	SPARK_RETURN(status);
+	static const uint8_t k_span_u32[5] = { 4u, 5u, 7u, 4u, 6u };
+	const uint8_t *lhs = (const uint8_t *)file_header;
+	const uint8_t *rhs = (const uint8_t *)expected;
+	size_t byte_off = 0u;
+	for (uint32_t group = 0u; group < 5u; group++) {
+		size_t span_bytes = (size_t)k_span_u32[group] * sizeof(uint32_t);
+		if (memcmp(lhs + byte_off, rhs + byte_off, span_bytes) != 0) {
+			SPARK_RETURN(-((int32_t)group + 1));
+		}
+		byte_off += span_bytes;
+	}
+	SPARK_RETURN(0);
 }

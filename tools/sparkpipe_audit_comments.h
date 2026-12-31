@@ -312,20 +312,6 @@ static bool sa_heredoc_has_src_target(const char *line, size_t len)
     return SaHasAnySuffix(target, SA_SOURCE_SUFFIXES, n_sfx);
 }
 
-static size_t sa_copy_tag_ident(const char *line, size_t len, size_t *pos, char *dst, size_t cap)
-{
-    size_t tlen = 0u;
-
-    while (*pos < len && SaIsIdentChar((uint8_t)line[*pos])) {
-        if (tlen + 1u < cap) {
-            dst[tlen++] = line[*pos];
-        }
-        *pos += 1u;
-    }
-    dst[tlen] = '\0';
-    return tlen;
-}
-
 static bool SaExtractHeredocTag(const char *line, size_t len, SaHeredocTag *out)
 {
     const char *redir = strstr(line, "<<");
@@ -350,7 +336,7 @@ static bool SaExtractHeredocTag(const char *line, size_t len, SaHeredocTag *out)
     if (pos < len && (line[pos] == '\'' || line[pos] == '"')) {
         quote = line[pos++];
     }
-    tlen = sa_copy_tag_ident(line, len, &pos, out->tag, sizeof(out->tag));
+    tlen = SaScanIdentAt(line, len, &pos, out->tag, sizeof(out->tag));
     if (tlen == 0u || (quote != '\0' && (pos >= len || line[pos] != quote))) {
         return false;
     }

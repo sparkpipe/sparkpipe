@@ -122,15 +122,6 @@ SparkStatus SparkNvrmWaitFence(
 	return SPARK_STATUS_OK;
 }
 
-static void SubmitRetire(SparkNvrmChannel *channel)
-{
-	const uint64_t completed = SparkNvrmChannelCompleted(channel);
-	while (channel->segment_count != 0u && channel->segments[channel->segment_head].value <= completed) {
-		channel->segment_head = (channel->segment_head + 1u) % SPARK_NVRM_CHANNEL_ENTRIES;
-		channel->segment_count--;
-	}
-}
-
 static SparkStatus SubmitRetireOldest(SparkNvrmChannel *channel, const char *owner)
 {
 	const SparkNvrmSegment *oldest = &channel->segments[channel->segment_head];
@@ -140,29 +131,13 @@ static SparkStatus SubmitRetireOldest(SparkNvrmChannel *channel, const char *own
 	return SPARK_STATUS_OK;
 }
 
-static uint32_t SubmitFree(const SparkNvrmChannel *channel, uint64_t start, uint64_t end)
-{
-	uint64_t tail;
-	if (channel->segment_count == 0u) {
-		return 1u;
-	}
-	tail = channel->segments[channel->segment_head].start;
-	if (tail < channel->push_submitted) {
-		return start >= channel->push_submitted || end <= tail ? 1u : 0u;
-	}
-	if (tail > channel->push_submitted) {
-		return start >= channel->push_submitted && end <= tail ? 1u : 0u;
-	}
-	return 0u;
-}
-
 static SparkStatus SubmitRoom(SparkNvrmChannel *channel, uint64_t start, uint64_t end, const char *owner)
 {
-	if (SubmitFree(channel, start, end) != 0u) {
+	if (SparkNvrmChannelPushFits(channel, start, end) != 0u) {
 		return SPARK_STATUS_OK;
 	}
-	SubmitRetire(channel);
-	while (SubmitFree(channel, start, end) == 0u) {
+	SparkNvrmChannelRetire(channel);
+	while (SparkNvrmChannelPushFits(channel, start, end) == 0u) {
 		SUBMIT_TRY(SubmitRetireOldest(channel, owner));
 	}
 	return SPARK_STATUS_OK;
@@ -431,7 +406,7 @@ static SparkStatus SubmitEntries(SparkNvrmChannel *channel, uint32_t entries, co
 {
 	if (channel->segment_count + entries >= channel->entries ||
 		channel->segment_count + entries >= SPARK_NVRM_CHANNEL_ENTRIES) {
-		SubmitRetire(channel);
+		SparkNvrmChannelRetire(channel);
 	}
 	while (channel->segment_count + entries >= channel->entries ||
 		channel->segment_count + entries >= SPARK_NVRM_CHANNEL_ENTRIES) {

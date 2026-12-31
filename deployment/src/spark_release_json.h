@@ -240,46 +240,51 @@ static SparkStatus rel_opt_str_def(const SparkJsonDocument *doc, int32_t obj_idx
     return rel_copy_json_str(doc, val_idx, dst, SPARK_RELEASE_MAX_STRING_BYTES);
 }
 
-static SparkStatus rel_opt_word(const SparkJsonDocument *doc, int32_t obj_idx, const char *name,
-    uint32_t def_val, uint32_t *out) {
-    int32_t val_idx;
-    if (out == 0) {
+typedef enum RelOptKind {
+    REL_OPT_WORD = 0,
+    REL_OPT_WIDE = 1,
+    REL_OPT_BOOL = 2
+} RelOptKind;
+
+typedef struct RelOptSlot {
+    void *out;
+    const void *def_ptr;
+    size_t width;
+    RelOptKind kind;
+} RelOptSlot;
+
+static SparkStatus rel_opt_scalar(const SparkJsonDocument *doc, int32_t obj_idx, const char *name,
+    RelOptSlot slot) {
+    if (slot.out == 0) {
         return SPARK_STATUS_INVALID_ARGUMENT;
     }
-    val_idx = SparkJsonFindObjectMember(doc, obj_idx, name);
-    if (val_idx < 0) {
-        *out = def_val;
+    int32_t tok = SparkJsonFindObjectMember(doc, obj_idx, name);
+    if (tok < 0) {
+        memcpy(slot.out, slot.def_ptr, slot.width);
         return SPARK_STATUS_OK;
     }
-    return SparkJsonGetUInt32(doc, val_idx, out);
+    if (slot.kind == REL_OPT_WORD) {
+        return SparkJsonGetUInt32(doc, tok, (uint32_t *)slot.out);
+    }
+    if (slot.kind == REL_OPT_WIDE) {
+        return SparkJsonGetUInt64(doc, tok, (uint64_t *)slot.out);
+    }
+    return SparkJsonGetBoolean(doc, tok, (bool *)slot.out);
+}
+
+static SparkStatus rel_opt_word(const SparkJsonDocument *doc, int32_t obj_idx, const char *name,
+    uint32_t def_val, uint32_t *out) {
+    return rel_opt_scalar(doc, obj_idx, name, (RelOptSlot){out, &def_val, sizeof(*out), REL_OPT_WORD});
 }
 
 static SparkStatus rel_opt_wide(const SparkJsonDocument *doc, int32_t obj_idx, const char *name,
     uint64_t def_val, uint64_t *out) {
-    int32_t val_idx;
-    if (out == 0) {
-        return SPARK_STATUS_INVALID_ARGUMENT;
-    }
-    val_idx = SparkJsonFindObjectMember(doc, obj_idx, name);
-    if (val_idx < 0) {
-        *out = def_val;
-        return SPARK_STATUS_OK;
-    }
-    return SparkJsonGetUInt64(doc, val_idx, out);
+    return rel_opt_scalar(doc, obj_idx, name, (RelOptSlot){out, &def_val, sizeof(*out), REL_OPT_WIDE});
 }
 
 static SparkStatus rel_opt_bool(const SparkJsonDocument *doc, int32_t obj_idx, const char *name,
     bool def_val, bool *out) {
-    int32_t val_idx;
-    if (out == 0) {
-        return SPARK_STATUS_INVALID_ARGUMENT;
-    }
-    val_idx = SparkJsonFindObjectMember(doc, obj_idx, name);
-    if (val_idx < 0) {
-        *out = def_val;
-        return SPARK_STATUS_OK;
-    }
-    return SparkJsonGetBoolean(doc, val_idx, out);
+    return rel_opt_scalar(doc, obj_idx, name, (RelOptSlot){out, &def_val, sizeof(*out), REL_OPT_BOOL});
 }
 
 static SparkStatus rel_opt_flag(const SparkJsonDocument *doc, int32_t obj_idx, const char *name,

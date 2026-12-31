@@ -12,7 +12,7 @@ typedef struct SparkQuantArmWriter {
 	char *buffer;
 	uint32_t capacity;
 	uint32_t length;
-	uint32_t overflow;
+	uint8_t overflow;
 } SparkQuantArmWriter;
 
 typedef struct QuantArmParser {

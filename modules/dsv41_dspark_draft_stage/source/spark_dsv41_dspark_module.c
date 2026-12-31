@@ -49,8 +49,7 @@ static SparkStatus Ds41IngestRows(DsparkRingSequence *seq, uint32_t rows, void *
 static SparkStatus Ds41Ingest(void *o, const SparkTapStreamReaderFrame *fr)
 {
 	Ds41State *st = (Ds41State *)o;
-	return DsparkRingIngestFrame(&st->ring, DS41_TAPS, DS41_HIDDEN, DS41_INGEST_ROWS, fr, st->host->taps,
-		st->host->positions, st->dev->taps, st->dev->positions, st->stream, &st->frames, &st->rows, Ds41IngestRows, st);
+	return DSPARK_STAGE_INGEST_RING(st, DS41_TAPS, DS41_HIDDEN, DS41_INGEST_ROWS, fr, Ds41IngestRows);
 }
 static SparkStatus Ds41AttnTail(Ds41State *st, uint32_t stg, uint32_t rg)
 {
@@ -366,14 +365,7 @@ static SparkStatus Ds41Close(void *o)
 	void *hbufs[] = { st->host };
 	return SparkDraftStageClose(st, st->stream, &st->graphs, 0, bufs, 2u, hbufs, 1u, st->pack, &st->ring, 0);
 }
-static SparkStatus Ds41InitCb(void *o, const SparkDrafterModuleLane *l)
-{
-	Ds41State *st = (Ds41State *)o;
-	SparkStatus s = Ds41Weights(st, l->pack_path);
-	if ( s == SPARK_STATUS_OK )
-		s = Ds41Scratch(st, l->context_bytes);
-	return s == SPARK_STATUS_OK ? Ds41Tables(st) : s;
-}
+SPARK_DRAFT_STAGE_INIT_STEPS(Ds41InitCb, Ds41State, Ds41Weights, Ds41Scratch, Ds41Tables)
 SPARK_DRAFT_STAGE_RING_OPEN(Ds41, Ds41State, DS41_RING_BYTES,
 	"lane %s: the pack %s is not a DeepSeek V4.1 Flash DSpark pack this module reads", Ds41Close, Ds41InitCb)
 static SparkStatus Ds41CopyCb(DsparkRingSequence *d, const DsparkRingSequence *src, uint32_t slot, uint32_t n,

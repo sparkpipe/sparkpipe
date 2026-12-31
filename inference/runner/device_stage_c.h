@@ -714,44 +714,44 @@ static inline SparkStatus SparkStageModelBind(
 #define SparkDeviceStageModelBindDevice SparkStageModelBind
 
 #define SPARK_DEVICE_STAGE_DEFINE_INTERFACE( \
-    fn_name, tag_expr, name_expr, open_fn, close_fn, step_fn, keep_fn, bind_fn) \
+	fn_name, tag_expr, name_expr, open_fn, close_fn, step_fn, keep_fn, bind_fn) \
 static const SparkStageRunnerModelInterface *fn_name(void) \
 { \
-    static const SparkStageRunnerModelInterface interface_table = \
-    { \
-        SPARK_STAGE_RUNNER_MODEL_ABI_VERSION, \
-        (tag_expr), \
-        (name_expr), \
-        "official", \
-        (open_fn), \
-        SparkDeviceStageManifestCheck, \
-        SparkDeviceStageBindWeightd, \
-        (close_fn), \
-        (step_fn), \
-        SparkDeviceStageSideband, \
-        SparkDeviceStageAttachKv, \
-        SparkDeviceStageRecurrentCopy, \
-        SparkDeviceStageResetSlot, \
-        SparkDeviceStageProbeBuffers, \
-        SparkDeviceStageReport, \
-        0, \
-        SparkDeviceStageLane, \
-        (keep_fn), \
-        0, \
-        (bind_fn), \
-        0, \
-        0, \
-        0, \
-        0, \
-        0, \
-        0, \
-        0, \
-        0u, \
-        0u, \
-        0, \
-        0 \
-    }; \
-    return &interface_table; \
+	static const SparkStageRunnerModelInterface interface_table = \
+	{ \
+		SPARK_STAGE_RUNNER_MODEL_ABI_VERSION, \
+		(tag_expr), \
+		(name_expr), \
+		"official", \
+		(open_fn), \
+		SparkDeviceStageManifestCheck, \
+		SparkDeviceStageBindWeightd, \
+		(close_fn), \
+		(step_fn), \
+		SparkDeviceStageSideband, \
+		SparkDeviceStageAttachKv, \
+		SparkDeviceStageRecurrentCopy, \
+		SparkDeviceStageResetSlot, \
+		SparkDeviceStageProbeBuffers, \
+		SparkDeviceStageReport, \
+		0, \
+		SparkDeviceStageLane, \
+		(keep_fn), \
+		0, \
+		(bind_fn), \
+		0, \
+		0, \
+		0, \
+		0, \
+		0, \
+		0, \
+		0, \
+		0u, \
+		0u, \
+		0, \
+		0 \
+	}; \
+	return &interface_table; \
 }
 
 #define SPARK_DEVICE_STAGE_DEFINE_VARIANT_TP( \

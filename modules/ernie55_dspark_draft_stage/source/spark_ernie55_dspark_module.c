@@ -111,10 +111,6 @@ typedef struct E55dState {
 #define E5G(e) if (SPARK_GPU_SUCCESS != (e)) SPARK_FAIL(SPARK_STATUS_INTERNAL_ERROR)
 #define E5T(e) if (SPARK_STATUS_OK != (s = (e))) return s
 
-static E55dState *ernie_alloc_state(void)
-{
-	return (E55dState *)calloc(1u, sizeof(E55dState));
-}
 
 static void ernie_free_state(E55dState *st)
 {
@@ -454,16 +450,16 @@ static uint32_t ErnieCap(const void *o)
 	return ((const E55dState *)o)->ring.capacity;
 }
 
+static const SparkDraftOpenSpec kErnieOpen = {
+	E55D_RING_BYTES, sizeof(E55dState), offsetof(E55dState, pack), offsetof(E55dState, stream),
+	"lane %s context cap is below one ERNIE 5.5 DSpark ring window",
+	"lane %s: the pack %s is not an ERNIE 5.5 DSpark pack this module reads",
+	ErnieClose, ErnieInit, ErnieCap
+};
+
 static SparkStatus ErnieOpen(const SparkDrafterModuleLane *lane, void **state_out, SparkDrafterModuleBind *bind)
 {
-	E55dState *st = ernie_alloc_state();
-	return DsparkDrafterOpen(
-		lane, E55D_RING_BYTES,
-		"lane %s context cap is below one ERNIE 5.5 DSpark ring window",
-		"lane %s: the pack %s is not an ERNIE 5.5 DSpark pack this module reads",
-		true, state_out, bind, st,
-		st != 0 ? &st->pack : 0, st != 0 ? &st->stream : 0,
-		ErnieClose, ErnieInit, ErnieCap);
+	return SparkDraftOpenRing(&kErnieOpen, lane, state_out, bind);
 }
 
 static SparkStatus ErnieIngestStep(E55dState *st, uint32_t part)
@@ -508,12 +504,6 @@ static SparkStatus ErnieIngest(void *o, const SparkTapStreamReaderFrame *fr)
 	return SparkDraftIngestTapRing(&kErnieTap, o, fr);
 }
 
-static SparkStatus ErnieCopySlots(
-	DsparkRingSequence *dst, const DsparkRingSequence *src, uint32_t slot, uint32_t count, void *ctx)
-{
-	const uint64_t dims[2] = { ((uint64_t)E55D_LAYERS << 32u) | E55D_HEAD_DIM, E55D_LAYER_RING };
-	return SparkDraftCopyRingLayers(dst, src, ((E55dState *)ctx)->stream, ((uint64_t)slot << 32u) | count, dims);
-}
 
 static SparkStatus ErnieHcPre(E55dState *st, const E55dHc *hc, const uint16_t *norm_w)
 {
@@ -711,22 +701,14 @@ static SparkStatus ErnieReplay(void *ctx)
 	return ErnieReplayMarkov(st);
 }
 
-static void ErniePrepareDraft(
-	void *raw_hd, DsparkRingSequence *seq, const SparkDraftServerRequest *req, uint64_t checked)
-{
-	E55dDraft *hd = (E55dDraft *)raw_hd;
-	const SparkDraftRingOut out = {
-		&hd->h, hd->positions, hd->valid, (checked << 32u) | ((uint64_t)E55D_WINDOW << 16u) | E55D_BLOCK,
-	};
-	SparkDraftFillRingHead(&out, seq, req);
-}
-
 static const SparkDraftMarkovDesc kErnieMarkov = {
-	ErnieCopySlots, ErniePrepareDraft, ErnieReplay,
+	ErnieReplay,
 	offsetof(E55dState, ring), offsetof(E55dState, graphs), offsetof(E55dState, stream),
-	offsetof(E55dState, host_draft), offsetof(E55dState, host_picks),
+	offsetof(E55dState, host_draft), offsetof(E55dDraft, positions), offsetof(E55dDraft, valid),
+	offsetof(E55dState, host_picks),
 	offsetof(E55dPicks, alt_tokens), offsetof(E55dPicks, scores), offsetof(E55dPicks, alt_scores),
-	1u, E55D_VOCAB, E55D_WINDOW, E55D_BLOCK,
+	1u, ((uint64_t)E55D_LAYERS << 32u) | E55D_HEAD_DIM, E55D_LAYER_RING,
+	E55D_VOCAB, E55D_WINDOW, E55D_BLOCK,
 };
 
 static SparkStatus ErniePropose(

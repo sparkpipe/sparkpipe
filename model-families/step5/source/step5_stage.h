@@ -585,7 +585,7 @@ static inline SparkStatus Step5MtpVerifyReq(
 	if ( !out || r->sequence_slot >= Step5BaseC(s)->slots || r->draft_count > STEP5_MTP_LAYERS )
 		SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
 	const uint32_t accepted = SgsGreedyAccept(r->draft_tokens, r->target_tokens, r->draft_count, &out->bonus_token);
-	out->accepted_count = accepted;
+	out->accepted_count = (uint16_t)accepted;
 	out->next_position = r->anchor_position + accepted + 1u;
 	s->mtp_ring_pos[r->sequence_slot] = out->next_position;
 	if ( r->draft_count > 0u )

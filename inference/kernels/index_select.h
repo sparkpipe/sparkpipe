@@ -34,10 +34,7 @@ static inline uint32_t LmIdxSelBaseBad(const LmIdxSelReq *r)
 	if (r->sequence_of_row == 0 || r->context_length == 0 || r->error == 0) {
 		return 1u;
 	}
-	if (r->rows == 0u || r->keep == 0u) {
-		return 1u;
-	}
-	return (r->shard.degree == 0u || r->shard.grain == 0u) ? 1u : 0u;
+	return LmIdxShardSpanBad(r->shard, r->rows, r->keep);
 }
 
 static inline SparkGpuError LmIdxSelLocal(const LmIdxSelReq *r, SparkGpuStream stream)

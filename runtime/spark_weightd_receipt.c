@@ -54,25 +54,26 @@ typedef struct StreamReaderArg {
     uint32_t index;
 } StreamReaderArg;
 
+static uint64_t wd_timespec_to_ns(const struct timespec *ts)
+{
+    return (uint64_t)ts->tv_sec * UINT64_C(1000000000) + (uint64_t)ts->tv_nsec;
+}
+
 uint64_t SparkWeightdPackMtimeNs(const struct stat *status)
 {
 #if defined(__APPLE__)
-    return (uint64_t)status->st_mtimespec.tv_sec * UINT64_C(1000000000)
-        + (uint64_t)status->st_mtimespec.tv_nsec;
+    return wd_timespec_to_ns(&status->st_mtimespec);
 #else
-    return (uint64_t)status->st_mtim.tv_sec * UINT64_C(1000000000)
-        + (uint64_t)status->st_mtim.tv_nsec;
+    return wd_timespec_to_ns(&status->st_mtim);
 #endif
 }
 
 uint64_t SparkWeightdPackCtimeNs(const struct stat *status)
 {
 #if defined(__APPLE__)
-    return (uint64_t)status->st_ctimespec.tv_sec * UINT64_C(1000000000)
-        + (uint64_t)status->st_ctimespec.tv_nsec;
+    return wd_timespec_to_ns(&status->st_ctimespec);
 #else
-    return (uint64_t)status->st_ctim.tv_sec * UINT64_C(1000000000)
-        + (uint64_t)status->st_ctim.tv_nsec;
+    return wd_timespec_to_ns(&status->st_ctim);
 #endif
 }
 

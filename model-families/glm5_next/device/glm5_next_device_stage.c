@@ -161,10 +161,7 @@ static uint32_t Glm5NextScratchSlices(void *raw, SparkDeviceStageSlice *slices)
 }
 static uint32_t Glm5NextRecurrentPools(const void *raw, SparkDeviceStageRecurrentPlan *pools)
 {
-	const Glm5NextState *s = (const Glm5NextState *)raw;
-	pools[0] = (SparkDeviceStageRecurrentPlan){ kKdaLayers, SparkDeviceChannelDeltaStateBytes(&s->delta_shape) };
-	pools[1] = (SparkDeviceStageRecurrentPlan){ kKdaLayers, SparkDeviceChannelDeltaWindowBytes(&s->delta_shape) };
-	return SPARK_DEVICE_GATED_DELTA_POOLS;
+	return SdsDeltaPools(kKdaLayers, &((const Glm5NextState *)raw)->delta_shape, pools);
 }
 
 static SparkStatus Glm5NextConfigure(void *raw, const SparkStageRunnerModelOpen *request)
@@ -261,15 +258,12 @@ static SparkStatus Glm5NextBindLayer(void *raw, const SparkStageRunnerDeviceWeig
 		Glm5NextDenseRows(state), &l->ffn);
 	return Glm5NextBindRouted(state, weights, index, status);
 }
+_Static_assert(offsetof(Glm5NextState, base) == 0u, "base at 0");
 static SparkStatus Glm5NextBindWeights(void *raw, const SparkStageRunnerDeviceWeights *weights)
 {
 	Glm5NextState *state = (Glm5NextState *)raw;
-	const SdsBindPlan plan = {
-		&state->base.stage, weights, "final_norm", "bf16",
-		(uint64_t)kHidden * 2u, &state->final_norm,
-		GD_LAYERS, state, Glm5NextBindLayer
-	};
-	return SdsBindModelLayers(&plan);
+	return SdsBindBaseLayers(&state->base, weights,
+		SdsBf16Spec("final_norm", kHidden, &state->final_norm), GD_LAYERS, Glm5NextBindLayer);
 }
 
 static SparkStatus Glm5NextBegin(Glm5NextState *state, const SparkStageRunnerStep *step, void *queue,

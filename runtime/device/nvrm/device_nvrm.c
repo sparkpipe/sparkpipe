@@ -397,18 +397,22 @@ static void NvrmEnd(SparkDeviceQueue *queue, NvrmOperation operation, const Spar
 	__atomic_store_n(&nvrm->recorded,queue->submitted,__ATOMIC_RELEASE);
 }
 
-static SparkStatus NvrmHostCopy(SparkDeviceQueue *queue, uint8_t *dst, const uint8_t *src, uint64_t bytes)
+static SparkStatus NvrmSubmitHostItem(SparkDeviceQueue *queue, SparkNvrmHostItem *it)
 {
 	NvrmQueue *nvrm = (NvrmQueue *)queue->backend;
+	return SparkNvrmHostWork(&nvrm_gpu,NvrmOn(nvrm,&nvrm->channel),&nvrm->worker,it,0,queue->owner);
+}
+
+static SparkStatus NvrmHostCopy(SparkDeviceQueue *queue, uint8_t *dst, const uint8_t *src, uint64_t bytes)
+{
 	SparkNvrmHostItem it = { .kind = SPARK_NVRM_HOST_COPY, .destination = dst, .source = src, .bytes = bytes };
-	return SparkNvrmHostWork(&nvrm_gpu,NvrmOn(nvrm,&nvrm->channel),&nvrm->worker,&it,0,queue->owner);
+	return NvrmSubmitHostItem(queue,&it);
 }
 
 static SparkStatus NvrmHostFill(SparkDeviceQueue *queue, uint8_t *dst, uint64_t bytes, uint8_t byte)
 {
-	NvrmQueue *nvrm = (NvrmQueue *)queue->backend;
 	SparkNvrmHostItem it = { .kind = SPARK_NVRM_HOST_FILL, .destination = dst, .bytes = bytes, .byte = byte };
-	return SparkNvrmHostWork(&nvrm_gpu,NvrmOn(nvrm,&nvrm->channel),&nvrm->worker,&it,0,queue->owner);
+	return NvrmSubmitHostItem(queue,&it);
 }
 
 static SparkStatus NvrmBounce(NvrmQueue *nvrm, const char *owner)
@@ -598,24 +602,6 @@ SparkStatus SparkDeviceBackendQueueWait(SparkDeviceQueue *queue, uint64_t sequen
 
 static uint32_t NvrmSlotFree(const NvrmQueue *nvrm, uint64_t start, uint64_t end);
 
-static void NvrmRetireChannelSegments(SparkNvrmChannel *channel)
-{
-	const uint64_t completed = SparkNvrmChannelCompleted(channel);
-	while ( channel->segment_count != 0u && channel->segments[channel->segment_head].value <= completed ) {
-		channel->segment_head = (channel->segment_head + 1u) % SPARK_NVRM_CHANNEL_ENTRIES;
-		channel->segment_count--;
-	}
-}
-
-static uint32_t NvrmChannelPushFits(const SparkNvrmChannel *channel, uint64_t start, uint64_t end)
-{
-	uint64_t tail;
-	if ( channel->segment_count == 0u ) return 1u;
-	tail = channel->segments[channel->segment_head].start;
-	if ( tail < channel->push_submitted ) return start >= channel->push_submitted || end <= tail ? 1u : 0u;
-	if ( tail > channel->push_submitted ) return start >= channel->push_submitted && end <= tail ? 1u : 0u;
-	return 0u;
-}
 
 static uint32_t NvrmChannelLowRoom(SparkNvrmChannel *channel)
 {
@@ -623,16 +609,16 @@ static uint32_t NvrmChannelLowRoom(SparkNvrmChannel *channel)
 	if ( channel->entries == 0u || channel->push.bytes == 0u ) return 0u;
 	if ( channel->segment_count + NVRM_DRAIN_HEADROOM >= channel->entries ||
 		channel->segment_count + NVRM_DRAIN_HEADROOM >= SPARK_NVRM_CHANNEL_ENTRIES ) {
-		NvrmRetireChannelSegments(channel);
+		SparkNvrmChannelRetire(channel);
 		if ( channel->segment_count + NVRM_DRAIN_HEADROOM >= channel->entries ||
 		channel->segment_count + NVRM_DRAIN_HEADROOM >= SPARK_NVRM_CHANNEL_ENTRIES )
 			return 1u;
 	}
 	start = channel->push_used + NVRM_DRAIN_PUSH_RESERVE <= channel->push.bytes ? channel->push_used : 0u;
 	end = start + NVRM_DRAIN_PUSH_RESERVE;
-	if ( NvrmChannelPushFits(channel,start,end) != 0u ) return 0u;
-	NvrmRetireChannelSegments(channel);
-	return NvrmChannelPushFits(channel,start,end) == 0u ? 1u : 0u;
+	if ( SparkNvrmChannelPushFits(channel,start,end) != 0u ) return 0u;
+	SparkNvrmChannelRetire(channel);
+	return SparkNvrmChannelPushFits(channel,start,end) == 0u ? 1u : 0u;
 }
 
 static uint32_t NvrmSlotsLowRoom(NvrmQueue *nvrm)

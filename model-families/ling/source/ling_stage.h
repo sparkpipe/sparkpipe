@@ -767,7 +767,7 @@ static inline void LingLaneSharedCopy(void *to, const void *from)
 	const LingState *s = (const LingState *)from;
 	d->kda_state = s->kda_state;
 	d->kda_window = s->kda_window;
-	d->pack.base.kv_error = s->pack.base.kv_error;
+	CUDA_STAGE_COPY_KV_ERR(d, s);
 }
 
 static inline void LingInitSpec(CudaStageKvViewDesc kv[1], SparkGpuStageSpec *spec, const LingConfig *c)

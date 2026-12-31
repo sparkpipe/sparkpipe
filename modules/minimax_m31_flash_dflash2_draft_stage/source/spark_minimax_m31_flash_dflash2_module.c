@@ -465,9 +465,7 @@ static SparkStatus Mm3DInitCb(void *o, const SparkDrafterModuleLane *l)
 {
 	Mm3DState *st = (Mm3DState *)o;
 	SparkStatus s = Mm3DWeights(st, l->pack_path);
-	if ( s == SPARK_STATUS_OK )
-		s = Mm3DScratch(st, l->context_bytes);
-	return s == SPARK_STATUS_OK ? DsparkSettle(st->stream, SPARK_STATUS_OK) : s;
+	return SparkDraftSettleInit(st->stream, s == SPARK_STATUS_OK ? Mm3DScratch(st, l->context_bytes) : s);
 }
 
 SPARK_DRAFT_STAGE_RING_OPEN(Mm3D, Mm3DState, MM3D_MIN_SEQ_BYTES,

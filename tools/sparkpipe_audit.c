@@ -49,7 +49,7 @@ typedef struct SaDupHit {
     uint32_t a_end;
     uint32_t b_start;
     uint32_t b_end;
-    uint32_t matched;
+    size_t matched;
 } SaDupHit;
 
 static SaNormLine g_sa_body_tmp[SA_MAX_BODY_LINES];

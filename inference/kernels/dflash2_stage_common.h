@@ -673,9 +673,7 @@ static inline SparkStatus Dflash2InitCb(void *o, const SparkDrafterModuleLane *l
 {
 	Dflash2State *st = (Dflash2State *)o;
 	SparkStatus s = Dflash2Weights(st, l->pack_path);
-	if ( s == SPARK_STATUS_OK )
-		s = Dflash2Scratch(st, l->context_bytes);
-	return s == SPARK_STATUS_OK ? DsparkSettle(st->stream, SPARK_STATUS_OK) : s;
+	return SparkDraftSettleInit(st->stream, s == SPARK_STATUS_OK ? Dflash2Scratch(st, l->context_bytes) : s);
 }
 static inline uint32_t Dflash2CapCb(const void *o)
 {

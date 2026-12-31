@@ -268,15 +268,12 @@ static SparkStatus NemHBindLayer(void *raw, const SparkStageRunnerDeviceWeights 
 	}
 	return NemHBindMoe(state, w, i, st);
 }
+_Static_assert(offsetof(NemHState, base) == 0u, "base at 0");
 static SparkStatus NemHBindWeights(void *raw, const SparkStageRunnerDeviceWeights *w)
 {
 	NemHState *state = (NemHState *)raw;
-	const SdsBindPlan plan = {
-		&state->base.stage, w, "head_norm", "bf16",
-		(uint64_t)state->v->hidden * 2u, &state->head_norm,
-		state->v->layers, state, NemHBindLayer
-	};
-	return SdsBindModelLayers(&plan);
+	return SdsBindBaseLayers(&state->base, w,
+		SdsBf16Spec("head_norm", state->v->hidden, &state->head_norm), state->v->layers, NemHBindLayer);
 }
 
 static SparkSsmParams NemHSsmParams(const NemHState *state, uint32_t rows, const SparkOpsSequences *seq)

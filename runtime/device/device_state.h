@@ -206,59 +206,55 @@ static inline void DevicePoolPutAlloc(SparkDeviceAllocation *allocation)
 	device_alloc_free[device_alloc_free_count++] = idx;
 }
 
-static inline SparkDeviceQueue *DevicePoolTakeQueue(void)
+_Static_assert(offsetof(SparkDeviceQueue, id) == 0u, "SparkDeviceQueue.id offset");
+_Static_assert(offsetof(SparkDeviceEvent, id) == 0u, "SparkDeviceEvent.id offset");
+_Static_assert(offsetof(SparkDeviceLibrary, id) == 0u, "SparkDeviceLibrary.id offset");
+_Static_assert(offsetof(SparkDeviceKernel, id) == 0u, "SparkDeviceKernel.id offset");
+_Static_assert(offsetof(SparkDeviceProgram, id) == 0u, "SparkDeviceProgram.id offset");
+
+static inline void *DevicePoolTakeSlot(void *pool_base, uint32_t cap, size_t elem_bytes)
 {
-	for (uint32_t i = 0u; i < DEVICE_MAX_QUEUES; i++) {
-		if (device_queue_pool[i].id == 0u) {
-			memset(&device_queue_pool[i], 0, sizeof(device_queue_pool[i]));
-			return &device_queue_pool[i];
+	uint8_t *base = (uint8_t *)pool_base;
+	for (uint32_t i = 0u; i < cap; i++) {
+		uint8_t *slot = base + (size_t)i * elem_bytes;
+		uint64_t slot_id = 0u;
+		memcpy(&slot_id, slot, sizeof(slot_id));
+		if (slot_id == 0u) {
+			memset(slot, 0, elem_bytes);
+			return slot;
 		}
 	}
 	return 0;
+}
+
+static inline SparkDeviceQueue *DevicePoolTakeQueue(void)
+{
+	return (SparkDeviceQueue *)DevicePoolTakeSlot(
+		device_queue_pool, DEVICE_MAX_QUEUES, sizeof(device_queue_pool[0]));
 }
 
 static inline SparkDeviceEvent *DevicePoolTakeEvent(void)
 {
-	for (uint32_t i = 0u; i < DEVICE_MAX_EVENTS; i++) {
-		if (device_event_pool[i].id == 0u) {
-			memset(&device_event_pool[i], 0, sizeof(device_event_pool[i]));
-			return &device_event_pool[i];
-		}
-	}
-	return 0;
+	return (SparkDeviceEvent *)DevicePoolTakeSlot(
+		device_event_pool, DEVICE_MAX_EVENTS, sizeof(device_event_pool[0]));
 }
 
 static inline SparkDeviceLibrary *DevicePoolTakeLib(void)
 {
-	for (uint32_t i = 0u; i < DEVICE_MAX_LIBS; i++) {
-		if (device_lib_pool[i].id == 0u) {
-			memset(&device_lib_pool[i], 0, sizeof(device_lib_pool[i]));
-			return &device_lib_pool[i];
-		}
-	}
-	return 0;
+	return (SparkDeviceLibrary *)DevicePoolTakeSlot(
+		device_lib_pool, DEVICE_MAX_LIBS, sizeof(device_lib_pool[0]));
 }
 
 static inline SparkDeviceKernel *DevicePoolTakeKernel(void)
 {
-	for (uint32_t i = 0u; i < DEVICE_MAX_KERNELS; i++) {
-		if (device_kernel_pool[i].id == 0u) {
-			memset(&device_kernel_pool[i], 0, sizeof(device_kernel_pool[i]));
-			return &device_kernel_pool[i];
-		}
-	}
-	return 0;
+	return (SparkDeviceKernel *)DevicePoolTakeSlot(
+		device_kernel_pool, DEVICE_MAX_KERNELS, sizeof(device_kernel_pool[0]));
 }
 
 static inline SparkDeviceProgram *DevicePoolTakeProg(void)
 {
-	for (uint32_t i = 0u; i < DEVICE_MAX_PROGRAMS; i++) {
-		if (device_prog_pool[i].id == 0u) {
-			memset(&device_prog_pool[i], 0, sizeof(device_prog_pool[i]));
-			return &device_prog_pool[i];
-		}
-	}
-	return 0;
+	return (SparkDeviceProgram *)DevicePoolTakeSlot(
+		device_prog_pool, DEVICE_MAX_PROGRAMS, sizeof(device_prog_pool[0]));
 }
 
 static inline SparkDeviceQueue *DeviceQueueById(uint64_t id)

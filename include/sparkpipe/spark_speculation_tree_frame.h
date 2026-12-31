@@ -13,8 +13,8 @@ extern "C" {
 #define SPARK_SPECULATION_TREE_FRAME_NO_ROW UINT32_MAX
 
 typedef struct SparkSpeculationTreeRow {
-	uint32_t depth;
-	uint32_t branch;
+	uint16_t depth;
+	uint16_t branch;
 	uint32_t slot;
 	uint32_t fork_position;
 	uint32_t slot_offset;

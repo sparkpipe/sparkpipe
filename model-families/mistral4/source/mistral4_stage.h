@@ -370,10 +370,8 @@ static inline SparkStatus M4StepBegin(
 	void *model, const SparkStageRunnerStep *step, void *frame_void, void *queue)
 {
 	M4State *s = (M4State *)model;
-	const CudaStageStepNorm n = {
-		Mistral4Skl2_bf16_rmsnorm_pdl_bf16x8, s->layers[0].input_norm, s->mla.normed, M4_HIDDEN, M4_EPS, 1u
-	};
-	return CudaStageStepBeginNorm(M4BaseC(s), step, (CudaStageFrame *)frame_void, queue, &n);
+	return CudaStageStepBeginNorm(M4BaseC(s), step, frame_void, queue, &(const CudaStageStepNorm){
+		Mistral4Skl2_bf16_rmsnorm_pdl_bf16x8, s->layers[0].input_norm, s->mla.normed, M4_HIDDEN, M4_EPS, 1u });
 }
 
 static inline SparkStatus M4StepLayer(void *model, void *frame_void, uint32_t index, void *queue)
@@ -634,10 +632,10 @@ static inline SparkStatus M4Arrange(void *model)
 static inline uint32_t M4ReportFields(const void *model, CudaStageReportField *fields)
 {
 	const M4State *s = (const M4State *)model;
-	const CudaStageReportField extra[3] = {
-		{ "expert_codec", s->expert_codec }, { "expert_first", s->expert_first }, { "partial_stride", s->partial_stride }
-	};
-	return CudaStageReportExtra(M4BaseC(s), fields, extra, 3u);
+	return CudaStageReportTriple(M4BaseC(s), fields,
+		(CudaStageReportField){ "expert_codec", s->expert_codec },
+		(CudaStageReportField){ "expert_first", s->expert_first },
+		(CudaStageReportField){ "partial_stride", s->partial_stride });
 }
 
 static inline void M4LaneSharedCopy(void *to_void, const void *from_void)

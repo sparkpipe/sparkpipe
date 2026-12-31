@@ -179,15 +179,13 @@ static SparkStatus Step5BindLayer(void *raw, const SparkStageRunnerDeviceWeights
 	return st == SPARK_STATUS_OK ? Step5BindLayerFfn(state, w, i, l) : st;
 }
 
+_Static_assert(offsetof(Step5DeviceState, base) == 0u, "base at 0");
 static SparkStatus Step5BindWeights(void *raw, const SparkStageRunnerDeviceWeights *w)
 {
 	Step5DeviceState *state = (Step5DeviceState *)raw;
-	const SdsBindPlan plan = {
-		&state->base.stage, w, "head_norm", "f32",
-		(uint64_t)kHidden * 4u, &state->head_norm,
-		S5_LAYERS, state, Step5BindLayer
-	};
-	return SdsBindModelLayers(&plan);
+	return SdsBindBaseLayers(&state->base, w,
+		(SdsTensorSpec){ "head_norm", "f32", (uint64_t)kHidden * 4u, &state->head_norm },
+		S5_LAYERS, Step5BindLayer);
 }
 
 static SparkStatus Step5SplitMlp(Step5DeviceState *state, const SparkDeviceFrame *frame, const Step5DeviceLayer *l,

@@ -328,6 +328,30 @@ SparkStatus SparkNvrmWaitValue(const volatile uint64_t *semaphore, uint64_t valu
 SparkStatus SparkNvrmWaitFence(const SparkNvrmChannel *channel, uint64_t value, uint64_t timeout_ns,
 	const char *operation, const char *owner);
 uint64_t SparkNvrmChannelCompleted(const SparkNvrmChannel *channel);
+
+static inline void SparkNvrmChannelRetire(SparkNvrmChannel *channel)
+{
+	const uint64_t completed = SparkNvrmChannelCompleted(channel);
+	while (channel->segment_count != 0u && channel->segments[channel->segment_head].value <= completed) {
+		channel->segment_head = (channel->segment_head + 1u) % SPARK_NVRM_CHANNEL_ENTRIES;
+		channel->segment_count--;
+	}
+}
+
+static inline uint32_t SparkNvrmChannelPushFits(const SparkNvrmChannel *channel, uint64_t start, uint64_t end)
+{
+	if (channel->segment_count == 0u) {
+		return 1u;
+	}
+	const uint64_t tail = channel->segments[channel->segment_head].start;
+	if (tail < channel->push_submitted) {
+		return (start >= channel->push_submitted || end <= tail) ? 1u : 0u;
+	}
+	if (tail > channel->push_submitted) {
+		return (start >= channel->push_submitted && end <= tail) ? 1u : 0u;
+	}
+	return 0u;
+}
 uint32_t SparkNvrmChannelFault(const SparkNvrmChannel *channel, SparkNvrmFault *fault);
 void SparkNvrmFaultLocate(SparkNvrmGpu *gpu, const SparkNvrmChannel *channel, SparkNvrmFault *fault);
 const char *SparkNvrmFaultName(uint32_t code);

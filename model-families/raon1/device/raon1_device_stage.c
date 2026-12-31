@@ -232,15 +232,12 @@ static SparkStatus Raon1BindLayer(void *raw, const SparkStageRunnerDeviceWeights
 	return st == SPARK_STATUS_OK ? Raon1BindLayerFfn(state, w, i, l) : st;
 }
 
+_Static_assert(offsetof(Raon1State, base) == 0u, "base at 0");
 static SparkStatus Raon1BindWeights(void *raw, const SparkStageRunnerDeviceWeights *w)
 {
 	Raon1State *state = (Raon1State *)raw;
-	const SdsBindPlan plan = {
-		&state->base.stage, w, "head_norm", "bf16",
-		(uint64_t)state->v->hidden * 2u, &state->head_norm,
-		state->v->layers, state, Raon1BindLayer
-	};
-	return SdsBindModelLayers(&plan);
+	return SdsBindBaseLayers(&state->base, w,
+		SdsBf16Spec("head_norm", state->v->hidden, &state->head_norm), state->v->layers, Raon1BindLayer);
 }
 
 static SparkStatus Raon1SplitMlp(Raon1State *state, const SparkDeviceFrame *frame, const Raon1Layer *l, bool shared)

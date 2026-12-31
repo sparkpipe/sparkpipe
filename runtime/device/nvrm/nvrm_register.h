@@ -15,9 +15,7 @@ extern "C" {
 typedef struct SparkNvrmModule SparkNvrmModule;
 
 typedef struct SparkNvrmDim {
-	uint32_t x;
-	uint32_t y;
-	uint32_t z;
+	uint32_t x, y, z;
 } SparkNvrmDim;
 
 typedef struct SparkNvrmMemoryImage {

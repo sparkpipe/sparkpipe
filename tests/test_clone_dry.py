@@ -19,12 +19,13 @@ MIN_CLONE_TOKENS = 80
 SHINGLE_K = 12
 JACCARD_THRESHOLD = 0.80
 
-INLINE_MAX_CLONE_PAIRS = 122
-INLINE_MAX_CLONED_FUNCTIONS = 137
-INLINE_MAX_DUP_STRUCTS = 107
-INLINE_MAX_DUP_MACROS = 11
-INLINE_MAX_DUP_SKL2 = 64
-INLINE_MAX_DUP_TABLES = 14
+INLINE_MAX_CLONE_PAIRS = 2
+INLINE_MAX_CLONED_FUNCTIONS = 4
+INLINE_MAX_C11_CLONE_PAIRS = 0
+INLINE_MAX_DUP_STRUCTS = 0
+INLINE_MAX_DUP_MACROS = 0
+INLINE_MAX_DUP_SKL2 = 40
+INLINE_MAX_DUP_TABLES = 0
 
 C_KEYWORDS = {
     "auto", "break", "case", "char", "const", "continue", "default", "do", "double",
@@ -297,11 +298,16 @@ def main(argv: list[str] | None = None) -> int:
         items.extend(extract_func_shingles(rel, p))
 
     pairs = find_clone_pairs(items)
+    c11_pairs = [
+        (jac, a, b) for jac, a, b in pairs
+        if a.split(":", 1)[0].endswith((".c", ".h")) or b.split(":", 1)[0].endswith((".c", ".h"))
+    ]
+    assert len(c11_pairs) == INLINE_MAX_C11_CLONE_PAIRS, f"C11 clone pairs={len(c11_pairs)}: {c11_pairs[:4]}"
     cloned_funcs = len({a for _, a, _ in pairs} | {b for _, _, b in pairs})
     dups = scan_non_code_dry(repo_root, files)
-    cur = {"clone_pairs": len(pairs), "cloned_functions": cloned_funcs, "dup_structs": len(dups["structs"]),
+    cur = {"clone_pairs": len(pairs), "c11_clone_pairs": len(c11_pairs), "cloned_functions": cloned_funcs, "dup_structs": len(dups["structs"]),
            "dup_macros": len(dups["macros"]), "dup_skl2": len(dups["skl2"]), "dup_tables": len(dups["tables"])}
-    ceil = {"clone_pairs": INLINE_MAX_CLONE_PAIRS, "cloned_functions": INLINE_MAX_CLONED_FUNCTIONS,
+    ceil = {"clone_pairs": INLINE_MAX_CLONE_PAIRS, "c11_clone_pairs": INLINE_MAX_C11_CLONE_PAIRS, "cloned_functions": INLINE_MAX_CLONED_FUNCTIONS,
             "dup_structs": INLINE_MAX_DUP_STRUCTS, "dup_macros": INLINE_MAX_DUP_MACROS,
             "dup_skl2": INLINE_MAX_DUP_SKL2, "dup_tables": INLINE_MAX_DUP_TABLES}
     if args.ratchet_down:

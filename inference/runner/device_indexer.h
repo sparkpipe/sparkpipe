@@ -43,6 +43,17 @@ typedef struct SparkIndexerShape
 	uint32_t round_bf16;
 } SparkIndexerShape;
 
+static inline SparkIndexerShape SparkIndexerDenseShape(
+	uint32_t heads, uint32_t dim, uint32_t topk, uint32_t ratio, float eps)
+{
+	return (SparkIndexerShape){
+		.heads = heads, .head_dimension = dim, .key_norm = SPARK_INDEXER_NORM_NONE,
+		.key_norm_epsilon = eps, .score_scale = 1.0f, .topk = topk, .key_ratio = ratio,
+		.query_stride = heads * dim, .weight_stride = heads, .key_stride = dim,
+		.heads_in_order = 1u, .round_bf16 = 1u
+	};
+}
+
 typedef struct SparkIndexerCache
 {
 	SparkTensor pool;

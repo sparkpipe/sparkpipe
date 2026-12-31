@@ -6,12 +6,12 @@
 
 typedef struct SparkK3PoolSizing
 {
+	uint64_t kda_slot_bytes_per_sequence;
+	uint64_t mla_bytes_per_token;
 	uint32_t first_layer;
 	uint32_t layer_count;
 	uint32_t mla_layer_count;
 	uint32_t kda_layer_count;
-	uint64_t kda_slot_bytes_per_sequence;
-	uint64_t mla_bytes_per_token;
 } SparkK3PoolSizing;
 
 static inline uint32_t SparkK3IsMla(uint32_t layer_index)
@@ -36,6 +36,7 @@ typedef struct SparkK3SliceKindLayers
 	uint32_t mla;
 	uint32_t routed;
 	uint32_t dense;
+	uint16_t slice_layers;
 } SparkK3SliceKindLayers;
 
 static inline void SparkK3SliceKinds(uint32_t first_layer,
@@ -45,6 +46,7 @@ static inline void SparkK3SliceKinds(uint32_t first_layer,
 	kinds->mla = SPARK_K3_SLICE_NO_LAYER;
 	kinds->routed = SPARK_K3_SLICE_NO_LAYER;
 	kinds->dense = SPARK_K3_SLICE_NO_LAYER;
+	kinds->slice_layers = (uint16_t)layer_count;
 	for (uint32_t layer = first_layer; layer < first_layer + layer_count; layer++) {
 		if (SparkK3IsMla(layer)) {
 			if (kinds->mla == SPARK_K3_SLICE_NO_LAYER)
@@ -143,8 +145,8 @@ typedef struct SparkK3ResetSpec
 {
 	uint32_t kda_layer_count;
 	uint32_t sequences;
-	uint32_t tp_degree;
-	uint32_t slot;
+	uint64_t tp_degree;
+	uint64_t slot;
 } SparkK3ResetSpec;
 
 static inline uint32_t SparkK3ResetSpans(
@@ -155,9 +157,9 @@ static inline uint32_t SparkK3ResetSpans(
 	uint64_t qk_layer;
 	uint64_t v_layer;
 	uint32_t count = 0u;
-	if (spans == 0 || spec.sequences == 0u || spec.slot >= spec.sequences)
+	if (spans == 0 || spec.sequences == 0u || spec.slot >= (uint64_t)spec.sequences || spec.tp_degree > UINT32_MAX)
 		return 0u;
-	if (SparkK3KdaLayout(spec.tp_degree, &layout) == 0u ||
+	if (SparkK3KdaLayout((uint32_t)spec.tp_degree, &layout) == 0u ||
 		spec.kda_layer_count > SPARK_K3_MODEL_KDA_LAYER_COUNT ||
 		capacity < spec.kda_layer_count * SPARK_K3_SLOT_POOLS)
 		return 0u;

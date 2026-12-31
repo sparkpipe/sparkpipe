@@ -40,10 +40,9 @@ The synchronous copy and fill sites in production code, by file. `tests/test_upl
 | `inference/runner/pass_prefill.h` | 1 fill | Load: the pass's buffers at allocation. |
 | `inference/runner/stage_model_gpu.h` | 2 fills | Load. |
 | `inference/runner/stage_runner.c` | 1 readback, 1 fill | Readback after sync: the group offsets, after `SparkGpuStreamSynchronize(state->stream)`. Load fill: `chain_step_device` zeroed once at creation before any step runs. |
-| `model-families/beam/source/beam_stage.h` | 1 upload | Load: the RoPE turn table in `BeamUpload`. |
+| `model-families/common/include/sparkpipe/spark_cuda_stage_ext.h` | 1 upload | Load: the RoPE turn table in `CudaStageUploadRope` (`BeamUpload` / `ErgoUpload`). |
 | `model-families/dsv41_flash/source/dsv41_flash_stage.h` | 7 uploads, 11 readbacks, 1 device copy | Uploads: load (expert placement, token map, engram tables and resident engram rows, `Upload`). Readbacks: after sync (route and step dumps, the frame readback at 3039). Device copy: load, ordered on the legacy stream with the cell packing kernel it feeds, and followed by `SparkGpuDeviceSynchronize`. |
 | `model-families/dsv41_flash/source/dsv41_flash_stage_kernels.h` | 1 upload | Load (host-computed RoPE frequency tables in `D41LaunchFrequencies`). |
-| `model-families/ergo/source/ergo_stage.h` | 1 upload | Load: the RoPE turn table in `ErgoUpload`. |
 | `model-families/gemma4/source/gemma4_stage.h` | 1 upload | Load: the YaRN table. |
 | `model-families/glm52/source/glm52_stage.h` | 1 upload, 1 fill | Load: the rope table and cooperative split-K done counters (`shard_split_done`). |
 | `model-families/glm5_next/source/glm5_next_stage.h` | 1 fill | Load. |

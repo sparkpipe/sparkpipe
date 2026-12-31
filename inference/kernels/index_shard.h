@@ -33,13 +33,10 @@ typedef struct LmIdxScatterReq
 
 static inline uint32_t LmIdxPackBad(const LmIdxPackReq *r)
 {
-	if (r->local_scores == 0 || r->local_selected == 0 || r->candidates == 0) {
+	if (r->local_scores == 0 || r->local_selected == 0 || r->candidates == 0 || r->score_stride == 0u) {
 		return 1u;
 	}
-	if (r->rows == 0u || r->keep == 0u || r->score_stride == 0u) {
-		return 1u;
-	}
-	return (r->shard.degree == 0u || r->shard.grain == 0u) ? 1u : 0u;
+	return LmIdxShardSpanBad(r->shard, r->rows, r->keep);
 }
 
 static inline SparkGpuError LmIdxShardPack(const LmIdxPackReq *r, SparkGpuStream stream)

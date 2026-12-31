@@ -211,31 +211,34 @@ static bool ling_emit_linear(const LingCtx *ctx, const char *pfx, const char *ds
                            ling_is_fp_weight(ctx->ckpt, pfx));
 }
 
-static bool ling_emit_l_lin(const LingCtx *ctx, uint32_t l, const char *src_sfx, const char *dst_sfx,
-                            const LingRect *r) {
+typedef struct LingLayerNames {
     char s[SP_NAME_CAP];
     char d[SPARK_NAMED_PACK_MAX_NAME_BYTES];
-    snprintf(s, sizeof(s), "model.layers.%u.%s", l, src_sfx);
-    snprintf(d, sizeof(d), "layers.%u.%s", l, dst_sfx);
-    return ling_emit_linear(ctx, s, d, r);
+} LingLayerNames;
+
+static LingLayerNames ling_layer_pair(uint32_t l, const char *src_sfx, const char *dst_sfx) {
+    LingLayerNames n;
+    snprintf(n.s, sizeof(n.s), "model.layers.%u.%s", l, src_sfx);
+    snprintf(n.d, sizeof(n.d), "layers.%u.%s", l, dst_sfx);
+    return n;
+}
+
+static bool ling_emit_l_lin(const LingCtx *ctx, uint32_t l, const char *src_sfx, const char *dst_sfx,
+                            const LingRect *r) {
+    const LingLayerNames n = ling_layer_pair(l, src_sfx, dst_sfx);
+    return ling_emit_linear(ctx, n.s, n.d, r);
 }
 
 static bool ling_emit_l_f32(const LingCtx *ctx, uint32_t l, const char *src_sfx, const char *dst_sfx,
                             const LingRect *r) {
-    char s[SP_NAME_CAP];
-    char d[SPARK_NAMED_PACK_MAX_NAME_BYTES];
-    snprintf(s, sizeof(s), "model.layers.%u.%s", l, src_sfx);
-    snprintf(d, sizeof(d), "layers.%u.%s", l, dst_sfx);
-    return SpR1EmitF32(ctx->w, ctx->ckpt, s, d, r->tot_r, r->r0, r->nr, r->nc);
+    const LingLayerNames n = ling_layer_pair(l, src_sfx, dst_sfx);
+    return SpR1EmitF32(ctx->w, ctx->ckpt, n.s, n.d, r->tot_r, r->r0, r->nr, r->nc);
 }
 
 static bool ling_emit_l_bf16(const LingCtx *ctx, uint32_t l, const char *src_sfx, const char *dst_sfx,
                              const LingRect *r) {
-    char s[SP_NAME_CAP];
-    char d[SPARK_NAMED_PACK_MAX_NAME_BYTES];
-    snprintf(s, sizeof(s), "model.layers.%u.%s", l, src_sfx);
-    snprintf(d, sizeof(d), "layers.%u.%s", l, dst_sfx);
-    return SpR1EmitBf16Rows(ctx->w, ctx->ckpt, s, d, r->tot_r, r->tot_c, r->r0, r->nr, r->c0 != 0u);
+    const LingLayerNames n = ling_layer_pair(l, src_sfx, dst_sfx);
+    return SpR1EmitBf16Rows(ctx->w, ctx->ckpt, n.s, n.d, r->tot_r, r->tot_c, r->r0, r->nr, r->c0 != 0u);
 }
 
 static bool ling_emit_qkv_fp(const LingCtx *ctx, uint32_t l, const char *dst, uint32_t r0, uint32_t loc_w) {

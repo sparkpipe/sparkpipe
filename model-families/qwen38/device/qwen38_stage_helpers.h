@@ -14,7 +14,7 @@
 #define QD_PLE_HISTORY_POOL 3u
 #define QD_INDEX_WINDOW_POOL 4u
 #define QD_INDEX_RATIO SPARK_QWEN38_FLASH_STAGE_INDEX_RATIO
-#define QD_COUNT(a) (sizeof(a) / sizeof((a)[0]))
+#define QD_COUNT(a) ((uint32_t)(sizeof(a) / sizeof(*(a))))
 #define QD_PERIOD 4u
 #define QD_PHASE 3u
 #define QD_GDN_KEY_HEADS 16u

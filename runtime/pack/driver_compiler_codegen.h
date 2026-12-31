@@ -478,23 +478,34 @@ static void SparkWriteProgramAdmitCase(FILE *file, const SparkDriverBuildImage *
 
 #undef SPARK_GEN_REJECT_SHAPE
 
+typedef void (*SparkProgramCaseFn)(
+    FILE *, const SparkDriverBuildImage *, const SparkModelProgramDescription *);
+
+static void SparkWriteProgramSwitch(
+    FILE *file, const SparkDriverBuildImage *image, const char *header, SparkProgramCaseFn write_case)
+{
+    fputs(header, file);
+    for (uint32_t p = 0u; p < image->stage->program_count; ++p) {
+        write_case(file, image, &image->stage->programs[p]);
+    }
+    fputs("        default:\n        {\n            return SPARK_STATUS_INVALID_ARGUMENT;\n"
+          "        }\n    }\n}\n\n", file);
+}
+
 static void SparkWriteAdmitFn(FILE *file, const SparkDriverBuildImage *image)
 {
     SparkWriteAdmitDecisionHelpers(file);
     SparkWriteSnapshotHelpers(file);
-    fputs("static SparkStatus SparkGeneratedDriverAdmit(void *driver_instance, "
-          "const SparkModelDriverAdmissionRequest *request, SparkModelDriverAdmissionDecision *decision)\n{\n"
-          "    SparkGeneratedDriverInstance *instance;\n\n"
-          "    if (driver_instance == 0 || decision == 0 || SparkModelDriverAdmissionRequestIsValid(request) == 0u)\n"
-          "    {\n        return SPARK_STATUS_INVALID_ARGUMENT;\n    }\n"
-          "    instance = (SparkGeneratedDriverInstance *)driver_instance;\n"
-          "    SparkGeneratedInitializeAdmissionDecision(decision);\n"
-          "    switch (request->program_id)\n    {\n", file);
-    for (uint32_t p = 0u; p < image->stage->program_count; ++p) {
-        SparkWriteProgramAdmitCase(file, image, &image->stage->programs[p]);
-    }
-    fputs("        default:\n        {\n            return SPARK_STATUS_INVALID_ARGUMENT;\n"
-          "        }\n    }\n}\n\n", file);
+    SparkWriteProgramSwitch(file, image,
+        "static SparkStatus SparkGeneratedDriverAdmit(void *driver_instance, "
+        "const SparkModelDriverAdmissionRequest *request, SparkModelDriverAdmissionDecision *decision)\n{\n"
+        "    SparkGeneratedDriverInstance *instance;\n\n"
+        "    if (driver_instance == 0 || decision == 0 || SparkModelDriverAdmissionRequestIsValid(request) == 0u)\n"
+        "    {\n        return SPARK_STATUS_INVALID_ARGUMENT;\n    }\n"
+        "    instance = (SparkGeneratedDriverInstance *)driver_instance;\n"
+        "    SparkGeneratedInitializeAdmissionDecision(decision);\n"
+        "    switch (request->program_id)\n    {\n",
+        SparkWriteProgramAdmitCase);
 }
 
 static void SparkWriteProgramSnapshotCase(FILE *file, const SparkDriverBuildImage *image,
@@ -523,19 +534,16 @@ static void SparkWriteProgramSnapshotCase(FILE *file, const SparkDriverBuildImag
 
 static void SparkWriteSnapshotFn(FILE *file, const SparkDriverBuildImage *image)
 {
-    fputs("static SparkStatus SparkGeneratedDriverSnapshot("
-          "void *driver_instance, uint32_t program_id, SparkModelDriverRuntimeSnapshot *snapshot)\n{\n"
-          "    SparkGeneratedDriverInstance *instance;\n\n"
-          "    if (driver_instance == 0 || snapshot == 0)\n    {\n"
-          "        return SPARK_STATUS_INVALID_ARGUMENT;\n    }\n"
-          "    instance = (SparkGeneratedDriverInstance *)driver_instance;\n"
-          "    SparkGeneratedInitializeRuntimeSnapshot(snapshot, program_id);\n"
-          "    switch (program_id)\n    {\n", file);
-    for (uint32_t p = 0u; p < image->stage->program_count; ++p) {
-        SparkWriteProgramSnapshotCase(file, image, &image->stage->programs[p]);
-    }
-    fputs("        default:\n        {\n            return SPARK_STATUS_INVALID_ARGUMENT;\n"
-          "        }\n    }\n}\n\n", file);
+    SparkWriteProgramSwitch(file, image,
+        "static SparkStatus SparkGeneratedDriverSnapshot("
+        "void *driver_instance, uint32_t program_id, SparkModelDriverRuntimeSnapshot *snapshot)\n{\n"
+        "    SparkGeneratedDriverInstance *instance;\n\n"
+        "    if (driver_instance == 0 || snapshot == 0)\n    {\n"
+        "        return SPARK_STATUS_INVALID_ARGUMENT;\n    }\n"
+        "    instance = (SparkGeneratedDriverInstance *)driver_instance;\n"
+        "    SparkGeneratedInitializeRuntimeSnapshot(snapshot, program_id);\n"
+        "    switch (program_id)\n    {\n",
+        SparkWriteProgramSnapshotCase);
 }
 
 static void SparkWriteProgramProfiles(FILE *file, const SparkDriverBuildImage *image)

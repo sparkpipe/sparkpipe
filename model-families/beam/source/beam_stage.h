@@ -360,10 +360,9 @@ static inline SparkStatus BeamKeepRows(
 	void *model, const SparkStageRunnerStep *step, const uint32_t *kept, SparkDeviceQueue *stream_void)
 {
 	BeamState *s = (BeamState *)model;
-	const uint32_t kv_elems = 2u * BEAM_KV_HEADS * BEAM_HEAD_DIM;
-	return CudaStageKeepMoveTwoViewsC(
-		BEAM_PAGE_SLOTS, BEAM_KV_SLOT_BYTES, s->sliding_views, BEAM_SLIDING_LAYERS, kv_elems,
-		BEAM_KV_SLOT_BYTES, s->full_views, BEAM_FULL_LAYERS, kv_elems, BeamBaseC(s), step, kept, stream_void, true);
+	return CUDA_STAGE_KEEP_HYBRID(
+		BEAM_PAGE_SLOTS, BEAM_KV_SLOT_BYTES, s->sliding_views, BEAM_SLIDING_LAYERS,
+		s->full_views, BEAM_FULL_LAYERS, 2u * BEAM_KV_HEADS * BEAM_HEAD_DIM, BeamBaseC(s), step, kept, stream_void);
 }
 
 static inline SparkStatus BeamTapPlan(void *model, const SparkStageRunnerTapPlan *plan)
@@ -532,30 +531,21 @@ static inline SparkStatus BeamArrange(void *model)
 static inline SparkStatus BeamUpload(void *model)
 {
 	BeamState *s = (BeamState *)model;
-	if ( SparkGpuMemcpy(s->rope_turns, s->rope_host, sizeof(s->rope_host), SPARK_GPU_COPY_HOST_TO_DEVICE) !=
-			SPARK_GPU_SUCCESS )
-		SPARK_FAIL(SPARK_STATUS_IO_ERROR);
-	s->rope_uploaded = 1u;
-	return SPARK_STATUS_OK;
+	return CudaStageUploadRope(s->rope_turns, s->rope_host, sizeof(s->rope_host), &s->rope_uploaded);
 }
 
 static inline uint32_t BeamReportFields(const void *model, CudaStageReportField *fields)
 {
 	const BeamState *s = (const BeamState *)model;
-	const CudaStageReportField extra[3] = {
-		{ "is_fp8", s->is_fp8 }, { "expert_first", s->expert_first }, { "record_stride", s->record_stride }
-	};
-	return CudaStageReportExtra(BeamBaseC(s), fields, extra, 3u);
+	return CudaStageReportTriple(BeamBaseC(s), fields,
+		(CudaStageReportField){ "is_fp8", s->is_fp8 },
+		(CudaStageReportField){ "expert_first", s->expert_first },
+		(CudaStageReportField){ "record_stride", s->record_stride });
 }
 
 static inline void BeamLaneSharedCopy(void *to_void, const void *from_void)
 {
-	BeamState *to = (BeamState *)to_void;
-	const BeamState *from = (const BeamState *)from_void;
-	to->rope_turns = from->rope_turns;
-	to->rope_uploaded = from->rope_uploaded;
-	memcpy(to->rope_host, from->rope_host, sizeof(to->rope_host));
-	CUDA_STAGE_COPY_TAP(to, from);
+	CUDA_STAGE_COPY_ROPE_TAP((BeamState *)to_void, (const BeamState *)from_void);
 }
 
 static const CudaStageKvViewDesc kBeamKv[2] = {

@@ -300,10 +300,7 @@ static SparkStatus Mistral4RoutedMlp(Mistral4State *state, const SparkDeviceFram
 
 static uint32_t Mistral4MaxPos(const SparkDeviceFrame *frame)
 {
-	uint32_t best = 0u;
-	for ( uint32_t r = 0u; frame->t.host_positions != 0 && r < frame->t.rows; r++ )
-		if ( frame->t.host_positions[r] > best ) best = frame->t.host_positions[r];
-	return best;
+	return SdsFrameMaxPos(frame);
 }
 typedef struct Mistral4IdxCtx {
 	Mistral4State *state;

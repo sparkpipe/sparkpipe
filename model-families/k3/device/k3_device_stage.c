@@ -154,10 +154,7 @@ static uint32_t K3DeviceScratchSlices(void *raw, SparkDeviceStageSlice *slices)
 
 static uint32_t K3DeviceRecurrentPools(const void *raw, SparkDeviceStageRecurrentPlan *pools)
 {
-	const K3DeviceState *s = (const K3DeviceState *)raw;
-	pools[0] = (SparkDeviceStageRecurrentPlan){ K3_KDA_LAYER_COUNT, SparkDeviceChannelDeltaStateBytes(&s->delta_shape) };
-	pools[1] = (SparkDeviceStageRecurrentPlan){ K3_KDA_LAYER_COUNT, SparkDeviceChannelDeltaWindowBytes(&s->delta_shape) };
-	return SPARK_DEVICE_GATED_DELTA_POOLS;
+	return SdsDeltaPools(K3_KDA_LAYER_COUNT, &((const K3DeviceState *)raw)->delta_shape, pools);
 }
 
 static SparkStatus K3DeviceConfigure(void *raw, const SparkStageRunnerModelOpen *request)
@@ -273,15 +270,12 @@ static SparkStatus K3DeviceBindLayer(void *raw, const SparkStageRunnerDeviceWeig
 	return K3BindRoutedLayer(s, w, index, status);
 }
 
+_Static_assert(offsetof(K3DeviceState, base) == 0u, "base at 0");
 static SparkStatus K3DeviceBindWeights(void *raw, const SparkStageRunnerDeviceWeights *weights)
 {
 	K3DeviceState *s = (K3DeviceState *)raw;
-	const SdsBindPlan plan = {
-		&s->base.stage, weights, "attnres_out", "bf16",
-		(uint64_t)K3_HIDDEN * 2u, &s->attnres_out,
-		K3_LAYERS, s, K3DeviceBindLayer
-	};
-	return SdsBindModelLayers(&plan);
+	return SdsBindBaseLayers(&s->base, weights,
+		SdsBf16Spec("attnres_out", K3_HIDDEN, &s->attnres_out), K3_LAYERS, K3DeviceBindLayer);
 }
 
 static SparkStatus K3DeviceNote(K3DeviceContext *c, SparkStatus status)

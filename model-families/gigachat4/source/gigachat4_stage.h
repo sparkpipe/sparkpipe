@@ -845,10 +845,10 @@ static inline uint32_t Gc4RecurrentParts(const void *model, CudaStageRecurrent *
 static inline uint32_t Gc4ReportFields(const void *model, CudaStageReportField *fields)
 {
 	const Gc4State *s = (const Gc4State *)model;
-	const CudaStageReportField extra[3] = {
-		{ "is_fp8", s->is_fp8 }, { "expert_first", s->expert_first }, { "partial_stride", s->partial_stride }
-	};
-	return CudaStageReportExtra(Gc4BaseC(s), fields, extra, 3u);
+	return CudaStageReportTriple(Gc4BaseC(s), fields,
+		(CudaStageReportField){ "is_fp8", s->is_fp8 },
+		(CudaStageReportField){ "expert_first", s->expert_first },
+		(CudaStageReportField){ "partial_stride", s->partial_stride });
 }
 
 static inline void Gc4LaneSharedCopy(void *to_void, const void *from_void)
