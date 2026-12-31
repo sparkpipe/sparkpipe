@@ -85,7 +85,8 @@ macro delta_vec_pred(VEC_F, sr, buf_s, fac, out_pr) {
 
 macro delta_vec_upd(VEC_F, sr, buf_s, cf, fac) {
     reg u32 k0_ = (warp_id() << 5) + (lane_id() >> 2);
-    reg f32x4 ov_ = pack_f32x4(0.0f, 0.0f, 0.0f, 0.0f);
+    reg f32x4 ov_;
+    clear_fvec(ov_);
     unroll (r_ = 0..4) {
         reg u32 kr_ = k0_ + (r_ << 3);
         reg f32 kv_ = lds32(buf_s, kr_);
@@ -109,7 +110,8 @@ macro delta_vec_upd(VEC_F, sr, buf_s, cf, fac) {
 macro delta_store_out(buf_s, out_p, v_off) {
      
     if (warp_id() == 0 && lane_id() < 4) {
-        reg f32x4 ov_ = pack_f32x4(0.0f, 0.0f, 0.0f, 0.0f);
+        reg f32x4 ov_;
+    clear_fvec(ov_);
         delta_red_load4(buf_s, 448 + (lane_id() << 2), ov_);
         stg_str_k(1, out_p, v_off, 2, pack_u32x2(
             pack_bf16x2(ov_[0], ov_[1]), pack_bf16x2(ov_[2], ov_[3])));
@@ -161,7 +163,8 @@ macro delta_cf_from_s(v_s, pr, cf) {
 
 macro delta_reg_step(desc, rh, sr, buf_s, v_s) {
     delta_stage_vec(rh, desc, buf_s, v_s);
-    reg f32x4 pr_ = pack_f32x4(0.0f, 0.0f, 0.0f, 0.0f);
+    reg f32x4 pr_;
+    clear_fvec(pr_);
     delta_vec_pred(1, sr, buf_s, 0.0f, pr_);
     reg f32x4 cf_ = pr_;
     delta_cf_from_s(v_s, pr_, cf_);
@@ -233,7 +236,8 @@ macro edge_stage_step(desc, row_u, qk_rh, buf_s, v_s) {
 
 macro delta_scalar_body(sr, buf_s, v_s, desc, row_u) {
     reg f32 fac_r_ = lds32(v_s, 17);
-    reg f32x4 pr_ = pack_f32x4(0.0f, 0.0f, 0.0f, 0.0f);
+    reg f32x4 pr_;
+    clear_fvec(pr_);
     delta_vec_pred(0, sr, buf_s, fac_r_, pr_);
     reg f32x4 cf_ = pr_;
     delta_cf_from_s(v_s, pr_, cf_);

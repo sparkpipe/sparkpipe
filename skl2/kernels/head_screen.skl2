@@ -133,7 +133,7 @@ macro head_smax_fin(low, s_buf, partial_max, cnt_ptr) {
     if (aligned4 != 0) {
         head_smax_vec(coarse_scores, bounds, vocab4, stride, low);
     }
-    pipeline(2) for (u32 idx = tail0 + ctaid_x() * BLOCK + tid_x(); idx < vocab; idx += stride) {
+    pipeline(3) for (u32 idx = tail0 + ctaid_x() * BLOCK + tid_x(); idx < vocab; idx += stride) {
         reg u32 cs_b = ldg32_stream(ptr_add(coarse_scores, idx, 4));
         reg u32 bn_b = ldg32_stream(ptr_add(bounds, idx, 4));
         reg f32 dl;

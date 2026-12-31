@@ -398,7 +398,7 @@ instantiate mm3_router_f32_tpl<0> as mm3_router_f32;
     preexit();
 }
 instantiate mm3_moe_route_tpl<0> as mm3_moe_route_f32;
-@pdl @concept(moe) template kernel[256, 40] mm3_moe_nvfp4_w1w3_tpl<M>(
+@pdl @concept(moe) template kernel[256, 48] mm3_moe_nvfp4_w1w3_tpl<M>(
     u8* w1, u8* w1_scale_blob, u8* w3, u8* w3_scale_blob,
     u32* act_bf16, u32* route_idx, u16* out_inter_bf16,
     u32 rows, u32 local_experts, u32 top_k, u32 hidden, u32 inter, f32 alpha, f32 limit) {

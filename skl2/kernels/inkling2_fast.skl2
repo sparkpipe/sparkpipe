@@ -2,7 +2,7 @@ import "stdlib/codecs.skl2";
 import "stdlib/math.skl2";
 import "moe_nvfp_b1.skl2";
 
-@pdl @concept(moe) template kernel[256, 40] ink2_up_tpl<IS_MXFP8>(blob[80, 8] desc) {
+@pdl @concept(moe) template kernel[256, 48] ink2_up_tpl<IS_MXFP8>(blob[80, 8] desc) {
     acqbulk();
      
     ureg u32 col = (ctaid_y() << 3) + warp_id();

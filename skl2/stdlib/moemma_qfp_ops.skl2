@@ -34,8 +34,9 @@ import "stdlib/moemma_util_ops.skl2";
 }
 macro moemma_fp_b_mma(CFG, w01, sc, a_reg, part) {
     unroll (j_ = 0..CFG & 15) {
-        reg u32x2 bf_ = cvt_e4m3x4_bf16x4(w01[2 * (CFG & 15)] == 0 ? prmt_i(w01[j_], w01[(CFG & 15) + j_],
-            0x5410) : prmt_i(w01[j_], w01[(CFG & 15) + j_], 0x7632));
+        reg u32x2 bf_;
+        deq_bf16(w01[2 * (CFG & 15)] == 0 ? prmt_i(w01[j_], w01[(CFG & 15) + j_], 0x5410) : prmt_i(w01[j_],
+            w01[(CFG & 15) + j_], 0x7632), bf_);
         if constexpr ((CFG >> 8 & 1) == 1) {
             reg u32 sp_ = pack_bf16x2(sc[(CFG >> 9 & 1) * (CFG & 15) + j_], sc[(CFG >> 9 & 1) * (CFG & 15) + j_]);
             bf_ = pack_u32x2(hmul2_bf16(bf_.x, sp_), hmul2_bf16(bf_.y, sp_));
