@@ -100,9 +100,9 @@ macro moemma_skinny_entry(CFG, group_row_offset, rm_in, u_dim, r_ns) {
     }
 }
 @pdl @concept(moe) @export template kernel[MMOE_BLK128, REGS] moemma_bf_skinny_tpl<IS_W1, IS_BATCHED, LANES,
-    REGS>(global u32* w1, if (IS_W1 == 1) global u32* w3, global u32* act,
-        if (IS_W1 == 1) global f32* packed_weight, global u32* group_row_offset, if (IS_W1 == 1
-            || IS_BATCHED == 0) global u32* row_map, global u32* out_buf, u32 k_dim, u32 n_dim, u32 local_experts) {
+    REGS>(u32* w1, if (IS_W1 == 1) u32* w3, u32* act,
+        if (IS_W1 == 1) f32* packed_weight, u32* group_row_offset, if (IS_W1 == 1
+            || IS_BATCHED == 0) u32* row_map, u32* out_buf, u32 k_dim, u32 n_dim, u32 local_experts) {
     acqbulk();
     ureg u64 u_ptrs[6];
     lin_set_quad(u_ptrs, w1, w1, act, 0);
@@ -291,10 +291,10 @@ macro moemma_nvfp_down_col(LANES, ws1, pa, crd, glob) {
     }
 }
 @pdl @concept(moe) @export template kernel[MMOE_BLK256, REGS] moemma_nvfp_skinny_tpl<IS_W1, IS_BATCHED, LANES,
-    REGS>(global u32* w1, global u8* w1_scale_blob, if (IS_W1 == 1) global u32* w3,
-        if (IS_W1 == 1) global u8* w3_scale_blob, global u32* act, if (IS_W1 == 1) global f32* packed_weight,
-            global u32* group_row_offset, if (IS_W1 == 1 || IS_BATCHED == 0) global u32* row_map,
-                global u32* output, u32 k_dim, u32 n_dim, u32 groups) {
+    REGS>(u32* w1, u8* w1_scale_blob, if (IS_W1 == 1) u32* w3,
+        if (IS_W1 == 1) u8* w3_scale_blob, u32* act, if (IS_W1 == 1) f32* packed_weight,
+            u32* group_row_offset, if (IS_W1 == 1 || IS_BATCHED == 0) u32* row_map,
+                u32* output, u32 k_dim, u32 n_dim, u32 groups) {
     acqbulk();
     ureg u64 u_ptrs[8];
     lin_set_quad(u_ptrs, w1, ptr_add(w1_scale_blob, groups, 4), w1, u_ptrs[1]);
@@ -362,8 +362,8 @@ macro moemma_nvfp_down_col(LANES, ws1, pa, crd, glob) {
     preexit();
 }
 @pdl @concept(moe) @export template kernel[MMOE_BLK128, REGS] moemma_sh_down_fin_tpl<LANES,
-    REGS>(global u32* packed, global u32* route_packed_row, global u32* route_expert, global u32* shared_gate_up,
-        global u32* shared_down, global u32* shared_logit, global u32* output, u32 rows, u32 hidden,
+    REGS>(u32* packed, u32* route_packed_row, u32* route_expert, u32* shared_gate_up,
+        u32* shared_down, u32* shared_logit, u32* output, u32 rows, u32 hidden,
             u32 shared_rows, u32 top_k, u32 local_experts) {
     shared u32 s_act[64];
     shared u32 active_rows[32];

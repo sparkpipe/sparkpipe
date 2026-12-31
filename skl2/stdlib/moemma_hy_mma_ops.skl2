@@ -113,16 +113,17 @@ macro moemma_hy_kloop(CFG, all_p, crd, acc0, acc1) {
         moemma_hy_adv(CFG >> 26 & 3, CFG & 0x3FFFFFF, sp_off);
     }
     while (kt + ((CFG >> 26 & 3) - 1) < crd[11]) {
-        depbar_le((CFG >> 26 & 3) - 2);
-        barrier();
+        qmma_pre(CFG >> 26 & 3);
         ic.x = sp_off;
         moemma_hy_mma_issue(CFG & 0x3FFFFFF, all_p, ic);
         moemma_hy_adv(CFG >> 26 & 3, CFG & 0x3FFFFFF, sp_off);
         ldgdepbar();
+        qmma_s2(CFG >> 26 & 3, 1);
         sc_crd[0] = sc_off;
         sc_crd[8] = kt;
         moemma_hy_consume_kt(CFG & 0x3FFFFFF, sc_ab, sc_crd, acc0, acc1);
         moemma_hy_adv(CFG >> 26 & 3, CFG & 0x3FFFFFF, sc_off);
+        qmma_s2(CFG >> 26 & 3, 0);
         kt += 1;
     }
     unroll (dr = 0..(CFG >> 26 & 3) - 1) {
@@ -280,27 +281,17 @@ macro moemma_hy_rbr_init(ECFG, W, in_p, rc) {
 }
 macro moemma_hy_rbr(ECFG, W, in_p, rc) {
     moemma_hy_rbr_init(ECFG, W, in_p, rc);
-    if constexpr ((ECFG >> 25 & 1) == 0 && (ECFG >> 24 & 1) == 0 || (ECFG >> 25 & 1) == 1 && (ECFG >> 24
-        & 1) == 1 && (ECFG >> 8 & 255) == 96 || (ECFG >> 25 & 1) == 0 && (ECFG >> 24 & 1) == 1 && (ECFG >> 8
-            & 255) == 16) {
-        ureg u32 u_tot_t = shfl_idx(rc[5], 0);
-        rc[5] = u_tot_t;
-        for (ureg u32 tile = ctaid_x(); tile < u_tot_t; tile += grid_x()) {
-            rc[4] = tile;
-            moemma_hy_reg_step(ECFG, in_p, rc);
-        }
-    } else {
-        reg u32 r_tot_t = rc[5];
-        for (u32 tile = ctaid_x(); tile < r_tot_t; tile += grid_x()) {
-            rc[4] = tile;
-            moemma_hy_reg_step(ECFG, in_p, rc);
-        }
+    ureg u32 u_tot_t = shfl_idx(rc[5], 0);
+    rc[5] = u_tot_t;
+    for (ureg u32 tile = ctaid_x(); tile < u_tot_t; tile += grid_x()) {
+        rc[4] = tile;
+        moemma_hy_reg_step(ECFG, in_p, rc);
     }
 }
 @pdl @concept(moe) @export template kernel[MMOE_BLK256, REGS] moemma_hy_mma_tpl<DUAL, IS_FP8, TILE_M, TILE_N,
-    WARPS_M, WARPS_N, STAGES, REGS, K0>(global u8* w1, global u8* s1, if (DUAL == 1) global u8* w3,
-        if (DUAL == 1) global u8* s3, global u32* act, if (DUAL == 1) global f32* packed_wt,
-            if (DUAL == 1) global u32* route_src, global u32* group_row_offset, global u32* out_bf16,
+    WARPS_M, WARPS_N, STAGES, REGS, K0>(u8* w1, u8* s1, if (DUAL == 1) u8* w3,
+        if (DUAL == 1) u8* s3, u32* act, if (DUAL == 1) f32* packed_wt,
+            if (DUAL == 1) u32* route_src, u32* group_row_offset, u32* out_bf16,
                 u32 local_experts, u32 k_dim, u32 n_dim, if (DUAL == 1) f32 limit) {
     acqbulk();
     reg u32 lim_u = 0;
@@ -317,75 +308,9 @@ macro moemma_hy_rbr(ECFG, W, in_p, rc) {
         in_p[5] = route_src;
         in_p[8] = packed_wt;
     }
-    if constexpr (DUAL == 1 && IS_FP8 == 0 && TILE_M == 96 || DUAL == 0 && IS_FP8 == 1 && TILE_M == 64) {
-        ureg u32 wid = warp_id();
-        ureg u32 wm_r0 = (WARPS_N == 8 ? 0 : wid >> 2) * (TILE_M / WARPS_M);
-        ureg u32 wn_n0 = (wid & WARPS_N - 1) * (TILE_N / WARPS_N);
-        ureg u32 p_off = STAGES * (TILE_M * 256 + (1 + DUAL) * TILE_N * 128) >> 2;
-        moemma_prefix_dyn(TILE_M, p_off, group_row_offset, local_experts, TILE_N == 128 ? n_dim + 127 >> 7
-            : n_dim + 63 >> 6);
-        ureg u32 total_tiles = shfl_idx(dyn_lds32(p_off + local_experts), 0);
-        ureg u32 k_tiles = k_dim >> 7;
-        reg u32 sm[3];
-        moemma_hy_init_smem(TILE_M, pack_u32x4(wm_r0, tid_x(), lane_id(), 0), sm);
-        ureg u64 out_pw[2];
-        set_pair(out_pw, in_p[7], in_p[8]);
-        for (ureg u32 tile = ctaid_x(); tile < total_tiles; tile += grid_x()) {
-            ureg u32 rb = 0;
-            ureg u32 rl = 0;
-            ureg u32 nbase = 0;
-            reg u64 all_p[(TILE_M >> 4) + 5];
-            unroll (q = 0..TILE_M >> 4) {
-                all_p[q] = act;
-            }
-            all_p[TILE_M >> 4] = w1;
-            all_p[(TILE_M >> 4) + 1] = w1;
-            all_p[(TILE_M >> 4) + 2] = act;
-            all_p[(TILE_M >> 4) + 3] = s1;
-            all_p[(TILE_M >> 4) + 4] = s1;
-            reg u32 fc[13];
-            fc[10] = 0;
-            fc[11] = 0;
-            fc[12] = 0;
-            if (total_tiles) {
-                reg u32 dv[4];
-                moemma_hy_decode_tile(TILE_M << 10 | TILE_N, group_row_offset, pack_u32x4(local_experts, p_off,
-                    tile, 0), dv);
-                fc[0] = shfl_idx(dv[0], 0);
-                rb = shfl_idx(dv[1], 0);
-                rl = shfl_idx(dv[2], 0);
-                nbase = shfl_idx(dv[3], 0);
-                fc[1] = rb;
-                fc[2] = rl;
-                fc[3] = nbase;
-                set_mid_quad(fc, tid_x(), wn_n0, k_dim, n_dim);
-                fc[8] = lane_id();
-                fc[9] = k_tiles;
-                moemma_hy_fill_ptrs(TILE_M >> 4, DUAL << 18 | IS_FP8 << 17 | TILE_M >> 4 << 8 | TILE_N >> 5,
-                    in_p, fc, all_p);
-            }
-            reg u32 ec[21];
-            reg u32 l = lane_id();
-            reg u32 g = l >> 2;
-            lin_set_quad(ec, sm[0], sm[1], k_dim, fc[10]);
-            set_mid_quad(ec, fc[11], sm[2], (rl + g << 7) + ((l & 3) >> 1 << 2), (g & 1) << 2 | g >> 1 & 3);
-            set_pair_at(8, ec, (l & 1) << 4, fc[12]);
-            set_pair_at(10, ec, n_dim, k_dim >> 7);
-            set_pair_at(12, ec, wm_r0, wn_n0);
-            set_pair_at(14, ec, rb, nbase);
-            ec[16] = rl;
-            ec[17] = l;
-            ec[18] = lim_u;
-            ec[11] = k_tiles;
-            ec[19] = tile;
-            ec[20] = total_tiles;
-            moemma_hy_exec_tile(K0, all_p, out_pw, ec);
-        }
-    } else {
-        reg u32 rc[17];
-        lin_set_quad(rc, local_experts, k_dim, n_dim, 0);
-        rc[16] = lim_u;
-        moemma_hy_rbr(K0, WARPS_M << 8 | WARPS_N, in_p, rc);
-    }
+    reg u32 rc[17];
+    lin_set_quad(rc, local_experts, k_dim, n_dim, 0);
+    rc[16] = lim_u;
+    moemma_hy_rbr(K0, WARPS_M << 8 | WARPS_N, in_p, rc);
     preexit();
 }

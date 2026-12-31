@@ -89,9 +89,9 @@ macro idx_wscore_tile(HT_MODE, s_q, index_view, uptrs, ucfg) {
     }
 }
 @pdl @concept(attention) template kernel[IDX_BLK256, REGS] glm52_index_score_skip_tpl<HEAD_TILES, ROWS_PER_BLK,
-    REGS>(global u32* index_query, global f32* head_weight, blob[56, 8] index_view, global u32* seq_of_row,
-        global u32* ctx_len, global u32* row_pos, u32 rows, u32 score_stride, f32 qk_scale, global f32* scores,
-            global u32* fork_pos, global u32* slot_off_p, u32 dense_limit) {
+    REGS>(u32* index_query, f32* head_weight, blob[56, 8] index_view, u32* seq_of_row,
+        u32* ctx_len, u32* row_pos, u32 rows, u32 score_stride, f32 qk_scale, f32* scores,
+            u32* fork_pos, u32* slot_off_p, u32 dense_limit) {
     shared u32 s_q[ROWS_PER_BLK == 1 ? HEAD_TILES * 1024 : 1];
     ureg u32 wid = warp_id();
     ureg u32 row = ROWS_PER_BLK == 1 ? ctaid_y() : (ctaid_y() << 3) + wid;
@@ -332,11 +332,11 @@ macro idx_score_tile(PK_RW, index_view, ptrs, ucfg) {
     }
 }
 @pdl @concept(route_topk) template kernel[IDX_BLK256, 40] idx_score_bf16_tpl<IS_PACKED, ROUND_BF16,
-    WEIGHT_F32>(global u32* index_query, global u32* head_weight, blob[56, 8] index_view,
-        if (IS_PACKED != 0) global u8* packed_keys, if (IS_PACKED == 2) global f32* keys_sc,
-            global u32* seq_of_row, global u32* ctx_len, global u32* row_pos, u32 rows, u32 score_stride,
-                if (IS_PACKED != 2) f32 qk_scale, global f32* scores, if (IS_PACKED != 2) global u32* fork_pos,
-                    if (IS_PACKED != 2) global u32* slot_off_p, if (IS_PACKED != 2) u32 dense_limit,
+    WEIGHT_F32>(u32* index_query, u32* head_weight, blob[56, 8] index_view,
+        if (IS_PACKED != 0) u8* packed_keys, if (IS_PACKED == 2) f32* keys_sc,
+            u32* seq_of_row, u32* ctx_len, u32* row_pos, u32 rows, u32 score_stride,
+                if (IS_PACKED != 2) f32 qk_scale, f32* scores, if (IS_PACKED != 2) u32* fork_pos,
+                    if (IS_PACKED != 2) u32* slot_off_p, if (IS_PACKED != 2) u32 dense_limit,
                         u32 index_heads, u32 index_dim, if (IS_PACKED != 2) u32 page_slots,
                             if (IS_PACKED != 2) u32 slot_bytes) {
     acqbulk();
@@ -418,8 +418,8 @@ macro idx_score_tile(PK_RW, index_view, ptrs, ucfg) {
     }
     preexit();
 }
-@pdl @concept(attention) template kernel[IDX_BLK256, 32] idx_flash_win_tpl<M>(global u32* positions,
-    global u32* selected, u32 rows, u32 window) {
+@pdl @concept(attention) template kernel[IDX_BLK256, 32] idx_flash_win_tpl<M>(u32* positions,
+    u32* selected, u32 rows, u32 window) {
     acqbulk();
     reg u32 row = ctaid_x();
     guard_cta(row >= rows);
@@ -432,10 +432,10 @@ macro idx_score_tile(PK_RW, index_view, ptrs, ucfg) {
     }
     preexit();
 }
-@pdl @concept(attention) template kernel[IDX_BLK256, 80] idx_flash_grp_tpl<M>(global u16* index_q,
-    global f32* head_weight, blob[56, 8] grp_view, global u32* seq_of_row, global u32* ctx_len,
-        global u32* row_pos, u32 rows, u32 local_groups, u32 score_stride, global f32* scores,
-            global u32* fork_pos, global u32* slot_off_p, u32 dense_limit) {
+@pdl @concept(attention) template kernel[IDX_BLK256, 80] idx_flash_grp_tpl<M>(u16* index_q,
+    f32* head_weight, blob[56, 8] grp_view, u32* seq_of_row, u32* ctx_len,
+        u32* row_pos, u32 rows, u32 local_groups, u32 score_stride, f32* scores,
+            u32* fork_pos, u32* slot_off_p, u32 dense_limit) {
     acqbulk();
     reg u32 row = ctaid_y();
     reg u32 wid = warp_id();
@@ -497,8 +497,8 @@ macro idx_score_tile(PK_RW, index_view, ptrs, ucfg) {
     }
     preexit();
 }
-@pdl @concept(attention) template kernel[IDX_BLK256, 32] idx_flash_bnd_tpl<M>(global u32* positions,
-    global u32* ctx_len, global u32* g_pos, global u32* g_ctx, u32 rows, u32 slots) {
+@pdl @concept(attention) template kernel[IDX_BLK256, 32] idx_flash_bnd_tpl<M>(u32* positions,
+    u32* ctx_len, u32* g_pos, u32* g_ctx, u32 rows, u32 slots) {
     acqbulk();
     reg u32 gid = ctaid_x() * IDX_BLK256 + tid_x();
     if (gid < rows) {
@@ -511,8 +511,8 @@ macro idx_score_tile(PK_RW, index_view, ptrs, ucfg) {
     }
     preexit();
 }
-@pdl @concept(attention) template kernel[IDX_BLK256, 48] idx_flash_exp_tpl<M>(global u32* recalled_groups,
-    global u32* seq_of_row, global u32* ctx_len, global u32* row_pos, global u32* selected, u32 rows,
+@pdl @concept(attention) template kernel[IDX_BLK256, 48] idx_flash_exp_tpl<M>(u32* recalled_groups,
+    u32* seq_of_row, u32* ctx_len, u32* row_pos, u32* selected, u32 rows,
         u32 group_recall, u32 index_topk) {
     acqbulk();
     reg u32 row = ctaid_x();

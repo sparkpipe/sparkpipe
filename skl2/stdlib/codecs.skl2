@@ -266,3 +266,30 @@ codec NVFP4_UE4M3 {
 @export macro clear_fvec(v) {
     clear_uvec(1, v);
 }
+
+@export macro qmma_pre(ST) {
+    if constexpr (ST > 2) {
+        depbar_le(ST - 2);
+        barrier();
+    }
+}
+@export macro qmma_s2(ST, WAIT1) {
+    if constexpr (ST == 2) {
+        if constexpr (WAIT1 == 1) {
+            depbar_le(1);
+        }
+        barrier();
+    }
+}
+@export macro fma_sc(dst, src, sc) {
+    reg f32 sx = u32_as_f32(sc.x);
+    reg f32 sy = u32_as_f32(sc.y);
+    fma_to(dst.x, src.x, sx);
+    fma_to(dst.y, src.y, sy);
+    fma_to(dst.z, src.z, sx);
+    fma_to(dst.w, src.w, sy);
+}
+@export macro deq_bf16(w, out_p) {
+    reg f32x4 v_ = cvt_e4m3x4_f32x4(w);
+    out_p = pack_u32x2(pack_bf16x2(v_.x, v_.y), pack_bf16x2(v_.z, v_.w));
+}

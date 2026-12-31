@@ -221,9 +221,9 @@ macro moemma_fp_up_tile(CFG, ptrs, crd, acc_a, acc_b) {
     depbar_le(0);
 }
 @pdl @concept(moe) @export template kernel[MMOE_BLK256, REGS] moemma_fp_up_tpl<MODE, TILE_M, WARPS_M, M_SHIFT,
-    REGS>(global u8* w1, global f32* s1, if (MODE == 2) global u8* w3, if (MODE == 2) global f32* s3,
-        global u32* act, if (MODE == 2) global f32* packed_w, global u32* group_row_offset,
-            global u32* tile_prefix, global u32* route_src, global u32* out_ptr,
+    REGS>(u8* w1, f32* s1, if (MODE == 2) u8* w3, if (MODE == 2) f32* s3,
+        u32* act, if (MODE == 2) f32* packed_w, u32* group_row_offset,
+            u32* tile_prefix, u32* route_src, u32* out_ptr,
                 if (MODE == 2) u32 local_experts, if (MODE != 0) u32 k_dim_in, if (MODE == 1) u32 experts_in,
                     if (MODE == 2) u32 n_dim_in, if (MODE == 2) u32 flags, if (MODE == 2) f32 limit) {
     acqbulk();

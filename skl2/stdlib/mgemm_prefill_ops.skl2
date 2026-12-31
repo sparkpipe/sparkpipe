@@ -218,7 +218,7 @@ macro mgemm_kda_st_proj(CFG, args2, r0_c0, pr, acc_g) {
     }
 }
 @pdl @concept(linear) template kernel[128, REGS] mgemm_kda_tile_tpl<MODE, TILE_M, TILE_N, WARPS_M, STAGES, REGS,
-    K0>(if (MODE == 0) global u32* weight1, if (MODE == 0) global u32* act1, if (MODE == 0) global u32* out1,
+    K0>(if (MODE == 0) u32* weight1, if (MODE == 0) u32* act1, if (MODE == 0) u32* out1,
         if (MODE == 0) u32 rows1, if (MODE == 0) u32 in_dim1, if (MODE == 0) u32 out_dim1,
             if (MODE == 1) blob[144, 8] args2, if (MODE == 1) u32 k_dim2, if (MODE == 2) blob[128, 8] args3) {
     shared u32 smem[STAGES * (TILE_M + TILE_N) * 32];
@@ -315,7 +315,7 @@ macro mgemm_situ_pair(out_ptr, rcc, gu, betas) {
     stg32(ptr_add(ptr_add(out_ptr, rcc.x, rcc.z << 1), rcc.y, 2), pack_bf16x2(o0, o1));
 }
 @pdl @concept(linear) template kernel[256, 64] mgemm_splitk_red_tpl<IS_SITU, K1>(if (IS_SITU == 0) blob[128,
-    8] args, if (K1) global f32* scratch1, if (K1) global u32* output1, if (K1) u32 rows1, if (K1) u32 channels1,
+    8] args, if (K1) f32* scratch1, if (K1) u32* output1, if (K1) u32 rows1, if (K1) u32 channels1,
         if (K1) u32 split_k1, if (K1) f32 beta1, if (K1) f32 lin_beta1) {
     acqbulk();
     reg u32 row = ctaid_y();
@@ -366,8 +366,8 @@ macro mgemm_situ_pair(out_ptr, rcc, gu, betas) {
     preexit();
 }
 @pdl @concept(linear) template kernel[THREADS, REGS] mgemm_idx_skip_tpl<TILE_M, TILE_N, THREADS, WARPS_M,
-    USE_DYN, REGS, K2>(global u32* weight, global u32* activation, global u32* output, global u32* seq_of_row,
-        global u32* ctx_len, global u32* positions, u32 rows, u32 k_dim, u32 n_dim, u32 topk) {
+    USE_DYN, REGS, K2>(u32* weight, u32* activation, u32* output, u32* seq_of_row,
+        u32* ctx_len, u32* positions, u32 rows, u32 k_dim, u32 n_dim, u32 topk) {
     if constexpr (USE_DYN == 0) {
         shared u32 smem[3 * (TILE_M + TILE_N) * 32];
         shared u32 s_flag[TILE_M];
@@ -455,8 +455,8 @@ macro mgemm_pref_run(CFG, act_ptr, w_ptr, dims, acc_g) {
         + ((lane_id() & 3) << 1)), pack_u32x2(plp.x, rows), acc_g);
     preexit();
 }
-@pdl @concept(linear) template kernel[256, 128] mgemm_down_rt_tpl<M>(global u32* w_down, global u32* w_router,
-    global u32* activation, global u32* latent_bf16, global f32* router_f32, u32 rows, u32 k_dim, u32 down_n,
+@pdl @concept(linear) template kernel[256, 128] mgemm_down_rt_tpl<M>(u32* w_down, u32* w_router,
+    u32* activation, u32* latent_bf16, f32* router_f32, u32 rows, u32 k_dim, u32 down_n,
         u32 router_n) {
     acqbulk();
     reg u32 tiles0 = down_n + 63 >> 6;
@@ -479,8 +479,8 @@ macro mgemm_pref_run(CFG, act_ptr, w_ptr, dims, acc_g) {
     }
     preexit();
 }
-@pdl @concept(linear) template kernel[256, REGS] mgemm_situ_pref_tpl<TILE_M, REGS, K3>(global u32* weight,
-    global u32* activation, global u32* output_bf16, u32 rows, u32 k_dim, u32 channels, f32 beta, f32 lin_beta) {
+@pdl @concept(linear) template kernel[256, REGS] mgemm_situ_pref_tpl<TILE_M, REGS, K3>(u32* weight,
+    u32* activation, u32* output_bf16, u32 rows, u32 k_dim, u32 channels, f32 beta, f32 lin_beta) {
     acqbulk();
     reg u32x2 mn;
     mgemm_band_tile(4, ctaid_x(), rows + TILE_M - 1 >> (TILE_M == 64 ? 6 : 7), channels + 63 >> 6, mn);
@@ -554,8 +554,8 @@ macro mgemm_add_issue(sp_off, ab_sm, ab_src, am_bm, k_idx) {
         ldgsts128_z(sp_off + ab_sm[2 + q], ptr_add(ab_src[2 + q], k_idx, 64), am_bm.y >> q & 1);
     }
 }
-@pdl @concept(linear) template kernel[256, 192] mgemm_up_add_tpl<M>(global u32* weight, global u32* activation,
-    global u32* addend_bf16, global u32* output_bf16, u32 rows, u32 input_dim, u32 output_dim) {
+@pdl @concept(linear) template kernel[256, 192] mgemm_up_add_tpl<M>(u32* weight, u32* activation,
+    u32* addend_bf16, u32* output_bf16, u32 rows, u32 input_dim, u32 output_dim) {
     acqbulk();
     reg u32x2 mn;
     mgemm_band_tile(4, ctaid_x(), rows + 127 >> 7, output_dim + 127 >> 7, mn);
