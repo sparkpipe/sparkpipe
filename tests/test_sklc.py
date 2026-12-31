@@ -631,6 +631,112 @@ kernel[32, 32] cl_ur_stall(global u32* out) {
     assert len(hmul_i) == 4 and len(hmul_r) == 1, f"expected 4 HMUL2_I + 1 HMUL2_R, got {len(hmul_i)} + {len(hmul_r)}"
     assert all((hi & 0x00200000) != 0 for _, hi in hmul_i + hmul_r), "HMUL2.BF16_V2 missing BF16_V2 bit"
 
+    u_params = ", ".join(f"u64 k{i}" for i in range(16))
+    u_xors = " ^ ".join(f"u64_lo(k{i})" for i in range(16))
+    compile_one_insns(f"""kernel[32, 32] ureg_ternary_rel(global u32* p, u32 x, u32 y, {u_params}) {{
+    reg u32 kp = {u_xors};
+    ureg u32 u = (x == 1) ? (y + 1) : ((x == 2) ? (y + 2) : ((x == 3) ? (y + 3) : ((x == 4) ? (y + 4) : ((x == 5) ? (y + 5) : (y + 6)))));
+    ureg u32 n = (x == 0) ? ((y == 0) ? (x + 11) : (y + 22)) : (x + 33);
+    ureg u64 q = (x < y) ? ((y < 9) ? ptr_add(p, x, 4) : ptr_add(p, y, 4)) : ptr_add(p, u, 4);
+    ureg u64 f0 = ((x != 1) && (y != 1)) ? ptr_add(p, x, 8) : ptr_add(p, y, 8);
+    ureg u64 f1 = ((x != 2) && (y != 2)) ? ptr_add(p, x, 12) : ptr_add(p, y, 12);
+    if (tid_x() == 0) {{ stg32(q, kp ^ u ^ n ^ f0[0] ^ f1[0]); }}
+}}
+""", "ureg_ternary_rel")
+
+    cc = shutil.which("clang") or shutil.which("cc") or "cc"
+    with tempfile.TemporaryDirectory(prefix="sklc-audit-10-11-") as td:
+        td_p = pathlib.Path(td)
+        harness = td_p / "repro_skl2_10_11.c"
+        bin_p = td_p / "repro_skl2_10_11"
+        harness.write_text(r"""#include <assert.h>
+#include <errno.h>
+#include <pthread.h>
+#include <stdint.h>
+#include <string.h>
+#include "skl2/compiler_c/sklc_codegen.c"
+
+static int g_allow_threads = 8;
+static int g_spawn_calls = 0;
+int __real_pthread_create(pthread_t *, const pthread_attr_t *, void *(*)(void *), void *);
+int __wrap_pthread_create(pthread_t *t, const pthread_attr_t *a, void *(*fn)(void *), void *arg) {
+    int idx = __atomic_fetch_add(&g_spawn_calls, 1, __ATOMIC_RELAXED);
+    if (idx >= g_allow_threads) return EAGAIN;
+    return __real_pthread_create(t, a, fn, arg);
+}
+
+static Skl2KernelImage **run_prog(Skl2Arena *a, Skl2Err *err, const char *src, int allow, size_t *cnt) {
+    g_allow_threads = allow;
+    __atomic_store_n(&g_spawn_calls, 0, __ATOMIC_RELAXED);
+    Skl2Unit *unit = skl2_parse_file(a, err, src, "repro.skl2");
+    Skl2LoweredProg *lp = skl2_lower_unit(a, err, unit, NULL, NULL, 1);
+    return sklc_compile_program(a, err, lp, 1, cnt);
+}
+
+int main(void) {
+    uint64_t m = 0ull;
+    op_add_ur(&m, SKL2_UREG_LIMIT);
+    op_add_ur(&m, ISA_URZ);
+    assert(m == 0ull);
+    op_add_ur(&m, 63u);
+    assert(m == (1ull << 63u));
+
+    char src[4096];
+    size_t off = 0u;
+    for (int i = 0; i < 12; ++i)
+        off += (size_t)snprintf(src + off, sizeof(src) - off,
+            "kernel[32, 32] k%d(global u32* p, u32 x) { if (tid_x() == 0) { stg32(p, x + %d); } }\n", i, i);
+
+    Skl2Arena a8, a0, a3, ae;
+    Skl2Err err;
+    memset(&err, 0, sizeof(err));
+    skl2_arena_init(&a8);
+    size_t n8 = 0u, n0 = 0u, n3 = 0u;
+    Skl2KernelImage **im8 = run_prog(&a8, &err, src, 8, &n8);
+    skl2_arena_init(&a0);
+    Skl2KernelImage **im0 = run_prog(&a0, &err, src, 0, &n0);
+    skl2_arena_init(&a3);
+    Skl2KernelImage **im3 = run_prog(&a3, &err, src, 3, &n3);
+    assert(n8 == 12u && n0 == 12u && n3 == 12u);
+    for (size_t i = 0u; i < 12u; ++i) {
+        assert(im0[i]->insn_count == im8[i]->insn_count && im3[i]->insn_count == im8[i]->insn_count);
+        size_t nb = im8[i]->insn_count * sizeof(Skl2Insn);
+        assert(memcmp(im0[i]->insns, im8[i]->insns, nb) == 0);
+        assert(memcmp(im3[i]->insns, im8[i]->insns, nb) == 0);
+    }
+    skl2_arena_free(&a3);
+    skl2_arena_free(&a0);
+    skl2_arena_free(&a8);
+
+    off += (size_t)snprintf(src + off, sizeof(src) - off,
+        "kernel[32, 32] kbad(global u32* p) { no_such_intrinsic(p); }\n");
+    skl2_arena_init(&ae);
+    memset(&err, 0, sizeof(err));
+    err.has_jmp = 1;
+    int caught = 0;
+    if (setjmp(err.jmp) != 0) caught = 1;
+    else { size_t ne = 0u; (void)run_prog(&ae, &err, src, 2, &ne); }
+    assert(caught == 1 && strcmp(err.code, "E_INTRINSIC") == 0);
+    skl2_arena_free(&ae);
+    return 0;
+}
+""")
+        cmd = [
+            cc, "-std=c11", "-D_GNU_SOURCE", "-O1", "-g", "-Wall", "-Wextra", "-Werror", "-Winit-self",
+            "-fsanitize=address,undefined", "-fno-omit-frame-pointer",
+            "-I" + str(ROOT), "-I" + str(ROOT / "include"), "-I" + str(ROOT / "skl2" / "compiler_c"),
+            str(harness),
+            str(ROOT / "skl2" / "compiler_c" / "skl2_lex.c"),
+            str(ROOT / "skl2" / "compiler_c" / "skl2_parse.c"),
+            str(ROOT / "skl2" / "compiler_c" / "skl2_lower.c"),
+            str(ROOT / "skl2" / "compiler_c" / "sklc_isa_sm121.c"),
+            str(ROOT / "skl2" / "compiler_c" / "sklc_elf.c"),
+            str(ROOT / "src" / "spark_sha256.c"),
+            "-Wl,--wrap=pthread_create", "-pthread", "-lm", "-o", str(bin_p),
+        ]
+        subprocess.run(cmd, check=True)
+        subprocess.run([str(bin_p)], check=True)
+
 
 def main():
     verify_arch("sm121", 121)
