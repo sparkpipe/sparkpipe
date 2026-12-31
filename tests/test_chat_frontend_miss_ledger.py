@@ -178,7 +178,7 @@ def records(tmp, owner):
 
 
 async def served(tmp, check):
-    async with fixture.Harness(tmp) as harness:
+    async with fixture.Harness(tmp, extra={"allow_unauthenticated_local": True}) as harness:
         engine = harness.engine
         own = {"X-Claude-Code-Session-Id": "session-one", "x-claude-code-agent-id": "agent-one", "x-claude-code-request-class": "main", "x-claude-code-agent-type": "general-purpose"}
 
