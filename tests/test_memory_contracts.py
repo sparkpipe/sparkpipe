@@ -64,7 +64,10 @@ MODEL_LITERAL_ALLOWLIST = {
     },
     "28672": set(),
     "576": set(),
-    "12288": {"model-families/glm52/include/sparkpipe/spark_glm52_model.h"},
+    "12288": {
+        "model-families/glm52/include/sparkpipe/spark_glm52_model.h",
+        "model-families/glm5_next/include/sparkpipe/spark_glm5_next_model.h",
+    },
 }
 TYPED_FIELD_CALLS = {"ALLOC_FIELD", "ALLOC_FIELD_MAPPED", "ZERO_FIELD"}
 GLM_LINEAGE_FAMILIES = {"common", "glm52", "glm5_next"}

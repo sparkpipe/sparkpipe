@@ -153,6 +153,34 @@ typedef struct SparkDeviceKeepTensors
 	SparkTensor move_destinations;
 } SparkDeviceKeepTensors;
 
+typedef struct {
+	uint64_t *offset, *bytes;
+	uint32_t *rows;
+} SparkDeviceEntryOut;
+typedef struct {
+	const char *kind;
+	uint64_t expected_bytes;
+	SparkTensor *tensor;
+} SparkDeviceTensorReq;
+typedef struct {
+	uint64_t rows, columns;
+	SparkDeviceWeight *weight;
+} SparkDeviceWeightReq;
+typedef struct {
+	SparkTensor local, gathered, rows;
+	uint32_t count, width;
+} SparkDeviceGatherReq;
+typedef struct {
+	SparkTensor rows;
+	uint32_t width, layer;
+} SparkDeviceDumpReq;
+#define DEVICE_STAGE_SIDEBAND_ARGS \
+	void *model, uint32_t to_buffer, const void *hidden, void *buffer, \
+	uint64_t bytes, uint32_t rows, SparkDeviceQueue *device_queue
+#define DEVICE_STAGE_RECCOPY_ARGS \
+	void *model, uint32_t to_buffer, uint32_t slot, void *buffer, \
+	uint64_t bytes, SparkDeviceQueue *device_queue
+
 SparkStatus SparkDeviceStageRefuse(
 	const SparkDeviceStage *stage, SparkStatus status, const char *what);
 SparkStatus SparkDeviceStageOpen(
@@ -166,20 +194,25 @@ SparkStatus SparkDeviceStageReserve(
 	uint32_t recurrent_pool_count, uint64_t state_budget_bytes);
 SparkStatus SparkDeviceStageGeometry(
 	SparkDeviceStage *stage, SparkStageRunnerModelGeometry *geometry);
-SparkStatus SparkDeviceStageEntry(
-	SparkDeviceStage *stage, const char *name, const char *kind,
-	uint64_t *offset, uint64_t *bytes, uint32_t *rows);
-SparkStatus SparkDeviceStageTensor(
+SparkStatus SparkStageLoadEntry(
+	SparkDeviceStage *stage, const char *name, const char *kind, SparkDeviceEntryOut out);
+SparkStatus SparkStageBindTensor(
 	SparkDeviceStage *stage, const SparkStageRunnerDeviceWeights *weights,
-	const char *name, const char *kind, uint64_t expected_bytes, SparkTensor *tensor);
-SparkStatus SparkDeviceStageLayerWeight(
+	const char *name, SparkDeviceTensorReq req);
+SparkStatus SparkStageLayerWeight(
 	SparkDeviceStage *stage, const SparkStageRunnerDeviceWeights *weights,
-	uint32_t layer, const char *name, uint64_t rows, uint64_t columns,
-	SparkDeviceWeight *weight);
-SparkStatus SparkDeviceStageLayerTensor(
+	uint32_t layer, const char *name, SparkDeviceWeightReq req);
+SparkStatus SparkStageLayerTensor(
 	SparkDeviceStage *stage, const SparkStageRunnerDeviceWeights *weights,
-	uint32_t layer, const char *name, const char *kind,
-	uint64_t expected_bytes, SparkTensor *tensor);
+	uint32_t layer, const char *name, SparkDeviceTensorReq req);
+#define SparkDeviceStageEntry(st, nm, kd, off, by, rw) \
+	SparkStageLoadEntry((st), (nm), (kd), (SparkDeviceEntryOut){ (off), (by), (rw) })
+#define SparkDeviceStageTensor(st, wt, nm, kd, eb, tn) \
+	SparkStageBindTensor((st), (wt), (nm), (SparkDeviceTensorReq){ (kd), (eb), (tn) })
+#define SparkDeviceStageLayerWeight(st, wt, ly, nm, rw, cl, wg) \
+	SparkStageLayerWeight((st), (wt), (ly), (nm), (SparkDeviceWeightReq){ (rw), (cl), (wg) })
+#define SparkDeviceStageLayerTensor(st, wt, ly, nm, kd, eb, tn) \
+	SparkStageLayerTensor((st), (wt), (ly), (nm), (SparkDeviceTensorReq){ (kd), (eb), (tn) })
 uint64_t SparkDeviceStagePlan(
 	const SparkDeviceBuffer *buffer, const SparkDeviceStageSlice *slices, uint32_t count);
 SparkStatus SparkDeviceStageAllocate(
@@ -215,13 +248,15 @@ SparkStatus SparkStageReduceWidth(
 SparkStatus SparkStageReduceFp(
 	SparkDeviceStage *stage, SparkDeviceQueue *queue,
 	SparkTensor partial, SparkTensor rows, uint32_t count);
-SparkStatus SparkDeviceStageGatherRows(
-	SparkDeviceStage *stage, SparkDeviceQueue *queue, SparkTensor local,
-	SparkTensor gathered, SparkTensor rows, uint32_t count, uint32_t width);
-SparkStatus SparkDeviceStageDumpRows(
+SparkStatus SparkStageGatherRows(
+	SparkDeviceStage *stage, SparkDeviceQueue *queue, SparkDeviceGatherReq req);
+SparkStatus SparkStageDumpRows(
 	SparkDeviceStage *stage, SparkDeviceQueue *queue,
-	const SparkDeviceStepTensors *tensors, SparkTensor rows,
-	uint32_t width, uint32_t layer);
+	const SparkDeviceStepTensors *tensors, SparkDeviceDumpReq req);
+#define SparkDeviceStageGatherRows(st, q, loc, gat, rw, cnt, wd) \
+	SparkStageGatherRows((st), (q), (SparkDeviceGatherReq){ (loc), (gat), (rw), (cnt), (wd) })
+#define SparkDeviceStageDumpRows(st, q, ts, rw, wd, ly) \
+	SparkStageDumpRows((st), (q), (ts), (SparkDeviceDumpReq){ (rw), (wd), (ly) })
 
 void SparkDeviceStageClose(void *model);
 SparkStatus SparkDeviceStageManifestCheck(

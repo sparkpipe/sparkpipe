@@ -827,7 +827,7 @@ static void *KvBindPoolMain(void *context)
 
 static SparkStatus KvBindStartPool(SparkStageKvBinding *binding)
 {
-	if ( pthread_cond_init(&binding->pool_wake, 0) )
+	if ( KvCondInit(&binding->pool_wake) )
 		SPARK_FAIL(SPARK_STATUS_INTERNAL_ERROR);
 	binding->pool_wake_initialized = 1u;
 	if ( pthread_create(&binding->pool_thread, 0, KvBindPoolMain, binding) )

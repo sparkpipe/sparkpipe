@@ -112,8 +112,9 @@ Ledger (exact counts, newest last):
   removed, so the separate validation budget goes; a future validation
   tree fails this gate until it is budgeted here. Production max 80
   (node/weightd.c:main), mean 7.42 over 2671 functions; CEILING 88 -> 80.
-- 2026-12-31 Wave-14 ratchet sync: production max 50
-  (node/draftd.c:DraftdLaneOpen), mean 5.62 over 5360 functions; CEILING 65 -> 50.
+- 2026-12-31 Wave-14 ratchet sync: production max 49
+  (node/weightd_mesh.c:SparkWeightdMeshInit), mean 5.60 over 5385 functions;
+  CEILING 65 -> 49.
 """
 import pathlib
 import sys
@@ -123,7 +124,7 @@ from complexity_report import scan, scope_rows  # noqa: E402
 
 # The committed production max-CCN ceiling. MOVES DOWN with every
 # shrinking landing; moves up ONLY with a ledger entry above.
-CEILING = 50
+CEILING = 49
 
 # The committed production MEAN-CCN ceiling (secondary guard: complexity
 # may not silently spread). At landing: 7.81.

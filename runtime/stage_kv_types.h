@@ -144,9 +144,32 @@ static uint64_t KvAlign(uint64_t bytes)
 	return KvAlignTo(bytes, SPARK_KV_SNAPSHOT_ALIGNMENT);
 }
 
+#if defined(__APPLE__)
+#define KV_COND_CLOCK CLOCK_REALTIME
+#else
+#define KV_COND_CLOCK CLOCK_MONOTONIC
+#endif
+
+static int32_t KvCondInit(pthread_cond_t *cond)
+{
+#if defined(__APPLE__)
+	return (int32_t)pthread_cond_init(cond, 0);
+#else
+	pthread_condattr_t attr;
+	int32_t rc;
+	if ( pthread_condattr_init(&attr) != 0 )
+		return -1;
+	rc = (int32_t)pthread_condattr_setclock(&attr, KV_COND_CLOCK);
+	if ( !rc )
+		rc = (int32_t)pthread_cond_init(cond, &attr);
+	pthread_condattr_destroy(&attr);
+	return rc;
+#endif
+}
+
 static void KvBindDeadline(uint64_t timeout_ns, struct timespec *deadline)
 {
-	clock_gettime(CLOCK_REALTIME, deadline);
+	clock_gettime(KV_COND_CLOCK, deadline);
 	deadline->tv_sec += (time_t)(timeout_ns / 1000000000ull);
 	deadline->tv_nsec += (int64_t)(timeout_ns % 1000000000ull);
 	if ( deadline->tv_nsec >= 1000000000 ) {

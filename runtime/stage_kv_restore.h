@@ -235,7 +235,7 @@ static SparkStatus kv_restore_init(SparkStageKvBinding *binding)
 	uint32_t bad_state = binding->page_cache.state_store && !binding->restore_job.state ? 1u : 0u;
 	if ( !binding->restore_job.links || !binding->restore_job.page || bad_state )
 		SPARK_FAIL(SPARK_STATUS_CAPACITY_EXCEEDED);
-	if ( pthread_cond_init(&binding->restore_ready, 0) )
+	if ( KvCondInit(&binding->restore_ready) )
 		SPARK_FAIL(SPARK_STATUS_INTERNAL_ERROR);
 	binding->restore_ready_initialized = 1u;
 	binding->transactions.restore_async = 1u;
@@ -251,22 +251,22 @@ static SparkStatus KvBindInitSyncPrims(SparkStageKvBinding *b)
 {
 	if ( pthread_mutex_init(&b->completion_mutex, 0) )
 		SPARK_FAIL(SPARK_STATUS_INTERNAL_ERROR);
-	if ( pthread_cond_init(&b->completion_ready, 0) ) {
+	if ( KvCondInit(&b->completion_ready) ) {
 		pthread_mutex_destroy(&b->completion_mutex);
 		SPARK_FAIL(SPARK_STATUS_INTERNAL_ERROR);
 	}
-	if ( pthread_cond_init(&b->completion_idle, 0) ) {
+	if ( KvCondInit(&b->completion_idle) ) {
 		pthread_cond_destroy(&b->completion_ready);
 		pthread_mutex_destroy(&b->completion_mutex);
 		SPARK_FAIL(SPARK_STATUS_INTERNAL_ERROR);
 	}
-	if ( pthread_cond_init(&b->save_ready, 0) ) {
+	if ( KvCondInit(&b->save_ready) ) {
 		pthread_cond_destroy(&b->completion_idle);
 		pthread_cond_destroy(&b->completion_ready);
 		pthread_mutex_destroy(&b->completion_mutex);
 		SPARK_FAIL(SPARK_STATUS_INTERNAL_ERROR);
 	}
-	if ( pthread_cond_init(&b->save_idle, 0) ) {
+	if ( KvCondInit(&b->save_idle) ) {
 		pthread_cond_destroy(&b->save_ready);
 		pthread_cond_destroy(&b->completion_idle);
 		pthread_cond_destroy(&b->completion_ready);

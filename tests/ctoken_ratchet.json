@@ -27,15 +27,6 @@
       "max_line_chars": 150,
       "packed_lines": 0
     },
-    "node/draftd.c": {
-      "tokens": 9147,
-      "lines": 1047,
-      "max_func_tokens": 1336,
-      "max_func_lines": 109,
-      "long_lines": 56,
-      "max_line_chars": 153,
-      "packed_lines": 0
-    },
     "node/weightd_mesh.c": {
       "tokens": 38315,
       "lines": 3194,

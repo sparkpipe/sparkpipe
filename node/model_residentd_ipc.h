@@ -31,17 +31,42 @@ static uint32_t resd_any_cand_open(const SparkModelResidentdRuntime *r)
     return r->cand_fds[0] >= 0 || r->cand_fds[1] >= 0 || r->cand_fds[2] >= 0 || r->cand_fds[3] >= 0;
 }
 
+static int32_t resd_find_zero_cand(const SparkModelResidentdRuntime *r)
+{
+    int32_t pick = -1;
+    for (uint32_t i = 0u; i < 4u; i++) {
+        if (r->cand_fds[i] < 0 || r->cand_bytes[i] != 0u)
+            continue;
+        if (pick < 0 || r->cand_since[i] < r->cand_since[(uint32_t)pick])
+            pick = (int32_t)i;
+    }
+    return pick;
+}
+
+static uint32_t resd_can_accept_cand(const SparkModelResidentdRuntime *r)
+{
+    return resd_has_cand_slot(r) || resd_find_zero_cand(r) >= 0;
+}
+
 static void resd_store_cand_fd(SparkModelResidentdRuntime *r, int32_t fd)
 {
     uint64_t now_ns = SparkMonotonicNs();
+    int32_t slot = -1;
     resd_expire_cands(r, now_ns);
-    for (uint32_t i = 0u; i < 4u; i++)
-        if (r->cand_fds[i] < 0) {
-            r->cand_fds[i] = fd;
-            r->cand_bytes[i] = 0u;
-            r->cand_since[i] = now_ns;
-            return;
-        }
+    for (uint32_t i = 0u; i < 4u && slot < 0; i++)
+        if (r->cand_fds[i] < 0)
+            slot = (int32_t)i;
+    if (slot < 0) {
+        slot = resd_find_zero_cand(r);
+        if (slot >= 0)
+            resd_drop_cand(r, (uint32_t)slot);
+    }
+    if (slot >= 0) {
+        r->cand_fds[(uint32_t)slot] = fd;
+        r->cand_bytes[(uint32_t)slot] = 0u;
+        r->cand_since[(uint32_t)slot] = now_ns;
+        return;
+    }
     close(fd);
 }
 

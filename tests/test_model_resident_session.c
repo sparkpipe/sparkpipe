@@ -605,9 +605,73 @@ static void TestRt13UnixSocketAndHandshakeSlots(void)
 	assert(pthread_mutex_destroy(&test.runtime.mutex) == 0);
 }
 
+static void TestRt13ZeroByteFloodAndSafeUnlink(void)
+{
+	TestSession test;
+	SparkModelResidentIpcHello hello;
+	SparkModelResidentdConfiguration cfg;
+	struct pollfd pfds[16];
+	struct stat st;
+	char base_dir[] = "/tmp/spark-rt13b-XXXXXX";
+	char sock_path[160], reg_path[160];
+	int32_t partial_peer, zero_peers[3], legit, reg_fd;
+	uint32_t pcount = 0u;
+	uint8_t eof_byte = 0u;
+	assert(mkdtemp(base_dir) != 0 && chmod(base_dir, 0700) == 0);
+	assert(snprintf(sock_path, sizeof(sock_path), "%s/resd.sock", base_dir) > 0);
+	assert(snprintf(reg_path, sizeof(reg_path), "%s/not_a_sock", base_dir) > 0);
+	TestInitialize(&test);
+	assert(resd_open_unix_listen(&test.runtime, sock_path) == SPARK_STATUS_OK);
+	assert(resd_open_wake_pipe(&test.runtime) == SPARK_STATUS_OK);
+	test.runtime.control_endpoint_kind = SPARK_MODEL_RESIDENT_ENDPOINT_KIND_UNIX;
+	SparkModelResidentdDetachClient(&test.runtime);
+	assert(SparkModelResidentIpcInitializeHello(&hello, 1u, 0u, 0u, 101u, &test.descriptor) == SPARK_STATUS_OK);
+	partial_peer = TestDialUnix(sock_path);
+	resd_accept_client(&test.runtime);
+	assert(write(partial_peer, &hello, 8u) == 8);
+	resd_read_cand_slot(&test.runtime, 0u);
+	assert(test.runtime.cand_bytes[0] == 8u);
+	for (uint32_t i = 0u; i < 3u; i++) {
+		zero_peers[i] = TestDialUnix(sock_path);
+		resd_accept_client(&test.runtime);
+		test.runtime.cand_since[1u + i] += (uint64_t)i + 1u;
+	}
+	assert(resd_has_cand_slot(&test.runtime) == 0u && resd_can_accept_cand(&test.runtime) == 1u);
+	assert(resd_build_poll_fds(&test.runtime, pfds, 16u, &pcount) == SPARK_STATUS_OK);
+	assert((pfds[0].events & POLLIN) != 0);
+	legit = TestDialUnix(sock_path);
+	resd_accept_client(&test.runtime);
+	assert(test.runtime.cand_bytes[0] == 8u && read(zero_peers[0], &eof_byte, 1u) == 0);
+	assert(write(legit, &hello, sizeof(hello)) == (ssize_t)sizeof(hello));
+	resd_read_cand_slot(&test.runtime, 1u);
+	assert(test.runtime.client.fd >= 0);
+	assert(SparkModelResidentdProgressReset(&test.runtime) == SPARK_STATUS_OK);
+	TestReadHello(&test, legit);
+	close(partial_peer);
+	for (uint32_t i = 0u; i < 3u; i++) close(zero_peers[i]);
+	close(legit);
+	reg_fd = open(reg_path, O_CREAT | O_WRONLY | O_TRUNC, 0600);
+	assert(reg_fd >= 0 && close(reg_fd) == 0);
+	memset(&cfg, 0, sizeof(cfg));
+	cfg.socket_path = reg_path;
+	assert(resd_unlink_stale_unix(cfg.socket_path) == SPARK_STATUS_INVALID_ARGUMENT);
+	assert(lstat(reg_path, &st) == 0 && S_ISREG(st.st_mode));
+	assert(resd_unlink_stale_unix(sock_path) == SPARK_STATUS_OK);
+	assert(lstat(sock_path, &st) != 0);
+	unlink(reg_path);
+	SparkModelResidentdCloseClient(&test.runtime);
+	resd_close_cand_fds(&test.runtime);
+	close(test.runtime.listen_fd);
+	close(test.runtime.wake_read_fd);
+	close(test.runtime.wake_write_fd);
+	rmdir(base_dir);
+	assert(pthread_mutex_destroy(&test.runtime.mutex) == 0);
+}
+
 int main(void)
 {
 	TestRt13UnixSocketAndHandshakeSlots();
+	TestRt13ZeroByteFloodAndSafeUnlink();
 	TestCudaStartupFailureNamesStream();
 	TestCompetingClientPreservesOwner();
 	TestHelloReportsSubmissionFloor();

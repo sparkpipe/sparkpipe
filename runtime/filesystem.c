@@ -34,7 +34,7 @@ void SparkSetError(char *error_buffer, uint32_t error_buffer_bytes, const char *
     va_end(arguments);
 }
 
-SparkStatus SparkReadEntireFile(const char *path, char **data, size_t *data_bytes)
+static SparkStatus fs_read_file_alloc(const char *path, char **data, size_t *data_bytes)
 {
     FILE *file;
     int64_t file_bytes;
@@ -54,7 +54,7 @@ SparkStatus SparkReadEntireFile(const char *path, char **data, size_t *data_byte
         SPARK_FAIL(SPARK_STATUS_IO_ERROR);
     }
     file_bytes = (int64_t)ftell(file);
-    if (file_bytes < 0 || fseek(file, 0, SEEK_SET) != 0) {
+    if (file_bytes < 0 || (uint64_t)file_bytes >= SIZE_MAX || fseek(file, 0, SEEK_SET) != 0) {
         fclose(file);
         SPARK_FAIL(SPARK_STATUS_IO_ERROR);
     }
@@ -77,6 +77,11 @@ SparkStatus SparkReadEntireFile(const char *path, char **data, size_t *data_byte
     *data = buffer;
     *data_bytes = bytes_read;
     return SPARK_STATUS_OK;
+}
+
+SparkStatus SparkReadEntireFile(const char *path, char **data, size_t *data_bytes)
+{
+    return fs_read_file_alloc(path, data, data_bytes);
 }
 
 SparkStatus SparkWriteEntireFile(const char *path, const void *data, size_t data_bytes)

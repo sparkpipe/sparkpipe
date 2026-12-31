@@ -287,19 +287,15 @@ static SparkStatus resd_alloc_cuda(
     if (error == SPARK_GPU_SUCCESS)
         error = SparkGpuStreamCreateWithPriority(
             &runtime->execution_stream, SPARK_GPU_STREAM_NON_BLOCKING, greatest_prio);
-    if (error != SPARK_GPU_SUCCESS) {
-        fprintf(stderr,
-            "model_residentd cuda_stream_create stream=execution rank=%u stage=%u cuda_error=%" PRId32 " detail=%s\n",
-            rp_->rank_index, rp_->stage_index,
-            error, SparkGpuGetErrorString(error));
-        return SPARK_STATUS_INTERNAL_ERROR;
+    const char *sname = "execution";
+    if (error == SPARK_GPU_SUCCESS) {
+        sname = "transport";
+        error = SparkGpuStreamCreateWithFlags(&runtime->transport_stream, SPARK_GPU_STREAM_NON_BLOCKING);
     }
-    error = SparkGpuStreamCreateWithFlags(&runtime->transport_stream, SPARK_GPU_STREAM_NON_BLOCKING);
     if (error != SPARK_GPU_SUCCESS) {
         fprintf(stderr,
-            "model_residentd cuda_stream_create stream=transport rank=%u stage=%u cuda_error=%" PRId32 " detail=%s\n",
-            rp_->rank_index, rp_->stage_index,
-            error, SparkGpuGetErrorString(error));
+            "model_residentd cuda_stream_create stream=%s rank=%u stage=%u cuda_error=%" PRId32 " detail=%s\n",
+            sname, rp_->rank_index, rp_->stage_index, error, SparkGpuGetErrorString(error));
         return SPARK_STATUS_INTERNAL_ERROR;
     }
     for (index = 0u; !status && index < runtime->route_capacity; index++) {
@@ -472,30 +468,26 @@ static SparkStatus resd_build_rank_plan(
         (desc->capability_flags & SPARK_MODEL_SERVING_ADAPTER_CAPABILITY_HYBRID_TP_PP);
     if (!hybrid &&
         (desc->capability_flags & SPARK_MODEL_SERVING_ADAPTER_CAPABILITY_PARALLEL_FANOUT)) {
-        SparkPipelineRuntimeFanoutNode fanout_node = {0};
-        fanout_node.abi_version = SPARK_PIPELINE_RUNTIME_ABI_VERSION;
-        fanout_node.descriptor_bytes = SPARK_PIPELINE_RUNTIME_FANOUT_NODE_BYTES;
-        fanout_node.rank_index = cfg->rank_index;
-        fanout_node.stage_index = cfg->stage_index;
-        fanout_node.stage_count = cfg->deployment->node_count;
-        fanout_node.host_name = cfg->transport_host;
+        SparkPipelineRuntimeFanoutNode fanout_node = {
+            .abi_version = SPARK_PIPELINE_RUNTIME_ABI_VERSION,
+            .descriptor_bytes = SPARK_PIPELINE_RUNTIME_FANOUT_NODE_BYTES,
+            .rank_index = cfg->rank_index, .stage_index = cfg->stage_index,
+            .stage_count = cfg->deployment->node_count, .host_name = cfg->transport_host
+        };
         return SparkPipelineRuntimeBuildFanoutRankPlan(
             desc, &fanout_node, rl_->max_active_sequence_count,
             rl_->max_input_row_count, 0u, &runtime->rank_plan);
     }
-    memset(&linear_node, 0, sizeof(linear_node));
-    linear_node.abi_version = SPARK_PIPELINE_RUNTIME_ABI_VERSION;
-    linear_node.descriptor_bytes = SPARK_PIPELINE_RUNTIME_LINEAR_NODE_BYTES;
-    linear_node.rank_index = cfg->rank_index;
-    linear_node.stage_index = cfg->stage_index;
-    linear_node.stage_count = cfg->deployment->node_count;
-    linear_node.host_name = cfg->transport_host;
+    linear_node = (SparkPipelineRuntimeLinearNode){
+        .abi_version = SPARK_PIPELINE_RUNTIME_ABI_VERSION,
+        .descriptor_bytes = SPARK_PIPELINE_RUNTIME_LINEAR_NODE_BYTES,
+        .rank_index = cfg->rank_index, .stage_index = cfg->stage_index,
+        .stage_count = cfg->deployment->node_count, .host_name = cfg->transport_host,
+        .previous_rank_index = cfg->previous_rank_index, .next_rank_index = cfg->next_rank_index,
+        .previous_host_name = cfg->previous_transport_host, .next_host_name = cfg->next_transport_host
+    };
     if (hybrid)
         return resd_build_hybrid_plan(runtime, cfg, &linear_node, transport_caps, transport_mod);
-    linear_node.previous_rank_index = cfg->previous_rank_index;
-    linear_node.next_rank_index = cfg->next_rank_index;
-    linear_node.previous_host_name = cfg->previous_transport_host;
-    linear_node.next_host_name = cfg->next_transport_host;
     return SparkPipelineRuntimeBuildLinearRankPlan(
         desc, &linear_node, rl_->max_active_sequence_count,
         rl_->max_input_row_count, transport_caps,
@@ -529,19 +521,19 @@ static SparkStatus resd_init_plan(
     }
     if (!status) {
         runtime->initialize_phase = "runtime_limits";
-        {
-rl_->abi_version = SPARK_MODEL_SERVING_ADAPTER_ABI_VERSION;
-    rl_->descriptor_bytes = SPARK_MODEL_SERVING_RUNTIME_LIMITS_BYTES;
-    rl_->max_inflight_submission_count = cfg->max_inflight_submission_count;
-    rl_->max_active_sequence_count = cfg->max_active_sequence_count;
-    rl_->max_input_row_count = cfg->max_input_row_count;
-    rl_->resident_sequence_capacity = cfg->resident_sequence_capacity;
-    rl_->kv_logical_page_capacity = cfg->kv_logical_page_capacity;
-    rl_->kv_physical_page_capacity = cfg->kv_physical_page_capacity;
-    rl_->output_vocabulary = cfg->output_vocabulary;
+        *rl_ = (SparkModelServingRuntimeLimits){
+            .abi_version = SPARK_MODEL_SERVING_ADAPTER_ABI_VERSION,
+            .descriptor_bytes = SPARK_MODEL_SERVING_RUNTIME_LIMITS_BYTES,
+            .max_inflight_submission_count = cfg->max_inflight_submission_count,
+            .max_active_sequence_count = cfg->max_active_sequence_count,
+            .max_input_row_count = cfg->max_input_row_count,
+            .resident_sequence_capacity = cfg->resident_sequence_capacity,
+            .kv_logical_page_capacity = cfg->kv_logical_page_capacity,
+            .kv_physical_page_capacity = cfg->kv_physical_page_capacity,
+            .output_vocabulary = cfg->output_vocabulary
+        };
         status = SparkModelServingAdapterValidateRuntimeLimits(
-        runtime->adapter_library.adapter_interface.descriptor, &runtime->runtime_limits);
-        }
+            runtime->adapter_library.adapter_interface.descriptor, rl_);
     }
     if (!status) {
         runtime->initialize_phase = "transport_contract";
@@ -588,30 +580,24 @@ static SparkStatus resd_init_resources(
     }
     if (!status) {
         runtime->initialize_phase = "adapter_initialize";
-        {
-SparkModelServingAdapterConfiguration acfg = {0};
-    acfg.abi_version = SPARK_MODEL_SERVING_ADAPTER_ABI_VERSION;
-    acfg.descriptor_bytes = SPARK_MODEL_SERVING_ADAPTER_CONFIGURATION_BYTES;
-    acfg.rank_index = cfg->rank_index;
-    acfg.stage_index = cfg->stage_index;
-    acfg.runtime_limits = runtime->runtime_limits;
-    acfg.runtime_root = cfg->runtime_root;
-    acfg.node_id = runtime->rank_plan.host_name;
-    acfg.node_target = cfg->node_target;
-    acfg.adapter_configuration_path = cfg->adapter_configuration_path;
-    acfg.driver_shared_object_path = cfg->driver_path;
-    acfg.driver_program_name = cfg->driver_program_name;
-    acfg.kv_backing_directory = cfg->kv_backing_directory;
-    acfg.kv_backing_maximum_bytes = cfg->kv_backing_maximum_bytes;
-    acfg.kv_snapshot_directory = cfg->kv_snapshot_directory;
-    acfg.kv_ledger_path = cfg->kv_ledger_path[0] != '\0' ? cfg->kv_ledger_path : 0;
-    acfg.execution_stream = runtime->execution_stream;
-    acfg.completion_function = resd_on_completion;
-    acfg.completion_context = runtime;
-    acfg.wake_function = resd_wake;
-    acfg.wake_context = runtime;
+        SparkModelServingAdapterConfiguration acfg = {
+            .abi_version = SPARK_MODEL_SERVING_ADAPTER_ABI_VERSION,
+            .descriptor_bytes = SPARK_MODEL_SERVING_ADAPTER_CONFIGURATION_BYTES,
+            .rank_index = cfg->rank_index, .stage_index = cfg->stage_index,
+            .runtime_limits = runtime->runtime_limits, .runtime_root = cfg->runtime_root,
+            .node_id = runtime->rank_plan.host_name, .node_target = cfg->node_target,
+            .adapter_configuration_path = cfg->adapter_configuration_path,
+            .driver_shared_object_path = cfg->driver_path,
+            .driver_program_name = cfg->driver_program_name,
+            .kv_backing_directory = cfg->kv_backing_directory,
+            .kv_backing_maximum_bytes = cfg->kv_backing_maximum_bytes,
+            .kv_snapshot_directory = cfg->kv_snapshot_directory,
+            .kv_ledger_path = cfg->kv_ledger_path[0] ? cfg->kv_ledger_path : 0,
+            .execution_stream = runtime->execution_stream,
+            .completion_function = resd_on_completion, .completion_context = runtime,
+            .wake_function = resd_wake, .wake_context = runtime
+        };
         status = runtime->adapter_library.adapter_interface.initialize(&acfg, &runtime->adapter_state);
-        }
     }
     if (!status) {
         runtime->initialize_phase = "adapter_limits";
@@ -638,12 +624,8 @@ static SparkStatus resd_init_runtime(
     runtime->wake_read_fd = -1;
     runtime->wake_write_fd = -1;
     cl_->fd = -1;
-    runtime->candidate_fd = -1;
-    runtime->candidate_input_bytes = 0u;
-    runtime->candidate_since_ns = 0u;
-    runtime->extra_cand_fds[0] = -1;
-    runtime->extra_cand_fds[1] = -1;
-    runtime->extra_cand_fds[2] = -1;
+    for (uint32_t i = 0u; i < 4u; ++i)
+        runtime->cand_fds[i] = -1;
     cl_->generation = SparkMonotonicNs();
     if (!cl_->generation)
         cl_->generation = 1u;
@@ -829,12 +811,14 @@ static void resd_destroy_runtime(
     if (!runtime)
         return;
     resd_close_client(runtime);
-    if (runtime->listen_fd >= 0)
+    if (runtime->listen_fd >= 0) {
         close(runtime->listen_fd);
+        runtime->listen_fd = -1;
+        if (cfg && runtime->control_endpoint_kind == SPARK_MODEL_RESIDENT_ENDPOINT_KIND_UNIX &&
+            cfg->socket_path)
+            (void)resd_unlink_stale_unix(cfg->socket_path);
+    }
     resd_close_cand_fds(runtime);
-    if (cfg && runtime->control_endpoint_kind == SPARK_MODEL_RESIDENT_ENDPOINT_KIND_UNIX &&
-        cfg->socket_path)
-        unlink(cfg->socket_path);
     status = resd_quiesce_adapter(runtime);
     if (status) {
         fprintf(stderr, "model_residentd quiesce=%s; preserving live resources until process exit\n",

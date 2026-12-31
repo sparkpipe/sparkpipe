@@ -12,21 +12,9 @@
       "bare_int_types": 14,
       "hot_heap_allocs": 2
     },
-    "inference/runner/device_stage_model.c": {
-      "bare_int_types": 7,
-      "hot_heap_allocs": 1
-    },
-    "node/draftd.c": {
-      "bare_int_types": 54,
-      "hot_heap_allocs": 12
-    },
     "node/weightd_mesh.c": {
       "bare_int_types": 137,
       "hot_heap_allocs": 0
-    },
-    "runtime/filesystem.c": {
-      "bare_int_types": 0,
-      "hot_heap_allocs": 3
     },
     "skl2/compiler_c/skl2_lex.c": {
       "bare_int_types": 38,

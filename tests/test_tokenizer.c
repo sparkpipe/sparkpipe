@@ -1651,6 +1651,45 @@ static void SparkTestTokenizerFm14SplitAndLongIgnoreMerges(void)
     printf("PASS FM-14 SplitUtf8 ABI/Metaspace and >256B ignore_merges whole-piece lookup\n");
 }
 
+static void SparkTestTokenizerFm11WorkspaceBoundsAndOverflow(void)
+{
+    SparkTokenizer tok;
+    SparkTokenizerHuggingFaceJsonConfiguration hf_cfg;
+    SparkTokenizerWorkspace ws;
+    SparkTokenizerEncoding enc;
+    const char *texts[1] = {"a"};
+    uint32_t tbytes[1] = {UINT32_MAX};
+    uint32_t ids[32], tcounts[1] = {0u}, over[1] = {0u};
+
+    memset(&hf_cfg, 0, sizeof(hf_cfg));
+    hf_cfg.abi_version = SPARK_TOKENIZER_ABI_VERSION;
+    hf_cfg.descriptor_bytes = SPARK_TOKENIZER_HF_JSON_CONFIGURATION_DESCRIPTOR_BYTES;
+    hf_cfg.tokenizer_json_path = "build/test_tokenizer_fm14_ignore_merges.json";
+    SparkTokenizerReset(&tok);
+    assert(SparkTokenizerLoadHuggingFaceJson(&tok, &hf_cfg) == SPARK_STATUS_OK);
+
+    SparkTokenizerWorkspaceReset(&ws);
+    assert(SparkTokenizerWorkspaceInitialize(&ws, 0u) == SPARK_STATUS_INVALID_ARGUMENT);
+    assert(SparkTokenizerWorkspaceInitialize(&ws, UINT32_MAX) == SPARK_STATUS_CAPACITY_EXCEEDED);
+    assert(SparkTokenizerWorkspaceInitialize(&ws, 16u) == SPARK_STATUS_OK);
+
+    SparkTokenizerEncodingReset(&enc);
+    enc.token_ids = ids;
+    enc.token_capacity = 32u;
+    assert(SparkTokenizerEncodeUtf8(&tok, "a", UINT32_MAX, 0u, &enc) == SPARK_STATUS_CAPACITY_EXCEEDED);
+    assert(SparkTokenizerEncodeUtf8WithWorkspace(&tok, "a", UINT32_MAX, 0u, &ws, &enc) == SPARK_STATUS_CAPACITY_EXCEEDED);
+
+    ws.heap_capacity = 2u;
+    assert(SparkTokenizerEncodeUtf8WithWorkspace(&tok, "abababab", 8u, 0u, &ws, &enc) == SPARK_STATUS_OK);
+    assert(ws.heap_capacity > 16u);
+
+    assert(SparkTokenizerEncodeBatchUtf8(&tok, texts, tbytes, 1u, 0u, ids, 32u, tcounts, over) == SPARK_STATUS_CAPACITY_EXCEEDED);
+
+    SparkTokenizerWorkspaceDestroy(&ws);
+    SparkTokenizerDestroy(&tok);
+    printf("PASS FM-11 tokenizer workspace bounds and UINT32_MAX + 1u overflow guards\n");
+}
+
 int main(void)
 {
     SparkTestTokenizerRefusesUnimplementedShapes();
@@ -1681,5 +1720,6 @@ int main(void)
     SparkTestRightDigitIdeographSequencePretokenizes();
     SparkTestMistral4TekkenCasedRightDigitsPretokenizes();
     SparkTestTokenizerFm14SplitAndLongIgnoreMerges();
+    SparkTestTokenizerFm11WorkspaceBoundsAndOverflow();
     return 0;
 }
