@@ -171,7 +171,8 @@ async def repository_rules(harness, work, check):
           f"a compressed push whose unpacked objects exceed the unpacked quota is refused with HTTP 413 before inflating onto NVMe: {zbomb.stderr.decode()[-240:]}")
     run(work, "checkout", "-q", "main")
     async with harness.session.post(harness.base + "/git/main.git/git-receive-pack", data=b"0000",
-                                    headers=dict(harness.headers(), **{"Content-Encoding": "gzip"})) as enc_resp:
+                                    headers=dict(harness.headers(), **{"Content-Encoding": "gzip", "Connection": "close"})) as enc_resp:
+        await enc_resp.read()
         check(enc_resp.status == 415, f"HTTP Content-Encoding on git-receive-pack is refused with 415: {enc_resp.status}")
     return scope_dir, bare
 
