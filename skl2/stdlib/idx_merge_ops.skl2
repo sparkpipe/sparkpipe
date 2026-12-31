@@ -3,35 +3,32 @@ import "stdlib/idx_radix_ops.skl2";
 @pdl @concept(route_topk) template kernel[IDX_BLK256, 40] idx_shard_pack_tpl<M>(global f32* local_scores,
     global u32* local_selected, global u32* candidates, u32 score_stride, u32 keep, u32 deg, u32 rk, u32 gr) {
     acqbulk();
-    reg u32 row = ctaid_x();
     for (u32 e = tid_x(); e < keep; e += IDX_BLK256) {
         reg u32 loc;
-        pull_word(local_selected, row * keep + e, loc);
+        pull_word(local_selected, ctaid_x() * keep + e, loc);
         reg u32 sb = 0xFF800000;
         reg u32 pos = 0xFFFFFFFF;
         if (loc < score_stride) {
-            pull_word(local_scores, mul_wide_u32(row, score_stride) + loc, sb);
+            pull_word(local_scores, mul_wide_u32(ctaid_x(), score_stride) + loc, sb);
             if (u32_as_f32(sb) > u32_as_f32(0xFF800000)) {
                 kv_shard_local_pos(deg, rk, gr, loc, pos);
             }
         }
-        stg64(ptr_add(candidates, row * keep + e, 8), pack_u32x2(sb, pos));
+        stg64(ptr_add(candidates, ctaid_x() * keep + e, 8), pack_u32x2(sb, pos));
     }
     preexit();
 }
 @pdl @concept(route_topk) template kernel[IDX_BLK256, 32] idx_shard_scat_tpl<M>(global u32* gathered,
     global f32* scores, u64 rank_stride, u32 degree, u32 keep, u32 score_stride) {
     acqbulk();
-    reg u32 row = ctaid_x();
-    reg u32 tid = tid_x();
-    reg u64 srow = ptr_add(scores, row, score_stride << 2);
-    for (u32 i = tid; i < score_stride; i += IDX_BLK256) {
+    reg u64 srow = ptr_add(scores, ctaid_x(), score_stride << 2);
+    for (u32 i = tid_x(); i < score_stride; i += IDX_BLK256) {
         emit_word(srow, i, 0xFF800000);
     }
     barrier();
-    reg u64 rp = ptr_add(gathered, row * keep, 8);
+    reg u64 rp = ptr_add(gathered, ctaid_x() * keep, 8);
     for (u32 d = 0; d < degree; d += 1) {
-        for (u32 j = tid; j < keep; j += IDX_BLK256) {
+        for (u32 j = tid_x(); j < keep; j += IDX_BLK256) {
             reg u32x2 c = ldg64_persist(ptr_add(rp, j, 8));
             if (c.y < score_stride) {
                 emit_word(srow, c.y, c.x);
@@ -49,8 +46,7 @@ macro idx_merge_hist_item(is_tie, item_pair, hcfg, mrg_sm) {
         m_ok_ = ky_ == hcfg[5] && (item_pair.y & hcfg[3]) == hcfg[4] ? 1 : 0;
     }
     if (item_pair.y < hcfg[2] && m_ok_) {
-        reg u32 src_ = is_tie == 0 ? ky_ : item_pair.y;
-        reg u32 p_ = ((src_ >> hcfg[6] & 15) << 8) + tid_x();
+        reg u32 p_ = (((is_tie == 0 ? ky_ : item_pair.y) >> hcfg[6] & 15) << 8) + tid_x();
         sts32(mrg_sm, p_, lds32(mrg_sm, p_) + 1);
     }
 }
@@ -63,9 +59,8 @@ macro idx_merge_hist_pass(is_tie, row_g, rank_stride, hcfg, mrg_sm) {
     for (ureg u32 d_ = 0; d_ < hcfg.x; d_ += 1) {
         for (u32 j_ = tid; j_ < hcfg.y; j_ += IDX_BLK256 * 2) {
             reg u32 h1_ = j_ + IDX_BLK256 < hcfg.y ? 1 : 0;
-            reg u32 j1_ = h1_ ? j_ + IDX_BLK256 : j_;
             reg u32x2 c0_ = ldg64_persist(ptr_add(rp_, j_, 8));
-            reg u32x2 c1_ = ldg64_persist(ptr_add(rp_, j1_, 8));
+            reg u32x2 c1_ = ldg64_persist(ptr_add(rp_, h1_ ? j_ + IDX_BLK256 : j_, 8));
             if (h1_ == 0) {
                 c1_.y = hcfg.z;
             }
@@ -152,14 +147,12 @@ macro idx_merge_take(rp, j, tcfg, out_tp) {
 macro idx_warp_cnt_scan(s_wc, wid, out_wb) {
     reg u32x4 wc0_ = lds128(s_wc, 0);
     reg u32x4 wc1_ = lds128(s_wc, 4);
-    reg u32 lo_ = (0 < wid ? wc0_.x : 0) + (1 < wid ? wc0_.y : 0) + (2 < wid ? wc0_.z : 0) + (3 < wid ? wc0_.w : 0);
-    reg u32 hi_ = (4 < wid ? wc1_.x : 0) + (5 < wid ? wc1_.y : 0) + (6 < wid ? wc1_.z : 0) + (7 < wid ? wc1_.w : 0);
-    seed_pair(lo_ + hi_, wc0_.x + wc0_.y + wc0_.z + wc0_.w + wc1_.x + wc1_.y + wc1_.z + wc1_.w, out_wb);
+    seed_pair((0 < wid ? wc0_.x : 0) + (1 < wid ? wc0_.y : 0) + (2 < wid ? wc0_.z : 0) + (3 < wid ? wc0_.w : 0)
+        + ((4 < wid ? wc1_.x : 0) + (5 < wid ? wc1_.y : 0) + (6 < wid ? wc1_.z : 0) + (7 < wid ? wc1_.w : 0)),
+            wc0_.x + wc0_.y + wc0_.z + wc0_.w + wc1_.x + wc1_.y + wc1_.z + wc1_.w, out_wb);
 }
 macro idx_merge_collect(ptrs, tcfg, mrg_sm, s_wc, out_cnt) {
-    reg u32 tid = tid_x();
     reg u32 wid = warp_id();
-    reg u32 lane = lane_id();
     reg u32 em_ = 0;
     reg u64 rp_ = ptrs[0];
     ureg u32 span_u_ = shfl_idx(tcfg[1], 0);
@@ -167,15 +160,15 @@ macro idx_merge_collect(ptrs, tcfg, mrg_sm, s_wc, out_cnt) {
     for (ureg u32 d_ = 0; d_ < tcfg[0]; d_ += 1) {
         for (ureg u32 jb_ = 0; jb_ < span_u_; jb_ += IDX_BLK256) {
             reg u32 tp_[2];
-            idx_merge_take(rp_, jb_ + tid, tcfg, tp_);
+            idx_merge_take(rp_, jb_ + tid_x(), tcfg, tp_);
             reg u32 bm_ = ballot(tp_[0] != 0);
-            if (lane == 0) {
+            if (lane_id() == 0) {
                 sts32(s_wc, wid, popc(bm_));
             }
             barrier();
             reg u32 wb_[2];
             idx_warp_cnt_scan(s_wc, wid, wb_);
-            reg u32 sl_ = em_ + wb_[0] + popc(bm_ & (1 << lane) - 1);
+            reg u32 sl_ = em_ + wb_[0] + popc(bm_ & (1 << lane_id()) - 1);
             if (tp_[0] && sl_ < tcfg[9]) {
                 sts32(mrg_sm, sl_, tp_[1]);
             }
@@ -260,7 +253,6 @@ macro idx_merge_radix(ptrs, rcfg, mrg_sm, s_st, out_st) {
     barrier();
 }
 macro idx_merge_body(IS_SELECT, ptrs, bcfg, mrg_sm, s_st) {
-    reg u32 tid = tid_x();
     reg u32x8 st_;
     idx_merge_radix(ptrs, bcfg, mrg_sm, s_st, st_);
     reg u32 tcfg[10];
@@ -274,7 +266,7 @@ macro idx_merge_body(IS_SELECT, ptrs, bcfg, mrg_sm, s_st) {
     while (pad_ < bcfg.w) {
         pad_ = pad_ << 1;
     }
-    for (u32 i_ = cnt_ + tid; i_ < pad_; i_ += IDX_BLK256) {
+    for (u32 i_ = cnt_ + tid_x(); i_ < pad_; i_ += IDX_BLK256) {
         sts32(mrg_sm, i_, 0xFFFFFFFF);
     }
     barrier();
@@ -290,7 +282,7 @@ macro idx_merge_body(IS_SELECT, ptrs, bcfg, mrg_sm, s_st) {
     else {
         idx_bitonic_sort(mrg_sm, pad_);
     }
-    for (u32 i_ = tid; i_ < bcfg.w; i_ += IDX_BLK256) {
+    for (u32 i_ = tid_x(); i_ < bcfg.w; i_ += IDX_BLK256) {
         emit_word(ptrs[1], i_, lds32(mrg_sm, i_));
     }
 }
@@ -303,7 +295,6 @@ macro idx_merge_body(IS_SELECT, ptrs, bcfg, mrg_sm, s_st) {
     shared u32 mrg_sm[4112];
     shared u32 s_st[12];
     reg u32 row = ctaid_x();
-    reg u32 tid = tid_x();
     acqbulk();
     reg u32 bound = 0;
     reg u32 span = keep;
@@ -319,7 +310,7 @@ macro idx_merge_body(IS_SELECT, ptrs, bcfg, mrg_sm, s_st) {
             return;
         }
         if (bound + 31 >> 5 > row_words) {
-            if (tid == 0) {
+            if (tid_x() == 0) {
                 frame_err_report(error, 8, 0, row, ldg32_persist(ptr_add(seq_of_row, row, 4)), bound,
                     row_words << 5);
             }

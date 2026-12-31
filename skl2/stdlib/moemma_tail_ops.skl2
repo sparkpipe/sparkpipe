@@ -93,24 +93,20 @@ macro moemma_draft_neuron(IS_DOWN, ptrs, s_act, s_pairs, crd) {
 }
 macro moemma_std_pick_seg(seg_ptrs, seg_idx, out_ptr) {
     if (warp_id() < 32) {
-        reg u32 si_ = seg_idx;
-        reg u64 sp_ = param_u64(seg_ptrs, (si_ < 16 ? si_ : 0) << 3);
+        reg u64 sp_ = param_u64(seg_ptrs, (seg_idx < 16 ? seg_idx : 0) << 3);
         out_ptr = u64_pack(shfl_idx(sp_.x, 0), shfl_idx(sp_.y, 0));
     }
 }
 macro moemma_std_init_a(ptrs, crd, a_rp, st_out) {
-    reg u32 td_ = tid_x();
-    reg u32 ar0_ = td_ >> 2;
-    reg u32 ke0_ = (td_ & 3) << 3;
     reg u32 ok_m_ = 0;
     reg u32 has_s_ = crd.w & 1;
     reg u32 in_d_ = crd.w >> 1;
     unroll (p_ = 0..2) {
-        reg u32 pr_ = crd.x + ar0_ + (p_ << 5);
+        reg u32 pr_ = crd.x + (tid_x() >> 2) + (p_ << 5);
         reg u32 ok_ = pr_ < crd.y ? 1 : 0;
         a_rp[p_] = ptrs[0];
         ok_m_ |= ok_ << p_;
-        if (ok_ && ke0_ < in_d_) {
+        if (ok_ && (tid_x() & 3) << 3 < in_d_) {
             reg u32 sr_ = pr_;
             if (has_s_) {
                 pull_word(ptrs[1], pr_, sr_);
@@ -135,12 +131,10 @@ macro moemma_std_gather_row(ap, av_out) {
 }
 macro moemma_std_commit_ab(s_a, s_b, a_rp, crd, wv) {
     reg u32 crd_7 = crd[7];
-    reg u32 ar0_ = crd_7 >> 2;
     reg u32 ac_ = crd_7 & 3;
     reg u32 ke_ = crd[4] + (ac_ << 3);
     ureg u32 sw_ = crd[0] << 10;
     for (ureg u32 p_ = 0; p_ < 2; p_ += 1) {
-        reg u32 lr_ = ar0_ + (p_ << 5);
         reg u32x4 av_;
         zero_uvec(av_);
         if ((p_ == 0 ? crd[1] : crd[2]) != 0) {
@@ -152,7 +146,7 @@ macro moemma_std_commit_ab(s_a, s_b, a_rp, crd, wv) {
                 moemma_std_gather_row(ap_, av_);
             }
         }
-        sts128(s_a, sw_ + (lr_ << 4) + (ac_ << 2), av_);
+        sts128(s_a, sw_ + ((crd_7 >> 2) + (p_ << 5) << 4) + (ac_ << 2), av_);
     }
     reg f32 sc_ = u32_as_f32(crd[8]);
     if (crd_7 < 64 && crd[5] + crd_7 < crd[6]) {

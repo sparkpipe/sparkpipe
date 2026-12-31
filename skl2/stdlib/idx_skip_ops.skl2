@@ -168,8 +168,7 @@ macro idx_qk_mode0_run(s_rows, s_krows, uptrs, udims) {
     }
 }
 macro idx_stage_compact(MODE, rctx, udims, rcnt, s_rows) {
-    ureg u32 sh_ = MODE == 1 ? 0 : 3;
-    if (ctaid_x() << sh_ < udims[1]) {
+    if (ctaid_x() << (MODE == 1 ? 0 : 3) < udims[1]) {
         reg u32x4 rcfg;
         rq_set_quad(rcfg, rcnt.x, rcnt.y, MODE == 0 ? udims[2] : 1, udims[3]);
         idx_qk_compact_rows(MODE == 0 ? 1 : 0, rctx, rcfg, s_rows);
@@ -476,21 +475,19 @@ macro idx_exact_stage_rows(MODE, rctx, udims, s_rows, s_krows) {
     preexit();
 }
 macro idx_q_mma_issue_bf(weight, activation, icfg, icfg_0, icfg_1) {
-    reg u32 tid = tid_x();
-    reg u32 ar = tid >> 3;
-    reg u32 ac = tid & 7;
+    reg u32 ar = tid_x() >> 3;
+    reg u32 ac = tid_x() & 7;
     if (ar < 16) {
         reg u32 ok = icfg_1 + ar < icfg[3] ? 1 : 0;
-        reg u32 swz = (ac ^ ((ar & 1) << 2 | ar >> 1 & 3)) << 4;
-        ldgsts128_z(icfg_0 + (ar << 7) + swz, ok ? ptr_add(ptr_add(activation, icfg_1 + ar, icfg[4] << 1),
-            (icfg[6] << 6) + (ac << 3), 2) : activation, ok);
+        ldgsts128_z(icfg_0 + (ar << 7) + ((ac ^ ((ar & 1) << 2 | ar >> 1 & 3)) << 4), ok
+            ? ptr_add(ptr_add(activation, icfg_1 + ar, icfg[4] << 1), (icfg[6] << 6) + (ac << 3), 2)
+                : activation, ok);
     }
     unroll (q = 0..2) {
         reg u32 br = ar + (q << 5);
         reg u32 okb = icfg[2] + br < icfg[5] ? 1 : 0;
-        reg u32 swzb = (ac ^ ((br & 1) << 2 | br >> 1 & 3)) << 4;
-        ldgsts128_z(icfg_0 + 2048 + (br << 7) + swzb, okb ? ptr_add(ptr_add(weight, icfg[2] + br, icfg[4] << 1),
-            (icfg[6] << 6) + (ac << 3), 2) : weight, okb);
+        ldgsts128_z(icfg_0 + 2048 + (br << 7) + ((ac ^ ((br & 1) << 2 | br >> 1 & 3)) << 4), okb
+            ? ptr_add(ptr_add(weight, icfg[2] + br, icfg[4] << 1), (icfg[6] << 6) + (ac << 3), 2) : weight, okb);
     }
 }
 macro idx_q_mma_issue(CODEC, TILE_M, weight, activation, icfg) {
@@ -500,7 +497,6 @@ macro idx_q_mma_issue(CODEC, TILE_M, weight, activation, icfg) {
     else {
         reg u32 tid = tid_x();
         reg u32 ac = tid & 15;
-        reg u32 bc0 = tid & 7;
         unroll (q = 0..TILE_M / 16) {
             reg u32 r = (tid >> 4) + (q << 4);
             reg u32 ok = icfg.y + r < icfg.w ? 1 : 0;
@@ -511,8 +507,9 @@ macro idx_q_mma_issue(CODEC, TILE_M, weight, activation, icfg) {
         unroll (q = 0..2) {
             reg u32 br = (tid >> 3) + (q << 5);
             reg u32 okb = icfg.z + br < icfg[5] ? 1 : 0;
-            ldgsts128_z(icfg.x + (TILE_M << 8) + (br << 7) + ((bc0 ^ ((br & 1) << 2 | br >> 1 & 3)) << 4), okb
-                ? ptr_add(ptr_add(weight, icfg.z + br, icfg[4]), (icfg[6] << 7) + (bc0 << 4), 1) : weight, okb);
+            ldgsts128_z(icfg.x + (TILE_M << 8) + (br << 7) + ((tid & 7 ^ ((br & 1) << 2 | br >> 1 & 3)) << 4),
+                okb ? ptr_add(ptr_add(weight, icfg.z + br, icfg[4]), (icfg[6] << 7) + ((tid & 7) << 4), 1)
+                    : weight, okb);
         }
     }
     ldgdepbar();

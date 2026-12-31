@@ -258,12 +258,11 @@ macro moemma_ling_bf_rows(s_act, crd, vw, acc_arr) {
     }
 }
 macro moemma_ling_act_bounds(active_experts, group_row_offset, u_out) {
-    ureg u32 aidx_ = ctaid_y();
-    if (aidx_ >= ldg32_persist(active_experts)) {
+    if (ctaid_y() >= ldg32_persist(active_experts)) {
         preexit();
         return;
     }
-    pull_word(active_experts, 1 + aidx_, u_out[0]);
+    pull_word(active_experts, 1 + ctaid_y(), u_out[0]);
     pull_word(group_row_offset, u_out[0], u_out[1]);
     pull_word(group_row_offset, u_out[0] + 1, u_out[2]);
 }

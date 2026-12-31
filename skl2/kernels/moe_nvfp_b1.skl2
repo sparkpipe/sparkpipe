@@ -6,9 +6,8 @@ import "stdlib/nvfp_mma.skl2";
 @export macro fp8_pair_step(desc, w0, wu_off, c, gu) {
     reg u32x4 wg_ = ldg128_stream(ptr_add(param_u64(desc, 0), w0 + c, 16));
     reg u32x4 wu_ = ldg128_stream(ptr_add(param_u64(desc, 0), w0 + wu_off + c, 16));
-    reg u32 ci_ = c;
-    reg u32 si_ = w0 + ci_ >> 3;
-    reg u64 ap_ = ptr_add(param_u64(desc, 24), ci_ << 1, 16);
+    reg u32 si_ = w0 + c >> 3;
+    reg u64 ap_ = ptr_add(param_u64(desc, 24), c << 1, 16);
     reg f32 sg_ = u32_as_f32(ldg32_persist(ptr_add(param_u64(desc, 8), si_, 4)));
     fp8_half(gu[0], sg_, wg_, ap_);
     reg f32 su_ = u32_as_f32(ldg32_persist(ptr_add(param_u64(desc, 8), si_ + (wu_off >> 3), 4)));
@@ -32,16 +31,14 @@ import "stdlib/nvfp_mma.skl2";
 }
 @export macro moe_nvfp_chunk(w_row, sc_row, act_p, c, acc) {
     reg u32x4 wv_ = ldg128_stream(ptr_add(w_row, c, 16));
-    reg u32 ci_ = c;
-    nvfp_one_w(acc, ptr_add(sc_row, ci_, 2), wv_, ptr_add(act_p, ci_ << 2, 16));
+    nvfp_one_w(acc, ptr_add(sc_row, c, 2), wv_, ptr_add(act_p, c << 2, 16));
 }
 @export macro moe_nvfp_pair_step(desc, w0, wu_off, c, gu) {
     reg u32x4 wg_ = ldg128_stream(ptr_add(param_u64(desc, 0), w0 + c, 16));
     reg u32x4 wu_ = ldg128_stream(ptr_add(param_u64(desc, 0), w0 + wu_off + c, 16));
-    reg u32 ci_ = c;
-    reg u64 ap_ = ptr_add(param_u64(desc, 24), ci_ << 2, 16);
-    nvfp_one_w(gu[0], ptr_add(param_u64(desc, 8), w0 + ci_, 2), wg_, ap_);
-    nvfp_one_w(gu[1], ptr_add(param_u64(desc, 8), w0 + wu_off + ci_, 2), wu_, ap_);
+    reg u64 ap_ = ptr_add(param_u64(desc, 24), c << 2, 16);
+    nvfp_one_w(gu[0], ptr_add(param_u64(desc, 8), w0 + c, 2), wg_, ap_);
+    nvfp_one_w(gu[1], ptr_add(param_u64(desc, 8), w0 + wu_off + c, 2), wu_, ap_);
 }
 @export macro moe_nvfp_pair(desc, col, chunks, gu) {
     ureg u32 w0_ = shfl_idx(col, 0) * chunks;
@@ -293,9 +290,8 @@ macro mgu_issue_ab(st_off, a_info, b_src, kp) {
         ldgsts128_z(st_off + (r_ << 7 | (tid_ & 7 ^ ((r_ & 1) << 2 | r_ >> 1 & 3)) << 4),
             ptr_add(u64_pack(a_info[q_ << 1], a_info[(q_ << 1) + 1]), kp, 128), a_info[4] >> q_ & 1);
     }
-    reg u32 sub_ = tid_ & 127;
-    reg u32 br_ = sub_ >> 1;
-    ldgsts128_z(st_off + (8192 + (tid_ >> 7 << 11) + (br_ << 5) + ((sub_ & 1 ^ br_ >> 2 & 1) << 4)),
+    reg u32 br_ = (tid_ & 127) >> 1;
+    ldgsts128_z(st_off + (8192 + (tid_ >> 7 << 11) + (br_ << 5) + ((tid_ & 127 & 1 ^ br_ >> 2 & 1) << 4)),
         ptr_add(b_src, kp, 32), a_info[4] >> 2 & 1);
 }
 macro mgu_kloop(IS_DENSE, desc, a_info, b_src, acc_g) {
@@ -340,8 +336,8 @@ macro mgu_run_tile(IS_DENSE, desc, r_bnd, b_info) {
     ureg u64 rsrc_ = param_u64(desc, 72);
     a_mask_ = 0;
     unroll (q_ = 0..2) {
-        reg u32 pr_ = r_bnd[0] + (tid_x() >> 3) + (q_ << 5);
-        reg u32 va_ = pr_ < r_bnd[1] ? 1 : 0;
+        reg u32 pr_ = r_bnd.x + (tid_x() >> 3) + (q_ << 5);
+        reg u32 va_ = pr_ < r_bnd.y ? 1 : 0;
         reg u32 sr_ = 0;
         if (va_) {
             if constexpr (IS_DENSE == 1) {

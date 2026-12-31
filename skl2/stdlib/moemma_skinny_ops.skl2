@@ -14,7 +14,6 @@ macro moemma_skinny_store(IS_W1, ptrs, crd, a13) {
 }
 macro moemma_bf_skinny_one(CFG, u_ptrs, u_dim, r_crd) {
     reg u32 r_crd_3 = r_crd[3];
-    ureg u64 spa = u_ptrs[2];
     reg f32 a1 = 0.0f;
     reg f32 a3 = 0.0f;
     reg u32 vo = r_crd_3;
@@ -23,7 +22,7 @@ macro moemma_bf_skinny_one(CFG, u_ptrs, u_dim, r_crd) {
             reg u32x4 vw1 = ldg128_stream(ptr_add(u_ptrs[0], r_crd[0] + c, 16));
             reg u32 vv = vo;
             vo += CFG & 63;
-            reg u32x4 va = ldg128_persist(ptr_add(spa, vv, 16));
+            reg u32x4 va = ldg128_persist(ptr_add(u_ptrs[2], vv, 16));
             bf16_dot8_regs(a1, vw1, va);
             reg u32x4 vw3 = ldg128_stream(ptr_add(u_ptrs[1], r_crd[0] + vv, 16));
             bf16_dot8_regs(a3, vw3, va);
@@ -34,7 +33,7 @@ macro moemma_bf_skinny_one(CFG, u_ptrs, u_dim, r_crd) {
             reg u32x4 vw1 = ldg128_stream(ptr_add(u_ptrs[0], r_crd[0] + c, 16));
             reg u32 vv = vo;
             vo += CFG & 63;
-            reg u32x4 va = ldg128_persist(ptr_add(spa, vv, 16));
+            reg u32x4 va = ldg128_persist(ptr_add(u_ptrs[2], vv, 16));
             bf16_dot8_regs(a1, vw1, va);
         }
     }
@@ -104,8 +103,7 @@ macro moemma_bf_skinny_quad(CFG, u_ptrs, u_dim, r_crd) {
 macro moemma_skinny_entry(CFG, group_row_offset, rm_in, u_dim, r_ns) {
     ureg u32 by_ = ctaid_y();
     ureg u32 lsh_ = 3 + ((CFG >> 2 & 63) >> 4);
-    ureg u32 wn0_ = ctaid_x() * ((CFG >> 8 & 511) >> lsh_) + (warp_id() << 5 - lsh_) << (CFG & 3);
-    if (wn0_ >= u_dim[1]) {
+    if (ctaid_x() * ((CFG >> 8 & 511) >> lsh_) + (warp_id() << 5 - lsh_) << (CFG & 3) >= u_dim[1]) {
         preexit();
         return;
     }

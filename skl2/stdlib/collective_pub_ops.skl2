@@ -23,10 +23,9 @@ macro mesh_publish_init(pctx, ucfg, s64, s32) {
         mesh_hybrid_gate(1, pctx[7], pctx[8], pctx[0], try_inl_);
     }
     pctx[13] = u32_to_u64(compact_);
-    reg u64 route_e14 = pctx[4];
     reg u32 compact_e14 = u64_lo(pctx[13]);
     mesh_sts_dual_qword(s64, 1, seq_, 2, tag_);
-    mesh_sts_dual_qword(s64, 3, slot_, 4, compact_e14 ? route_e14 | MESH_ROUTE_COMPACT_BIT : route_e14);
+    mesh_sts_dual_qword(s64, 3, slot_, 4, compact_e14 ? pctx[4] | MESH_ROUTE_COMPACT_BIT : pctx[4]);
     sts64(s64, 5, compact_e14 ? pctx[3] : pctx[0] - 8);
     mesh_sts_dual_u32(s32, 1, cap_, 2, compact_);
     mesh_sts_dual_u32(s32, 3, u64_lo(pctx[4]), 4, try_inl_);
@@ -383,16 +382,15 @@ macro mesh_stage_wide_init(pctx, ucfg, s64, s32) {
     sts32(s32, 0, failed_);
 }
 macro mesh_peer_stage_copy(IS_2D, cctx, cpk_in, s64, s32) {
-    reg u32 cpk_ = cpk_in;
-    reg u32 peer_ = cpk_ >> 8 & 255;
-    reg u32 is_p_ = IS_2D == 1 || peer_ != (cpk_ & 255);
-    if (is_p_ || cpk_ >> 25) {
+    reg u32 peer_ = cpk_in >> 8 & 255;
+    reg u32 is_p_ = IS_2D == 1 || peer_ != (cpk_in & 255);
+    if (is_p_ || cpk_in >> 25) {
         reg u64 first_ = 0;
         reg u64 len_ = cctx[7];
         if constexpr (IS_2D == 1) {
-            mesh_slice_bounds(cpk_ >> 16 & 255, cctx[7], cctx[5], first_, len_);
+            mesh_slice_bounds(cpk_in >> 16 & 255, cctx[7], cctx[5], first_, len_);
         }
-        else if (cpk_ >> 24 & 1) {
+        else if (cpk_in >> 24 & 1) {
             mesh_slice_bounds(peer_, cctx[7], cctx[5], first_, len_);
         }
         else {

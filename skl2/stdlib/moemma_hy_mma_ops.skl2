@@ -318,20 +318,18 @@ macro moemma_hy_ec1(s, f, a, b, e) {
     e[18] = b.w;
 }
 macro moemma_hy_rbr_init(ECFG, W, in_p, rc) {
-    reg u32 tid = tid_x();
     reg u32 lane = lane_id();
-    reg u32 wid = warp_id();
-    reg u32 wm_r0 = ((W & 31) == 8 ? 0 : wid >> 2) * ((ECFG >> 8 & 255) / (W >> 8));
-    reg u32 wn_n0 = (wid & (W & 31) - 1) * ((ECFG & 255) / (W & 31));
+    reg u32 wm_r0 = ((W & 31) == 8 ? 0 : warp_id() >> 2) * ((ECFG >> 8 & 255) / (W >> 8));
+    reg u32 wn_n0 = (warp_id() & (W & 31) - 1) * ((ECFG & 255) / (W & 31));
     reg u32 p_off = (ECFG >> 26 & 3) * ((ECFG >> 8 & 255) * 256 + (1 + (ECFG >> 25 & 1)) * (ECFG & 255) * 128) >> 2;
     moemma_prefix_dyn(ECFG >> 8 & 255, p_off, in_p[6], rc[0], (ECFG & 255) == 128 ? rc[2] + 127 >> 7 : rc[2]
         + 63 >> 6);
     reg u32x4 sm;
-    moemma_hy_init_smem(ECFG >> 8 & 255, pack_u32x4(wm_r0, tid, lane, 0), sm);
+    moemma_hy_init_smem(ECFG >> 8 & 255, pack_u32x4(wm_r0, tid_x(), lane, 0), sm);
     reg u32 g = lane >> 2;
     rc[3] = p_off;
     rc[5] = dyn_lds32(p_off + rc[0]);
-    rc[6] = tid;
+    rc[6] = tid_x();
     rc[7] = wm_r0;
     pack_mid(wn_n0, lane, sm.x, sm.y, rc);
     bind_top(sm.z, (wn_n0 + g << 7) + ((lane & 3) >> 1 << 2), (g & 1) << 2 | g >> 1 & 3, (lane & 1) << 4, rc);

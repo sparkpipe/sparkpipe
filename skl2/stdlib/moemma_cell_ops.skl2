@@ -21,9 +21,8 @@ macro moemma_cell_load_w(IS_W1, w_cfg, gu_p) {
     ldgdepbar();
 }
 macro moemma_cell_quant_a(CHUNKS, a_src0, a_ok, sb, kt_idx) {
-    reg u32 ar_ = tid_x() >> 1;
     reg u32 ac_ = tid_x() & 1;
-    if (ar_ < CHUNKS * 16) {
+    if (tid_x() >> 1 < CHUNKS * 16) {
         reg u32x4 r0_;
         zero_uvec(r0_);
         reg u32x4 r1_;
@@ -33,7 +32,7 @@ macro moemma_cell_quant_a(CHUNKS, a_src0, a_ok, sb, kt_idx) {
             r0_ = ldg128_persist(ap_);
             r1_ = ldg128_persist(ptr_add(ap_, 16, 1));
         }
-        reg u32 am_ = ar_ & CHUNKS * 16 - 1;
+        reg u32 am_ = tid_x() >> 1 & CHUNKS * 16 - 1;
         qmma_quant_bf16x16_row(1, r0_, r1_, sb + (am_ << 5) + ((ac_ ^ am_ >> 2 & 1) << 4), sb + CHUNKS * 512
             + (am_ << 2), ac_);
     }
@@ -56,12 +55,11 @@ macro moemma_cell_load_wsm(IS_W1, w_smem, crd, sw, wlh) {
 macro moemma_cell_consume(CFG, w_smem, crd, acc) {
     reg u32 grp_ = crd.w >> 2;
     reg u32 a_r0_ = ((crd.w >> 3 & 1) << 3) + (crd.w & 7);
-    reg u32 a_col_ = crd.w >> 4 ^ a_r0_ >> 2 & 1;
     reg u32 sb0_ = crd.x + crd.y * ((CFG & 15) * 576);
     reg u32x4 af_[CFG & 15];
     reg u32 sa_[CFG & 15];
     unroll (m_ = 0..CFG & 15) {
-        af_[m_] = ldsm_x4(sb0_ + ((m_ << 4) + a_r0_ << 5) + (a_col_ << 4));
+        af_[m_] = ldsm_x4(sb0_ + ((m_ << 4) + a_r0_ << 5) + ((crd.w >> 4 ^ a_r0_ >> 2 & 1) << 4));
         sa_[m_] = lds32_addr(sb0_ + (CFG & 15) * 512 + ((m_ << 4) + grp_ + ((crd.w & 1) << 3) << 2));
     }
     reg u32x4 sw_;
@@ -93,9 +91,7 @@ macro moemma_cell_qmma_tail(CFG, w_smem, crd, kt_in, acc) {
     }
 }
 macro moemma_cell_qmma_run(CFG, w_smem, ptrs, crd, acc) {
-    reg u32 td_ = tid_x();
-    reg u32 ar_ = td_ >> 1;
-    reg u32 ac_ = td_ & 1;
+    reg u32 ar_ = tid_x() >> 1;
     reg u32 pr_ = crd[0] + ar_;
     reg u32 a_ok_ = ar_ < (CFG & 15) << 4 && pr_ < crd[1] ? 1 : 0;
     reg u32 sr_ = 0;
@@ -107,7 +103,7 @@ macro moemma_cell_qmma_run(CFG, w_smem, ptrs, crd, acc) {
             sr_ = pr_;
         }
     }
-    reg u64 a_src0_ = ptr_add(ptr_add(ptrs[2], sr_, crd[2] << 1), ac_ << 4, 2);
+    reg u64 a_src0_ = ptr_add(ptr_add(ptrs[2], sr_, crd[2] << 1), (tid_x() & 1) << 4, 2);
     for (ureg u32 ps_ = 0; ps_ < 2 && ps_ < crd[3]; ps_ += 1) {
         moemma_cell_load_w(CFG >> 4 & 1, pack_u32x4(crd[8], ps_, tid_x(), crd[9]), ptrs);
         moemma_cell_quant_a(CFG & 15, a_src0_, a_ok_, crd[7] + ps_ * ((CFG & 15) * 576), ps_);
@@ -132,7 +128,6 @@ macro moemma_cell_store_up(M_IDX, output_bf16, crd, bl, acc) {
     for (u32 is_hi = 0; is_hi < 2; is_hi += 1) {
         reg u32 pr = crd.x + (is_hi << 3);
         if (pr < crd.y) {
-            reg u64 dst_r = ptr_add(output_bf16, pr, crd.z << 1);
             unroll (h = 0..2) {
                 reg f32x4 gv = acc[(M_IDX << 2) + h];
                 reg f32x4 uv = acc[(M_IDX << 2) + 2 + h];
@@ -144,7 +139,7 @@ macro moemma_cell_store_up(M_IDX, output_bf16, crd, bl, acc) {
                 reg f32 by = u32_as_f32(bl[1]);
                 situ_exact_f32(bf16_lo(g_bf), bf16_lo(u_bf), bx, by, o0);
                 situ_exact_f32(bf16_hi(g_bf), bf16_hi(u_bf), bx, by, o1);
-                stg32(ptr_add(dst_r, crd.w + (h << 3), 2), pack_bf16x2(o0, o1));
+                stg32(ptr_add(ptr_add(output_bf16, pr, crd.z << 1), crd.w + (h << 3), 2), pack_bf16x2(o0, o1));
             }
         }
     }
@@ -153,11 +148,11 @@ macro moemma_cell_store_down(CFG, output_bf16, crd, acc) {
     for (u32 is_hi = 0; is_hi < 2; is_hi += 1) {
         reg u32 pr = crd.x + (is_hi << 3);
         if (pr < crd.y) {
-            reg u64 dst_r = ptr_add(output_bf16, pr, crd.z << 1);
             unroll (f = 0..4) {
                 reg f32x4 av = acc[((CFG & 15) << 2) + f];
                 reg u32 pk = is_hi == 0 ? pack_bf16x2(av.x, av.y) : pack_bf16x2(av.z, av.w);
-                moemma_store_pair_opt(CFG >> 4 & 1, ptr_add(dst_r, crd.w + (f << 3), 2), pk);
+                moemma_store_pair_opt(CFG >> 4 & 1, ptr_add(ptr_add(output_bf16, pr, crd.z << 1), crd.w + (f
+                    << 3), 2), pk);
             }
         }
     }
@@ -449,9 +444,8 @@ macro moemma_cell_skinny_loop(BATCH, ptrs, srow, crd, acc) {
         preexit();
         return;
     }
-    reg u32 lane = lane_id();
-    reg u32 sub = lane & 15;
-    reg u32 cell = (nb << 3) + (warp_id() << 1) + (lane >> 4);
+    reg u32 sub = lane_id() & 15;
+    reg u32 cell = (nb << 3) + (warp_id() << 1) + (lane_id() >> 4);
     reg u64 ptrs[2];
     seed_pair(ptr_add(ptr_add(weight, group, group_bytes), cell, 272), activation, ptrs);
     ureg u32 t_str = cells_param * 272;
@@ -479,21 +473,18 @@ macro moemma_cell_skinny_loop(BATCH, ptrs, srow, crd, acc) {
         global u16* output_bf16, u32 group_bytes, u32 k_tiles, u32 total_cells, u32 input_dim) {
     shared u32 s_out[256];
     acqbulk();
-    ureg u32 wid = warp_id();
-    reg u32 lane = lane_id();
-    reg u32 sub = lane & 15;
-    reg u32 half = lane >> 4;
-    ureg u32 cell = ctaid_x();
+    reg u32 sub = lane_id() & 15;
+    reg u32 half = lane_id() >> 4;
     ureg u32 t_str = total_cells * 272;
     for (ureg u32 pass = 0; pass < 2; pass += 1) {
-        reg u32 route = (pass << 3) + (wid << 1) + half;
+        reg u32 route = (pass << 3) + (warp_id() << 1) + half;
         reg u32 group;
         pull_word(route_expert, route, group);
         reg u32 srow[1];
         pull_word(route_packed_row, route, srow[0]);
         reg f32 acc[1];
         reg u64 ptrs[2];
-        seed_pair(ptr_add(ptr_add(weight, group, group_bytes), cell, 272), activation, ptrs);
+        seed_pair(ptr_add(ptr_add(weight, group, group_bytes), ctaid_x(), 272), activation, ptrs);
         ureg u32x8 rcrd;
         put_quad(t_str, 0, k_tiles, input_dim, rcrd);
         rcrd[4] = 1;
@@ -501,13 +492,13 @@ macro moemma_cell_skinny_loop(BATCH, ptrs, srow, crd, acc) {
         sts32(s_out, (route << 4) + sub, f32_to_bf16(acc[0]));
     }
     barrier();
-    if (wid == 0 && half == 0) {
+    if (warp_id() == 0 && half == 0) {
         reg f32 total = 0.0f;
         unroll (rt = 0..16) {
             total = fma(u32_as_f32(ldg32_persist(ptr_add(route_weight, rt, 4))), bf16_lo(lds32(s_out, (rt << 4)
                 + sub)), total);
         }
-        cast_half(output_bf16, (cell << 4) + sub, total);
+        cast_half(output_bf16, (ctaid_x() << 4) + sub, total);
     }
     preexit();
 }

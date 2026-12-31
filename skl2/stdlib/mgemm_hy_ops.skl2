@@ -125,9 +125,8 @@ macro mgemm_hy_st_row(CFG, rp, rcl, acc) {
     }
 }
 macro mgemm_hy_store(CFG, o_ptr, rcl, acc) {
-    reg u32 lane = lane_id();
-    reg u32 r0_ = rcl.x + (lane >> 2);
-    rcl.y += (lane & 3) << 1;
+    reg u32 r0_ = rcl.x + (lane_id() >> 2);
+    rcl.y += (lane_id() & 3) << 1;
     reg u32 st2 = rcl.w << 1;
     unroll (i_ = 0..CFG >> 8 & 255) {
         reg u32 rr_ = r0_ + (i_ << 4);

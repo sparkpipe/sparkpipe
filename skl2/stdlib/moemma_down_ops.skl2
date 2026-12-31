@@ -6,16 +6,14 @@ macro moemma_down_fp_issue(TILE_M, ptrs, crd) {
     reg u32 ac0 = crd_6 & 15;
     unroll (q = 0..TILE_M / 16) {
         reg u32 r = (crd_6 >> 4) + (q << 4);
-        reg u32 pr = crd[2] + r;
-        reg u32 ok = pr < crd[3] ? 1 : 0;
+        reg u32 ok = crd[2] + r < crd[3] ? 1 : 0;
         ldgsts128_z(crd[5] + (r << 8) + (ac0 >> 3 << 7) + ((ac0 & 7 ^ ((r & 1) << 2 | r >> 1 & 3)) << 4), ok
-            ? ptr_add(ptr_add(ptrs[1], pr, 256), ac0 << 3, 2) : ptrs[1], ok);
+            ? ptr_add(ptr_add(ptrs[1], crd[2] + r, 256), ac0 << 3, 2) : ptrs[1], ok);
     }
-    reg u32 bc0 = crd_6 & 7;
     unroll (q = 0..4) {
         reg u32 br = (crd_6 >> 3) + (q << 5);
-        ldgsts128_z(crd[5] + TILE_M * 256 + (br << 7) + ((bc0 ^ ((br & 1) << 2 | br >> 1 & 3)) << 4),
-            ptr_add(ptr_add(ptrs[0], crd[0] * crd[1] + crd[4] + br, 128), bc0, 16), 1);
+        ldgsts128_z(crd[5] + TILE_M * 256 + (br << 7) + ((crd_6 & 7 ^ ((br & 1) << 2 | br >> 1 & 3)) << 4),
+            ptr_add(ptr_add(ptrs[0], crd[0] * crd[1] + crd[4] + br, 128), crd_6 & 7, 16), 1);
     }
     ldgdepbar();
 }
@@ -75,13 +73,11 @@ macro moemma_bf_ping_ks(MF, NF, off_ab, acc) {
     }
 }
 macro moemma_bf_seq_ks(MF, NF, off_ab, acc) {
-    reg u32 swz_ = off_ab.w << 5;
-    reg u32 base_ = off_ab.x;
     reg u32x4 a_reg_[MF];
     unroll (i_ = 0..MF) {
-        a_reg_[i_] = ldsm_x4(base_ + (off_ab.y + (i_ << 11) ^ swz_));
+        a_reg_[i_] = ldsm_x4(off_ab.x + (off_ab.y + (i_ << 11) ^ off_ab.w << 5));
     }
-    reg u32x4 bc_ = ldsm_x4(base_ + (off_ab.z ^ swz_));
+    reg u32x4 bc_ = ldsm_x4(off_ab.x + (off_ab.z ^ off_ab.w << 5));
     unroll (jh_ = 0..NF / 2) {
         reg u32x4 bn_;
         zero_uvec(bn_);
@@ -202,9 +198,8 @@ macro moemma_gfn_next_fp(CFG, ptrs, st, t_st) {
 macro moemma_gfn_down_fin_store(SCFG, ptrs, st, acc) {
     ureg u64 sp_[2];
     seed_pair((SCFG & 256) != 0 ? ptrs[3] : ptrs[5], ptrs[5], sp_);
-    reg u32 sc_10 = lane_id();
     reg f32 sc01[2 * (SCFG & 15)];
-    reg u32 oc0 = (st[3] << 7) + st[18] + ((sc_10 & 3) << 1);
+    reg u32 oc0 = (st[3] << 7) + st[18] + ((lane_id() & 3) << 1);
     if constexpr ((SCFG >> 8 & 1) == 1) {
         reg u32 sb_ = st[0] * st[9] + st[11] + oc0;
         unroll (j = 0..SCFG & 15) {
@@ -218,7 +213,7 @@ macro moemma_gfn_down_fin_store(SCFG, ptrs, st, acc) {
     rc.w = oc0;
     rc[4] = st[20];
     unroll (i = 0..SCFG >> 4 & 15) {
-        rc.x = st[1] + st[17] + (i << 4) + (sc_10 >> 2);
+        rc.x = st[1] + st[17] + (i << 4) + (lane_id() >> 2);
         moemma_gfn_down_row((SCFG >> 8 & 1) << 8 | i << 4 | SCFG & 15, sp_[1], rc, sc01, acc);
     }
     unroll (k_ = 0..4) {

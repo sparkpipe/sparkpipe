@@ -51,11 +51,10 @@ macro mgemm_bf_step(NF_H, st_off, a_off, b_off, acc) {
 macro mgemm_kda_up_run(smem, aw_ptr, rcr, a_col_off, acc) {
     mgemm_zero_vec(4, acc);
     reg u32 sb = smem_base(smem);
-    reg u32 wid = warp_id();
     reg u32 a_off[1];
     reg u32x2 b_off;
     reg u32 bu_off[1];
-    qmma_init_foffs(0, 1, 2, 64, 64, wid >> 1 << 4, (wid & 1) << 5, lane_id(), a_off, b_off, bu_off);
+    qmma_init_foffs(0, 1, 2, 64, 64, warp_id() >> 1 << 4, (warp_id() & 1) << 5, lane_id(), a_off, b_off, bu_off);
     unroll (kt = 0..2) {
         reg u32 sk = sb + (kt << 14);
         unroll (q = 0..2) {

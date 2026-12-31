@@ -80,13 +80,11 @@ macro moemma_gfn_up_dots(CFG, ptrs, srow, u_crd, acc_ug) {
         moemma_gfn_up_dots_fp(CFG & 15, ptrs, srow, u_crd, acc_ug);
     }
     else {
-        ureg u32 eb_ = u_crd[2];
         ureg u32 hid_ = u_crd[3];
-        ureg u32 ch_ = u_crd[5];
         reg u64 u_wp[2];
-        seed_pair(ptr_add(ptrs[0], eb_ + ch_, hid_ << 1), ptrs[2], u_wp);
+        seed_pair(ptr_add(ptrs[0], u_crd[2] + u_crd[5], hid_ << 1), ptrs[2], u_wp);
         reg u64 g_wp[2];
-        seed_pair(ptr_add(ptrs[0], eb_ + u_crd[4] + ch_, hid_ << 1), ptrs[2], g_wp);
+        seed_pair(ptr_add(ptrs[0], u_crd[2] + u_crd[4] + u_crd[5], hid_ << 1), ptrs[2], g_wp);
         for (u32 c = u_crd[6]; c < hid_ >> 3; c += 32) {
             moemma_gfn_up_bf_col((CFG & 15) << 8 | 32, u_wp, srow, pack_u32x4(u_crd[7], hid_, c, 0), acc_ug);
             moemma_gfn_up_bf_col((CFG & 15) << 8 | 33, g_wp, srow, pack_u32x4(u_crd[7], hid_, c, 0), acc_ug);
@@ -94,16 +92,15 @@ macro moemma_gfn_up_dots(CFG, ptrs, srow, u_crd, acc_ug) {
     }
 }
 macro moemma_gfn_down_sdot_nv(ptrs, s_act, crd, out_dots) {
-    reg u32 ridx_ = crd[1];
     reg u32 ln_ = crd[2];
-    reg u64 sc_r = ptr_add(ptr_add(ptrs[1], crd[3], 4), ridx_, 8);
+    reg u64 sc_r = ptr_add(ptr_add(ptrs[1], crd[3], 4), crd[1], 8);
     reg f32 sc0 = 1.0f;
     reg f32 sc1 = 1.0f;
     reg f32 gsc = u32_as_f32(crd[4]);
     nvfp4_ue4m3_decode(ldg8_persist(ptr_add(sc_r, ln_ << 1, 1)), gsc, sc0);
     nvfp4_ue4m3_decode(ldg8_persist(ptr_add(sc_r, (ln_ << 1) + 1, 1)), gsc, sc1);
     reg u32x4 wv;
-    stream_vec(ptr_add(ptrs[0], ridx_, 64), ln_, wv);
+    stream_vec(ptr_add(ptrs[0], crd[1], 64), ln_, wv);
     unroll (r = 0..8) {
         if (r < crd[0]) {
             reg f32 v_ = 0.0f;
@@ -182,7 +179,7 @@ macro moemma_gfn_exp_range(FIXED_G5N, group_row_offset, hidden_in, u_out) {
     seed_trio(exp_w1, exp_s1, act, ptrs);
     for (ureg u32 base = er[1]; base < er[2]; base += 4) {
         ureg u32 cnt = er[2] - base < 4 ? er[2] - base : 4;
-        reg u32 srow[4];
+        reg u32x4 srow;
         reg f32 acc_ug[8];
         moemma_zero_flt(8, acc_ug);
         unroll (r = 0..4) {
@@ -276,11 +273,11 @@ macro moemma_gfn_sh_col_fp(SUB_R, ptrs, srow, crd, acc) {
     ureg u32 nvec = hid >> 4;
     ureg u32 c_pw = nvec + 7 >> 3;
     ureg u32 c_end = (wid + 1) * c_pw < nvec ? (wid + 1) * c_pw : nvec;
-    ureg u32 s_str = hid + 31 >> 5;
     reg u64 u_ws[3];
-    seed_trio(ptr_add(ptrs[0], crd_2, hid), ptr_add(ptrs[1], crd_2, s_str), ptrs[2], u_ws);
+    seed_trio(ptr_add(ptrs[0], crd_2, hid), ptr_add(ptrs[1], crd_2, hid + 31 >> 5), ptrs[2], u_ws);
     reg u64 g_ws[3];
-    seed_trio(ptr_add(ptrs[0], crd[1] + crd_2, hid), ptr_add(ptrs[1], crd[1] + crd_2, s_str), ptrs[2], g_ws);
+    seed_trio(ptr_add(ptrs[0], crd[1] + crd_2, hid), ptr_add(ptrs[1], crd[1] + crd_2, hid + 31 >> 5), ptrs[2],
+        g_ws);
     for (u32 c = wid * c_pw + crd[6]; c < c_end; c += 32) {
         moemma_gfn_up_fp_col(SUB_R << 8 | 32, u_ws, srow, pack_u32x4(crd[4], hid, c, 0), acc);
         moemma_gfn_up_fp_col(SUB_R << 8 | 33, g_ws, srow, pack_u32x4(crd[4], hid, c, 0), acc);
@@ -473,7 +470,6 @@ macro moemma_gfn_fin_load(CODE, ptrs, crd_in, out_w, out_s) {
 }
 macro moemma_gfn_fin_inter(IS_B1, inter_in, shared_inter_in, s_pk, s_inter) {
     reg u32 tid = tid_x();
-    ureg u32 row = IS_B1 == 1 ? 0 : ctaid_y();
     if constexpr (IS_B1 == 0) {
         barrier();
     }
@@ -486,9 +482,9 @@ macro moemma_gfn_fin_inter(IS_B1, inter_in, shared_inter_in, s_pk, s_inter) {
                 & 15, 16)));
         }
     }
-    reg u32 st = tid - 128;
-    if (st < 16) {
-        sts128(s_inter, 512 + (st << 2), ldg128_persist(ptr_add(ptr_add(shared_inter_in, row, 256), st, 16)));
+    if (tid - 128 < 16) {
+        sts128(s_inter, 512 + (tid - 128 << 2), ldg128_persist(ptr_add(ptr_add(shared_inter_in, IS_B1 == 1 ? 0
+            : ctaid_y(), 256), tid - 128, 16)));
     }
     barrier();
 }

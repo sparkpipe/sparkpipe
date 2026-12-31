@@ -142,26 +142,10 @@ macro idx_radix_item(TG_MODE, src, rcfg, out_vb) {
         }
     }
 }
-macro idx_warp_hist_add(valid, bkt, w_hist) {
-    reg u32 wid = warp_id();
-    reg u32 lane = lane_id();
-    reg u32 act = ballot(valid != 0);
-    while (act) {
-        reg u32 b = shfl_idx(bkt, ctz(act));
-        reg u32 same = ballot(valid && bkt == b);
-        if (lane == 0) {
-            reg u32 hi = (wid << 8) + b;
-            sts32(w_hist, hi, lds32(w_hist, hi) + popc(same));
-        }
-        act = act - same;
-    }
-}
 macro idx_radix_pass(TG_MODE, src, pcfg, w_hist, hs_sm) {
-    reg u32 tid = tid_x();
-    reg u32 lane = lane_id();
     ureg u32 shift = 24 - (pcfg[6] << 3);
     unroll (w_ = 0..2) {
-        sts128(w_hist, (w_ << 8) + tid << 2, pack_u32x4(0, 0, 0, 0));
+        sts128(w_hist, (w_ << 8) + tid_x() << 2, pack_u32x4(0, 0, 0, 0));
     }
     barrier();
     reg u32 rcfg[10];
@@ -171,17 +155,26 @@ macro idx_radix_pass(TG_MODE, src, pcfg, w_hist, hs_sm) {
     fill_high(pcfg[4], pfx_, msk_, shift, rcfg);
     rcfg[9] = pcfg[7];
     for (u32 base = pcfg.z; base < pcfg.w; base += 32) {
-        rcfg[8] = base + lane;
+        rcfg[8] = base + lane_id();
         reg u32 vb[2];
         idx_radix_item(TG_MODE, src, rcfg, vb);
-        idx_warp_hist_add(vb[0], vb[1], w_hist);
+        reg u32 act = ballot(vb[0] != 0);
+        while (act) {
+            reg u32 b = shfl_idx(vb[1], ctz(act));
+            reg u32 same = ballot(vb[0] && vb[1] == b);
+            if (lane_id() == 0) {
+                reg u32 hi = (warp_id() << 8) + b;
+                sts32(w_hist, hi, lds32(w_hist, hi) + popc(same));
+            }
+            act = act - same;
+        }
     }
     barrier();
     reg u32 c = 0;
     unroll (w_ = 0..8) {
-        c += lds32(w_hist, (w_ << 8) + tid);
+        c += lds32(w_hist, (w_ << 8) + tid_x());
     }
-    sts32(hs_sm, tid, c);
+    sts32(hs_sm, tid_x(), c);
     barrier();
     reg u32x4 bcfg;
     skinny_set_cr3(bcfg, shift, 0, pcfg[5]);

@@ -21,9 +21,8 @@ macro idx_view_check(index_view, vptrs, row, out_sv) {
     }
 }
 macro idx_wscore_kstep(USE_SMEM_Q, s_q, q_kslot, hk_cfg, acc) {
-    reg u32 lane = lane_id();
-    reg u32 grp = lane >> 2;
-    reg u32 pr = lane & 3;
+    reg u32 grp = lane_id() >> 2;
+    reg u32 pr = lane_id() & 3;
     for (ureg u32 st = 0; st < 8; st += 1) {
         reg u32 kb0 = 0;
         reg u32 kb1 = 0;
@@ -34,7 +33,8 @@ macro idx_wscore_kstep(USE_SMEM_Q, s_q, q_kslot, hk_cfg, acc) {
         reg u32x2 bv = pack_u32x2(kb0, kb1);
         unroll (ht = 0..2) {
             if constexpr (USE_SMEM_Q == 1) {
-                acc[ht] = hmma16816_bf16(lds128(s_q, ((hk_cfg.x + ht << 3) + st << 5) + lane << 2), bv, acc[ht]);
+                acc[ht] = hmma16816_bf16(lds128(s_q, ((hk_cfg.x + ht << 3) + st << 5) + lane_id() << 2), bv,
+                    acc[ht]);
             }
             else {
                 reg u64 top = ptr_add(q_kslot[0], ((hk_cfg.x + ht << 4) + grp) * 128 + (st << 4) + (pr << 1), 2);
@@ -46,9 +46,8 @@ macro idx_wscore_kstep(USE_SMEM_Q, s_q, q_kslot, hk_cfg, acc) {
     }
 }
 macro idx_wscore_acc_pair(hw_ptr, w_base, acc, out_lh) {
-    reg u32 grp = lane_id() >> 2;
     unroll (ht = 0..2) {
-        reg u32 wi_ = (w_base + ht << 4) + grp;
+        reg u32 wi_ = (w_base + ht << 4) + (lane_id() >> 2);
         reg f32 w0;
         read_real(hw_ptr, wi_, w0);
         reg f32 w1;
@@ -474,7 +473,6 @@ macro idx_score_setup(index_view, vptrs, fptrs, in_cfg, out_u) {
     global u32* selected, u32 rows, u32 window) {
     acqbulk();
     reg u32 row = ctaid_x();
-    reg u32 tid = tid_x();
     if (row >= rows) {
         preexit();
         return;
@@ -483,7 +481,7 @@ macro idx_score_setup(index_view, vptrs, fptrs, in_cfg, out_u) {
     pull_word(positions, row, pos);
     reg u32 start = pos + 1 > window ? pos + 1 - window : 0;
     reg u32 len = pos + 1 - start;
-    for (u32 i = tid; i < window; i += IDX_BLK256) {
+    for (u32 i = tid_x(); i < window; i += IDX_BLK256) {
         emit_word(selected, row * window + i, i < len ? start + i : 0xFFFFFFFF);
     }
     preexit();
@@ -583,7 +581,6 @@ macro idx_score_setup(index_view, vptrs, fptrs, in_cfg, out_u) {
         u32 group_recall, u32 index_topk) {
     acqbulk();
     reg u32 row = ctaid_x();
-    reg u32 tid = tid_x();
     if (row >= rows) {
         preexit();
         return;
@@ -592,15 +589,14 @@ macro idx_score_setup(index_view, vptrs, fptrs, in_cfg, out_u) {
     row_active_keys(row, seq_of_row, ctx_len, row_pos, bound);
     reg u32 pos;
     pull_word(row_pos, row, pos);
-    reg u32 own_g = pos >> 2;
     if (bound <= index_topk) {
-        for (u32 i = tid; i < index_topk; i += IDX_BLK256) {
+        for (u32 i = tid_x(); i < index_topk; i += IDX_BLK256) {
             emit_word(selected, row * index_topk + i, i < bound ? i : 0xFFFFFFFF);
         }
         preexit();
         return;
     }
-    for (u32 i = tid; i < index_topk; i += IDX_BLK256) {
+    for (u32 i = tid_x(); i < index_topk; i += IDX_BLK256) {
         reg u32 gi = i >> 2;
         reg u32 sub = i & 3;
         reg u32 val = 0xFFFFFFFF;
@@ -612,7 +608,7 @@ macro idx_score_setup(index_view, vptrs, fptrs, in_cfg, out_u) {
             }
         }
         else if (gi == group_recall) {
-            reg u32 t = (own_g << 2) + sub;
+            reg u32 t = (pos >> 2 << 2) + sub;
             if (t <= pos && t < bound) {
                 val = t;
             }

@@ -1,15 +1,13 @@
 import "stdlib/mem_tile_ops.skl2";
 import "stdlib/moemma_down_ops.skl2";
 macro moemma_glm_nvfp_smem(IS_W2, M, twl, ka) {
-    reg u32 av_ = twl.x & 15;
     unroll (u_ = 0..2) {
         reg u32 idx_ = twl.x + (u_ << 8);
-        reg u32 wr_ = idx_ >> 2;
-        ka[M + u_] = (M << 12) + (wr_ << 6) + ((idx_ & 3 ^ wr_ >> 1 & 3) << 4);
+        ka[M + u_] = (M << 12) + (idx_ >> 2 << 6) + ((idx_ & 3 ^ idx_ >> 2 >> 1 & 3) << 4);
     }
     unroll (i_ = 0..M) {
         reg u32 lr_ = (twl.x >> 4) + (i_ << 4);
-        ka[i_] = (lr_ << 8) + ((av_ & 8 | av_ & 7 ^ ((lr_ & 1) << 2 | lr_ >> 1 & 3)) << 4);
+        ka[i_] = (lr_ << 8) + ((twl.x & 15 & 8 | twl.x & 15 & 7 ^ ((lr_ & 1) << 2 | lr_ >> 1 & 3)) << 4);
         reg u32 ar_ = (i_ << 4) + (twl.z & 15);
         ka[M + 2 + i_] = (ar_ << 8) + ((twl.z >> 4 & 1 ^ ((ar_ & 1) << 2 | ar_ >> 1 & 3)) << 4);
     }
@@ -38,9 +36,8 @@ macro moemma_glm_nvfp_ptrs(M, ptrs, crd, ka, ab_p) {
     nvfp4_moe_init_a_ptrs(1, M, 4, crd[1], crd[2], tid_x() >> 4, tid_x() & 15, ptrs[2], ptrs[3], crd[4], ab_p, av_);
     unroll (u = 0..2) {
         reg u32 idx = tid_x() + (u << 8);
-        reg u32 wr = idx >> 2;
-        ab_p[M + u] = ptr_add(ptr_add(ptrs[0], crd[0] * 256 + (wr >> 6 << 7) + crd[3] + (wr & 63), crd[4] >> 1),
-            (idx & 3) << 4, 1);
+        ab_p[M + u] = ptr_add(ptr_add(ptrs[0], crd[0] * 256 + (idx >> 2 >> 6 << 7) + crd[3] + (idx >> 2 & 63),
+            crd[4] >> 1), (idx & 3) << 4, 1);
     }
     reg u32 sc_p_ = crd[4] >> 4;
     ab_p[M + 2] = ptr_add(ptrs[5], (crd[0] * 256 + crd[3] + ka[2 * M + 14]) * sc_p_, 1);
@@ -62,25 +59,23 @@ macro moemma_glm_nvfp_tile(CFG, ptrs, crd, ka) {
     reg f32x4 acc0[CFG & 15];
     reg f32x4 acc1[CFG & 15];
     moemma_nvfp_kloop((CFG >> 4 & 15) << 4 | CFG & 15, ab_p_, ka, acc0, acc1);
-    moemma_store_tile(3 << 16 | (CFG & 15) << 8 | 1, ptrs[4], pack_u32x4(crd[1] + (lane_id() >> 2), crd[2], crd[3]
-        + (warp_id() << 3) + ((lane_id() & 3) << 1), 128), acc1, acc0);
+    moemma_store_tile(3 << 16 | (CFG & 15) << 8 | 1, ptrs[4], pack_u32x4(crd[1] + (lane_id() >> 2), crd[2],
+        crd[3] + (warp_id() << 3) + ((lane_id() & 3) << 1), 128), acc1, acc0);
 }
 macro moemma_glm_nvfp_wide(CFG, ptrs, dim_0, dim_1) {
-    ureg u32 wid = warp_id();
     acqbulk();
     ureg u32 total_tiles = ldg32_persist(ptr_add(ptrs[6], dim_1, 4));
     reg u32 ka[24];
-    moemma_glm_nvfp_smem(0, 4, pack_u32x4(tid_x(), wid, lane_id(), 0), ka);
+    moemma_glm_nvfp_smem(0, 4, pack_u32x4(tid_x(), warp_id(), lane_id(), 0), ka);
     ptrs[5] = ptr_add(ptrs[1], dim_1, 4);
-    ureg u32 gdim = grid_x();
-    for (ureg u32 tile = ctaid_x(); tile < total_tiles; tile += gdim) {
+    for (ureg u32 tile = ctaid_x(); tile < total_tiles; tile += grid_x()) {
         reg u32 tv[4];
         moemma_tile_lookup(CFG & 31, ptrs[7], ptrs[6], pack_u32x4(dim_1, tile, 2, 0), tv);
         ureg u32 crd[5];
         put_quad(shfl_idx(tv[0], 0), shfl_idx(tv[1], 0), shfl_idx(tv[2], 0), shfl_idx(tv[3], 0) << 6, crd);
         crd[4] = dim_0;
         moemma_glm_nvfp_tile((CFG >> 8 & 15) << 4 | 4, ptrs, crd, ka);
-        if (tile + gdim < total_tiles) {
+        if (tile + grid_x() < total_tiles) {
             barrier();
         }
     }
@@ -104,27 +99,25 @@ macro moemma_glm_nvfp_wide(CFG, ptrs, dim_0, dim_1) {
     reg u32 ka[2 * MAX_M_TILES + 16];
     moemma_glm_nvfp_smem(0, MAX_M_TILES, pack_u32x4(tid_x(), warp_id(), lane_id(), 0), ka);
     ptrs[5] = ptr_add(s1, experts_in, 4);
-    reg u32 gdim = grid_x();
-    for (u32 tile = ctaid_x(); tile < total_tiles; tile += gdim) {
+    for (u32 tile = ctaid_x(); tile < total_tiles; tile += grid_x()) {
         reg u32 tv[4];
         moemma_tile_lookup(M_SHIFT, group_row_offset, tile_prefix, pack_u32x4(experts_in, tile, 2, 0), tv);
         reg u32 crd[5];
         put_quad(tv[0], tv[1], tv[2], tv[3] << 6, crd);
         crd[4] = hidden_in;
         moemma_glm_nvfp_tile(STAGES << 4 | MAX_M_TILES, ptrs, crd, ka);
-        if (tile + gdim < total_tiles) {
+        if (tile + grid_x() < total_tiles) {
             barrier();
         }
     }
     preexit();
 }
 macro moemma_glm_nvfp_store(M, out_bf16, crd, acc0, acc1) {
-    reg u32 lane = lane_id();
-    reg u32 col = (crd.z << 7) + (warp_id() << 4) + ((lane & 3) << 1);
+    reg u32 col = (crd.z << 7) + (warp_id() << 4) + ((lane_id() & 3) << 1);
     reg u32 st_opt = crd.w & 3;
     reg u32 n_sl = crd.w >> 2;
     unroll (m = 0..M) {
-        reg u32 r0 = crd.x + (m << 4) + (lane >> 2);
+        reg u32 r0 = crd.x + (m << 4) + (lane_id() >> 2);
         if (r0 < crd.y) {
             moemma_store_pair_opt(st_opt, ptr_add(ptr_add(out_bf16, r0, n_sl << 8), col, 2),
                 pack_bf16x2(acc0[m][0], acc0[m][1]));

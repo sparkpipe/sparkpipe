@@ -33,12 +33,11 @@ macro idx_q_rope_smem(s_q, qcfg_0, qcfg_2, fcfg, out_v) {
     }
 }
 macro idx_q_prep_head(qptrs, s_q, qcfg, fcfg, out_v) {
-    reg u32 lane = lane_id();
     reg f32 sq = 0.0f;
     reg u32x4 v;
     zero_uvec(v);
-    if (lane < qcfg.x) {
-        stream_vec(qptrs[0], warp_id() * qcfg.x + lane, v);
+    if (lane_id() < qcfg.x) {
+        stream_vec(qptrs[0], warp_id() * qcfg.x + lane_id(), v);
         unroll (k = 0..4) {
             reg f32 x0 = bf16_lo(v[k]);
             reg f32 x1 = bf16_hi(v[k]);
@@ -49,11 +48,10 @@ macro idx_q_prep_head(qptrs, s_q, qcfg, fcfg, out_v) {
     warp_sum_down(sq);
     reg f32 scale = 0.0f;
     rsqrt_exact_div(shfl_idx(sq, 0), u32_to_f32(qcfg.y), fcfg.z, scale);
-    reg u32 lane_a = lane_id();
     zero_uvec(out_v);
-    if (lane_a < qcfg.x) {
-        reg u32x4 wlo = ldg128_persist(ptr_add(qptrs[1], lane_a << 3, 4));
-        reg u32x4 whi = ldg128_persist(ptr_add(qptrs[1], (lane_a << 3) + 4, 4));
+    if (lane_id() < qcfg.x) {
+        reg u32x4 wlo = ldg128_persist(ptr_add(qptrs[1], lane_id() << 3, 4));
+        reg u32x4 whi = ldg128_persist(ptr_add(qptrs[1], (lane_id() << 3) + 4, 4));
         rq_set_quad(out_v, pack_bf16x2(bf16_lo(v.x) * scale * u32_as_f32(wlo.x), bf16_hi(v.x) * scale
             * u32_as_f32(wlo.y)), pack_bf16x2(bf16_lo(v.y) * scale * u32_as_f32(wlo.z), bf16_hi(v.y) * scale
                 * u32_as_f32(wlo.w)), pack_bf16x2(bf16_lo(v.z) * scale * u32_as_f32(whi.x), bf16_hi(v.z)
@@ -73,11 +71,10 @@ macro idx_q_prep_head(qptrs, s_q, qcfg, fcfg, out_v) {
         preexit();
         return;
     }
-    reg u32 wid = warp_id();
     reg u32 lane = lane_id();
     reg u32 d_v = d_dim >> 3;
     reg u64 src_row = ptr_add(index_qk, row * (Q_ONLY == 1 ? h_dim * d_v : (h_dim + 1) * d_v), 16);
-    if (wid < h_dim) {
+    if (warp_id() < h_dim) {
         if ((ctx_len[0] | ctx_len[1]) != 0) {
             ureg u32x4 bnds_;
             skinny_set_cr3(bnds_, row, index_ratio, index_blocks);
@@ -100,11 +97,11 @@ macro idx_q_prep_head(qptrs, s_q, qcfg, fcfg, out_v) {
         zero_uvec(normed);
         idx_q_prep_head(qptrs, s_q, qcfg, fcfg, normed);
         if (lane < d_v) {
-            emit_vec(index_query, (row * h_dim + wid) * d_v + lane, normed);
+            emit_vec(index_query, (row * h_dim + warp_id()) * d_v + lane, normed);
         }
     }
     else if constexpr (Q_ONLY == 0) {
-        if (wid == h_dim && lane < d_v) {
+        if (warp_id() == h_dim && lane < d_v) {
             emit_vec(index_key, row * d_v + lane, ldg128_stream(ptr_add(src_row, h_dim * d_v + lane, 16)));
         }
     }
@@ -221,20 +218,17 @@ macro idx_q_prep_head(qptrs, s_q, qcfg, fcfg, out_v) {
     reg u32 eq = 0;
     reg u32 keep = 0;
     u32_divmod(end_p, index_ratio, eq, keep);
-    reg u32 old_base = fq * index_ratio;
-    reg u32 new_base = eq * index_ratio;
     reg u32 tail_n = index_ratio - 1;
     reg u64 slot = ptr_add(tail, ldg32_persist(ptr_add(recurrent_slot, rl, 4)) * tail_n * d_dim, 2);
     for (u32 t = 0; t < tail_n; t += 1) {
         reg u32 val = 0;
         if (t < keep) {
-            reg u32 at = new_base + t;
-            if (at >= first) {
-                val = ldg16_stream(ptr_add(raw, ldg32_persist(ptr_add(seq_row_indices, beg + (at - first), 4))
-                    * d_dim + d, 2));
+            if (eq * index_ratio + t >= first) {
+                val = ldg16_stream(ptr_add(raw, ldg32_persist(ptr_add(seq_row_indices, beg + (eq * index_ratio
+                    + t - first), 4)) * d_dim + d, 2));
             }
             else {
-                val = ldg16_stream(ptr_add(slot, (at - old_base) * d_dim + d, 2));
+                val = ldg16_stream(ptr_add(slot, (eq * index_ratio + t - fq * index_ratio) * d_dim + d, 2));
             }
         }
         sts32(s_vals, t * d_dim + d, val);
@@ -252,7 +246,6 @@ macro idx_q_prep_head(qptrs, s_q, qcfg, fcfg, out_v) {
         preexit();
         return;
     }
-    reg u32 tid = tid_x();
     reg u32 seq = ldg32_persist(seq_of_row);
     reg u32 deg = param_u32(kv_view, 40);
     reg u32 rk = param_u32(kv_view, 44);
@@ -268,13 +261,13 @@ macro idx_q_prep_head(qptrs, s_q, qcfg, fcfg, out_v) {
         reg u32 ok = 0;
         kv_shard_slot_addr_gen(kv_view, seq, pos, page_slots, d_dim << 1, kptr, ok);
         if (ok) {
-            for (u32 c = tid; c < d_v; c += IDX_BLK256) {
+            for (u32 c = tid_x(); c < d_v; c += IDX_BLK256) {
                 emit_vec(dst, c, ldg128_stream(ptr_add(kptr, c, 16)));
             }
         }
     }
     else {
-        for (u32 c = tid; c < d_v; c += IDX_BLK256) {
+        for (u32 c = tid_x(); c < d_v; c += IDX_BLK256) {
             emit_vec(dst, c, pack_u32x4(0, 0, 0, 0));
         }
     }

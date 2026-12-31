@@ -63,16 +63,14 @@ const MMA_BLOCK = 128;
     reg u32 band = 0;
     reg u32 within = 0;
     u32_divmod(tile, BW * n_tiles, band, within);
-    reg u32 bfirst = band * BW;
-    reg u32 rem = m_tiles - bfirst;
-    reg u32 brows = rem < BW ? rem : BW;
+    reg u32 brows = m_tiles - band * BW < BW ? m_tiles - band * BW : BW;
     reg u32 rn = 0;
     reg u32 rm = 0;
     u32_divmod(within, brows, rn, rm);
     if ((band & 1) != 0) {
         rn = n_tiles - 1 - rn;
     }
-    seed_pair(bfirst + rm, rn, out_mn);
+    seed_pair(band * BW + rm, rn, out_mn);
 }
 macro mgemm_base_load(sb, a_ptr, b_ptr, tid, kt_kv) {
     if (tid < 64) {
@@ -81,9 +79,8 @@ macro mgemm_base_load(sb, a_ptr, b_ptr, tid, kt_kv) {
         ldgsts128_z(sb.x + (r << 5) + ((c ^ r & 1) << 4), ptr_add(a_ptr, r * kt_kv.y + kt_kv.x * 2 + c, 16), 1);
     }
     else {
-        reg u32 u = tid - 64;
-        reg u32 r = u >> 1;
-        reg u32 c = u & 1;
+        reg u32 r = tid - 64 >> 1;
+        reg u32 c = tid - 64 & 1;
         ldgsts128_z(sb.y + (r << 5) + ((c ^ r & 1) << 4), ptr_add(b_ptr, r * kt_kv.y + kt_kv.x * 2 + c, 16), 1);
     }
     ldgdepbar();
@@ -173,9 +170,8 @@ macro mgemm_exact_part(args, bx, out_p, out_df) {
             out_df[1] = fb_;
         }
     }
-    reg u32 po_ = ps_ * 24;
-    seed_pair(param_u64(args, po_), param_u64(args, po_ + 8), out_p);
-    out_df[0] = param_u32(args, po_ + 16);
+    seed_pair(param_u64(args, ps_ * 24), param_u64(args, ps_ * 24 + 8), out_p);
+    out_df[0] = param_u32(args, ps_ * 24 + 16);
 }
 macro mgemm_exact_dot(acc, wv, ar_ptr, ci) {
     unroll (h_ = 0..2) {

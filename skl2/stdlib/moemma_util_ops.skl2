@@ -231,11 +231,10 @@ macro moemma_qwen_tiles(CFG, group_row_offset, n_tiles, g, out_cnt) {
     out_cnt = (d_ + (CFG >> 8 & 255) - 1 >> (CFG & 31)) * n_tiles;
 }
 @export macro moemma_bf_init_act(CFG, ptrs, dim, a_sm, a_src) {
-    reg u32 c0_ = dim[6] & 7;
     reg u32 am_ = 0;
     unroll (q_ = 0..((CFG >> 8 & 15) << 2) / (CFG & 15)) {
         reg u32 r_ = (dim[6] >> 3) + q_ * ((CFG & 15) << 2);
-        a_sm[q_] = r_ << 7 | (c0_ ^ ((r_ & 1) << 2 | r_ >> 1 & 3)) << 4;
+        a_sm[q_] = r_ << 7 | (dim[6] & 7 ^ ((r_ & 1) << 2 | r_ >> 1 & 3)) << 4;
         reg u32 pr_ = dim[1] + r_;
         reg u32 sr_ = 0;
         if (pr_ < dim[2]) {
@@ -247,7 +246,7 @@ macro moemma_qwen_tiles(CFG, group_row_offset, n_tiles, g, out_cnt) {
                 sr_ = pr_;
             }
         }
-        a_src[q_] = ptr_add(ptr_add(ptrs[0], sr_, dim[4] << 1), c0_, 16);
+        a_src[q_] = ptr_add(ptr_add(ptrs[0], sr_, dim[4] << 1), dim[6] & 7, 16);
     }
     dim[7] = am_;
 }
