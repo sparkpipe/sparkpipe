@@ -159,21 +159,6 @@ macro mgemm_gqa_st_merged(ptrs, ui, rrs, out) {
         }
     }
 }
-macro mgemm_gqa_st_out(CHUNKED, ptrs, ui, rrs, out) {
-    if constexpr (CHUNKED == 1) {
-        reg u64 coff_ = u32_to_u64(ui[0]) * mul_wide_u32(ui[1], ui[2] * 130);
-        if (ui[6]) {
-            mgemm_gqa_st_part(0, ptr_add(ptrs[2], coff_ + mul_wide_u32(ui[4] * ui[2] + ui[3], 130) << 2, 1),
-                pack_f32x4(rrs[0], rrs[2], 0.0f, 0.0f), out);
-        }
-        if (ui[7]) {
-            mgemm_gqa_st_part(2, ptr_add(ptrs[2], coff_ + mul_wide_u32(ui[5] * ui[2] + ui[3], 130) << 2, 1),
-                pack_f32x4(rrs[1], rrs[3], 0.0f, 0.0f), out);
-        }
-    } else {
-        mgemm_gqa_st_merged(ptrs, ui, rrs, out);
-    }
-}
 @pdl @concept(attention) template kernel[64, 160] mgemm_gqa_pref_tpl<CHUNKED>(global u32* query_bf16,
     global u32* kv_prior, global u32* kv_cur, global u32* positions, global u32* gate_bf16, u32 s_row_begin,
         u32 s_rows, u32 s_prior_keys, u32 s_prior_off, u32 total_prior, u32 rows, u32 rank_heads, u32 q_first,
@@ -260,7 +245,19 @@ macro mgemm_gqa_st_out(CHUNKED, ptrs, ui, rrs, out) {
     reg u32 ui[8];
     rq_set_quad(ui, chunk_idx, rows, rank_heads, local_h);
     fill_high(rlo, rhi, vp[0], vp[1], ui);
-    mgemm_gqa_st_out(CHUNKED, op, ui, rrs, out);
+    if constexpr (CHUNKED == 1) {
+        reg u64 coff_ = u32_to_u64(ui[0]) * mul_wide_u32(ui[1], ui[2] * 130);
+        if (ui[6]) {
+            mgemm_gqa_st_part(0, ptr_add(op[2], coff_ + mul_wide_u32(ui[4] * ui[2] + ui[3], 130) << 2, 1),
+                pack_f32x4(rrs[0], rrs[2], 0.0f, 0.0f), out);
+        }
+        if (ui[7]) {
+            mgemm_gqa_st_part(2, ptr_add(op[2], coff_ + mul_wide_u32(ui[5] * ui[2] + ui[3], 130) << 2, 1),
+                pack_f32x4(rrs[1], rrs[3], 0.0f, 0.0f), out);
+        }
+    } else {
+        mgemm_gqa_st_merged(op, ui, rrs, out);
+    }
     preexit();
 }
 @pdl @concept(attention) template kernel[128, 40] mgemm_gqa_merge_tpl<M>(global f32* partials,

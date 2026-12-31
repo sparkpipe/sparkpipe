@@ -154,9 +154,7 @@ macro moe_nvfp_dn_route(desc, exp_i, wt, r, tot) {
             moe_nvfp_dn_route(desc, exp_i, wt, r, tot);
         }
     }
-    if (lane_id() == 0) {
-        sts32(s_out, warp_id(), tot);
-    }
+    sts_lane0(s_out, warp_id(), tot);
     barrier();
     if (tid_x() == 0) {
         reg f32 sum = 0.0f;

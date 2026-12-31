@@ -320,14 +320,6 @@ macro mgemm_qkv_st_cell(dst, r0, c, lim_so, gv) {
         }
     }
 }
-macro mgemm_qkv_store(CFG, dst, rc_base, lim_so, acc) {
-    unroll (i = 0..CFG >> 8 & 255) {
-        reg u32 r0 = rc_base.x + (i << 4);
-        unroll (j = 0..CFG & 255) {
-            mgemm_qkv_st_cell(dst, r0, rc_base.y + (j << 3), lim_so, acc[i * (CFG & 255) + j]);
-        }
-    }
-}
 @pdl @concept(linear) template kernel[THREADS, REGS] mgemm_qkv_idx_tpl<IS_FP8, TILE_M, THREADS, WARPS_M, REGS,
     K2>(global u32* act, global u8* qa_w, global f32* qa_s, u32 q_cnt, global u8* kva_w, global f32* kva_s,
         u32 kv_cnt, global u8* ik_w, global f32* ik_s, u32 with_ik, u32 ik_dim, global u32* proj_local,
@@ -389,8 +381,13 @@ macro mgemm_qkv_store(CFG, dst, rc_base, lim_so, acc) {
         fdims[4] = d_sel_1;
         mgemm_qkv_fp_pipe(TILE_M << 16 | TILE_M / WARPS_M / 16 << 8 | K2, aws, fdims, wmn, acc);
     }
-    mgemm_qkv_store(TILE_M / WARPS_M / 16 << 8 | K2, p_sel_2, pack_u32x2(row0 + wmn[0] + (lane_id() >> 2),
-        d_sel_0 + wmn[1] + ((lane_id() & 3) << 1)), pack_u32x4(rows, d_sel_1, d_sel_2, d_sel_3), acc);
+    unroll (i = 0..(TILE_M / WARPS_M / 16 << 8 | K2) >> 8 & 255) {
+        reg u32 r0 = row0 + wmn[0] + (lane_id() >> 2) + (i << 4);
+        unroll (j = 0..(TILE_M / WARPS_M / 16 << 8 | K2) & 255) {
+            mgemm_qkv_st_cell(p_sel_2, r0, d_sel_0 + wmn[1] + ((lane_id() & 3) << 1) + (j << 3), pack_u32x4(rows,
+                d_sel_1, d_sel_2, d_sel_3), acc[i * ((TILE_M / WARPS_M / 16 << 8 | K2) & 255) + j]);
+        }
+    }
     preexit();
 }
 @pdl @concept(linear) template kernel[256, REGS] mgemm_ling_md_tpl<TILE_M, TILE_N, WARPS_M, REGS, K3>(blob[112,

@@ -386,17 +386,14 @@ macro mgemm_qloop_fp(sc_grp, rv01, ab_src, lcfg, acc) {
         mgemm_qfppair_m(514, sc_grp, rv01, st_ab, acc);
     }
 }
-macro mgemm_qloop_init(lcfg, sc_out, sc_rv) {
-    seed_trio(0, 0, 0, sc_out);
-    unroll (z_ = 0..5) {
-        sc_out[3 + z_] = 0;
-        sc_rv[z_] = lcfg[18 + z_];
-    }
-}
 macro mgemm_qloop_pipe(CFG, sc_grp, ab_src, lcfg, acc) {
     reg u32x8 sc_out_;
     reg u32x8 sc_rv_;
-    mgemm_qloop_init(lcfg, sc_out_, sc_rv_);
+    seed_trio(0, 0, 0, sc_out_);
+    unroll (z_ = 0..5) {
+        sc_out_[3 + z_] = 0;
+        sc_rv_[z_] = lcfg[18 + z_];
+    }
     reg u32 sp_ = lcfg[24];
     reg u32 sc_ = lcfg[5];
     ureg u32 kt_ = 0;

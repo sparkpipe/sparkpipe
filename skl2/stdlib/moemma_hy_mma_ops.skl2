@@ -89,15 +89,6 @@ macro moemma_hy_consume_kt(CFG, sc_ab, sc_crd, acc0, acc1) {
             & 255) << 8 | CFG & 255, sc_ab, sc_crd, acc0, acc1);
     }
 }
-macro moemma_hy_kloop_prep(crd, ic, sc_crd) {
-    ic.x = 0;
-    unroll (k_ = 0..5) {
-        ic[1 + k_] = crd[k_];
-    }
-    unroll (k_ = 0..7) {
-        sc_crd[1 + k_] = crd[5 + k_];
-    }
-}
 macro moemma_hy_kloop(CFG, all_p, crd, acc0, acc1) {
     reg u64 sc_ab[2];
     seed_pair(all_p[((CFG >> 8 & 255) >> 4) + 3], all_p[((CFG >> 8 & 255) >> 4) + 4], sc_ab);
@@ -106,7 +97,13 @@ macro moemma_hy_kloop(CFG, all_p, crd, acc0, acc1) {
     ureg u32 kt = 0;
     reg u32x8 ic;
     reg u32 sc_crd[9];
-    moemma_hy_kloop_prep(crd, ic, sc_crd);
+    ic.x = 0;
+    unroll (k_ = 0..5) {
+        ic[1 + k_] = crd[k_];
+    }
+    unroll (k_ = 0..7) {
+        sc_crd[1 + k_] = crd[5 + k_];
+    }
     unroll (ps = 0..(CFG >> 26 & 3) - 1) {
         if (ps < crd[11]) {
             ic.x = sp_off;

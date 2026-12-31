@@ -161,9 +161,7 @@ macro idx_merge_collect(ptrs, tcfg, mrg_sm, s_wc, out_cnt) {
             reg u32 tp_[2];
             idx_merge_take(rp_, jb_ + tid_x(), tcfg, tp_);
             reg u32 bm_ = ballot(tp_[0] != 0);
-            if (lane_id() == 0) {
-                sts32(s_wc, wid, popc(bm_));
-            }
+            sts_lane0(s_wc, wid, popc(bm_));
             barrier();
             reg u32 wb_[2];
             idx_warp_cnt_scan(s_wc, wid, wb_);

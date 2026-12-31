@@ -74,15 +74,11 @@ macro mgemm_hy_st_row(CFG, rp, rcl, acc) {
 macro mgemm_hy_store(CFG, o_ptr, rcl, acc) {
     reg u32 r0_ = rcl.x + (lane_id() >> 2);
     rcl.y += (lane_id() & 3) << 1;
-    reg u32 st2 = rcl.w << 1;
     unroll (i_ = 0..CFG >> 8 & 255) {
-        reg u32 rr_ = r0_ + (i_ << 4);
-        if (rr_ < rcl.z) {
-            reg u64 rp0 = ptr_add(o_ptr, rr_, st2);
-            mgemm_hy_st_row(i_ * (CFG & 255) << 16 | CFG & 255, rp0, rcl, acc);
-            if (rr_ + 8 < rcl.z) {
-                reg u64 rp1 = ptr_add(rp0, 8, st2);
-                mgemm_hy_st_row(i_ * (CFG & 255) << 16 | 2 << 8 | CFG & 255, rp1, rcl, acc);
+        unroll (h_ = 0..2) {
+            if (r0_ + (i_ << 4) + (h_ << 3) < rcl.z) {
+                mgemm_hy_st_row(i_ * (CFG & 255) << 16 | h_ << 1 << 8 | CFG & 255, ptr_add(o_ptr, r0_ + (i_
+                    << 4) + (h_ << 3), rcl.w << 1), rcl, acc);
             }
         }
     }

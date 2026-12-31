@@ -156,17 +156,14 @@ macro moemma_glm_nvfp_tile(CFG, ptrs, crd) {
         reg u32 st_opt = stream_store & 3;
         unroll (m = 0..MAX_M_TILES) {
             reg u32 r0 = ctv[1] + (m << 4) + (lane_id() >> 2);
-            if (r0 < ctv[2]) {
-                moemma_store_pair_opt(st_opt, ptr_add(ptr_add(out_bf16, r0, n_tiles_slice << 8), col, 2),
-                    pack_bf16x2(acc0[m][0], acc0[m][1]));
-                moemma_store_pair_opt(st_opt, ptr_add(ptr_add(out_bf16, r0, n_tiles_slice << 8), col + 8, 2),
-                    pack_bf16x2(acc1[m][0], acc1[m][1]));
-            }
-            if (r0 + 8 < ctv[2]) {
-                moemma_store_pair_opt(st_opt, ptr_add(ptr_add(out_bf16, r0 + 8, n_tiles_slice << 8), col, 2),
-                    pack_bf16x2(acc0[m][2], acc0[m][3]));
-                moemma_store_pair_opt(st_opt, ptr_add(ptr_add(out_bf16, r0 + 8, n_tiles_slice << 8), col + 8, 2),
-                    pack_bf16x2(acc1[m][2], acc1[m][3]));
+            unroll (h_ = 0..2) {
+                if (r0 + (h_ << 3) < ctv[2]) {
+                    reg u64 rp_ = ptr_add(out_bf16, r0 + (h_ << 3), n_tiles_slice << 8);
+                    moemma_store_pair_opt(st_opt, ptr_add(rp_, col, 2), pack_bf16x2(acc0[m][h_ << 1],
+                        acc0[m][(h_ << 1) + 1]));
+                    moemma_store_pair_opt(st_opt, ptr_add(rp_, col + 8, 2), pack_bf16x2(acc1[m][h_ << 1],
+                        acc1[m][(h_ << 1) + 1]));
+                }
             }
         }
         unroll (k_ = 0..4) {
