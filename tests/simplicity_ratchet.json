@@ -99,33 +99,6 @@
       "assign_in_cond": 0,
       "goto_count": 0
     },
-    "skl2/kernels/indexer.skl2": {
-      "max_nesting": 4,
-      "max_cognitive": 49,
-      "max_params": 30,
-      "max_bool_ops": 3,
-      "max_ternary_depth": 2,
-      "assign_in_cond": 0,
-      "goto_count": 0
-    },
-    "skl2/kernels/mma_gemm.skl2": {
-      "max_nesting": 6,
-      "max_cognitive": 52,
-      "max_params": 28,
-      "max_bool_ops": 2,
-      "max_ternary_depth": 2,
-      "assign_in_cond": 0,
-      "goto_count": 0
-    },
-    "skl2/kernels/moe_mma.skl2": {
-      "max_nesting": 5,
-      "max_cognitive": 40,
-      "max_params": 38,
-      "max_bool_ops": 2,
-      "max_ternary_depth": 2,
-      "assign_in_cond": 0,
-      "goto_count": 0
-    },
     "skl2/kernels/norm_rope.skl2": {
       "max_nesting": 4,
       "max_cognitive": 21,

@@ -1,0 +1,303 @@
+import "stdlib/mem_tile_ops.skl2";
+import "stdlib/moemma_util_ops.skl2";
+@export macro moemma_ling_clamp(g_in, u_in, lw, flags, out_v) {
+    reg f32 sg_ = 0.0f;
+    silu_exact_f32(bf16_lo(f32_to_bf16(g_in)), sg_);
+    if ((flags & 1) != 0) {
+        sg_ = bf16_lo(f32_to_bf16(sg_));
+    }
+    reg f32 ov_ = minf(sg_, lw.x) * minf(maxf(bf16_lo(f32_to_bf16(u_in)), 0.0f - lw.x), lw.x);
+    if ((flags >> 1 & 1) != 0) {
+        ov_ = ov_ * lw.y;
+    }
+    out_v = ov_;
+}
+@export macro moemma_ling_row_wt(packed_w, row, flags, wt_out) {
+    wt_out = 1.0f;
+    if ((flags >> 1 & 1) != 0) {
+        read_real(packed_w, row, wt_out);
+    }
+}
+@export macro moemma_ling_store_cell(ptrs, crd, limit, gv, uv) {
+    unroll (e_ = 0..2) {
+        reg u32 rr_ = crd[0] + (e_ << 3);
+        if (rr_ < crd[1] && crd[2] < crd[3]) {
+            reg f32 wt_ = 1.0f;
+            moemma_ling_row_wt(ptrs[1], rr_, crd[4], wt_);
+            reg f32 v0_ = 0.0f;
+            reg f32 v1_ = 0.0f;
+            moemma_ling_clamp(gv[e_ * 2], uv[e_ * 2], pack_f32x4(limit, wt_, 0.0f, 0.0f), crd[4], v0_);
+            moemma_ling_clamp(gv[e_ * 2 + 1], uv[e_ * 2 + 1], pack_f32x4(limit, wt_, 0.0f, 0.0f), crd[4], v1_);
+            store_bf16_pair_tail(ptrs[0], rr_, crd[2], crd[3], v0_, v1_);
+        }
+    }
+}
+macro moemma_fp_b_mma(CFG, w01, sc, a_reg, part) {
+    unroll (j_ = 0..CFG & 15) {
+        reg u32x2 bf_ = cvt_e4m3x4_bf16x4(w01[2 * (CFG & 15)] == 0 ? prmt_i(w01[j_], w01[(CFG & 15) + j_],
+            0x5410) : prmt_i(w01[j_], w01[(CFG & 15) + j_], 0x7632));
+        if constexpr ((CFG >> 8 & 1) == 1) {
+            reg u32 sp_ = pack_bf16x2(sc[(CFG >> 9 & 1) * (CFG & 15) + j_], sc[(CFG >> 9 & 1) * (CFG & 15) + j_]);
+            bf_ = pack_u32x2(hmul2_bf16(bf_.x, sp_), hmul2_bf16(bf_.y, sp_));
+        }
+        unroll (i_ = 0..CFG >> 4 & 15) {
+            mma_acc(a_reg[i_], bf_, part[i_ * (CFG & 15) + j_]);
+        }
+    }
+}
+macro moemma_fp_lds_pair(NF, bo, sh, w01) {
+    w01[2 * NF] = sh;
+    unroll (j_ = 0..NF) {
+        reg u32 ad_ = bo + (j_ << 10);
+        w01[j_] = lds32_addr(ad_);
+        w01[NF + j_] = lds32_addr(ad_ + 8);
+    }
+}
+@export macro moemma_fp_ks_step(CFG, crd, sc01, acc0, acc1) {
+    reg u32x4 a_reg_[CFG >> 20 & 15];
+    unroll (i_ = 0..CFG >> 20 & 15) {
+        a_reg_[i_] = ldsm_x4(crd.x + (crd.y + (i_ << 12) ^ crd[4] << 5));
+    }
+    reg u32 bo_ = crd.x + (CFG & 0xFF00) + crd.z + ((crd[4] ^ crd.w) << 4);
+    reg u32 w01_[2 * (CFG >> 16 & 15) + 1];
+    moemma_fp_lds_pair(CFG >> 16 & 15, bo_, crd[5], w01_);
+    if constexpr ((CFG >> 26 & 1) == 1 && (CFG >> 24 & 1) == 1) {
+        reg u32 wb01_[2 * (CFG >> 16 & 15) + 1];
+        moemma_fp_lds_pair(CFG >> 16 & 15, bo_ + ((CFG & 255) << 7), crd[5], wb01_);
+        moemma_fp_b_mma(CFG >> 17 & 256 | (CFG >> 20 & 15) << 4 | CFG >> 16 & 15, w01_, sc01, a_reg_, acc0);
+        moemma_fp_b_mma(512 | (CFG >> 17 & 256 | (CFG >> 20 & 15) << 4 | CFG >> 16 & 15), wb01_, sc01, a_reg_,
+            acc1);
+    } else {
+        moemma_fp_b_mma(CFG >> 17 & 256 | (CFG >> 20 & 15) << 4 | CFG >> 16 & 15, w01_, sc01, a_reg_, acc0);
+        if constexpr ((CFG >> 26 & 1) == 1) {
+            moemma_fp_lds_pair(CFG >> 16 & 15, bo_ + ((CFG & 255) << 7), crd[5], w01_);
+            moemma_fp_b_mma(512 | (CFG >> 17 & 256 | (CFG >> 20 & 15) << 4 | CFG >> 16 & 15), w01_, sc01, a_reg_,
+                acc1);
+        }
+    }
+}
+macro moemma_fp_scale_chunk(CFG, sc_p, crd, acc) {
+    reg f32x4 pa_[(CFG >> 20 & 15) * (CFG >> 12 & 15)];
+    moemma_zero_vec((CFG >> 20 & 15) * (CFG >> 12 & 15), pa_);
+    reg f32 dmy_[1];
+    dmy_[0] = 1.0f;
+    reg u32x8 kc_;
+    put_quad(crd[0], crd[1] + ((CFG >> 16 & 15) << 12), crd[2], crd[3], kc_);
+    kc_[5] = crd[4];
+    unroll (ks_ = 0..8) {
+        kc_[4] = ks_;
+        moemma_fp_ks_step((CFG >> 20 & 15) << 20 | (CFG >> 12 & 15) << 16 | (CFG & 255) << 8, kc_, dmy_, pa_, pa_);
+    }
+    unroll (j_ = 0..CFG >> 12 & 15) {
+        reg f32 s01_0 = 0.0f;
+        reg f32 s01_1 = 0.0f;
+        if (crd[5] + (j_ << 3) < crd[6]) {
+            read_real(sc_p, (j_ << 3) * crd[7] + crd[8], s01_0);
+        }
+        if (crd[5] + (j_ << 3) + 1 < crd[6]) {
+            read_real(sc_p, ((j_ << 3) + 1) * crd[7] + crd[8], s01_1);
+        }
+        unroll (i_ = 0..CFG >> 20 & 15) {
+            reg f32x4 pv_ = pa_[i_ * (CFG >> 12 & 15) + j_];
+            reg f32x4 av_ = acc[((CFG >> 16 & 15) + i_) * (CFG >> 12 & 15) + j_];
+            acc[((CFG >> 16 & 15) + i_) * (CFG >> 12 & 15) + j_] = pack_f32x4(fma(pv_.x, s01_0, av_.x),
+                fma(pv_.y, s01_1, av_.y), fma(pv_.z, s01_0, av_.z), fma(pv_.w, s01_1, av_.w));
+        }
+    }
+}
+@export macro moemma_fp_scale_acc(CFG, sc_ab, crd, acc_a, acc_b) {
+    unroll (ch_ = 0..(CFG >> 16 & 15) / (CFG >> 12 & 15)) {
+        moemma_fp_scale_chunk((CFG >> 12 & 15) << 20 | ch_ * (CFG >> 12 & 15) << 16 | (CFG >> 8 & 15) << 12
+            | CFG & 255, sc_ab[0], crd, acc_a);
+    }
+    if constexpr ((CFG >> 20 & 1) == 1) {
+        unroll (ch_ = 0..(CFG >> 16 & 15) / (CFG >> 12 & 15)) {
+            moemma_fp_scale_chunk((CFG >> 12 & 15) << 20 | ch_ * (CFG >> 12 & 15) << 16 | (CFG >> 8 & 15) << 12
+                | (CFG & 255) + 32, sc_ab[1], crd, acc_b);
+        }
+    }
+}
+macro moemma_fp_up_init(CFG, ptrs, crd, a_src, b_src) {
+    reg u32 ar0_ = crd[4] >> 4;
+    reg u32 ac0_ = crd[4] & 15;
+    crd[11] = (ar0_ << 8) + (ac0_ >> 3 << 7) + ((ac0_ & 7 ^ ((ar0_ & 1) << 2 | ar0_ >> 1 & 3)) << 4);
+    unroll (q_ = 0..CFG & 15) {
+        a_src[q_] = ptr_add(ptr_add(ptrs[0], crd[15 + q_], crd[2] << 1), ac0_ << 3, 2);
+    }
+    reg u32 br0_ = crd[4] >> 3;
+    reg u32 bc0_ = crd[4] & 7;
+    crd[13] = 0;
+    crd[12] = ((CFG & 15) << 12) + (br0_ << 7) + ((bc0_ ^ ((br0_ & 1) << 2 | br0_ >> 1 & 3)) << 4);
+    if constexpr ((CFG >> 8 & 3) < 2) {
+        b_src[0] = ptr_add(ptr_add(ptrs[1], crd[0] * 256 + crd[1] + br0_, crd[2]), bc0_ << 4, 1);
+    } else {
+        unroll (q_ = 0..2) {
+            reg u32 br_ = br0_ + (q_ << 5);
+            reg u32 bok_ = crd[1] + br_ < crd[3] ? 1 : 0;
+            reg u32 er_ = crd[0] * crd[3] + crd[1] + (bok_ ? br_ : 0);
+            b_src[q_] = ptr_add(ptr_add(ptrs[1], er_, crd[2]), bc0_ << 4, 1);
+            b_src[2 + q_] = ptr_add(ptr_add(ptrs[2], er_, crd[2]), bc0_ << 4, 1);
+            crd[13] |= bok_ << q_;
+        }
+    }
+}
+macro moemma_fp_up_issue(CFG, a_src, b_src, crd, kt_st) {
+    unroll (q_ = 0..CFG & 15) {
+        ldgsts128_z(kt_st.y + crd[11] + (q_ << 12), ptr_add(a_src[q_], kt_st.x, 256), crd[14] >> q_ & 1);
+    }
+    if constexpr ((CFG >> 8 & 3) < 2) {
+        reg u64 bp_ = ptr_add(b_src[0], kt_st.x, 128);
+        unroll (q_ = 0..4) {
+            ldgsts128_z(kt_st.y + crd[12] + (q_ << 12), ptr_add(bp_, (q_ >> 1 << 7) + ((q_ & 1) << 5), crd[2]), 1);
+        }
+    } else {
+        unroll (q_ = 0..2) {
+            reg u32 bp_ = crd[13] >> q_ & 1;
+            ldgsts128_z(kt_st.y + crd[12] + (q_ << 12), ptr_add(b_src[q_], kt_st.x, 128), bp_);
+            ldgsts128_z(kt_st.y + crd[12] + (q_ << 12) + 8192, ptr_add(b_src[2 + q_], kt_st.x, 128), bp_);
+        }
+    }
+}
+macro moemma_fp_up_setup(MODE, ptrs, crd, sc_ab, sc_crd) {
+    reg u32 k_tiles_ = crd[2] >> 7;
+    reg u32 c0_ = crd[1] + crd[9] + ((crd[10] & 3) << 1);
+    sc_ab[0] = ptr_add(ptrs[3], crd[0] * (MODE < 2 ? 256 : crd[3]) + c0_, k_tiles_ << 2);
+    sc_ab[1] = MODE < 2 ? ptr_add(sc_ab[0], 128 * k_tiles_, 4) : ptr_add(ptrs[4], crd[0] * crd[3] + c0_,
+        k_tiles_ << 2);
+    put_quad(0, crd[5], crd[6], crd[7], sc_crd);
+    fill_high(crd[8], c0_, MODE < 2 ? 128 : crd[3], k_tiles_, sc_crd);
+}
+macro moemma_fp_up_prol(ICFG, STB, a_src, b_src, crd) {
+    reg u32 sp_ = 0;
+    moemma_fp_up_issue(ICFG, a_src, b_src, crd, pack_u32x2(0, 0));
+    ldgdepbar();
+    qmma_adv_stage(3, STB, sp_);
+    if (crd[2] >> 7 > 1) {
+        moemma_fp_up_issue(ICFG, a_src, b_src, crd, pack_u32x2(1, sp_));
+    }
+    ldgdepbar();
+    qmma_adv_stage(3, STB, sp_);
+    crd[10] = sp_;
+}
+macro moemma_fp_up_step_acc(CFG, sc_ab, sc_crd, acc_a, acc_b) {
+    moemma_fp_scale_acc(1 << 20 | (CFG & 15) / (CFG >> 8 & 15) << 16 | ((CFG & 15) / (CFG >> 8 & 15) == 4 ? 2
+        : (CFG & 15) / (CFG >> 8 & 15) * (CFG >> 8 & 15) <= 4 ? (CFG & 15) / (CFG >> 8 & 15) : 1) << 12 | (CFG
+            >> 8 & 15) << 8 | (CFG & 15) << 4, sc_ab, sc_crd, acc_a, acc_b);
+}
+macro moemma_fp_up_tile(CFG, ptrs, crd, acc_a, acc_b) {
+    reg u64 a_src_[CFG & 15];
+    reg u64 b_src_[4];
+    moemma_fp_up_init((CFG >> 12 & 3) << 8 | CFG & 15, ptrs, crd, a_src_, b_src_);
+    moemma_zero_vec((CFG & 15) / (CFG >> 8 & 15) * (CFG >> 8 & 15), acc_a);
+    moemma_zero_vec((CFG & 15) / (CFG >> 8 & 15) * (CFG >> 8 & 15), acc_b);
+    reg u64 sc_ab_[2];
+    reg u32 sc_crd_[9];
+    moemma_fp_up_setup(CFG >> 12 & 3, ptrs, crd, sc_ab_, sc_crd_);
+    reg u32 save_ln_ = crd[10];
+    moemma_fp_up_prol((CFG >> 12 & 3) << 8 | CFG & 15, ((CFG & 15) << 12) + 16384, a_src_, b_src_, crd);
+    reg u32 sp_off_ = crd[10];
+    crd[10] = save_ln_;
+    ureg u32 kt_ = 0;
+    while (kt_ + 2 < sc_crd_[7]) {
+        wait_one();
+        moemma_fp_up_issue((CFG >> 12 & 3) << 8 | CFG & 15, a_src_, b_src_, crd, pack_u32x2(kt_ + 2, sp_off_));
+        qmma_adv_stage(3, ((CFG & 15) << 12) + 16384, sp_off_);
+        ldgdepbar();
+        sc_crd_[8] = kt_;
+        moemma_fp_up_step_acc(CFG, sc_ab_, sc_crd_, acc_a, acc_b);
+        qmma_adv_stage(3, ((CFG & 15) << 12) + 16384, sc_crd_[0]);
+        kt_ += 1;
+    }
+    sc_crd_[8] = kt_;
+    unroll (dr_ = 0..2) {
+        if (sc_crd_[8] < sc_crd_[7]) {
+            depbar_le(1 - dr_);
+            barrier();
+            moemma_fp_up_step_acc(CFG, sc_ab_, sc_crd_, acc_a, acc_b);
+            qmma_adv_stage(3, ((CFG & 15) << 12) + 16384, sc_crd_[0]);
+            sc_crd_[8] += 1;
+        }
+    }
+    depbar_le(0);
+}
+@pdl @concept(moe) @export template kernel[MMOE_BLK256, REGS] moemma_fp_up_tpl<MODE, TILE_M, WARPS_M, M_SHIFT,
+    REGS>(global u8* w1, global f32* s1, if (MODE == 2) global u8* w3, if (MODE == 2) global f32* s3,
+        global u32* act, if (MODE == 2) global f32* packed_w, global u32* group_row_offset,
+            global u32* tile_prefix, global u32* route_src, global u32* out_ptr,
+                if (MODE == 2) u32 local_experts, if (MODE != 0) u32 k_dim_in, if (MODE == 1) u32 experts_in,
+                    if (MODE == 2) u32 n_dim_in, if (MODE == 2) u32 flags, if (MODE == 2) f32 limit) {
+    acqbulk();
+    reg u32 hid = G5N_HIDDEN;
+    reg u32 exps = G5N_EXPERTS;
+    reg u32 n_dim = 128;
+    if constexpr (MODE == 1) {
+        hid = k_dim_in;
+        exps = experts_in;
+    }
+    else if constexpr (MODE == 2) {
+        hid = k_dim_in;
+        exps = local_experts;
+        n_dim = n_dim_in;
+    }
+    reg u32 n_tiles = n_dim + 63 >> 6;
+    reg u32 total_tiles = ldg32_persist(ptr_add(tile_prefix, exps, 4));
+    reg u32 tid = tid_x();
+    reg u32 wid = warp_id();
+    reg u32 lane = lane_id();
+    reg u32 wm_r0 = (WARPS_M ? 0 : WARPS_M == 2 ? wid >> 2 : wid >> 1) * (TILE_M / WARPS_M);
+    reg u32 wn_n0 = (wid & 8 / WARPS_M - 1) * (64 / (8 / WARPS_M));
+    reg u32 gdim = grid_x();
+    reg u32 ar0_f = wm_r0 + (lane & 15);
+    reg u32 a_foff = (ar0_f << 8) + ((lane >> 4 & 1 ^ ((ar0_f & 1) << 2 | ar0_f >> 1 & 3)) << 4);
+    reg u32 g = lane >> 2;
+    reg u32 crd[15 + TILE_M / 16];
+    crd[2] = hid;
+    crd[3] = n_dim;
+    fill_high(tid, a_foff, (wn_n0 + g << 7) + ((lane & 3) >> 1 << 2), (g & 1) << 2 | g >> 1 & 3, crd);
+    crd[8] = (lane & 1) << 4;
+    crd[9] = wn_n0;
+    crd[10] = lane;
+    for (u32 tile = ctaid_x(); tile < total_tiles; tile += gdim) {
+        reg u32 tv[4];
+        moemma_tile_lookup(M_SHIFT, group_row_offset, tile_prefix, pack_u32x4(exps, tile, n_tiles, 0), tv);
+        seed_pair(tv[0], tv[3] << 6, crd);
+        crd[14] = 0;
+        unroll (q = 0..TILE_M / 16) {
+            reg u32 pr = tv[1] + (tid >> 4) + (q << 4);
+            crd[15 + q] = 0;
+            if (pr < tv[2]) {
+                pull_word(route_src, pr, crd[15 + q]);
+                crd[14] |= 1 << q;
+            }
+        }
+        reg f32x4 acc_a[TILE_M / WARPS_M / 16 * 1];
+        reg f32x4 acc_b[TILE_M / WARPS_M / 16 * 1];
+        reg u64 ptrs[5];
+        put_quad(act, w1, w1, s1, ptrs);
+        ptrs[4] = s1;
+        if constexpr (MODE < 2) {
+            moemma_fp_up_tile(MODE << 12 | WARPS_M << 8 | TILE_M / 16, ptrs, crd, acc_a, acc_b);
+            moemma_store_tile((MODE == 0 ? 2 : 3) << 16 | TILE_M / WARPS_M / 16 << 8 | 1, out_ptr,
+                pack_u32x4(tv[1] + wm_r0 + g, tv[2], crd[1] + wn_n0 + ((lane & 3) << 1), 128), acc_b, acc_a);
+        } else {
+            ptrs[2] = w3;
+            ptrs[4] = s3;
+            moemma_fp_up_tile(2 << 12 | WARPS_M << 8 | TILE_M / 16, ptrs, crd, acc_a, acc_b);
+            reg u64 sp[2];
+            seed_pair(out_ptr, packed_w, sp);
+            reg u32 sc[5];
+            sc[1] = tv[2];
+            sc[3] = n_dim;
+            sc[4] = flags;
+            unroll (i_ = 0..TILE_M / WARPS_M / 16) {
+                unroll (j_ = 0..1) {
+                    sc[0] = tv[1] + wm_r0 + (i_ << 4) + g;
+                    sc[2] = crd[1] + wn_n0 + (j_ << 3) + ((lane & 3) << 1);
+                    moemma_ling_store_cell(sp, sc, limit, acc_a[i_ * 1 + j_], acc_b[i_ * 1 + j_]);
+                }
+            }
+        }
+        sync_when(tile + gdim < total_tiles);
+    }
+    preexit();
+}

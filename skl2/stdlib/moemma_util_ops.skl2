@@ -1,0 +1,461 @@
+import "stdlib/mem_tile_ops.skl2";
+import "stdlib/codecs.skl2";
+import "stdlib/math.skl2";
+import "stdlib/mma.skl2";
+import "stdlib/nvfp_mma.skl2";
+const MMOE_BLK256 = 256;
+const MMOE_BLK128 = 128;
+const G5N_HIDDEN = 4096;
+const G5N_EXPERTS = 288;
+@export macro moemma_zero_flt(CNT, arr) {
+    if constexpr (CNT >= 1) {
+        arr[0] = 0.0f;
+        unroll (i_ = 1..CNT) {
+            arr[i_] = 0.0f;
+        }
+    }
+}
+@export macro moemma_zero_vec(CNT, arr) {
+    if constexpr (CNT >= 1) {
+        reg f32x4 zv_;
+        clear_fvec(zv_);
+        unroll (i_ = 0..CNT) {
+            arr[i_] = zv_;
+        }
+    }
+}
+@export macro moemma_lim_swiglu(HAS_WT, g_in, u_in, lw, out_v) {
+    reg f32 gc_ = minf(bf16_lo(f32_to_bf16(g_in)), lw.x);
+    reg f32 uc_ = minf(maxf(bf16_lo(f32_to_bf16(u_in)), 0.0f - lw.x), lw.x);
+    reg f32 sv_ = 0.0f;
+    silu_exact_f32(gc_, sv_);
+    if constexpr (HAS_WT == 1) {
+        out_v = sv_ * uc_ * lw.y;
+    } else {
+        out_v = sv_ * uc_;
+    }
+}
+@export macro moemma_act_pair(CLAMP, g_in, u_in, out_v) {
+    if constexpr (CLAMP == 1) {
+        moemma_lim_swiglu(0, g_in, u_in, pack_f32x4(10.0f, 1.0f, 0.0f, 0.0f), out_v);
+    } else {
+        reg f32 sv_ = 0.0f;
+        silu_exact_f32(bf16_lo(f32_to_bf16(g_in)), sv_);
+        out_v = sv_ * bf16_lo(f32_to_bf16(u_in));
+    }
+}
+@export macro moemma_store_pair_opt(st_opt, dst, val) {
+    if (st_opt) {
+        stg32_stream(dst, val);
+    } else {
+        stg32(dst, val);
+    }
+}
+macro moemma_store_act_hi(ACT, out_ptr, crd, gu) {
+    if constexpr (ACT == 4) {
+        reg f32 o0_ = 0.0f;
+        reg f32 o1_ = 0.0f;
+        silu_bf16_mul_f32(bf16_lo(f32_to_bf16(gu[0])), bf16_lo(f32_to_bf16(gu[2])), o0_);
+        silu_bf16_mul_f32(bf16_lo(f32_to_bf16(gu[1])), bf16_lo(f32_to_bf16(gu[3])), o1_);
+        store_bf16_pair_tail(out_ptr, crd[0], crd[2], crd[3], o0_, o1_);
+    }
+    else if constexpr (ACT == 5) {
+        reg f32 r0_ = maxf(bf16_lo(f32_to_bf16(gu[0])), 0.0f);
+        reg f32 r1_ = maxf(bf16_lo(f32_to_bf16(gu[1])), 0.0f);
+        store_bf16_pair_tail(out_ptr, crd[0], crd[2], crd[3], r0_ * r0_, r1_ * r1_);
+    } else {
+        store_bf16_pair_tail(out_ptr, crd[0], crd[2], crd[3], gu[0], gu[1]);
+    }
+}
+macro moemma_store_pair(ACT, out_ptr, pw, crd, gu) {
+    if (crd.x < crd.y && crd.z < crd.w) {
+        if constexpr (ACT == 1 || ACT == 3) {
+            reg f32 wt_ = 1.0f;
+            if constexpr (ACT == 1) {
+                read_real(pw, crd.x, wt_);
+            }
+            reg f32 s0_ = 0.0f;
+            reg f32 s1_ = 0.0f;
+            silu_exact_f32(bf16_lo(f32_to_bf16(gu.x)), s0_);
+            silu_exact_f32(bf16_lo(f32_to_bf16(gu.y)), s1_);
+            store_bf16_pair_tail(out_ptr, crd.x, crd.z, crd.w, s0_ * bf16_lo(f32_to_bf16(gu.z)) * wt_, s1_
+                * bf16_lo(f32_to_bf16(gu.w)) * wt_);
+        }
+        else if constexpr (ACT == 2) {
+            reg f32 v0_ = 0.0f;
+            reg f32 v1_ = 0.0f;
+            moemma_lim_swiglu(0, gu.x, gu.z, pack_f32x4(10.0f, 1.0f, 0.0f, 0.0f), v0_);
+            moemma_lim_swiglu(0, gu.y, gu.w, pack_f32x4(10.0f, 1.0f, 0.0f, 0.0f), v1_);
+            store_bf16_pair_tail(out_ptr, crd.x, crd.z, crd.w, v0_, v1_);
+        } else {
+            moemma_store_act_hi(ACT, out_ptr, crd, gu);
+        }
+    }
+}
+@export macro moemma_store_tile(CFG, out_ptr, crd, acc_g, acc_u) {
+    unroll (i_ = 0..CFG >> 8 & 15) {
+        unroll (j_ = 0..CFG & 15) {
+            reg f32x4 gv_ = acc_g[i_ * (CFG & 15) + j_];
+            reg f32x4 uv_ = acc_u[(CFG >> 16 & 15) >= 1 && (CFG >> 16 & 15) != 5 ? i_ * (CFG & 15) + j_ : 0];
+            unroll (h_ = 0..2) {
+                moemma_store_pair(CFG >> 16 & 15, out_ptr, out_ptr, pack_u32x4(crd.x + (i_ << 4) + (h_ << 3),
+                    crd.y, crd.z + (j_ << 3), crd.w), pack_f32x4(gv_[h_ << 1], gv_[(h_ << 1) + 1], uv_[h_ << 1],
+                        uv_[(h_ << 1) + 1]));
+            }
+        }
+    }
+}
+@export macro moemma_store_up_tile(CFG, ptrs, crd, acc_g, acc_u) {
+    unroll (i_ = 0..CFG >> 8 & 15) {
+        unroll (j_ = 0..CFG & 15) {
+            reg f32x4 gv_ = acc_g[i_ * (CFG & 15) + j_];
+            reg f32x4 uv_ = acc_u[i_ * (CFG & 15) + j_];
+            unroll (h_ = 0..2) {
+                moemma_store_pair(1, ptrs[0], ptrs[1], pack_u32x4(crd.x + (i_ << 4) + (h_ << 3), crd.y, crd.z
+                    + (j_ << 3), crd.w), pack_f32x4(gv_[h_ << 1], gv_[(h_ << 1) + 1], uv_[h_ << 1], uv_[(h_
+                        << 1) + 1]));
+            }
+        }
+    }
+}
+@export macro moemma_prefix_smem(s_prefix, group_row_offset, groups, tid) {
+    if (tid == 0) {
+        reg u32 sum_ = 0;
+        sts32(s_prefix, 0, 0);
+        for (u32 e_ = 0; e_ < groups; e_ += 1) {
+            reg u32 cnt_ = ldg32_persist(ptr_add(group_row_offset, e_ + 1, 4))
+                - ldg32_persist(ptr_add(group_row_offset, e_, 4));
+            sum_ += cnt_ + 3 >> 2;
+            sts32(s_prefix, e_ + 1, sum_);
+        }
+    }
+    barrier();
+}
+@export macro moemma_prefix_dyn(DIV_M, dyn_off, group_row_offset, groups, mul_n) {
+    if (tid_x() == 0) {
+        reg u32 sum_ = 0;
+        dyn_sts32(dyn_off, 0);
+        for (u32 e_ = 0; e_ < groups; e_ += 1) {
+            reg u32 cnt_ = ldg32_persist(ptr_add(group_row_offset, e_ + 1, 4))
+                - ldg32_persist(ptr_add(group_row_offset, e_, 4));
+            reg u32 mt_ = 0;
+            reg u32 rm_ = 0;
+            if constexpr (DIV_M == 16) {
+                mt_ = cnt_ + 15 >> 4;
+            }
+            else if constexpr (DIV_M == 32) {
+                mt_ = cnt_ + 31 >> 5;
+            }
+            else if constexpr (DIV_M == 64) {
+                mt_ = cnt_ + 63 >> 6;
+            } else {
+                u32_divmod(cnt_ + DIV_M - 1, DIV_M, mt_, rm_);
+            }
+            sum_ += mt_ * mul_n;
+            dyn_sts32(dyn_off + e_ + 1, sum_);
+        }
+    }
+    barrier();
+}
+macro moemma_prefix_find(MODE, arr, groups, key, out_exp) {
+    reg u32 lo_ = 0;
+    reg u32 hi_ = groups;
+    while (lo_ + 1 < hi_) {
+        reg u32 mid_ = lo_ + hi_ >> 1;
+        reg u32 pv_ = 0;
+        if constexpr (MODE == 0) {
+            pull_word(arr, mid_, pv_);
+        } else {
+            pv_ = lds32(arr, mid_);
+        }
+        if (pv_ <= key) {
+            lo_ = mid_;
+        } else {
+            hi_ = mid_;
+        }
+    }
+    out_exp = lo_;
+}
+@export macro moemma_prefix_find_dyn(off, groups, key, out_exp) {
+    reg u32 lo_ = 0;
+    reg u32 hi_ = groups;
+    while (lo_ + 1 < hi_) {
+        reg u32 mid_ = lo_ + hi_ >> 1;
+        if (dyn_lds32(off + mid_) <= key) {
+            lo_ = mid_;
+        } else {
+            hi_ = mid_;
+        }
+    }
+    out_exp = lo_;
+}
+@export macro moemma_rg_tile(s_prefix, group_row_offset, local_experts, cid, dv) {
+    moemma_prefix_find(1, s_prefix, local_experts, cid, dv[0]);
+    reg u32 e0_;
+    pull_word(group_row_offset, dv[0], e0_);
+    reg u32 e1_;
+    pull_word(group_row_offset, dv[0] + 1, e1_);
+    dv[1] = e0_ + (cid - lds32(s_prefix, dv[0]) << 2);
+    dv[2] = e1_ - dv[1] < 4 ? e1_ - dv[1] : 4;
+}
+@export macro moemma_tile_lookup(CFG, group_row_offset, tile_prefix, gtn, tv) {
+    moemma_prefix_find(CFG >> 8 & 1, tile_prefix, gtn.x, gtn.y, tv[0]);
+    reg u32 first_;
+    pull_word(group_row_offset, tv[0], first_);
+    pull_word(group_row_offset, tv[0] + 1, tv[2]);
+    reg u32 base_t_ = 0;
+    if constexpr ((CFG >> 8 & 1) == 1) {
+        base_t_ = lds32(tile_prefix, tv[0]);
+    } else {
+        pull_word(tile_prefix, tv[0], base_t_);
+    }
+    reg u32 mt_ = 0;
+    u32_divmod(gtn.y - base_t_, gtn.z, mt_, tv[3]);
+    tv[1] = first_ + (mt_ << (CFG & 31));
+}
+macro moemma_qwen_tiles(CFG, group_row_offset, n_tiles, g, out_cnt) {
+    reg u32 d_ = ldg32_persist(ptr_add(group_row_offset, g + 1, 4)) - ldg32_persist(ptr_add(group_row_offset, g,
+        4));
+    out_cnt = (d_ + (CFG >> 8 & 255) - 1 >> (CFG & 31)) * n_tiles;
+}
+@export macro moemma_bf_init_act(CFG, ptrs, dim, a_sm, a_src) {
+    reg u32 am_ = 0;
+    unroll (q_ = 0..((CFG >> 8 & 15) << 2) / (CFG & 15)) {
+        reg u32 r_ = (dim[6] >> 3) + q_ * ((CFG & 15) << 2);
+        a_sm[q_] = r_ << 7 | (dim[6] & 7 ^ ((r_ & 1) << 2 | r_ >> 1 & 3)) << 4;
+        reg u32 pr_ = dim[1] + r_;
+        reg u32 sr_ = 0;
+        if (pr_ < dim[2]) {
+            am_ |= 1 << q_;
+            if constexpr ((CFG >> 21 & 7 & 1) == 0) {
+                pull_word(ptrs[1], pr_, sr_);
+            } else {
+                sr_ = pr_;
+            }
+        }
+        a_src[q_] = ptr_add(ptr_add(ptrs[0], sr_, dim[4] << 1), dim[6] & 7, 16);
+    }
+    dim[7] = am_;
+}
+@export macro moemma_bf_init_wgt(CFG, ptrs, dim, b_sm, b_src) {
+    reg u32 r0_ = dim[6] >> 3;
+    reg u32 c0_ = dim[6] & 7;
+    dim[8] = 0;
+    unroll (q_ = 0..(1 + (CFG >> 20 & 1)) * ((CFG >> 4 & 15) << 2) / (CFG & 15)) {
+        reg u32 br_ = r0_ + q_ * ((CFG & 15) << 2);
+        b_sm[q_] = ((CFG >> 8 & 15) << 11) + (br_ << 7 | (c0_ ^ ((br_ & 1) << 2 | br_ >> 1 & 3)) << 4);
+        if constexpr ((CFG >> 21 & 7) >= 2) {
+            b_src[q_] = ptr_add(ptr_add(ptrs[2], dim[0] * 256 + ((CFG >> 20 & 1) == 1 && br_ >= (CFG >> 4
+                & 15) << 4 ? 128 : 0) + dim[3] + (br_ & 63), dim[4] << 1), c0_, 16);
+            dim[8] |= 1 << q_;
+        } else {
+            reg u32 is_u_ = (((CFG >> 20 & 1) << 12 | (CFG >> 4 & 15) << 4) >> 12 & 1) == 1 && br_ >= (((CFG
+                >> 20 & 1) << 12 | (CFG >> 4 & 15) << 4) & 4095) ? 1 : 0;
+            reg u32 gn_ = dim[3] + br_ - is_u_ * (((CFG >> 20 & 1) << 12 | (CFG >> 4 & 15) << 4) & 4095);
+            reg u64 wp_ = is_u_ ? ptrs[3] : ptrs[2];
+            if (gn_ < dim[5]) {
+                dim[8] |= 1 << q_;
+                b_src[q_] = ptr_add(ptr_add(wp_, dim[0] * dim[5] + gn_, dim[4] << 1), c0_, 16);
+            } else {
+                b_src[q_] = wp_;
+            }
+        }
+    }
+}
+macro moemma_bf_foffs(CFG, dim, a_off, b0_off, b1_off) {
+    qmma_init_foffs(CFG >> 24, (CFG >> 8 & 15) / (CFG >> 12 & 15), (CFG >> 4 & 15) * (CFG >> 12 & 15) / (CFG
+        & 15), (CFG >> 8 & 15) << 4, (CFG >> 4 & 15) << 4, dim[10] >> 16, dim[10] & 0xFFFF, dim[9], a_off,
+            b0_off, b1_off);
+}
+macro moemma_bf_finish_tile(CFG, ptrs, dim, acc_a, acc_b) {
+    reg u32x4 scrd_ = pack_u32x4(dim[1] + (dim[10] >> 16) + (dim[9] >> 2), dim[2], dim[3] + (dim[10] & 0xFFFF)
+        + ((dim[9] & 3) << 1), dim[5]);
+    if constexpr ((CFG >> 8 & 7) == 0) {
+        reg u64 sp_[2];
+        seed_pair(ptrs[5], ptrs[4], sp_);
+        moemma_store_up_tile(1 << 16 | (CFG >> 4 & 15) << 8 | CFG & 15, sp_, scrd_, acc_a, acc_b);
+    }
+    else if constexpr ((CFG >> 8 & 7) == 1) {
+        moemma_store_tile((CFG >> 4 & 15) << 8 | CFG & 15, ptrs[5], scrd_, acc_a, acc_b);
+    } else {
+        moemma_store_tile(((CFG >> 8 & 7) >= 4 ? 3 : 2) << 16 | (CFG >> 4 & 15) << 8 | CFG & 15, ptrs[5], scrd_,
+            acc_b, acc_a);
+    }
+}
+macro moemma_bf_pipe(MF, NH, CFG, ptrs, dim) {
+    reg u32 a_sm[(CFG >> 6 & 60) / (CFG & 15)];
+    reg u32 b_sm[((CFG >> 2 & 60) << (CFG >> 24)) / (CFG & 15)];
+    reg u64 a_src[(CFG >> 6 & 60) / (CFG & 15)];
+    reg u64 b_src[((CFG >> 2 & 60) << (CFG >> 24)) / (CFG & 15)];
+    moemma_bf_init_act(CFG, ptrs, dim, a_sm, a_src);
+    moemma_bf_init_wgt(CFG, ptrs, dim, b_sm, b_src);
+    reg u32 a_off[MF];
+    reg u32 b0_off[NH];
+    reg u32 b1_off[CFG >> 24 ? NH : 1];
+    moemma_bf_foffs(CFG, dim, a_off, b0_off, b1_off);
+    reg f32x4 acc_a[MF * NH * 2];
+    reg f32x4 acc_b[CFG >> 24 ? MF * NH * 2 : 1];
+    reg u32x4 a0_[MF];
+    reg u32x4 a1_[MF];
+    reg u32x4 bg0_[NH];
+    reg u32x4 bg1_[NH];
+    reg u32x4 bu0_[CFG >> 24 ? NH : 1];
+    reg u32x4 bu1_[CFG >> 24 ? NH : 1];
+    moemma_zero_vec(MF * NH * 2, acc_a);
+    moemma_zero_vec(CFG >> 24 ? MF * NH * 2 : 1, acc_b);
+    qmma_run_pipeline(CFG >> 16 & 15, CFG >> 24, MF, NH, (CFG >> 6 & 60) / (CFG & 15), ((CFG >> 2 & 60)
+        << (CFG >> 24)) / (CFG & 15), (CFG >> 8 & 15) + ((CFG >> 4 & 15) << (CFG >> 24)) << 11, dim[4] >> 6,
+            dim[11], a_sm, b_sm, a_src, b_src, dim[7], dim[8], a_off, b0_off, b1_off, a0_, a1_, bg0_, bg1_, bu0_,
+                bu1_, acc_a, acc_b);
+    moemma_bf_finish_tile((CFG >> 21 & 7) << 8 | MF << 4 | NH * 2, ptrs, dim, acc_a, acc_b);
+}
+macro moemma_bf_run_tile(CFG, ptrs, dim) {
+    moemma_bf_pipe((CFG >> 8 & 15) / (CFG >> 12 & 15), (CFG >> 4 & 15) * (CFG >> 12 & 15) / (CFG & 15), (CFG
+        >> 20 & 1) << 24 | CFG, ptrs, dim);
+}
+@pdl @concept(moe) @export template kernel[THREADS, REGS] moemma_qwen_bf_tpl<FUSED, TILE_M, TILE_N, THREADS,
+    WARPS_M, STAGES, USE_PREFIX, M_SHIFT, REGS>(global u32* w_gate, if (FUSED == 1) global u32* w_up,
+        global u32* act, if (FUSED == 1) global f32* packed_weight, global u32* group_row_offset,
+            if (FUSED == 1) global u32* source_row_map, global u32* out_ptr, u32 groups, u32 k_dim, u32 n_dim) {
+    shared u32 smem[STAGES * (TILE_M + (1 + FUSED) * TILE_N) * 32];
+    if constexpr (USE_PREFIX == 1) {
+        shared u32 prefix[257];
+    }
+    acqbulk();
+    reg u32 n_tiles = n_dim + TILE_N - 1 >> 6 + (TILE_N >> 7);
+    reg u32 total_tiles = 0;
+    if constexpr (USE_PREFIX == 1) {
+        reg u32 td = tid_x();
+        if (td < 32) {
+            reg u32 per_l = groups + 31 >> 5;
+            reg u32 own = 0;
+            for (u32 gi = 0; gi < per_l; gi += 1) {
+                reg u32 g0 = td * per_l + gi;
+                reg u32 c0_a = 0;
+                if (g0 < groups) {
+                    moemma_qwen_tiles(TILE_M << 8 | M_SHIFT, group_row_offset, n_tiles, g0, c0_a);
+                }
+                own += c0_a;
+            }
+            reg u32 run = own;
+            warp_prefix_u32(run, td);
+            reg u32 off_a = run - own;
+            for (u32 gi = 0; gi < per_l; gi += 1) {
+                reg u32 g_a = td * per_l + gi;
+                reg u32 c0_a = 0;
+                if (g_a < groups) {
+                    sts32(prefix, g_a, off_a);
+                    moemma_qwen_tiles(TILE_M << 8 | M_SHIFT, group_row_offset, n_tiles, g_a, c0_a);
+                    off_a += c0_a;
+                }
+            }
+            if (td == 31) {
+                sts32(prefix, groups, run);
+            }
+        }
+        barrier();
+        total_tiles = lds32(prefix, groups);
+    } else {
+        for (u32 g = 0; g < groups; g += 1) {
+            reg u32 c0 = 0;
+            moemma_qwen_tiles(TILE_M << 8 | M_SHIFT, group_row_offset, n_tiles, g, c0);
+            total_tiles += c0;
+        }
+    }
+    reg u64 ptrs[6];
+    put_quad(act, group_row_offset, w_gate, w_gate, ptrs);
+    ptrs[4] = group_row_offset;
+    ptrs[5] = out_ptr;
+    if constexpr (FUSED == 1) {
+        ptrs[1] = source_row_map;
+        ptrs[3] = w_up;
+        ptrs[4] = packed_weight;
+    }
+    reg u32 dim[12];
+    dim[4] = k_dim;
+    dim[5] = n_dim;
+    dim[6] = tid_x();
+    dim[9] = lane_id();
+    dim[10] = (warp_id() >> 2) * (TILE_M >> (WARPS_M >> 1)) << 16 | (warp_id() & 3) * (TILE_N >> 2);
+    dim[11] = smem_base(smem);
+    for (u32 tile = ctaid_x(); tile < total_tiles; tile += grid_x()) {
+        reg u32 tv[4];
+        put_quad(0, 0, 0, 0, tv);
+        if constexpr (USE_PREFIX == 1) {
+            moemma_tile_lookup(1 << 8 | M_SHIFT, group_row_offset, prefix, pack_u32x4(groups, tile, n_tiles, 0),
+                tv);
+        } else {
+            reg u32 off = 0;
+            reg u32 found = 0;
+            for (u32 g = 0; g < groups; g += 1) {
+                reg u32 f0 = ldg32_persist(ptr_add(group_row_offset, g, 4));
+                reg u32 e0 = ldg32_persist(ptr_add(group_row_offset, g + 1, 4));
+                reg u32 cnt = (e0 - f0 + TILE_M - 1 >> M_SHIFT) * n_tiles;
+                if (found == 0 && tile < off + cnt) {
+                    tv[0] = g;
+                    tv[2] = e0;
+                    found = 1;
+                    reg u32 mt = 0;
+                    u32_divmod(tile - off, n_tiles, mt, tv[3]);
+                    tv[1] = f0 + (mt << M_SHIFT);
+                }
+                off += cnt;
+            }
+        }
+        put_quad(tv[0], tv[1], tv[2], tv[3] * TILE_N, dim);
+        moemma_bf_run_tile(1 - FUSED << 21 | FUSED << 20 | STAGES << 16 | WARPS_M << 12 | TILE_M >> 4 << 8
+            | TILE_N >> 4 << 4 | THREADS >> 5, ptrs, dim);
+        barrier();
+    }
+    preexit();
+}
+@pdl @concept(moe) @export template kernel[THREADS, REGS] moemma_gfn_bf_up_tpl<FIXED_G5N, IS_SHARED, TILE_M,
+    THREADS, WARPS_M, M_SHIFT, REGS>(global u32* w1, global u32* act,
+        if (IS_SHARED == 0) global u32* group_row_offset, if (IS_SHARED == 0) global u32* tile_prefix,
+            if (IS_SHARED == 0) global u32* route_src, global u32* out_ptr, if (IS_SHARED == 1) u32 rows,
+                if (FIXED_G5N == 0) u32 hidden_in, if (FIXED_G5N == 0 && IS_SHARED == 0) u32 experts_in) {
+    acqbulk();
+    reg u32 tid = tid_x();
+    reg u32 wid = warp_id();
+    reg u32 lane = lane_id();
+    reg u32 wn_cnt = THREADS >> 5 >> (WARPS_M >> 1);
+    reg u32 wm_r0 = (wid >> 1 + (wn_cnt >> 2)) * (TILE_M >> (WARPS_M >> 1));
+    reg u32 wn_n0 = (wid & wn_cnt - 1) * (64 >> 1 + (wn_cnt >> 2));
+    reg u32 hid = G5N_HIDDEN;
+    if constexpr (FIXED_G5N == 0) {
+        hid = hidden_in;
+    }
+    reg u64 ptrs[6];
+    put_quad(act, act, w1, w1, ptrs);
+    ptrs[4] = act;
+    ptrs[5] = out_ptr;
+    reg u32 dim[12];
+    dim[4] = hid;
+    dim[5] = 128;
+    dim[6] = tid;
+    dim[9] = lane;
+    dim[10] = wm_r0 << 16 | wn_n0;
+    dim[11] = 0;
+    if constexpr (IS_SHARED == 1) {
+        put_quad(0, ctaid_y() * TILE_M, rows, ctaid_x() << 6, dim);
+        moemma_bf_run_tile((FIXED_G5N ? 3 : 5) << 21 | 1 << 20 | 3 << 16 | WARPS_M << 12 | TILE_M >> 4 << 8
+            | 4 << 4 | THREADS >> 5, ptrs, dim);
+    } else {
+        ptrs[1] = route_src;
+        reg u32 exps = G5N_EXPERTS;
+        if constexpr (FIXED_G5N == 0) {
+            exps = experts_in;
+        }
+        reg u32 total_tiles = ldg32_persist(ptr_add(tile_prefix, exps, 4));
+        reg u32 gdim = grid_x();
+        for (u32 tile = ctaid_x(); tile < total_tiles; tile += gdim) {
+            reg u32 tv[4];
+            moemma_tile_lookup(M_SHIFT, group_row_offset, tile_prefix, pack_u32x4(exps, tile, 2, 0), tv);
+            put_quad(tv[0], tv[1], tv[2], tv[3] << 6, dim);
+            moemma_bf_run_tile((FIXED_G5N ? 2 : 4) << 21 | 1 << 20 | 3 << 16 | WARPS_M << 12 | TILE_M >> 4 << 8
+                | 4 << 4 | THREADS >> 5, ptrs, dim);
+            sync_when(tile + gdim < total_tiles);
+        }
+    }
+    preexit();
+}
