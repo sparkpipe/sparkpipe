@@ -1,0 +1,61 @@
+{
+  "schema": "sparkpipe.qualification.dsv41_tp4_gb10_ab_receipt.v1",
+  "utc": "2026-12-31T19:40:00Z",
+  "hardware": "4x-gb10-1x100g",
+  "nodes": [
+    "spark0",
+    "spark1",
+    "spark2",
+    "spark3"
+  ],
+  "backend": "nvrm",
+  "kernel_provider": "skl2",
+  "hardware_fixes_verified": {
+    "nvrm_gb10_os_desc_atomic_handle": "PASS (eliminated NVRM status=0x57 on GB10 >24 GiB StagePack imports)",
+    "skl2_mesh_hybrid_wqe_shift_inline_seg": "PASS (saved c0_=carry_io before lane-31 carry overwrite; eliminated IBV_WC_LOC_LEN_ERR opcode=1 status=1 vendor=104 on 8B ALL_REDUCE_MAX_U64)",
+    "sp3264_n2_b5_engram_kv_local_rdma_staging": "PASS (omitting s->engram_kv_local staging faults at dsv41_flash_stage_engram.h:236 status=17 because DfHostMap lies outside weightd RDMA MR; staged via 2x SparkGpuMemcpyAsync + SparkGpuStreamSynchronize)"
+  },
+  "stage_layer_marks_profile_b1": {
+    "waves": 16,
+    "layers": 40,
+    "gpu_span_ms_eager": 29.3,
+    "gpu_span_ms_graph": 26.46,
+    "regular_layer_gpu_ms_mean": 0.58,
+    "roce_round_ms_per_layer": 0.1,
+    "outliers_ms": {
+      "layer0_plus_wave_prep_gpu_ms": 3.8,
+      "layer1_engram0_gpu_ms": 2.0,
+      "layer14_engram1_gpu_ms": 1.7
+    },
+    "active_bytes_read_per_rank_b1": 3852000000,
+    "sustained_lpddr5x_bw_pct_regular_layers": 91.8
+  },
+  "baseline_nvrmfix": {
+    "cold_boot_s": 18.241,
+    "b1_short_median_tok_s": 37.666,
+    "b1_short_best_tok_s": 37.72,
+    "itl_p50_ms": 26.112,
+    "itl_p99_ms": 29.077,
+    "b4_aggregate_tok_s": 91.73,
+    "b8_aggregate_tok_s": 145.22
+  },
+  "hillclimbed_async_engram": {
+    "cold_boot_s": 18.209,
+    "b1_short_best_tok_s": 37.798,
+    "b1_short_median_tok_s": 37.261,
+    "b1_long_ctx": 32501,
+    "b1_long_tok_s": 35.339,
+    "itl_p50_ms": 26.677,
+    "itl_p99_ms": 28.728,
+    "b4_aggregate_tok_s": 92.69,
+    "b8_aggregate_tok_s": 137.18,
+    "b16_aggregate_tok_s": 184.29,
+    "b8_long_ctx": 45606,
+    "b8_long_tok_s": 152.91,
+    "prefill_11k_tokens": 11532,
+    "prefill_11k_tok_s": 4752.91,
+    "prefill_45k_tokens": 45592,
+    "prefill_45k_tok_s": 6001.89,
+    "warm_11k_ttft_ms": 245.7
+  }
+}

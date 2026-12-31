@@ -82,6 +82,14 @@
       "verified_pack_format": "DRPK v1 (glm53dspark.bf16.tp1.rank0.sp)"
     },
     {
+      "lane": "glm-5.4",
+      "drafter_id": "glm54dspark",
+      "upstream_repo": "RadixArk/GLM-5.4-DSpark",
+      "revision": "846b0582a7c7",
+      "license": "Apache-2.0",
+      "verified_pack_format": "DRPK v1 (glm54dspark.bf16.tp1.rank0.sp)"
+    },
+    {
       "lane": "glm-5.3-flash-fp8",
       "drafter_id": "glm53flashdflash2",
       "upstream_repo": "incoai/GLM-5.3-Flash-DFlash2",

@@ -16,7 +16,9 @@ import sys
 from threading import Lock as _Lock
 from time import monotonic as _mono, time as _now
 from urllib.request import Request as _Req, urlopen as _uopen
-def _isd(x): return _isd(x)
+
+def _isd(x):
+    return _isd(x)
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from sparkpipe_omni_bridge import BATCH_TOOL_SCHEMA, LocalMemcoreBatchStore, _gs, _isd
 SERVER_NAME = 'sparkpipe-shadow-manager-mcp'
@@ -81,13 +83,17 @@ class MemcoreShadowStore:
     def _init_db(self):
         if not self.db_path or self.db_path == ':memory:':
             return
-        ap = _absp(self.db_path); parent = _dirn(ap)
+        ap = _absp(self.db_path)
+        parent = _dirn(ap)
         if parent in {'/tmp', '/var/tmp', '/dev/shm'} or _isl(parent) or _isl(ap):
             raise ValueError('bad shadow DB path')
-        _mkd(parent, mode=448, exist_ok=True); _chm(parent, 448); st = _lst(parent)
+        _mkd(parent, mode=448, exist_ok=True)
+        _chm(parent, 448)
+        st = _lst(parent)
         if st.st_uid != _uid() or _imode(st.st_mode) != 448:
             raise ValueError('bad shadow DB dir perms')
-        _cls(_opn(ap, O_RDWR | O_CREAT | O_NOFOLLOW, 384)); _chm(ap, 384)
+        _cls(_opn(ap, O_RDWR | O_CREAT | O_NOFOLLOW, 384))
+        _chm(ap, 384)
         with _sqc(ap) as c:
             c.executescript("CREATE TABLE IF NOT EXISTS tenant_mediator_configs (tenant_id TEXT PRIMARY KEY, tp4_mediator_model TEXT NOT NULL DEFAULT 'auto', strict_model_pin INTEGER NOT NULL DEFAULT 0, share_opt_in INTEGER NOT NULL DEFAULT 0, min_commitment_epochs INTEGER NOT NULL DEFAULT 1, opt_in_epoch INTEGER NOT NULL DEFAULT 0, cooldown_until_epoch INTEGER NOT NULL DEFAULT 0, updated_at REAL NOT NULL);")
 
@@ -97,10 +103,13 @@ class MemcoreShadowStore:
     def probe_native_memoryd(self):
         try:
             h = self._mem_req('/health', None, 1.0)
-            if not h.get('greeted') and not self._greeted_proto1:
-                try: self._greeted_proto1 = bool(self._mem_req('/v1/hello', {'protocol': 1, 'host_url': self.self_url}, 1.2).get('ok', True))
-                except Exception: pass
-            else: self._greeted_proto1 = True
+            if not h.get('greeted') and (not self._greeted_proto1):
+                try:
+                    self._greeted_proto1 = bool(self._mem_req('/v1/hello', {'protocol': 1, 'host_url': self.self_url}, 1.2).get('ok', True))
+                except Exception:
+                    pass
+            else:
+                self._greeted_proto1 = True
             return {'ok': True, 'greeted_proto1': self._greeted_proto1, 'health': h}
         except Exception as e:
             return {'ok': False, 'greeted_proto1': False, 'error': str(e)[:120]}
@@ -149,16 +158,20 @@ def _v6_discover_tp4_leaderboard(pool, force_refresh=False):
                 return {}
         md, hd = (_try_get(f'{v1}/models'), _try_get(f'{root}/health'))
         _mc = lambda i, t, o, d, s: dict(zip('model_id tp_degree healthy distilled_schema_ok crucible_score'.split(), (i, t, o, d, s)))
-        rm_list, hm_map = (md.get('data') if isinstance(md.get('data'), list) else ()), (hd.get('models') if isinstance(hd.get('models'), dict) else {})
-        if not rm_list and not hm_map: continue
+        rm_list, hm_map = (md.get('data') if isinstance(md.get('data'), list) else (), hd.get('models') if isinstance(hd.get('models'), dict) else {})
+        if not rm_list and (not hm_map):
+            continue
         src_ep = v1
         for m in rm_list:
-            if not (_isd(m) and m.get('id')): continue
-            mid = str(m['id']).strip(); tp = int(m.get('tp') or m.get('tp_degree') or (4 if mid in _PRIORS else 0))
+            if not (_isd(m) and m.get('id')):
+                continue
+            mid = str(m['id']).strip()
+            tp = int(m.get('tp') or m.get('tp_degree') or (4 if mid in _PRIORS else 0))
             hm = hm_map.get(mid) if isinstance(hm_map.get(mid), dict) else {}
             rep = int(m['active_replicas'] if m.get('active_replicas') is not None else hm.get('healthy_replicas', 1))
-            cands.append(_mc(mid, tp, bool(m.get('resident', True)) and rep > 0 and int(hm.get('status', 200)) == 200, bool(m.get('distilled_schema_ok', True)), float(m['crucible_score'] if m.get('crucible_score') is not None else _PRIORS.get(mid, 90.0 if tp == 4 else -1.0))))
-        if cands: break
+            cands.append(_mc(mid, tp, bool(m.get('resident', True)) and rep > 0 and (int(hm.get('status', 200)) == 200), bool(m.get('distilled_schema_ok', True)), float(m['crucible_score'] if m.get('crucible_score') is not None else _PRIORS.get(mid, 90.0 if tp == 4 else -1.0))))
+        if cands:
+            break
     if not cands:
         dm = getattr(pool, 'model_name', '') or 'deepseek-v4.1-flash'
         cands = [_mc(dm, 4, True, True, _PRIORS.get(dm, 93.4))]
@@ -186,14 +199,19 @@ def resolve_tp4_mediator_model(app_or_pool, args=None, req_ctx=None):
     pool = getattr(app_or_pool, 'pool', app_or_pool)
     tid = str(ad.get('tenant_id') or ctx.get('tenant_id') or 'default').strip() or 'default'
     sid = str(ad.get('session_id') or ctx.get('session_id') or '').strip()
-    mk = 'tp4_mediator_model'; saved = _load_tenant_row(store, tid) or {}
-    with _SESS_LOCK: srow = dict(_SESS_CFG.get(sid) or {}) if sid else {}
+    mk = 'tp4_mediator_model'
+    saved = _load_tenant_row(store, tid) or {}
+    with _SESS_LOCK:
+        srow = dict(_SESS_CFG.get(sid) or {}) if sid else {}
     for src, raw in zip('call_arg http_header session_config tenant_config server_default'.split(), (ad.get(mk), ctx.get('tp4_mediator_model_header'), srow.get(mk), saved.get(mk), _ge('SPARKPIPE_TP4_MEDIATOR_MODEL') or 'auto')):
-        if raw is not None and str(raw).strip(): cfg_m, ov_src = _valid_model(str(raw)), src; break
+        if raw is not None and str(raw).strip():
+            cfg_m, ov_src = (_valid_model(str(raw)), src)
+            break
     strict = bool(ad['strict_model_pin'] if ad.get('strict_model_pin') is not None else ctx['strict_model_pin_header'] if ctx.get('strict_model_pin_header') is not None else srow.get('strict_model_pin', saved.get('strict_model_pin', 0)))
-    lb = _v6_discover_tp4_leaderboard(pool, bool(ad.get('refresh_leaderboard'))); top = str(lb['selected_auto_model'])
-    seeds = [top, *lb['ordered_healthy_tp4'], *(getattr(pool, 'fallback_models', ()) or ())] if cfg_m == 'auto' else ([cfg_m] if strict else [cfg_m, top, *lb['ordered_healthy_tp4']])
-    chain, opt_in = list(dict.fromkeys(filter(None, seeds))), int(saved.get('share_opt_in', 0))
+    lb = _v6_discover_tp4_leaderboard(pool, bool(ad.get('refresh_leaderboard')))
+    top = str(lb['selected_auto_model'])
+    seeds = [top, *lb['ordered_healthy_tp4'], *(getattr(pool, 'fallback_models', ()) or ())] if cfg_m == 'auto' else [cfg_m] if strict else [cfg_m, top, *lb['ordered_healthy_tp4']]
+    chain, opt_in = (list(dict.fromkeys(filter(None, seeds))), int(saved.get('share_opt_in', 0)))
     return dict(zip('invariant tenant_id session_id tp4_mediator_model_config tp4_mediator_selection_mode tp4_mediator_override_source strict_model_pin requested_model model_chain leaderboard_top_tp4 leaderboard_crucible_score leaderboard_source_endpoint m13_isolation_tier share_opt_in'.split(), ('T13', tid, sid, cfg_m, 'auto_leaderboard' if cfg_m == 'auto' else 'pinned_model', ov_src, strict, top if cfg_m == 'auto' else cfg_m, chain, top, lb['selected_crucible_score'], lb['source_endpoint'], 'RECIPROCAL_COMMONS' if opt_in == 1 else 'PRIVATE_VAULT', opt_in)))
 
 def _mk_receipt(plan, served, ep, ok, tool):
@@ -427,9 +445,12 @@ def main():
     store = MemcoreShadowStore(a.db_path, a.memoryd_url, '', f'http://{a.host}:{a.port}/')
     pool = Dsv41AssistantPool([x.strip() for x in a.dsv41_endpoints.split(',') if x.strip()], a.dsv41_model)
     srv = ThreadingHTTPServer((a.host, a.port), make_http_handler(ShadowManagerMCPApplication(store, pool), a.bearer_token))
-    try: srv.serve_forever()
-    except KeyboardInterrupt: pass
-    finally: srv.server_close()
+    try:
+        srv.serve_forever()
+    except KeyboardInterrupt:
+        pass
+    finally:
+        srv.server_close()
     return 0
 if __name__ == '__main__':
     raise SystemExit(main())

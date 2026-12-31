@@ -1,6 +1,10 @@
 #!/usr/bin/env python3
-def _isd(x): return isinstance(x, dict)
-def _gs(d, k, df=''): return str(d.get(k) or df).strip() or df
+def _isd(x):
+    return isinstance(x, dict)
+
+def _gs(d, k, df=''):
+    return str(d.get(k) or df).strip() or df
+
 def _jrpc(i, obj, err=False):
     return {'jsonrpc': '2.0', 'id': i, 'result': {'content': [{'type': 'text', 'text': _jd(obj, sort_keys=True)}], 'isError': err}}
 from argparse import ArgumentParser as _AP
@@ -74,8 +78,8 @@ def validate_canonical_repo_sha(args):
 def _file_cov_meta(rec, args, repo_sha, mver):
     fp = str(rec.get('path') or rec.get('file_path') or '').strip()
     fs = _rec_sha64(rec) or str(rec.get('file_sha256') or rec.get('sha256') or args.get('file_sha256') or '').strip()
-    sh = sorted({str(s).strip() for s in (rec.get('shapes') or ()) if str(s).strip()})
-    return fp, fs, (f'sha256:{fs.lower()}:{mver}' if _HEX64_RE.match(fs) else repo_sha), sh
+    sh = sorted({str(s).strip() for s in rec.get('shapes') or () if str(s).strip()})
+    return (fp, fs, f'sha256:{fs.lower()}:{mver}' if _HEX64_RE.match(fs) else repo_sha, sh)
 
 class LocalMemcoreBatchStore:
 
@@ -101,7 +105,8 @@ class LocalMemcoreBatchStore:
             conn.row_factory = _SqRow
             q_cov = 'SELECT file_sha256, shapes_json FROM file_coverage WHERE scope=? AND repo_sha=? AND file_path=?'
             for rec in args.get('upsert_completed') or ():
-                if not _isd(rec) or not (fpath := _file_cov_meta(rec, args, repo_sha, miner_ver)[0]): continue
+                if not _isd(rec) or not (fpath := _file_cov_meta(rec, args, repo_sha, miner_ver)[0]):
+                    continue
                 fpath, fsha, cov_key, new_shapes = _file_cov_meta(rec, args, repo_sha, miner_ver)
                 row = conn.execute(q_cov, (scope, cov_key, fpath)).fetchone()
                 merged = sorted(set(_jl(row['shapes_json'])) | set(new_shapes)) if row and (not fsha or row['file_sha256'] == fsha) else new_shapes
@@ -127,7 +132,8 @@ class LocalMemcoreBatchStore:
             conn.commit()
             unvisited, already_covered = ([], 0)
             for chk in args.get('check_files') or ():
-                if not _isd(chk) or not (fpath := _file_cov_meta(chk, args, repo_sha, miner_ver)[0]): continue
+                if not _isd(chk) or not (fpath := _file_cov_meta(chk, args, repo_sha, miner_ver)[0]):
+                    continue
                 fpath, fsha, cov_key, req_shapes = _file_cov_meta(chk, args, repo_sha, miner_ver)
                 row = conn.execute(q_cov, (scope, cov_key, fpath)).fetchone() or (conn.execute(q_cov, (scope, repo_sha, fpath)).fetchone() if cov_key != repo_sha and repo_sha else None)
                 if not row or (fsha and row['file_sha256'] and (row['file_sha256'] != fsha)):
@@ -168,8 +174,10 @@ class OmniBridgeClient:
         last_err = 'no omni urls configured'
         for url in self.urls:
             headers = _jl('{"Content-Type":"application/json","Accept":"application/json, text/event-stream"}')
-            if self.token: headers.update({'Authorization': f'Bearer {self.token}', 'X-SparkPipe-MCP-Key': self.token})
-            if self.session_id: headers['Mcp-Session-Id'] = self.session_id
+            if self.token:
+                headers.update({'Authorization': f'Bearer {self.token}', 'X-SparkPipe-MCP-Key': self.token})
+            if self.session_id:
+                headers['Mcp-Session-Id'] = self.session_id
             try:
                 ctx = _sctx() if url.startswith('https://') else None
                 with _uopen(_Req(url, data=raw, headers=headers, method='POST'), timeout=self.timeout, context=ctx) as resp:
@@ -249,12 +257,16 @@ def serve_jsonrpc_stdio(handler_fn):
             if not (stripped := first.strip()):
                 continue
             is_cl = stripped.lower().startswith(b'content-length:')
-            if use_cl is None: use_cl = is_cl
+            if use_cl is None:
+                use_cl = is_cl
             if is_cl:
                 n = int(stripped.split(b':', 1)[1])
-                while stdin.readline().strip(): pass
-                if not (raw_b := stdin.read(n)): return 0
-            else: raw_b = stripped
+                while stdin.readline().strip():
+                    pass
+                if not (raw_b := stdin.read(n)):
+                    return 0
+            else:
+                raw_b = stripped
             raw_json = raw_b.decode('utf-8', 'replace')
             try:
                 if isinstance((msg := _jl(raw_json)), dict):
