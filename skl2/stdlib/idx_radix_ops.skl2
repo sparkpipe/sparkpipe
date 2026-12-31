@@ -250,57 +250,40 @@ macro idx_load_shared_q(query, row, dims, shared_q) {
     }
     barrier();
 }
-macro idx_dot_relu_gen(shared_q, key_ptr, dims, out_sc) {
-    reg u32 d_chunks = dims[1] >> 3;
-    out_sc = 0.0f;
-    for (u32 hi = 0; hi < dims[0]; hi += 1) {
-        reg f32 dot = 0.0f;
-        for (u32 c = 0; c < d_chunks; c += 1) {
-            reg u32x4 kv;
-            cache_vec(key_ptr, c, kv);
-            reg u32 qb = hi * dims[1] + (c << 3);
-            unroll (k = 0..4) {
-                dot = fma(lds32(shared_q, qb + k * 2), bf16_lo(kv[k]), dot);
-                dot = fma(lds32(shared_q, qb + k * 2 + 1), bf16_hi(kv[k]), dot);
-            }
-        }
-        out_sc += maxf(dot, 0.0f);
-    }
-}
-macro idx_dot_relu_fix(H_CONST, shared_q, key_ptr, dims_1, out_sc) {
-    reg u32 d_chunks = dims_1 >> 3;
-    reg f32 dots[H_CONST];
-    unroll (h = 0..H_CONST) {
-        dots[h] = 0.0f;
-    }
-    for (u32 c = 0; c < d_chunks; c += 1) {
-        reg u32x4 kv;
-        cache_vec(key_ptr, c, kv);
-        reg f32 kf[8];
-        unroll (k = 0..4) {
-            kf[k * 2] = bf16_lo(kv[k]);
-            kf[k * 2 + 1] = bf16_hi(kv[k]);
-        }
-        reg u32 db = c << 3;
-        unroll (h = 0..H_CONST) {
-            reg f32 acc = dots[h];
-            reg u32 qb = h * dims_1 + db;
-            unroll (k = 0..8) {
-                acc = fma(lds32(shared_q, qb + k), kf[k], acc);
-            }
-            dots[h] = acc;
-        }
-    }
-    out_sc = 0.0f;
-    unroll (h = 0..H_CONST) {
-        out_sc += maxf(dots[h], 0.0f);
+macro idx_dot_kv(shared_q, qb, kv, acc) {
+    unroll (k = 0..4) {
+        acc = fma(lds32(shared_q, qb + k * 2 + 1), bf16_hi(kv[k]), fma(lds32(shared_q, qb + k * 2),
+            bf16_lo(kv[k]), acc));
     }
 }
 macro idx_dot_relu_score(H_CONST, shared_q, key_ptr, dims, out_sc) {
+    reg u32 d_chunks = dims.y >> 3;
+    out_sc = 0.0f;
     if constexpr (H_CONST > 0) {
-        idx_dot_relu_fix(H_CONST, shared_q, key_ptr, dims.y, out_sc);
+        reg f32 dots[H_CONST];
+        unroll (h = 0..H_CONST) {
+            dots[h] = 0.0f;
+        }
+        for (u32 c = 0; c < d_chunks; c += 1) {
+            reg u32x4 kv;
+            cache_vec(key_ptr, c, kv);
+            unroll (h = 0..H_CONST) {
+                idx_dot_kv(shared_q, h * dims.y + (c << 3), kv, dots[h]);
+            }
+        }
+        unroll (h = 0..H_CONST) {
+            out_sc += maxf(dots[h], 0.0f);
+        }
     } else {
-        idx_dot_relu_gen(shared_q, key_ptr, dims, out_sc);
+        for (u32 hi = 0; hi < dims.x; hi += 1) {
+            reg f32 dot = 0.0f;
+            for (u32 c = 0; c < d_chunks; c += 1) {
+                reg u32x4 kv;
+                cache_vec(key_ptr, c, kv);
+                idx_dot_kv(shared_q, hi * dims.y + (c << 3), kv, dot);
+            }
+            out_sc += maxf(dot, 0.0f);
+        }
     }
 }
 @pdl @concept(attention) template kernel[IDX_BLK256, REGS] index_score_tpl<IS_GATH, H_CONST,
@@ -419,9 +402,7 @@ macro idx_dot_relu_score(H_CONST, shared_q, key_ptr, dims, out_sc) {
         }
         wc += popc(ballot(sel != 0));
     }
-    if (lane == 0) {
-        sts32(s_wcnt, warp_id(), wc);
-    }
+    sts_lane0(s_wcnt, warp_id(), wc);
     barrier();
     reg u32 out_i = 0;
     for (u32 w = 0; w < warp_id(); w += 1) {
@@ -499,16 +480,14 @@ macro idx_gath_chunk_fill(gathered, fcfg, rs, rdx_sm) {
     reg u32 sl_ = fcfg.w + 7 >> 3;
     reg u32 wb_ = warp_id() * sl_;
     reg u32 we_ = wb_ + sl_ < fcfg.w ? wb_ + sl_ : fcfg.w;
-    reg u32x8 icfg;
-    unroll (q_ = 0..7) {
-        icfg[q_] = fcfg[q_];
-    }
-    icfg.w = we_;
+    reg u32 fw_ = fcfg.w;
+    fcfg.w = we_;
     for (u32 base = wb_; base < we_; base += 32) {
         reg u32x4 vlb;
-        idx_gath_item(gathered, icfg, rs, base + lane_id(), vlb);
+        idx_gath_item(gathered, fcfg, rs, base + lane_id(), vlb);
         idx_gath_warp_or(vlb.x, vlb.y, vlb.z, rdx_sm);
     }
+    fcfg.w = fw_;
     barrier();
     if (tid < fcfg[6]) {
         reg u32 m_ = 0;

@@ -133,3 +133,8 @@
         dst = ldg32_persist(ptr_add(base, idx, 4));
     }
 }
+@export macro sts_lane0(sm, idx, val) {
+    if (lane_id() == 0) {
+        sts32(sm, idx, val);
+    }
+}

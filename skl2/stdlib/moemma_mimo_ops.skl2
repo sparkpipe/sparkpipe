@@ -13,25 +13,23 @@ macro moemma_mimo_rows(IS_W13, ptrs, srow, crd, acc) {
     }
 }
 macro moemma_mimo_dot_single(IS_W13, ptrs, crd, la) {
-    reg u32 crd_0 = crd[0];
+    reg u32 n_ch = crd[0];
     reg u32x4 oi_;
-    seed_trio(crd[1] ? crd_0 : 0, crd[2] ? crd_0 << 1 : 0, crd[3] ? crd_0 * 3 : 0, oi_);
-    for (u32 c = crd[4]; c < crd_0; c += 32) {
+    put_quad(0, crd[1] ? n_ch : 0, crd[2] ? n_ch << 1 : 0, crd[3] ? n_ch * 3 : 0, oi_);
+    for (u32 c = crd[4]; c < n_ch; c += 32) {
         reg u64 ac = ptr_add(ptrs[0], c << 2, 16);
         reg u32x4 vw;
-        stream_vec(ptrs[1], c, vw);
-        moemma_mx_dot(la[0], ue8m0_to_f32(ldg8_persist(ptr_add(ptrs[2], c, 1))), vw, ac);
         if constexpr (IS_W13 == 1) {
-            stream_vec(ptrs[3], c, vw);
-            moemma_mx_dot(la[1], ue8m0_to_f32(ldg8_persist(ptr_add(ptrs[4], c, 1))), vw, ac);
-            stream_vec(ptrs[1], oi_.x + c, vw);
-            moemma_mx_dot(la[2], ue8m0_to_f32(ldg8_persist(ptr_add(ptrs[2], oi_.x + c, 1))), vw, ac);
-            stream_vec(ptrs[3], oi_.x + c, vw);
-            moemma_mx_dot(la[3], ue8m0_to_f32(ldg8_persist(ptr_add(ptrs[4], oi_.x + c, 1))), vw, ac);
+            unroll (h_ = 0..2) {
+                stream_vec(ptrs[1], oi_[h_] + c, vw);
+                moemma_mx_dot(la[h_ * 2], ue8m0_to_f32(ldg8_persist(ptr_add(ptrs[2], oi_[h_] + c, 1))), vw, ac);
+                stream_vec(ptrs[3], oi_[h_] + c, vw);
+                moemma_mx_dot(la[h_ * 2 + 1], ue8m0_to_f32(ldg8_persist(ptr_add(ptrs[4], oi_[h_] + c, 1))), vw, ac);
+            }
         } else {
-            unroll (q_ = 0..3) {
+            unroll (q_ = 0..4) {
                 stream_vec(ptrs[1], oi_[q_] + c, vw);
-                moemma_mx_dot(la[1 + q_], ue8m0_to_f32(ldg8_persist(ptr_add(ptrs[2], oi_[q_] + c, 1))), vw, ac);
+                moemma_mx_dot(la[q_], ue8m0_to_f32(ldg8_persist(ptr_add(ptrs[2], oi_[q_] + c, 1))), vw, ac);
             }
         }
     }
@@ -61,47 +59,36 @@ macro moemma_mimo_store_choice(IS_W13, dp, h123, v) {
         moemma_store_quad_col(dp, h123, v);
     }
 }
-macro moemma_mimo_multi_col(IS_W13, ptrs, srow, crd, crd_0) {
-    reg u32 h1_ = IS_W13 != 1 && crd[7] + 1 < crd[5] ? 1 : 0;
-    reg u32 o0_ = crd[8] * crd_0;
-    reg u32 o1_ = o0_ + (h1_ ? crd_0 : 0);
-    reg f32x4 a0;
-    reg f32x4 a1;
-    moemma_zero_flt(4, a0);
-    moemma_zero_flt(4, a1);
-    reg u64 p0[3];
-    seed_trio(ptr_add(ptrs[1], o0_, 16), ptr_add(ptrs[2], o0_, 1), ptrs[0], p0);
-    reg u64 p1[3];
-    p1[2] = ptrs[0];
-    if constexpr (IS_W13 == 1) {
-        seed_pair(ptr_add(ptrs[3], o0_, 16), ptr_add(ptrs[4], o0_, 1), p1);
-    } else {
-        seed_pair(ptr_add(ptrs[1], o1_, 16), ptr_add(ptrs[2], o1_, 1), p1);
-    }
-    for (u32 c = crd[2]; c < crd_0; c += 32) {
-        moemma_mimo_rows(IS_W13, p0, srow, pack_u32x4(crd[4], crd[1], c, crd[3]), a0);
-        moemma_mimo_rows(IS_W13, p1, srow, pack_u32x4(crd[4], crd[1], c, crd[3]), a1);
-    }
-    unroll (r = 0..4) {
-        if (r < crd[3]) {
-            warp_sum_down(a0[r]);
-            warp_sum_down(a1[r]);
-            if (crd[2] == 0) {
-                moemma_mimo_store_choice(IS_W13, ptr_add(ptr_add(ptrs[5], crd[4] + r, crd[5] << 1), crd[7], 2),
-                    pack_u32x4(IS_W13 == 1 ? 0 : h1_, 0, 0, 0), pack_f32x4(a0[r], a1[r], 0.0f, 0.0f));
-            }
-        }
-    }
-}
-macro moemma_mimo_multi_pair(IS_W13, ptrs, srow, crd) {
+macro moemma_mimo_multi_col(IS_W13, ptrs, srow, crd) {
     for (ureg u32 cp_ = 0; cp_ < 2; cp_ += 1) {
         ureg u32 sh_ = IS_W13 == 1 ? cp_ : cp_ << 1;
         if (crd[6] + sh_ >= crd[5]) {
             break;
         }
-        crd[7] = crd[6] + sh_;
-        crd[8] = sh_;
-        moemma_mimo_multi_col(IS_W13, ptrs, srow, crd, crd[0]);
+        reg u32 c7_ = crd[6] + sh_;
+        reg u32 h1_ = IS_W13 != 1 && c7_ + 1 < crd[5] ? 1 : 0;
+        reg u32 o0_ = sh_ * crd[0];
+        reg u32 o1_ = o0_ + h1_ * crd[0];
+        reg f32x4 a0;
+        reg f32x4 a1;
+        moemma_zero_flt(4, a0);
+        moemma_zero_flt(4, a1);
+        reg u64 p0[3];
+        reg u64 p1[3];
+        seed_trio(ptr_add(ptrs[1], o0_, 16), ptr_add(ptrs[2], o0_, 1), ptrs[0], p0);
+        seed_trio(ptr_add(ptrs[3], o1_, 16), ptr_add(ptrs[4], o1_, 1), ptrs[0], p1);
+        for (u32 c = crd[2]; c < crd[0]; c += 32) {
+            moemma_mimo_rows(IS_W13, p0, srow, pack_u32x4(crd[4], crd[1], c, crd[3]), a0);
+            moemma_mimo_rows(IS_W13, p1, srow, pack_u32x4(crd[4], crd[1], c, crd[3]), a1);
+        }
+        unroll (r = 0..4) {
+            warp_sum_down(a0[r]);
+            warp_sum_down(a1[r]);
+            if (r < crd[3] & crd[2] == 0) {
+                moemma_mimo_store_choice(IS_W13, ptr_add(ptr_add(ptrs[5], crd[4] + r, crd[5] << 1), c7_, 2),
+                    pack_u32x4(h1_, 0, 0, 0), pack_f32x4(a0[r], a1[r], 0.0f, 0.0f));
+            }
+        }
     }
 }
 @pdl @concept(moe) @export template kernel[128, 64] moemma_mimo_skinny_tpl<IS_W13>(global u8* w0_in,
@@ -165,12 +152,12 @@ macro moemma_mimo_multi_pair(IS_W13, ptrs, srow, crd) {
                         pack_u32x4(has1, has2, has3, 0), pack_f32x4(la[0], la[1], la[2], la[3]));
                 }
             } else {
-                reg u32 mc[9];
+                reg u32 mc[7];
                 put_quad(chunks, k_dim, sub, cnt, mc);
                 mc[4] = r0;
                 mc[5] = n_dim;
                 mc[6] = col0;
-                moemma_mimo_multi_pair(IS_W13, ptrs, srow, mc);
+                moemma_mimo_multi_col(IS_W13, ptrs, srow, mc);
             }
         }
     }
@@ -205,10 +192,8 @@ macro moemma_mimo_multi_pair(IS_W13, ptrs, srow, crd) {
         ureg u32 has2 = col0 + 2 < hidden ? 1 : 0;
         ureg u32 has3 = col0 + 3 < hidden ? 1 : 0;
         ureg u64 dst = ptr_add(ptr_add(output, row, hidden << 1), col0, 2);
-        reg f32 t0 = 0.0f;
-        reg f32 t1 = 0.0f;
-        reg f32 t2 = 0.0f;
-        reg f32 t3 = 0.0f;
+        reg f32 tot[4];
+        moemma_zero_flt(4, tot);
         for (ureg u32 k = 0; k < count; k += 1) {
             reg f32 la[4];
             moemma_zero_flt(4, la);
@@ -223,26 +208,24 @@ macro moemma_mimo_multi_pair(IS_W13, ptrs, srow, crd) {
             moemma_mimo_dot_single(0, sp1, dc, la);
             if (sub == 0) {
                 reg f32 wt = lds32(s_wt, k);
-                t0 = fma(bf16_lo(f32_to_bf16(la[0])), wt, t0);
-                t1 = fma(bf16_lo(f32_to_bf16(la[1])), wt, t1);
-                t2 = fma(bf16_lo(f32_to_bf16(la[2])), wt, t2);
-                t3 = fma(bf16_lo(f32_to_bf16(la[3])), wt, t3);
+                unroll (z_ = 0..4) {
+                    tot[z_] = fma(bf16_lo(f32_to_bf16(la[z_])), wt, tot[z_]);
+                }
             }
         }
         if (sub == 0) {
-            moemma_store_quad_col(dst, pack_u32x4(has1, has2, has3, 0), pack_f32x4(t0, t1, t2, t3));
+            moemma_store_quad_col(dst, pack_u32x4(has1, has2, has3, 0), pack_f32x4(tot[0], tot[1], tot[2], tot[3]));
         }
     }
     preexit();
 }
 macro moemma_mimo_decode_word(qv, sh_sc, out_lh) {
     reg f32 sc_ = ue8m0_to_f32(sh_sc.y);
-    reg f32x2 p0_ = cvt_e2m1x2_f32x2(qv.x >> sh_sc.x);
-    reg f32x2 p1_ = cvt_e2m1x2_f32x2(qv.y >> sh_sc.x);
-    reg f32x2 p2_ = cvt_e2m1x2_f32x2(qv.z >> sh_sc.x);
-    reg f32x2 p3_ = cvt_e2m1x2_f32x2(qv.w >> sh_sc.x);
-    seed_pair(pack_u32x2(pack_bf16x2(p0_.x * sc_, p0_.y * sc_), pack_bf16x2(p1_.x * sc_, p1_.y * sc_)),
-        pack_u32x2(pack_bf16x2(p2_.x * sc_, p2_.y * sc_), pack_bf16x2(p3_.x * sc_, p3_.y * sc_)), out_lh);
+    unroll (h_ = 0..2) {
+        reg f32x2 a_ = cvt_e2m1x2_f32x2(qv[h_ << 1] >> sh_sc.x);
+        reg f32x2 b_ = cvt_e2m1x2_f32x2(qv[(h_ << 1) + 1] >> sh_sc.x);
+        out_lh[h_] = pack_u32x2(pack_bf16x2(a_.x * sc_, a_.y * sc_), pack_bf16x2(b_.x * sc_, b_.y * sc_));
+    }
 }
 macro moemma_mimo_issue_k(CFG, all_p, crd) {
     unroll (q = 0..CFG >> 8 & 15) {
@@ -282,10 +265,10 @@ macro moemma_mimo_dec_sg(CFG, sc13, crd, b0_lh, b1_lh) {
         }
     }
 }
-macro moemma_mimo_mma_row(NF, i_off, a01, b_lh, acc) {
+macro moemma_mimo_mma_row(NF, io, a01, b_lh, acc) {
     unroll (j = 0..NF) {
-        mma_acc(a01[0], b_lh[j * 2], acc[i_off + j]);
-        mma_acc(a01[1], b_lh[j * 2 + 1], acc[i_off + j]);
+        mma_acc(a01[0], b_lh[j * 2], acc[io + j]);
+        mma_acc(a01[1], b_lh[j * 2 + 1], acc[io + j]);
     }
 }
 macro moemma_mimo_k_body(CFG, sc13, crd, acc0, acc1) {

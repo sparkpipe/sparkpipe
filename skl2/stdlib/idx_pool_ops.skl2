@@ -267,9 +267,7 @@ macro gpool_score_ready(ptrs, ucfg, pkey, gp_st, contrib) {
         sc_w_1 = bf16_lo(ldg16_persist(ptr_add(ptrs[1], (ucfg[1] << 5) + hd, 2)));
         reg f32 c = 0.0f;
         gpool_head_dot(qv, kv, pack_f32x4(u32_as_f32(sc_pk.x), sc_w_1, u32_as_f32(sc_pk.y), 0.0f), c);
-        if (lane_id() == 0) {
-            sts32(contrib, hd, c);
-        }
+        sts_lane0(contrib, hd, c);
     }
     barrier();
     if (tid == 0) {
@@ -327,29 +325,16 @@ macro gpool_resolve_1d(idx_view, scores, ucfg, gp_st, out_valid) {
     fill_high(pools, ctx, local_stride, has_fk, ucfg);
     ucfg[8] = fk;
     ucfg[9] = soff;
-    if constexpr (STRIDE == 0) {
-        reg u32 loc = ctaid_x();
-        if (loc < local_stride) {
-            ucfg[2] = loc;
-            ucfg[3] = owner_degree <= 1 ? loc : loc * owner_degree + owner_rank;
-            reg u32 ok_ = 0;
-            gpool_resolve_1d(idx_view, scores, ucfg, gp_st, ok_);
-            if (ok_) {
-                gpool_score_ready(ptrs, ucfg, pkey, gp_st, contrib);
-            }
+    reg u32 step_l = STRIDE == 0 ? local_stride : grid_x();
+    for (u32 loc = ctaid_x(); loc < local_stride; loc += step_l) {
+        ucfg[2] = loc;
+        ucfg[3] = owner_degree <= 1 ? loc : loc * owner_degree + owner_rank;
+        reg u32 ok_ = 0;
+        gpool_resolve_1d(idx_view, scores, ucfg, gp_st, ok_);
+        if (ok_) {
+            gpool_score_ready(ptrs, ucfg, pkey, gp_st, contrib);
         }
-    } else {
-        reg u32 step_l = grid_x();
-        for (u32 loc = ctaid_x(); loc < local_stride; loc += step_l) {
-            ucfg[2] = loc;
-            ucfg[3] = owner_degree <= 1 ? loc : loc * owner_degree + owner_rank;
-            reg u32 ok_ = 0;
-            gpool_resolve_1d(idx_view, scores, ucfg, gp_st, ok_);
-            if (ok_) {
-                gpool_score_ready(ptrs, ucfg, pkey, gp_st, contrib);
-            }
-            sync_when(loc + step_l < local_stride);
-        }
+        sync_when(loc + step_l < local_stride);
     }
     preexit();
 }
@@ -381,17 +366,6 @@ macro gpool_load_online(idx_view, ape_f32, ucfg, pkey, slh_rdy) {
     }
     barrier();
 }
-macro gpool_tiled_dot_lp(q, w, lp_f, kv, contrib) {
-    reg f32 sc_w_1;
-    unroll (sl = 0..4) {
-        sc_w_1 = w[sl];
-        reg f32 c = 0.0f;
-        gpool_head_dot(q[sl], kv, pack_f32x4(lp_f.x, sc_w_1, lp_f.y, 0.0f), c);
-        if (lane_id() == 0) {
-            sts32(contrib, (f32_as_u32(lp_f.z) << 5) + warp_id() + (sl << 3), c);
-        }
-    }
-}
 macro gpool_tiled_row(ptrs, ucfg, pkey, slh_rdy, contrib) {
     reg u32 tid = tid_x();
     reg u32x2 q[4];
@@ -402,18 +376,18 @@ macro gpool_tiled_row(ptrs, ucfg, pkey, slh_rdy, contrib) {
         w[sl] = bf16_lo(ldg16_persist(ptr_add(ptrs[1], (ucfg[0] << 5) + hd, 2)));
     }
     reg u64 sc_pk = ptrs[3];
-    reg f32 lp_f_2;
-    reg f32 lp_f_0 = u32_as_f32(sc_pk.x);
-    reg f32 lp_f_1 = u32_as_f32(sc_pk.y);
     for (u32 lp = 0; lp < 32; lp += 1) {
         if (lds32(slh_rdy, lp)) {
-            lp_f_2 = u32_as_f32(lp);
             reg u32x4 kv_ = lds128(pkey, (lp << 7) + (lane_id() << 2));
-            gpool_tiled_dot_lp(q, w, pack_f32x4(lp_f_0, lp_f_1, lp_f_2, 0.0f), kv_, contrib);
+            unroll (sl = 0..4) {
+                reg f32 c = 0.0f;
+                gpool_head_dot(q[sl], kv_, pack_f32x4(u32_as_f32(sc_pk.x), w[sl], u32_as_f32(sc_pk.y), 0.0f), c);
+                sts_lane0(contrib, (lp << 5) + warp_id() + (sl << 3), c);
+            }
         }
     }
     barrier();
-    if (tid < 32 && ucfg[2] + tid < ucfg[3]) {
+    if (tid < 32 & ucfg[2] + tid < ucfg[3]) {
         reg u32 pool = ucfg[6] <= 1 ? ucfg[2] + tid : (ucfg[2] + tid) * ucfg[6] + ucfg[5];
         reg u64 sdst = ptr_add(ptrs[2], mul_wide_u32(ucfg[0], ucfg[3]) + ucfg[2] + tid, 4);
         if (pool >= ucfg[4] || (pool << 2) + 4 > ucfg[1]) {
