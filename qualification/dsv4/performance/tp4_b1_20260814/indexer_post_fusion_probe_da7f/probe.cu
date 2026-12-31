@@ -85,7 +85,7 @@ static int32_t ProbeInitialize(ProbeBuffers *buffers)
 		SPARK_DSV4_MODEL_ATTN_ROPE_DIMENSION/2u);
 	for (index=0u; index<PROBE_CSA_LAYER_COUNT; index++)
 	{
-		uint64_t position = 12288u + index * 83u;
+		uint64_t position = (12u * 1024u) + index * 83u;
 		PROBE_CUDA(cudaMemcpyAsync(buffers->positions_u64+index,&position,
 			sizeof(position),cudaMemcpyHostToDevice,buffers->stream));
 	}

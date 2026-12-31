@@ -13,24 +13,26 @@
 #include <sys/stat.h>
 #include <sys/un.h>
 #include <unistd.h>
+#include "sparkpipe/spark_sha256.h"
 #include "sparkpipe/spark_weightd_attach.h"
 #include "weightd_spawn.h"
 
-static int32_t SparkWeightdReadDigest(FILE *file,char digest[65])
+static int32_t SparkWeightdReadDigest(FILE *file,char digest[SPARK_SHA256_HEX_BYTES])
 {
 	uint32_t i;
 	int32_t tail;
-	if ( fread(digest,1u,64u,file) != 64u ) return(-1);
-	for (i=0u; i<64u; i++)
+	const size_t hex_chars = SPARK_SHA256_HEX_BYTES - 1u;
+	if ( fread(digest,sizeof(digest[0]),hex_chars,file) != hex_chars ) return(-1);
+	for (i=0u; i<hex_chars; i++)
 		if ( (digest[i] < '0' || digest[i] > '9') && (digest[i] < 'a' || digest[i] > 'f') ) return(-2);
 	tail = fgetc(file);
 	if ( tail != EOF && tail != ' ' && tail != '\t' && tail != '\n' ) return(-3);
 	if ( ferror(file) != 0 ) return(-4);
-	digest[64] = '\0';
+	digest[hex_chars] = '\0';
 	return(0);
 }
 
-static int32_t SparkWeightdReadDigestPath(const char *path,char digest[65])
+static int32_t SparkWeightdReadDigestPath(const char *path,char digest[SPARK_SHA256_HEX_BYTES])
 {
 	struct stat info;
 	FILE *file;
@@ -51,7 +53,7 @@ static int32_t SparkWeightdReadDigestPath(const char *path,char digest[65])
 	SPARK_RETURN(status);
 }
 
-static int32_t SparkWeightdFindDigest(DIR *directory,const char *root,char digest[65])
+static int32_t SparkWeightdFindDigest(DIR *directory,const char *root,char digest[SPARK_SHA256_HEX_BYTES])
 {
 	struct dirent *entry;
 	char path[1024];
@@ -75,7 +77,7 @@ static int32_t SparkWeightdFindDigest(DIR *directory,const char *root,char diges
 	return(found != 0u ? 0 : -9);
 }
 
-static int32_t SparkWeightdResolveDigest(const char *root,char digest[65])
+static int32_t SparkWeightdResolveDigest(const char *root,char digest[SPARK_SHA256_HEX_BYTES])
 {
 	DIR *directory;
 	char path[1024];
@@ -124,7 +126,7 @@ static int32_t SparkWeightdConnect(int32_t fd, const struct sockaddr_un *address
 int32_t SparkModelResidentdPrepareWeightd(const char *root,const char *socket_path)
 {
 	struct sockaddr_un address;
-	char digest[65];
+	char digest[SPARK_SHA256_HEX_BYTES];
 	int32_t fd,status;
 	if ( root == 0 || socket_path == 0 || root[0] == '\0' || socket_path[0] == '\0' ) return(-12);
 	if ( strlen(socket_path) >= sizeof(address.sun_path) ) return(-13);

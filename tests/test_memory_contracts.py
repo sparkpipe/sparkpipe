@@ -58,7 +58,10 @@ SIZEOF_CONTRACT_SUFFIXES = (
 )
 MODEL_LITERAL_ALLOWLIST = {
     "6144": {"model-families/glm52/include/sparkpipe/spark_glm52_model.h"},
-    "154880": {"model-families/glm52/include/sparkpipe/spark_glm52_model.h"},
+    "154880": {
+        "model-families/glm52/include/sparkpipe/spark_glm52_model.h",
+        "model-families/glm5_next/include/sparkpipe/spark_glm5_next_model.h",
+    },
     "28672": set(),
     "576": set(),
     "12288": {"model-families/glm52/include/sparkpipe/spark_glm52_model.h"},
