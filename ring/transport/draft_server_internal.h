@@ -328,7 +328,7 @@ static void ds_expire_probe(SparkDraftServer *srv)
 	ds_close_probe(srv);
 }
 
-static uint32_t ds_step_probe(SparkDraftServer *srv)
+static uint32_t ds_probe_ready(SparkDraftServer *srv)
 {
 	uint8_t hdr[DRAFT_SERVER_AUTH_PEEK_BYTES];
 	ds_open_probe(srv);
@@ -358,6 +358,14 @@ static uint32_t ds_step_probe(SparkDraftServer *srv)
 		if (SparkMonotonicNs() > srv->probe_deadline_ns) {
 			ds_expire_probe(srv);
 		}
+		return 0u;
+	}
+	return 1u;
+}
+
+static uint32_t ds_step_probe(SparkDraftServer *srv)
+{
+	if (ds_probe_ready(srv) == 0u) {
 		return 0u;
 	}
 	const int32_t promoted = srv->probe_fd;

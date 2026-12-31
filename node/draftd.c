@@ -30,7 +30,8 @@ static const DraftdStream *DraftdContinuation(const DraftdReplay *rep, uint64_t 
 static void DraftdDropStream(DraftdReplay *rep, uint32_t idx)
 {
 	const uint32_t off = rep->streams[idx].offset, cnt = rep->streams[idx].count;
-	memmove(&rep->token_slab[off], &rep->token_slab[off + cnt], sizeof(*rep->token_slab) * (rep->slab_used - off - cnt));
+	memmove(&rep->token_slab[off], &rep->token_slab[off + cnt],
+		sizeof(*rep->token_slab) * (rep->slab_used - off - cnt));
 	rep->slab_used -= cnt;
 	for ( uint32_t cur = idx + 1u; cur < rep->count; ++cur ) rep->streams[cur].offset -= cnt;
 	memmove(&rep->streams[idx], &rep->streams[idx + 1u], (--rep->count - idx) * sizeof(*rep->streams));
@@ -285,10 +286,10 @@ static SparkStatus DraftdLaneOpen(const SparkJsonDocument *doc, int32_t object, 
 		fflush(stdout);
 		return SPARK_STATUS_OK;
 	}
-	const SparkStatus src = draftd_replay_slab_alloc(&lane->replay, srv->max_committed_tokens);
+	const SparkStatus src = DraftdReplaySlabAlloc(&lane->replay, srv->max_committed_tokens);
 	if ( src != SPARK_STATUS_OK ) SPARK_FAIL(src);
 	if ( DraftdLanePortsOpen(lane) != SPARK_STATUS_OK ) {
-		draftd_replay_slab_free(&lane->replay);
+		DraftdReplaySlabFree(&lane->replay);
 		SPARK_FAIL(SPARK_STATUS_IO_ERROR);
 	}
 	printf("DRAFTD-READY lane=%s draft=%u taps=%u drafter=%s\n",
@@ -299,12 +300,7 @@ static SparkStatus DraftdLaneOpen(const SparkJsonDocument *doc, int32_t object, 
 
 static uint32_t DraftdConnectionWaiting(const DraftdLane *lane)
 {
-	int32_t fds[SPARK_DRAFT_SERVER_POLL_FDS];
-	uint32_t evs[SPARK_DRAFT_SERVER_POLL_FDS];
-	uint64_t dl = 0u;
-	if ( !SparkDraftServerPollFds(lane->server, fds, evs, &dl) ) return 0u;
-	struct pollfd pfd = {fds[0], POLLIN, 0};
-	return poll(&pfd, 1u, 0) > 0 && (pfd.revents & POLLIN);
+	return SparkDraftServerReplacementWaiting(lane->server);
 }
 
 static void DraftdEngineWaitStep(DraftdLane *lane, uint32_t ingested)

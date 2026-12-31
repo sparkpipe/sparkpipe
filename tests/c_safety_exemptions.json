@@ -9,6 +9,12 @@
         "SparkJsonEscapeString"
       ],
       "reason": "Cold-only file/config JSON DOM ownership APIs; all live :8933 serving hot paths use zero-heap SparkJsonParseInArena, SparkJsonDecodeToBuffer, SparkJsonDecodeBytes, and SparkJsonAppendEscaped."
+    },
+    "runtime/filesystem.c": {
+      "functions": [
+        "SparkReadEntireFile"
+      ],
+      "reason": "Cold-only whole-file loader API returning caller-owned buffer for startup config, JSON, and manifest parsing."
     }
   }
 }

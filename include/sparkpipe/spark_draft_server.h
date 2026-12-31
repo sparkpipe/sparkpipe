@@ -56,6 +56,7 @@ SparkStatus SparkDraftServerCreate(const SparkDraftServerConfig *config, SparkDr
 void SparkDraftServerDestroy(SparkDraftServer *server);
 uint32_t SparkDraftServerPort(const SparkDraftServer *server);
 uint32_t SparkDraftServerPollFds(const SparkDraftServer *server, int32_t *fds, uint32_t *events, uint64_t *deadline_ns);
+uint32_t SparkDraftServerReplacementWaiting(SparkDraftServer *server);
 SparkStatus SparkDraftServerAdvance(SparkDraftServer *server, SparkDraftServerRequest *request_out);
 SparkStatus SparkDraftServerAnswer(SparkDraftServer *server, uint32_t server_status, const SparkDraftBridgeNode *nodes,
     uint32_t node_count,
