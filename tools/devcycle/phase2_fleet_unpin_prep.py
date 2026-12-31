@@ -17,8 +17,8 @@ import pinned_fleet_router as pfr  # noqa: E402
 SPINE_100G_TAP_IP = "10.10.201.201"
 SPINE_MGMT_DRAFT_IP = "172.30.0.36"
 BREAKER_CEILING_KW = 120.0
-ACTIVE_SERVING_POOLS = ("fleet0", "fleet1", "fleet2")
-EXCLUDED_POOLS = tuple(f"fleet{i}" for i in range(3, 13))
+ACTIVE_SERVING_POOLS = ("fleet1", "fleet2")
+EXCLUDED_POOLS = ("fleet0",) + tuple(f"fleet{i}" for i in range(3, 13))
 
 
 def _local_url(port: int) -> str:
@@ -57,8 +57,8 @@ def build_phase2_tap_manifest(
             "glm-5.4": {
                 "draftd_lane": "glm-5.4",
                 "model_tag": "glm54_tp16_stage",
-                "draft_server": {"host": draft_host, "port": 7792, "depth": 8, "wait_ms": 12},
-                "adapter_taps": {"entries": "o2,o20,o39,o58,o75", "stream": f"{tap_host}:17795", "rank": 0},
+                "draft_server": {"host": draft_host, "port": 7822, "depth": 8, "wait_ms": 12},
+                "adapter_taps": {"entries": "o3,o27,o53,o79,o102", "stream": f"{tap_host}:7821", "rank": 0},
             },
             "kimi-k3.1-pro": {
                 "draftd_lane": "kimi-k3.1-pro",
@@ -100,7 +100,7 @@ def build_phase2_scheduler_config(base_cfg: Dict[str, Any]) -> Dict[str, Any]:
             entry["quant"] = "fp8+mxfp4"
             entry["tp"] = 4
             entry["min_resident"] = 4
-            entry["max_replicas"] = 12
+            entry["max_replicas"] = len(active_pools) * 4
             entry["draftd_lane"] = "deepseek-v4.1-flash"
             entry["nvme_pools"] = list(active_pools)
         elif mid == "qwen3.8-max":
@@ -135,8 +135,8 @@ def build_phase2_scheduler_config(base_cfg: Dict[str, Any]) -> Dict[str, Any]:
             "upstreams": [],
             "global_kv_enabled": False,
             "kv_policy": "local_soft_fleet_affinity",
-            "tap_stream": f"{SPINE_100G_TAP_IP}:17795",
-            "tap_entries": "o2,o20,o39,o58,o75",
+            "tap_stream": tap_manifest["glm-5.4"]["adapter_taps"]["stream"],
+            "tap_entries": tap_manifest["glm-5.4"]["adapter_taps"]["entries"],
         },
         {
             "id": "glm-5.4-fp8",
@@ -155,8 +155,8 @@ def build_phase2_scheduler_config(base_cfg: Dict[str, Any]) -> Dict[str, Any]:
             "upstreams": [],
             "global_kv_enabled": False,
             "kv_policy": "local_soft_fleet_affinity",
-            "tap_stream": f"{SPINE_100G_TAP_IP}:17795",
-            "tap_entries": "o2,o20,o39,o58,o75",
+            "tap_stream": tap_manifest["glm-5.4"]["adapter_taps"]["stream"],
+            "tap_entries": tap_manifest["glm-5.4"]["adapter_taps"]["entries"],
         },
         {
             "id": "glm-5.4-l12p1",
@@ -175,8 +175,8 @@ def build_phase2_scheduler_config(base_cfg: Dict[str, Any]) -> Dict[str, Any]:
             "upstreams": [],
             "global_kv_enabled": False,
             "kv_policy": "local_soft_fleet_affinity",
-            "tap_stream": f"{SPINE_100G_TAP_IP}:17795",
-            "tap_entries": "o2,o20,o39,o58,o75",
+            "tap_stream": tap_manifest["glm-5.4"]["adapter_taps"]["stream"],
+            "tap_entries": tap_manifest["glm-5.4"]["adapter_taps"]["entries"],
         },
         {
             "id": "ling-3.3-flash",
@@ -203,8 +203,8 @@ def build_phase2_scheduler_config(base_cfg: Dict[str, Any]) -> Dict[str, Any]:
             seen.add(em["id"])
     out["catalog"] = catalog
 
-    pool_swappers = {"fleet0": 8540, "fleet1": 8541, "fleet2": 8542}
-    pool_port_bases = {"fleet0": 18700, "fleet1": 18800, "fleet2": 8580}
+    pool_swappers = {"fleet1": 8541, "fleet2": 8542}
+    pool_port_bases = {"fleet1": 18800, "fleet2": 8580}
     nvme_all = [m["id"] for m in catalog if m.get("nvme_pools")]
     pools_out: List[Dict[str, Any]] = []
     for pid in active_pools:

@@ -524,23 +524,27 @@ def score_model(record, hardware_name, weights_map=None):
     bmap = _extract_batch_map(metrics)
     rmode = str(metrics.get("p3_spec_mode") or record.get("p3_spec_mode") or "").strip().lower()
     bspec = metrics.get("batch_speculation", record.get("batch_speculation"))
+    eng = str(record.get("engine") or "").strip().lower()
+    is_ext = bool(eng) and not eng.startswith("sparkpipe")
     if rmode in ("spec_on", "spec") or bspec is True:
         p3_mode, p3_disc = "spec_on", True
     elif rmode in ("nospec", "spec_off", "off") or bspec is False:
         p3_mode, p3_disc = "nospec", True
-    elif alpha_mean > 1.001 and any(
+    elif any(
         not e.get("unsupported") and not e.get("failed") and isinstance(e.get("aggregate_tok_s"), (int, float))
         and float(e["aggregate_tok_s"]) > (1.25 if model.expert_count > 0 else 1.05) * compute_roofline(model, hw, batch=kb, ctx=short_ctx).floor_tok_s
         for kb, e in bmap.items() if kb >= 1
     ):
         p3_mode, p3_disc = "undisclosed_spec_on", False
+    elif is_ext and bmap:
+        p3_mode, p3_disc = "undisclosed", False
     else:
         p3_mode, p3_disc = "nospec", bool(rmode or bspec is not None)
 
     def _p3_rf(b, c_len):
         ent = bmap.get(b) or {}
         rf_no = compute_roofline(model, hw, batch=b, ctx=c_len)
-        on = ent.get("speculation_enabled") is True or (p3_mode != "nospec" and ent.get("speculation_enabled") is not False)
+        on = ent.get("speculation_enabled") is True or (p3_mode in ("spec_on", "undisclosed_spec_on") and ent.get("speculation_enabled") is not False)
         if not on:
             return rf_no, rf_no.floor_tok_s
         rf_sp = compute_roofline(model, hw, batch=b, ctx=c_len, rows_per_seq=vk + 1)
@@ -842,6 +846,8 @@ def compare_reports(report_a, report_b, label_a, label_b, weights_override=None)
             rflags.append(f"p3_spec_regime_mismatch:{ma.get('p3_spec_mode')}!={mb.get('p3_spec_mode')}")
         if "undisclosed_spec_on" in (ma.get("p3_spec_mode"), mb.get("p3_spec_mode")):
             rflags.append("undisclosed_p3_speculation")
+        if "undisclosed" in (ma.get("p3_spec_mode"), mb.get("p3_spec_mode")):
+            rflags.append("missing_p3_spec_mode")
         if ma.get("dtype") != mb.get("dtype"):
             rflags.append(f"quant_mismatch:{ma.get('dtype')}!={mb.get('dtype')}")
         for rf in rflags:

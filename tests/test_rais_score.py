@@ -163,5 +163,27 @@ class TestDryRaisScore(unittest.TestCase):
         self.assertFalse(cmp_topo["apples_to_apples"])
         self.assertTrue(any("topology_mismatch" in w for w in cmp_topo["warnings"]))
 
+        no_alpha_ext = json.loads(json.dumps(undisclosed))
+        no_alpha_ext["engine"] = "vllm-external"
+        no_alpha_ext["metrics"].pop("speculation", None)
+        sc_no_alpha = rais_score.score_model(no_alpha_ext, "4x-gb10-1x100g")
+        self.assertEqual(sc_no_alpha["p3_spec_mode"], "undisclosed_spec_on")
+        self.assertFalse(sc_no_alpha["p3_spec_disclosed"])
+
+        sub_rf_ext = json.loads(json.dumps(tp4_sp[0]))
+        sub_rf_ext["engine"] = "vllm-external"
+        sub_rf_ext["metrics"].pop("speculation", None)
+        sc_sub_ext = rais_score.score_model(sub_rf_ext, "4x-gb10-1x100g")
+        self.assertEqual(sc_sub_ext["p3_spec_mode"], "undisclosed")
+        self.assertFalse(sc_sub_ext["p3_spec_disclosed"])
+        cmp_ext = rais_score.compare_reports(
+            rais_score.score_fleet([sub_rf_ext], "4x-gb10-1x100g"),
+            rais_score.score_fleet(tp4_sp, "4x-gb10-1x100g"),
+            "ext",
+            "sp",
+        )
+        self.assertFalse(cmp_ext["apples_to_apples"])
+        self.assertTrue(any("missing_p3_spec_mode" in w for w in cmp_ext["warnings"]))
+
 if __name__ == "__main__":
     unittest.main()
