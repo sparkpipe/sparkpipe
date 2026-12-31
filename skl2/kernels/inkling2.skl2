@@ -92,10 +92,7 @@ import "stdlib/inkling2_fa_ops.skl2";
     f32* h_in, f32* msg_in, u16* forget_bf16, u16* gain_bf16, f32* out_f32,
         u32 count) {
     acqbulk();
-    if ((ctaid_x() * 256 + tid_x()) >= (count >> 2)) {
-        preexit();
-        return;
-    }
+    guard_cta(((ctaid_x() * 256 + tid_x())) >= ((count >> 2)));
     ink_msg_mix(h_in, msg_in, forget_bf16, gain_bf16, out_f32);
     preexit();
 }
@@ -123,16 +120,17 @@ import "stdlib/inkling2_fa_ops.skl2";
         reg u32 idx = row * vec_h + c;
         reg f32 v[4];
         ink_load_vec(IN_F32, x_in, idx, v);
-        reg u32x4 wt = ldg128_persist(ptr_add(weight, c, 16));
+        reg u32x4 wt;
+    ldg_k(1, wt, weight, c);
         reg f32 y[4];
         unroll (k = 0..4) {
             y[k] = v[k] * inv * u32_as_f32(wt[k]);
         }
         if constexpr (OUT_F32 == 1) {
-            stg128(ptr_add(out_buf, idx, 16), pack_u32x4(f32_as_u32(y[0]), f32_as_u32(y[1]), f32_as_u32(y[2]),
+            stg_k(1, out_buf, idx, pack_u32x4(f32_as_u32(y[0]), f32_as_u32(y[1]), f32_as_u32(y[2]),
                 f32_as_u32(y[3])));
         } else {
-            stg64(ptr_add(out_buf, idx, 8), pack_u32x2(pack_bf16x2(y[0], y[1]), pack_bf16x2(y[2], y[3])));
+            stg_k(2, out_buf, idx, pack_u32x2(pack_bf16x2(y[0], y[1]), pack_bf16x2(y[2], y[3])));
         }
     }
     preexit();
@@ -149,24 +147,18 @@ instantiate ink_rmsnorm_tpl<1, 1> as ink2_rmsnorm_f32_to_f32;
      
      
     reg u32 tid = tid_x();
-    if (ctaid_x() >= rows || ctaid_y() >= heads) {
-        preexit();
-        return;
-    }
+    guard_cta(ctaid_x() >= rows || ctaid_y() >= heads);
     reg u32 base = (ctaid_x() * heads + ctaid_y()) * head_dim;
     reg f32 v = 0.0f;
     if (tid < head_dim) {
-        v = bf16_to_f32(ldg16_stream(ptr_add(io_bf16, base + tid, 2)));
+        ldc_k(3, v, io_bf16, base + tid);
         if ((mode & 1) != 0) {
             v *= u32_as_f32(ldg32_persist(ptr_add(scale_f32, ctaid_y() * head_dim + tid, 4)));
         }
     }
     reg f32 sq = v * v;
     warp_sum_down(sq);
-    if (lane_id() == 0) {
-        sts32(sh_red, warp_id(), sq);
-    }
-    barrier();
+    sts_wlane0_bar(sh_red, sq);
     reg f32 tot = ((lds32(sh_red, 0) + lds32(sh_red, 1)) + lds32(sh_red, 2)) + lds32(sh_red, 3);
     if (tid < head_dim) {
         reg f32 factor = 1.0f;
@@ -185,7 +177,7 @@ instantiate ink_rmsnorm_tpl<1, 1> as ink2_rmsnorm_f32_to_f32;
                 1.0f), lr);
             out_v *= fma(log_alpha, lr, 1.0f);
         }
-        stg16(ptr_add(io_bf16, base + tid, 2), f32_to_bf16(out_v));
+        stg_k(0, io_bf16, base + tid, f32_to_bf16(out_v));
     }
     preexit();
 }
@@ -197,7 +189,8 @@ instantiate ink_rmsnorm_tpl<1, 1> as ink2_rmsnorm_f32_to_f32;
     if (MODE == 0) u32 sequences, u32 width, if (IS_DYNAMIC == 1) u32 kv_heads, if (IS_DYNAMIC == 1) u32 head_dim,
     if (MODE == 0) u32 commit, f32 inv_scale) {
     acqbulk();
-    reg u32 col = ctaid_x() * 256 + tid_x();
+    reg u32 col;
+    gtid_1d(col, 256);
     reg u64 sb;
     reg u64 tr = 0;
     reg u32 seqs = 0;
@@ -226,7 +219,8 @@ instantiate ink_rmsnorm_tpl<1, 1> as ink2_rmsnorm_f32_to_f32;
     }
     if constexpr (MODE == 1) {
         for (u32 i = t0; i < t1; i += 1) {
-            reg u32 r = ldg32_persist(ptr_add(seq_row_indices, i, 4));
+            reg u32 r;
+    ldp32_g(r, seq_row_indices, i);
             reg f32 th[3];
             ink_sconv_tree(ptr_add(x_bf16, col, 2), parent_rows, u64_pack(r, width), h, th);
             reg f32 twh[8];
@@ -247,7 +241,8 @@ instantiate ink_rmsnorm_tpl<1, 1> as ink2_rmsnorm_f32_to_f32;
             ink_kept_cnt(kept_rows, seq, t1 - beg, keep);
         }
         for (u32 i = t0; i < t1; i += 1) {
-            reg u32 r = ldg32_persist(ptr_add(seq_row_indices, i, 4));
+            reg u32 r;
+    ldp32_g(r, seq_row_indices, i);
             ink_sconv_tok(IS_DYNAMIC, ptr_add(x_bf16, r * width + col, 2), ptr_add(dwp_b, r * u64_hi(hdw)
                 + u64_lo(hdw), 2), ptr_add(out_bf16, r * width + col, 2), wh);
             skinny_set_cr3(h, wh[5], wh[6], wh[7]);
@@ -270,18 +265,15 @@ instantiate ink_sconv_tpl<1, 2> as ink2_sconv_dynamic_par;
     u16* x_bf16, f32* conv_state, u32* seq_row_begin, u32* seq_row_indices,
     u32* rec_slot, u32 width, u32 commit) {
     acqbulk();
-    reg u32 col = ctaid_x() * 256 + tid_x();
+    reg u32 col;
+    gtid_1d(col, 256);
      
-    if (commit == 0 || col >= width) {
-        preexit();
-        return;
-    }
-    reg u32 beg = ldg32_persist(ptr_add(seq_row_begin, ctaid_y(), 4));
-    reg u32 end = ldg32_persist(ptr_add(seq_row_begin, ctaid_y() + 1, 4));
-    if (end <= beg) {
-        preexit();
-        return;
-    }
+    guard_cta(commit == 0 || col >= width);
+    reg u32 beg;
+    ldp32_g(beg, seq_row_begin, ctaid_y());
+    reg u32 end;
+    ldp32_g(end, seq_row_begin, ctaid_y() + 1);
+    guard_cta(end <= beg);
     ink_sconv_save(x_bf16, ptr_add(conv_state, (ldg32_persist(ptr_add(rec_slot, ctaid_y(), 4)) * width + col) * 3, 4),
         seq_row_indices, u64_pack(end, end - beg), u64_pack(col, width));
     preexit();
@@ -294,14 +286,10 @@ instantiate ink_sconv_tpl<1, 2> as ink2_sconv_dynamic_par;
     u16* out_bf16, u32 rows, u32 window, u32 rel_extent, f32 qk_scale) {
     acqbulk();
     ureg u32 r = ctaid_x();
-    ureg u32 kv_h = ctaid_y();
-    if (r >= rows || warp_id() >= 3) {
-        preexit();
-        return;
-    }
+    guard_cta(r >= rows || warp_id() >= 3);
     ureg u32 sq = shfl_idx(ldg32_persist(ptr_add(seq_of_row, r, 4)), 0);
     if (sq < param_u32(kv_view, 20)) {
-        ureg u32 rh = r * (KV_H * 3) + (kv_h * 3 + warp_id());
+        ureg u32 rh = r * (KV_H * 3) + (ctaid_y() * 3 + warp_id());
         ureg u32 lm;
         ureg u32 qp;
         ink_gqa_qpos(ctx_len, row_pos, u64_pack(sq, r), lm, qp);
@@ -310,7 +298,7 @@ instantiate ink_sconv_tpl<1, 2> as ink2_sconv_dynamic_par;
         ink_gqa_init(query_bf16, rel_bf16, u64_pack(rh, qp), u64_pack(f32_as_u32(qk_scale), rel_extent), gst);
         gst[9] = bf16_to_f32(ldg16_persist(ptr_add(sink_bf16, rh, 2)));
         gst[10] = 1.0f;
-        ureg u64 skh = u64_pack(sq, (kv_h << 4) | KV_H);
+        ureg u64 skh = u64_pack(sq, (ctaid_y() << 4) | KV_H);
         if constexpr (IS_TREE == 1) {
             ureg u32 fk = shfl_idx(ldg32_persist(ptr_add(fork_pos, r, 4)), 0);
             ureg u32 soff = shfl_idx(ldg32_persist(ptr_add(slot_off, r, 4)), 0);
@@ -339,18 +327,11 @@ instantiate ink_gqa_sink_tpl<1, 1> as ink2_kv1_gqa_rel_sink_tree;
     u32 rows, u32 window, u32 rel_extent, f32 qk_scale) {
     acqbulk();
     ureg u32 row = ctaid_x();
-    ureg u32 kv_h = ctaid_y();
      
      
-    if (row >= rows || warp_id() >= 3 || ctaid_z() >= INK2_SPLITS) {
-        preexit();
-        return;
-    }
+    guard_cta(row >= rows || warp_id() >= 3 || ctaid_z() >= INK2_SPLITS);
     ureg u32 seq = shfl_idx(ldg32_persist(ptr_add(seq_of_row, row, 4)), 0);
-    if (seq >= param_u32(kv_view, 20)) {
-        preexit();
-        return;
-    }
+    guard_cta((seq) >= (param_u32(kv_view, 20)));
     ureg u32 lim;
     ureg u32 qpos;
     ink_gqa_qpos(ctx_len, row_pos, u64_pack(seq, row), lim, qpos);
@@ -358,11 +339,11 @@ instantiate ink_gqa_sink_tpl<1, 1> as ink2_kv1_gqa_rel_sink_tree;
     ureg u32 chunk = (lim - start + INK2_SPLITS - 1) >> 5;
     ureg u32 p0 = start + ctaid_z() * chunk;
     ureg u32 p1 = (p0 + chunk < lim) ? (p0 + chunk) : lim;
-    ureg u32 rh = row * (KV_H * 3) + (kv_h * 3 + warp_id());
+    ureg u32 rh = row * (KV_H * 3) + (ctaid_y() * 3 + warp_id());
     reg u32 dst_base = (rh * INK2_SPLITS + ctaid_z()) * 130;
     if (p0 >= p1) {
         if (lane_id() == 0) {
-            stg64(ptr_add(split_out, dst_base + 128, 4), pack_u32x2(INK2_NEG_INF, 0));
+            stg_str_k(1, split_out, dst_base + 128, 4, pack_u32x2(INK2_NEG_INF, 0));
         }
         preexit();
         return;
@@ -371,7 +352,7 @@ instantiate ink_gqa_sink_tpl<1, 1> as ink2_kv1_gqa_rel_sink_tree;
     ink_gqa_init(query_bf16, rel_bf16, u64_pack(rh, qpos), u64_pack(f32_as_u32(qk_scale), rel_extent), gst);
     gst[9] = u32_as_f32(INK2_NEG_INF);
     gst[10] = 0.0f;
-    ink_gqa_range(kv_view, rel_proj_t_f32, u64_pack(seq, (kv_h << 4) | KV_H), u64_pack(p0, p1), gst);
+    ink_gqa_range(kv_view, rel_proj_t_f32, u64_pack(seq, (ctaid_y() << 4) | KV_H), u64_pack(p0, p1), gst);
     ink_splitk_out(split_out, dst_base, gst);
     preexit();
 }
@@ -383,10 +364,7 @@ instantiate ink_gqa_splitk_tpl<1> as ink2_kv1_gqa_rel_sink_splitk;
     acqbulk();
      
      
-    if (ctaid_x() >= rows || ctaid_y() >= KV_H * 3) {
-        preexit();
-        return;
-    }
+    guard_cta(ctaid_x() >= rows || ctaid_y() >= KV_H * 3);
     ureg u32 rh = ctaid_x() * (KV_H * 3) + ctaid_y();
     reg f32 gst[11];
     unroll (i = 5..9) {
@@ -409,10 +387,7 @@ instantiate ink_gqa_red_tpl<1> as ink2_kv1_gqa_rel_sink_reduce;
     acqbulk();
     ureg u32 row0 = ctaid_x() * 4;
     ureg u32 kv_h = ctaid_y();
-    if (row0 >= rows) {
-        preexit();
-        return;
-    }
+    guard_cta(row0 >= rows);
     ureg u32 rcnt = (rows - row0 < 4) ? (rows - row0) : 4;
     ureg u32 head = kv_h * 3 + warp_id();
     ureg u32 max_s = param_u32(kv_view, 20);
@@ -441,10 +416,7 @@ instantiate ink_gqa_red_tpl<1> as ink2_kv1_gqa_rel_sink_reduce;
         preexit();
         return;
     }
-    if (seq0 >= max_s) {
-        preexit();
-        return;
-    }
+    guard_cta(seq0 >= max_s);
         reg f32 pf_st[25];
     pf_st[24] = u32_as_f32(rel_extent);
     unroll (m = 0..4) {
@@ -488,10 +460,7 @@ instantiate ink_gqa_pf_tpl<1> as ink2_kv1_gqa_rel_sink_prefill;
     acqbulk();
     ureg u32 head = ctaid_x();
     ureg u32 row_first = ctaid_y() << 6;
-    if (head >= KV_H * 3 || row_first >= rows) {
-        preexit();
-        return;
-    }
+    guard_cta(head >= KV_H * 3 || row_first >= rows);
     reg u32 kvh_r = 0;
     reg u32 h_rem = 0;
     if constexpr (KV_H > 1) {
@@ -500,10 +469,7 @@ instantiate ink_gqa_pf_tpl<1> as ink2_kv1_gqa_rel_sink_prefill;
     ureg u32 kv_h = shfl_idx(kvh_r, 0);
     ureg u32 row_end = (row_first + 64 < rows) ? (row_first + 64) : rows;
     ureg u32 seq0 = shfl_idx(ldg32_persist(ptr_add(seq_of_row, row_first, 4)), 0);
-    if (seq0 >= param_u32(kv_view, 20)) {
-        preexit();
-        return;
-    }
+    guard_cta((seq0) >= (param_u32(kv_view, 20)));
     ureg u32 lim_seq = shfl_idx(ldg32_persist(ptr_add(ctx_len, seq0, 4)), 0);
     ureg u64 row_rng = u64_pack(row_first, row_end);
      
@@ -579,14 +545,16 @@ instantiate ink_fa_tc_tpl<1> as ink2_kv1_fa_prefill_tc;
     u32* src0, if (MODE <= 1) u32* src1, u32* dst, u32 count,
     if (MODE == 0) f32 gate_cap, if (MODE == 0) f32 up_cap) {
     acqbulk();
-    reg u32 idx = ctaid_x() * 256 + tid_x();
+    reg u32 idx;
+    gtid_1d(idx, 256);
     if constexpr (MODE == 0) {
         if (idx < count) {
             reg f32 y;
-            reg f32 g = bf16_to_f32(ldg16_stream(ptr_add(src0, idx, 2)));
+            reg f32 g;
+    ldc_k(3, g, src0, idx);
             reg f32 u = bf16_to_f32(ldg16_stream(ptr_add(src1, idx, 2)));
             situ_exact_f32(g, u, gate_cap, up_cap, y);
-            stg16(ptr_add(dst, idx, 2), f32_to_bf16(y));
+            stg_k(0, dst, idx, f32_to_bf16(y));
         }
     } else if (idx < (count >> 2)) {
         if constexpr (MODE == 1) {
@@ -594,7 +562,7 @@ instantiate ink_fa_tc_tpl<1> as ink2_kv1_fa_prefill_tc;
         } else if constexpr (MODE == 2) {
             wsp_bf_to_fvec(src0, dst, idx);
         } else {
-            stg128(ptr_add(dst, idx, 16), ldg128_stream(ptr_add(src0, idx, 16)));
+            copy128_stream_idx(dst, src0, idx);
         }
     }
     preexit();
@@ -609,18 +577,12 @@ instantiate ink_elem_tpl<3, 32> as ink2_copy_f32;
         u32 rows, u32 kv_width) {
     acqbulk();
     reg u32 row = ctaid_x();
-    if (row >= rows) {
-        preexit();
-        return;
-    }
+    guard_cta(row >= rows);
     reg u64 slot;
     reg u32 ok;
     kv_shard_slot_addr(kv_view, ldg32_persist(ptr_add(seq_of_row, row, 4)), ldg32_persist(ptr_add(row_pos, row,
         4)), kv_width << 2, slot, ok);
-    if (ok == 0) {
-        preexit();
-        return;
-    }
+    guard_cta(ok == 0);
     reg u32 vec_w = kv_width >> 2;
     ink_kv_copy(slot, k_bf16, v_bf16, row * vec_w, vec_w);
     preexit();
@@ -648,10 +610,10 @@ instantiate ink_elem_tpl<3, 32> as ink2_copy_f32;
             if (sw[3] + 1 < inter) {
                 reg f32 y1;
                 situ_exact_f32(g1, u1, gate_cap, up_cap, y1);
-                stg32(ptr_add(out_inter_bf16, sw[0] * inter + sw[3], 2), pack_bf16x2(y0, y1));
+                store_u32_stride(out_inter_bf16, sw[0] * inter + sw[3], 2, pack_bf16x2(y0, y1));
             }
             else {
-                stg16(ptr_add(out_inter_bf16, sw[0] * inter + sw[3], 2), f32_to_bf16(y0));
+                stg_k(0, out_inter_bf16, sw[0] * inter + sw[3], f32_to_bf16(y0));
             }
         }
     } else {
@@ -669,7 +631,7 @@ instantiate ink_elem_tpl<3, 32> as ink2_copy_f32;
         if ((tid_x() & 7) == 0 && or_ < inter) {
             reg f32 y;
             situ_exact_f32(gu[0], gu[1], gate_cap, up_cap, y);
-            stg16(ptr_add(out_inter_bf16, ctaid_x() * inter + or_, 2), f32_to_bf16(y));
+            stg_k(0, out_inter_bf16, ctaid_x() * inter + or_, f32_to_bf16(y));
         }
     }
     preexit();
@@ -709,12 +671,12 @@ instantiate ink_moe_wgu_tpl<1, 40> as ink2_moe_mxfp8_w1w3;
             else {
                 ink_wdown_nvfp(ptr_add(w2, mat_row, pitch), ptr_add(s2_b, mat_row, sc_pitch), a_row, wo_ch, d);
             }
-            total = fma(d, wt, total);
+            fma_to(total, d, wt);
         }
     }
     lanes_reduce_sum(16, total);
     if (sw[2] == 0 && sw[3] < hidden) {
-        stg16(ptr_add(out_bf16, row * hidden + sw[3], 2), f32_to_bf16(total));
+        stg_k(0, out_bf16, row * hidden + sw[3], f32_to_bf16(total));
     }
     preexit();
 }
@@ -747,10 +709,10 @@ instantiate ink_moe_down_tpl<1, 40> as ink2_moe_mxfp8_w2_acc;
     reg f32 gs0 = 1.0f;
     reg f32 gs1 = 1.0f;
     if constexpr (IS_MXFP8 == 0) {
-        gs0 = u32_as_f32(ldg32_persist(ptr_add(w1_scale_blob, grp, 4)));
+        ldpf32_g(gs0, w1_scale_blob, grp);
         gs1 = gs0;
         if constexpr (FUSED == 1) {
-            gs1 = u32_as_f32(ldg32_persist(ptr_add(w3_scale_blob, grp, 4)));
+            ldpf32_g(gs1, w3_scale_blob, grp);
         }
     }
     for (ureg u32 first = rb; first < re; first += (MAX_M_TILES << 4)) {
@@ -801,7 +763,8 @@ instantiate ink_moe_mma_tpl<1, 0, 4, 1, 3, 128> as ink2_moe_mxfp8_mma_w2_m64;
     u32 dim, u64 dst_stride) {
     acqbulk();
      
-    reg u32 col = ctaid_x() * 256 + tid_x();
+    reg u32 col;
+    gtid_1d(col, 256);
     if (ctaid_y() < rows && col < dim) {
         reg u64 sidx = mul_wide_u32(ctaid_y(), dim) + u32_to_u64(col);
         reg u32 v = 0;
@@ -811,7 +774,7 @@ instantiate ink_moe_mma_tpl<1, 0, 4, 1, 3, 128> as ink2_moe_mxfp8_mma_w2_m64;
         else {
             v = ldg16_stream(ptr_add(src, sidx, 2));
         }
-        stg16(ptr_add(dst, u32_to_u64(ctaid_y()) * dst_stride + u32_to_u64(col), 2), v);
+        stg_k(0, dst, u32_to_u64(ctaid_y()) * dst_stride + u32_to_u64(col), v);
     }
     preexit();
 }

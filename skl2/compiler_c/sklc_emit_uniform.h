@@ -3,11 +3,7 @@
 typedef struct
 {
     OpKind kind;
-    uint32_t urd;
-    uint32_t ua;
-    uint32_t ub;
-    uint32_t uc;
-    uint32_t extra;
+    uint32_t urd, ua, ub, uc, extra;
     int32_t flags;
     uint8_t is_imm;
 } SklcUopSpec;
@@ -17,7 +13,7 @@ static CodeOp *emit_uop(KernelCompiler *kc, const SklcUopSpec *s)
     CodeOp *u = emit_op(kc, s->kind);
     u->a = s->urd;
     u->b = s->ua;
-    if ( s->is_imm != 0u )
+    if (s->is_imm)
     {
         u->imm = s->ub;
         u->c = s->uc;

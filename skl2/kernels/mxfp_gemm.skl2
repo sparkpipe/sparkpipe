@@ -17,10 +17,7 @@ import "stdlib/mxfp_cell_ops.skl2";
     reg u32 row_base = ctaid_y() * TILE_M;
     reg u32 ntiles0 = (dim0 + TILE_N - 1) >> (4 + (TILE_N >> 5));
     reg u32 ntiles1 = (dim1 + TILE_N - 1) >> (4 + (TILE_N >> 5));
-    if (nt >= ntiles0 + ntiles1 || row_base >= rows) {
-        preexit();
-        return;
-    }
+    guard_cta(nt >= ntiles0 + ntiles1 || row_base >= rows);
     reg u32 is_sec = (nt >= ntiles0) ? 1 : 0;
     if (is_sec != 0 || dim1 == 0) {
         reg u64 sptrs[3];
@@ -29,10 +26,7 @@ import "stdlib/mxfp_cell_ops.skl2";
         skinny_set_cr3(sk_cfg, skip_max_context, row_base, (row_base + TILE_M < rows) ? (row_base + TILE_M) : rows);
         reg u32 sk;
         mx_skip_check(sptrs, sk_cfg, sk);
-        if (sk != 0) {
-            preexit();
-            return;
-        }
+        guard_cta(sk != 0);
     }
     reg u64 ptrs[4];
     lin_set_quad(ptrs, act, act_scale, (is_sec != 0) ? w1 : w0, (is_sec != 0) ? ws1 : ws0);
@@ -44,14 +38,14 @@ import "stdlib/mxfp_cell_ops.skl2";
     reg u32 wid = warp_id();
     reg f32x4 total[TILE_N / (WARPS_N * 8)];
     reg u32 pcfg[9];
-    rq_set_quad(pcfg, smem_base(smem), input_dim >> 7, wid >> 1, wid & 1);
-    lin_set_tail(pcfg, row_base, n_base, rows);
+    lin_set_quad(pcfg, smem_base(smem), input_dim >> 7, wid >> 1, wid & 1);
+    set_trio_at(4, pcfg, row_base, n_base, rows);
     pcfg[7] = out_dim;
     pcfg[8] = input_dim;
     mx_gemm_k_pipe((TILE_M << 16) | (TILE_N << 8) | (WARPS_M << 4) | WARPS_N, STAGES, pcfg, ptrs, total);
     reg u32 scfg[8];
-    rq_set_quad(scfg, rows, out_dim, out_stride, ((is_sec == 0) ? out_col0 : 0));
-    lin_set_tail(scfg, row_base, n_base, wid >> 1);
+    lin_set_quad(scfg, rows, out_dim, out_stride, ((is_sec == 0) ? out_col0 : 0));
+    set_trio_at(4, scfg, row_base, n_base, wid >> 1);
     scfg[7] = wid & 1;
     mx_small_store((OUT_F32 << 28) | (1 << 24) | ((TILE_N / (WARPS_N * 8)) << 20) |
         ((TILE_M / WARPS_M) << 8) | (TILE_N / WARPS_N), ((is_sec != 0) ? out1 : out0), scfg, total);
@@ -73,15 +67,15 @@ instantiate mx_gemm_small_tpl<16, 32, 1, 2, 2, 1, 80> as d41_mx_gemm_small_16x32
         ureg u32 group_tiles = row_tiles * neuron_tiles;
         ureg u32 total_tiles = group_tiles * shfl_idx(param_u32(desc, 288), 0);
         ureg u32 pcfg[9];
-        rq_set_quad(pcfg, dyn_smem_base(), in_dim >> 7,
-            warp_id() >> ((WARPS_N == 4) ? 2 : 1), warp_id() & (WARPS_N - 1));
+        lin_set_quad(pcfg, dyn_smem_base(), in_dim >> 7, warp_id() >> ((WARPS_N == 4) ? 2 : 1),
+            warp_id() & (WARPS_N - 1));
         pcfg[6] = rows;
         pcfg[7] = out_dim;
         pcfg[8] = in_dim;
          
         for (ureg u32 whole = ctaid_x(); whole < total_tiles; whole += grid_x()) {
             ureg u64 ptrs[4];
-            rq_set_quad(ptrs, 0, 0, 0, 0);
+            lin_set_quad(ptrs, 0, 0, 0, 0);
             ureg u32 out_col = 0;
             pcfg[4] = 0;
             pcfg[5] = 0;
@@ -89,11 +83,11 @@ instantiate mx_gemm_small_tpl<16, 32, 1, 2, 2, 1, 80> as d41_mx_gemm_small_16x32
                 reg u64 p_r[4];
                 reg u32 pos_r[3];
                 reg u32 tcfg[5];
-                rq_set_quad(tcfg, whole, group_tiles, row_tiles, neuron_tiles);
+                lin_set_quad(tcfg, whole, group_tiles, row_tiles, neuron_tiles);
                 tcfg[4] = param_u32(desc, 288);
                 mx_dense_sel_tile((TILE_M << 8) | TILE_N, desc, tcfg, p_r, pos_r);
-                rq_set_quad(ptrs, shfl_idx_u64(p_r[0], 0), shfl_idx_u64(p_r[1], 0),
-                    shfl_idx_u64(p_r[2], 0), shfl_idx_u64(p_r[3], 0));
+                lin_set_quad(ptrs, shfl_idx_u64(p_r[0], 0), shfl_idx_u64(p_r[1], 0), shfl_idx_u64(p_r[2], 0),
+                    shfl_idx_u64(p_r[3], 0));
                 out_col = shfl_idx(pos_r[0], 0);
                 pcfg[4] = shfl_idx(pos_r[1], 0);
                 pcfg[5] = shfl_idx(pos_r[2], 0);
@@ -101,7 +95,7 @@ instantiate mx_gemm_small_tpl<16, 32, 1, 2, 2, 1, 80> as d41_mx_gemm_small_16x32
             reg f32x4 total[(TILE_M / (WARPS_M * 16)) * (TILE_N / (WARPS_N * 8))];
             mx_gemm_k_pipe((TILE_M << 16) | (TILE_N << 8) | (WARPS_M << 4) | WARPS_N, 3, pcfg, ptrs, total);
             reg u32 scfg[8];
-            rq_set_quad(scfg, rows, out_dim, out_stride, out_col);
+            lin_set_quad(scfg, rows, out_dim, out_stride, out_col);
             mx_set_oct(scfg, pcfg[4], pcfg[5], pcfg[2], pcfg[3]);
             mx_small_store(((TILE_M / (WARPS_M * 16)) << 24) | ((TILE_N / (WARPS_N * 8)) << 20) |
                 ((TILE_M / WARPS_M) << 8) | (TILE_N / WARPS_N), out_bf16, scfg, total);
@@ -111,7 +105,7 @@ instantiate mx_gemm_small_tpl<16, 32, 1, 2, 2, 1, 80> as d41_mx_gemm_small_16x32
         }
     } else {
         reg u32 dcfg[4];
-        rq_set_quad(dcfg, rows, in_dim, out_dim, out_stride);
+        lin_set_quad(dcfg, rows, in_dim, out_dim, out_stride);
         mx_dense_run_reg((TILE_M << 16) | (TILE_N << 8) | (WARPS_M << 4) | WARPS_N, desc, out_bf16, dcfg);
     }
     preexit();
@@ -135,17 +129,19 @@ instantiate mx_gemm_dense_tpl<128, 128, 2, 4, 128> as d41_mx_gemm_dense_128x128;
     reg u32 code_stride = (rows > 1) ? (row_octets << 3) : 0;
     reg u32 scale_stride = (rows > 1) ? (row_octets >> 2) : 0;
     for (u32 row = ctaid_y(); row < rows; row += grid_y()) {
-        reg u64 src_row = ptr_add(source, row, row_stride_bytes);
-        reg u64 code_row = ptr_add(codes, row, code_stride);
-        reg u64 scale_row = ptr_add(scales, row, scale_stride);
+         
+         
+         
         for (u32 col_base = ctaid_x() * 256 + warp_base; col_base < row_octets; col_base += gx) {
             reg u32 col = col_base + lane_id();
             reg u32 live = (col < row_octets) ? 1 : 0;
-            reg u32x4 raw = pack_u32x4(0, 0, 0, 0);
+            reg u32x4 raw;
+    zero_vec128(raw);
             if (live != 0) {
-                raw = ldg128_persist(ptr_add(src_row, col, 16));
+                ldg_k(1, raw, ptr_add(source, row, row_stride_bytes), col);
             }
-            fp8_e4m3_quant_bf16x8_store(raw, code_row, scale_row, col, live);
+            fp8_e4m3_quant_bf16x8_store(raw, ptr_add(codes, row, code_stride), ptr_add(scales, row, scale_stride),
+                col, live);
         }
     }
     preexit();
@@ -156,11 +152,9 @@ instantiate mx_quant_rows_tpl<56> as d41_mx_quantize_rows_256;
     u8* payload, u8* scales, u8* cells,
     u32 out_dim, u32 in_dim, u32 chunks) {
     acqbulk();
-    reg u32 chunk = ctaid_x() * 256 + tid_x();
-    if (chunk >= chunks) {
-        preexit();
-        return;
-    }
+    reg u32 chunk;
+    gtid_1d(chunk, 256);
+    guard_cta(chunk >= chunks);
     reg u32 k_tiles = in_dim >> 5;
     reg u32 per_tile = (out_dim >> 4) * 17;
     reg u32 grp = 0;
@@ -180,7 +174,8 @@ instantiate mx_quant_rows_tpl<56> as d41_mx_quantize_rows_256;
             stg128(target, ldg128_stream(src));
         } else {
             unroll (n = 0..16) {
-                stg8(ptr_add(target, n, 1), ldg8_stream(ptr_add(src, n, 1)));
+                reg u32 b_ = ldg8_stream(ptr_add(src, n, 1));
+                stg_k(3, target, n, b_);
             }
         }
         preexit();
@@ -192,10 +187,10 @@ instantiate mx_quant_rows_tpl<56> as d41_mx_quantize_rows_256;
             pk = pk | (ldg8_persist(ptr_add(ptr_add(scales, base_row + w * 4 + b, k_tiles), tile, 1)) << (b * 8));
         }
         if ((target[0] & 3) == 0) {
-            stg32(ptr_add(target, w, 4), pk);
+            stg32_g(target, w, pk);
         } else {
             unroll (b = 0..4) {
-                stg8(ptr_add(target, w * 4 + b, 1), (pk >> (b * 8)) & 0xFF);
+                stg_k(3, target, w * 4 + b, (pk >> (b * 8)) & 0xFF);
             }
         }
     }
@@ -213,10 +208,7 @@ instantiate cell_pack_mxfp_tpl<48> as d41_cell_pack_mxfp4_256;
     reg u32 gcfg[6];
     mx_batch_sel_grp(desc, ctaid_x(), ptrs, gcfg);
     reg u32 n_base = (ctaid_x() - gcfg[1]) * TILE_N;
-    if (n_base >= gcfg[3] || row_base >= rows) {
-        preexit();
-        return;
-    }
+    guard_cta(n_base >= gcfg[3] || row_base >= rows);
     if (gcfg[0] == param_u32(desc, 268)) {
         reg u64 sptrs[3];
         skinny_set_cr3(sptrs, param_u64(desc, 240), param_u64(desc, 248), param_u64(desc, 256));
@@ -224,16 +216,13 @@ instantiate cell_pack_mxfp_tpl<48> as d41_cell_pack_mxfp4_256;
         skinny_set_cr3(sk_cfg, param_u32(desc, 264), row_base, (row_base + 16 < rows) ? (row_base + 16) : rows);
         reg u32 sk;
         mx_skip_check(sptrs, sk_cfg, sk);
-        if (sk != 0) {
-            preexit();
-            return;
-        }
+        guard_cta(sk != 0);
     }
      
     reg u32 lane = lane_id();
     reg u32 k_tiles = gcfg[2] >> 7;
     reg u32 bcfg[5];
-    rq_set_quad(bcfg, row_base, n_base, rows, gcfg[3]);
+    lin_set_quad(bcfg, row_base, n_base, rows, gcfg[3]);
     bcfg[4] = gcfg[2];
     reg u64 cpts[3];
     reg u32 cp_cfg[6];
@@ -241,7 +230,7 @@ instantiate cell_pack_mxfp_tpl<48> as d41_cell_pack_mxfp4_256;
     reg u32 sbase = smem_base(smem);
     reg f32x4 total[TILE_N / 8];
     unroll (j = 0..(TILE_N / 8)) {
-        total[j] = pack_f32x4(0.0f, 0.0f, 0.0f, 0.0f);
+        clear_fvec(total[j]);
     }
     reg u32 st_k[2];
     unroll (s_ = 0..3) {
@@ -280,7 +269,7 @@ instantiate cell_pack_mxfp_tpl<48> as d41_cell_pack_mxfp4_256;
     depbar_le(0);
     barrier();
     reg u32 ecfg[8];
-    rq_set_quad(ecfg, row_base, n_base, rows, gcfg[3]);
+    lin_set_quad(ecfg, row_base, n_base, rows, gcfg[3]);
     ecfg[4] = gcfg[4];
     ecfg[5] = gcfg[5];
     mx_batch_epilogue(TILE_N / 8, smem, ptrs[4], ecfg, total);
@@ -313,33 +302,30 @@ instantiate mx_gemm_batch16_tpl<16, 80> as d41_mx_gemm_batch16_n16;
     reg u32 seq0 = ldg32_persist(sequence_of_row);
     reg u32 cl_r = 0;
     if (seq0 != 0xFFFFFFFF) {
-        cl_r = ldg32_persist(ptr_add(length, seq0, 4));
+        ldp32_g(cl_r, length, seq0);
     }
     ureg u32 ctx_len = shfl_idx(cl_r, 0);
     reg u32 ck_r = 0;
     kv_shard_local_keys(deg, rk, gr, ctx_len, ck_r);
     ureg u32 ctx_keys = shfl_idx(ck_r, 0);
-    if (dense_limit != 0 && (ctx_len <= dense_limit || koff + block_first >= ctx_keys)) {
-        preexit();
-        return;
-    }
+    guard_cta(dense_limit != 0 && (ctx_len <= dense_limit || koff + block_first >= ctx_keys));
     reg u32x4 qa[4];
     unroll (qi = 0..4) {
-        qa[qi] = pack_u32x4(0, 0, 0, 0);
+        zero_vec128(qa[qi]);
     }
     reg u32 qsw[5];
-    rq_set_quad(qsw, 0, 0, 0, 0);
+    lin_set_quad(qsw, 0, 0, 0, 0);
     qsw[4] = 0;
     reg u32 qcfg[6];
-    rq_set_quad(qcfg, row, rows, ctx_len, deg);
+    lin_set_quad(qcfg, row, rows, ctx_len, deg);
     qcfg[4] = rk;
     qcfg[5] = gr;
     reg u64 qptrs[4];
-    rq_set_quad(qptrs, row_bound, q_codes, q_scales, head_weight);
+    lin_set_quad(qptrs, row_bound, q_codes, q_scales, head_weight);
     mx_idx_load_q(qcfg, qptrs, qa, qsw);
     ureg u32 ucfg[17];
-    rq_set_quad(ucfg, smem_base(s_codes), block_first, ctx_keys, score_stride);
-    lin_set_tail(ucfg, koff, row_str, rows);
+    lin_set_quad(ucfg, smem_base(s_codes), block_first, ctx_keys, score_stride);
+    set_trio_at(4, ucfg, koff, row_str, rows);
     ucfg[7] = shfl_idx(qsw[4], 0);
     ucfg[8] = row;
     ucfg[9] = smem_base(s_scales);
@@ -387,8 +373,8 @@ instantiate index_score_mxfp4_tpl<1, 1> as d41_index_score_tiled_mxfp4_bf16;
     reg u32 c_sh = 3 - IS_N64;
     reg u32 total_cells = out_dim >> 4;
      
-    reg u32 active_idx = 0;
-    reg u32 n_block = 0;
+    reg u32 active_idx;
+    reg u32 n_block;
     u32_divmod(ctaid_x(), ((total_cells + (1 << c_sh) - 1) >> c_sh), active_idx, n_block);
     reg u32 group;
     reg u32 start;
@@ -408,7 +394,7 @@ instantiate index_score_mxfp4_tpl<1, 1> as d41_index_score_tiled_mxfp4_bf16;
     reg u64 all_ptrs[8];
     lin_set_quad(all_ptrs, recv_base, ptr_add(all_ptrs[0], recv_stride, 2), ptr_add(all_ptrs[1], recv_stride, 2),
         ptr_add(all_ptrs[2], recv_stride, 2));
-    lin_set_tail(all_ptrs, act_codes, act_scales, ptr_add(gbase, n_block * (1088 << (1 - IS_N64)), 1));
+    set_trio_at(4, all_ptrs, act_codes, act_scales, ptr_add(gbase, n_block * (1088 << (1 - IS_N64)), 1));
     reg u32 bc = (total_cells - (n_block << c_sh) < (1 << c_sh))
         ? (total_cells - (n_block << c_sh)) : (1 << c_sh);
     reg u32 ucfg[20];
@@ -426,7 +412,7 @@ instantiate index_score_mxfp4_tpl<1, 1> as d41_index_score_tiled_mxfp4_bf16;
     ucfg[16] = out_dim;
     ucfg[17] = (n_block << c_sh) + ((warp_id() & 3) << (c_sh - 2));
     reg u64 optrs[4];
-    rq_set_quad(optrs, output_bf16, group_row_offset, output_bf16, route_source_token);
+    lin_set_quad(optrs, output_bf16, group_row_offset, output_bf16, route_source_token);
     for (u32 first = start; first < end; first += tile_m) {
         ucfg[3] = first;
         ucfg[4] = (end - first < tile_m) ? (end - first) : tile_m;
@@ -464,27 +450,24 @@ instantiate cell_mx_direct_tpl<2, 1, 3, 1, 96> as d41_cell_mx_w2act_c1s3;
         reg u32 st_r = 0;
         reg u32 en_r = 0;
         if (group < groups) {
-            st_r = ldg32_persist(ptr_add(group_row_offset, group, 4));
-            en_r = ldg32_persist(ptr_add(group_row_offset, group + 1, 4));
+            ldp32_g(st_r, group_row_offset, group);
+            ldp32_g(en_r, group_row_offset, group + 1);
         }
         ureg u32 start = shfl_idx(st_r, 0);
         ureg u32 end = shfl_idx(en_r, 0);
-        if (start >= end) {
-            preexit();
-            return;
-        }
+        guard_cta(start >= end);
         ureg u32 tile_stride = total_cells * 272;
         reg u64 wptrs[4];
-        rq_set_quad(wptrs, w_cells, backup_cells, group_row_offset, w_cells);
+        lin_set_quad(wptrs, w_cells, backup_cells, group_row_offset, w_cells);
         reg u32 gcfg[6];
-        rq_set_quad(gcfg, total_cells, n_block, group, in_dim);
+        lin_set_quad(gcfg, total_cells, n_block, group, in_dim);
         gcfg[4] = tile_stride;
         gcfg[5] = split_at;
         reg u32 gm[5];
         reg u64 gc_r = w_cells;
         cell_mx_exp_geom(0, gcfg, wptrs, gm, gc_r);
         ureg u64 all_ptrs[8];
-        rq_set_quad(all_ptrs, output_bf16, output_bf16, output_bf16, output_bf16);
+        lin_set_quad(all_ptrs, output_bf16, output_bf16, output_bf16, output_bf16);
         all_ptrs[4] = act_codes;
         all_ptrs[5] = act_scales;
         all_ptrs[6] = shfl_idx_u64(gc_r, 0);
@@ -494,7 +477,7 @@ instantiate cell_mx_direct_tpl<2, 1, 3, 1, 96> as d41_cell_mx_w2act_c1s3;
         reg u32 tcfg[9];
         cell_mx_init_woff((3 << 8) | (WARP_CHUNKS << 4) | 3, tile_stride, shfl_idx(gm[4], 0) * 17, tcfg);
          
-        rq_set_quad(ucfg, dyn_smem_base(), dyn_smem_base() + 3 * (4096 * WARP_CHUNKS + 8704), in_dim >> 7, 0);
+        lin_set_quad(ucfg, dyn_smem_base(), dyn_smem_base() + 3 * (4096 * WARP_CHUNKS + 8704), in_dim >> 7, 0);
         ucfg[5] = shfl_idx(gm[1], 0);
         ucfg[6] = warp_row_base;
         ucfg[8] = code_stride;
@@ -513,7 +496,7 @@ instantiate cell_mx_direct_tpl<2, 1, 3, 1, 96> as d41_cell_mx_w2act_c1s3;
             cell_mx_tile_init((3 << 8) | (WARP_CHUNKS << 4) | 3, ucfg, tcfg, route_source_token, acc);
             cell_mx_k_main((3 << 8) | (WARP_CHUNKS << 4) | 3, ucfg, tcfg, all_ptrs, acc);
             reg u64 optrs[4];
-            rq_set_quad(optrs, output_bf16, output_rows, mapped_output, route_source_token);
+            lin_set_quad(optrs, output_bf16, output_rows, mapped_output, route_source_token);
             cell_mx_store_kcfg((3 << 8) | (WARP_CHUNKS << 4) | 3, ucfg, optrs, acc);
             if (first + slots * (32 * WARP_CHUNKS) < end) {
                 barrier();
@@ -521,16 +504,16 @@ instantiate cell_mx_direct_tpl<2, 1, 3, 1, 96> as d41_cell_mx_w2act_c1s3;
         }
     } else {
         reg u64 wptrs[4];
-        rq_set_quad(wptrs, w_cells, backup_cells, group_row_offset, w_cells);
+        lin_set_quad(wptrs, w_cells, backup_cells, group_row_offset, w_cells);
         reg u64 all_ptrs[8];
-        rq_set_quad(all_ptrs, output_bf16, output_bf16, output_bf16, output_bf16);
+        lin_set_quad(all_ptrs, output_bf16, output_bf16, output_bf16, output_bf16);
         all_ptrs[4] = act_codes;
         all_ptrs[5] = act_scales;
         reg u64 optrs[4];
-        rq_set_quad(optrs, output_bf16, output_rows, mapped_output, route_source_token);
+        lin_set_quad(optrs, output_bf16, output_rows, mapped_output, route_source_token);
         reg u32 rcfg[7];
-        rq_set_quad(rcfg, split_at, code_stride, scale_stride, groups);
-        lin_set_tail(rcfg, act_packed, in_dim, out_dim);
+        lin_set_quad(rcfg, split_at, code_stride, scale_stride, groups);
+        set_trio_at(4, rcfg, act_packed, in_dim, out_dim);
         cell_mx_exp_run_reg((3 << 8) | (WARP_CHUNKS << 4) | (IS_WIDE << 2) | 3, wptrs, all_ptrs, optrs, rcfg);
     }
     preexit();

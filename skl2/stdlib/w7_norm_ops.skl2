@@ -10,6 +10,3 @@ import "stdlib/math.skl2";
     out_pair = pack_bf16x2(lo_, hi_);
 }
 
-@export macro set_u64_quad(arr, v0, v1, v2, v3) {
-    lin_set_quad(arr, v0, v1, v2, v3 + 0);
-}

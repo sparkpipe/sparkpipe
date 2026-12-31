@@ -6,7 +6,7 @@ const MM_LOG2E = 1.4426950408889634f;
 const MM_PAGE_SLOTS = 128;
 @export macro mm_swiglu_val(g_in, u_in, alpha, limit, out_v) {
     reg f32 _gc = minf(g_in, limit);
-    reg f32 _sg = 0.0f;
+    reg f32 _sg;
     sigmoid_exact_f32(_gc * alpha, _sg);
     out_v = (minf(maxf(u_in, -limit), limit) + 1.0f) * (_gc * _sg);
 }
@@ -31,10 +31,7 @@ macro mm_head_rope_tail(inv_freq, cfg, sh_norm, out_v) {
     reg u32 _hdim = cfg[0];
     reg f32 _sq = raw_val * raw_val;
     warp_sum_down(_sq);
-    if (lane_id() == 0) {
-        sts32(_sh_red, warp_id(), _sq);
-    }
-    barrier();
+    sts_wlane0_bar(_sh_red, _sq);
     reg f32 _tot = lds32(_sh_red, 0) + lds32(_sh_red, 1) + lds32(_sh_red, 2) + lds32(_sh_red, 3);
     reg f32 _inv;
     rsqrt_exact_div(_tot, u32_to_f32(_hdim), u32_as_f32(cfg[4]), _inv);
@@ -84,7 +81,8 @@ macro mm_kv_slot_step(kv_view, cfg, pbase, rel_k, out_kp) {
 macro mm_idx_slot_dot(kp, ok, s_q, sl, bmax) {
     reg f32 _dot = u32_as_f32(MM_NEG_INF);
     if (ok != 0) {
-        reg u32x4 _kv = ldg128_stream(ptr_add(kp, sl, 16));
+        reg u32x4 _kv;
+    ldg_k(0, _kv, kp, sl);
         reg f32 _s0 = 0.0f;
         reg u32 _qb = sl << 3;
         unroll (u_ = 0..4) {
@@ -94,7 +92,7 @@ macro mm_idx_slot_dot(kp, ok, s_q, sl, bmax) {
         lanes_reduce_sum(16, _s0);
         _dot = _s0;
     }
-    bmax = maxf(bmax, _dot);
+    maxf_to(bmax, _dot);
 }
 macro mm_idx_score_blk(idx_kv, s_q, cfg, b, out_sc) {
      
@@ -170,7 +168,7 @@ macro mm_idx_score_blk(idx_kv, s_q, cfg, b, out_sc) {
             }
         }
         if (lane_id() == 0) {
-            stg32(ptr_add(out_topk, out_base + _k, 4), (_bs > _ninf) ? _bi : 0xFFFFFFFF);
+            stg32_g(out_topk, out_base + _k, (_bs > _ninf) ? _bi : 0xFFFFFFFF);
         }
     }
 }
@@ -302,15 +300,14 @@ macro mm_gqa_slot_acc(sl_p, koff, voff, st) {
         if (_gem != 0) {
             _w = 1.0f + _w;
         }
-        reg f32 _iv = u32_as_f32(ldg32_stream(ptr_add(in_f32, _roff + _i, 4)));
-        stg16(ptr_add(out_bf16, _roff + _i, 2), f32_to_bf16(_iv * _sc * _w));
+        reg f32 _iv;
+    ldc_k(0, _iv, in_f32, _roff + _i);
+        stg_k(0, out_bf16, _roff + _i, f32_to_bf16(_iv * _sc * _w));
     }
 }
 @export macro mm_logits_lse(row, vocab, out_tot) {
     shared f32 _s_red[8];
     reg u32 _tid = tid_x();
-    reg u32 _wid = warp_id();
-    reg u32 _lane = lane_id();
     reg u32 _unal = (row[0] & 3) >> 1;
     reg u32 _rem = vocab - _unal;
     reg u32 _pairs = _rem >> 1;
@@ -323,18 +320,20 @@ macro mm_gqa_slot_acc(sl_p, koff, voff, st) {
     reg u64 _ral = ptr_add(row, _unal, 2);
     reg f32 _lmax = _ev;
     for (u32 _i = _tid; _i < _pairs; _i += 256) {
-        reg u32 _p = ldg32_persist(ptr_add(_ral, _i, 4));
-        _lmax = maxf(_lmax, maxf(bf16_lo(_p), bf16_hi(_p)));
+        reg u32 _p;
+    ldp32_g(_p, _ral, _i);
+        maxf_to(_lmax, maxf(bf16_lo(_p), bf16_hi(_p)));
     }
     reg f32 _rmax;
-    block_reduce_max_exact(_lmax, _s_red, _wid, _lane, _rmax);
+    block_reduce_max_exact(_lmax, _s_red, warp_id(), lane_id(), _rmax);
     barrier();
     reg f32 _lsum = 0.0f;
     if (_has_e != 0) {
         exp_exact_f32(_ev - _rmax, _lsum);
     }
     for (u32 _i = _tid; _i < _pairs; _i += 256) {
-        reg u32 _p = ldg32_persist(ptr_add(_ral, _i, 4));
+        reg u32 _p;
+    ldp32_g(_p, _ral, _i);
         reg f32 _e0;
         reg f32 _e1;
         exp_exact_f32(bf16_lo(_p) - _rmax, _e0);
@@ -342,7 +341,7 @@ macro mm_gqa_slot_acc(sl_p, koff, voff, st) {
         _lsum += _e0 + _e1;
     }
     reg f32 _rsum;
-    block_reduce_sum_exact(_lsum, _s_red, _wid, _lane, _rsum);
+    block_reduce_sum_exact(_lsum, _s_red, warp_id(), lane_id(), _rsum);
     reg f32 _lrsum;
     log_exact_f32(_rsum, _lrsum);
     out_tot = _rmax + _lrsum;
@@ -390,21 +389,21 @@ macro mm_gqa_slot_acc(sl_p, koff, voff, st) {
         reg u32 _ns = _step + _k;
         reg f32 _bv = u32_as_f32(MM_NEG_INF);
         if (_act != 0) {
-            _bv = u32_as_f32(ldg32_persist(ptr_add(ptrs[2], (_ns * _tk + _bl) * _tk + lane_id(), 4)));
+            ldpf32_g(_bv, ptrs[2], (_ns * _tk + _bl) * _tk + lane_id());
         }
         reg f32 _bm;
         reg f32 _bs;
         mm_warp_top_sum(_bv, _act, _bm, _bs, _bl);
         reg f32 _lbs;
         log_exact_f32(_bs, _lbs);
-        reg f32 _bn = 0.0f;
+        reg f32 _bn;
         logaddexp_f32(_bm + _lbs, u32_as_f32(ldg32_persist(ptr_add(ptrs[1], _ns, 4))), _bn);
         reg f32 _bbv = shfl_idx(_bv, _bl);
         if (lane_id() == 0) {
             reg f32 _bsc;
             exp_exact_f32(_bbv - _bn, _bsc);
-            stg32(ptr_add(ptrs[3], (_step << 2) + _k, 4), ldg32_persist(ptr_add(ptrs[0], _ns * _tk + _bl, 4)));
-            stg32(ptr_add(ptrs[4], (_step << 2) + _k, 4), f32_as_u32(_bsc));
+            stg32_g(ptrs[3], (_step << 2) + _k, ldg32_persist(ptr_add(ptrs[0], _ns * _tk + _bl, 4)));
+            stgf32_g(ptrs[4], (_step << 2) + _k, _bsc);
         }
     }
 }

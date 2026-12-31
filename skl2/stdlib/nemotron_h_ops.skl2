@@ -5,9 +5,11 @@ const NEM_NEG_INF = 0xFF800000;
 const NEM_LOG2E = 1.4426950408889634f;
 
 @export macro nem_mamba_silu(y_f32, proj_bf16, y_off, p_off, out_yg) {
-    reg f32 _yv = u32_as_f32(ldg32_stream(ptr_add(y_f32, y_off, 4)));
+    reg f32 _yv;
+    ldc_k(0, _yv, y_f32, y_off);
     reg f32 _sg = 0.0f;
-    reg f32 _gv = bf16_to_f32(ldg16_stream(ptr_add(proj_bf16, p_off, 2)));
+    reg f32 _gv;
+    ldc_k(3, _gv, proj_bf16, p_off);
     silu_exact_f32(_gv, _sg);
     out_yg = _yv * _sg;
 }
@@ -15,15 +17,18 @@ const NEM_LOG2E = 1.4426950408889634f;
 macro nem_nvfp4_dot(w_row, s_row, a_row, cfg, out_acc) {
     out_acc = 0.0f;
     for (u32 _c = cfg.y; _c < cfg.x; _c += 16) {
-        reg u32x4 _a0 = ldg128_persist(ptr_add(a_row, _c << 1, 16));
-        reg u32x4 _a1 = ldg128_persist(ptr_add(a_row, (_c << 1) + 1, 16));
-        reg u32x2 _vw = ldg64_stream(ptr_add(w_row, _c, 8));
+        reg u32x4 _a0;
+    ldg_k(1, _a0, a_row, _c << 1);
+        reg u32x4 _a1;
+    ldg_k(1, _a1, a_row, (_c << 1) + 1);
+        reg u32x2 _vw;
+    ldg_k(2, _vw, w_row, _c);
         reg f32 _sc;
         reg u32 _sb = ldg8_persist(ptr_add(s_row, _c, 1));
         nvfp4_ue4m3_decode(_sb, 1.0f, _sc);
         reg f32 _d;
         nvfp4_dot16_lowreg(_vw[0], _vw[1], _a0, _a1, _d);
-        out_acc = fma(_d, _sc, out_acc);
+        fma_to(out_acc, _d, _sc);
     }
 }
 
@@ -32,15 +37,19 @@ macro nem_nvfp4_dot(w_row, s_row, a_row, cfg, out_acc) {
     if constexpr (CODEC == 0) {
         reg u64 _wr = ptr_add(ptrs[0], ptrs[2], cfg.z << 1);
         for (u32 _c = cfg.w; _c < (cfg.z >> 3); _c += 16) {
-            reg u32x4 _vw = ldg128_stream(ptr_add(_wr, _c, 16));
-            reg u32x4 _va = ldg128_persist(ptr_add(a_row, _c, 16));
+            reg u32x4 _vw;
+    ldg_k(0, _vw, _wr, _c);
+            reg u32x4 _va;
+    ldg_k(1, _va, a_row, _c);
             bf16_dot8_acc(out_dot, _vw, _va);
         }
     } else if constexpr (CODEC == 1) {
         reg u64 _wr = ptr_add(ptrs[0], ptrs[2], cfg.z);
         for (u32 _c = cfg.w; _c < (cfg.z >> 3); _c += 16) {
-            reg u32x2 _vw = ldg64_stream(ptr_add(_wr, _c, 8));
-            reg u32x4 _va = ldg128_persist(ptr_add(a_row, _c, 16));
+            reg u32x2 _vw;
+    ldg_k(2, _vw, _wr, _c);
+            reg u32x4 _va;
+    ldg_k(1, _va, a_row, _c);
             unroll (h = 0..2) {
                 reg f32x4 _d = cvt_e4m3x4_f32x4(_vw[h]);
                 reg u32 _a0 = _va[h * 2];
@@ -62,9 +71,10 @@ macro nem_nvfp4_dot(w_row, s_row, a_row, cfg, out_acc) {
 
 @export macro nem_scale_store(src_row, w_bf16, dst_row, vec8, inv) {
     for (u32 _c = tid_x(); _c < vec8; _c += 256) {
-        reg u32x4 _v = ldg128_stream(ptr_add(src_row, _c, 16));
+        reg u32x4 _v;
+    ldg_k(0, _v, src_row, _c);
         bf16x8_scale_weight(0, 1, 0, _v, w_bf16, _c, inv);
-        stg128(ptr_add(dst_row, _c, 16), _v);
+        stg_k(1, dst_row, _c, _v);
     }
 }
 
@@ -72,7 +82,8 @@ macro nem_nvfp4_dot(w_row, s_row, a_row, cfg, out_acc) {
     reg u32 _v8 = cfg.x >> 3;
     reg f32 _sq = 0.0f;
     for (u32 _c = tid_x(); _c < _v8; _c += 256) {
-        reg u32x4 _v = ldg128_stream(ptr_add(src_row, _c, 16));
+        reg u32x4 _v;
+    ldg_k(0, _v, src_row, _c);
         bf16x8_sumsq(_v, _sq);
     }
     reg f32 _tot;
@@ -86,10 +97,7 @@ macro nem_nvfp4_dot(w_row, s_row, a_row, cfg, out_acc) {
     acqbulk();
     out_x = ctaid_x();
     out_y = ctaid_y();
-    if (out_x >= lim_x || out_y >= lim_y) {
-        preexit();
-        return;
-    }
+    guard_cta(out_x >= lim_x || out_y >= lim_y);
 }
 
 @export macro nem_seq_hdr(ptrs, s, out_cfg) {
@@ -99,19 +107,21 @@ macro nem_nvfp4_dot(w_row, s_row, a_row, cfg, out_acc) {
     reg u32 _hsri = (ptrs[2] != 0) ? 1 : 0;
     reg u32 _fr = _beg;
     if (_hsri != 0) {
-        _fr = ldg32_persist(ptr_add(ptrs[2], _beg, 4));
+        ldp32_g(_fr, ptrs[2], _beg);
     }
     out_cfg[0] = _beg;
     out_cfg[1] = _cnt;
     out_cfg[2] = _hsri;
-    out_cfg[3] = ldg32_persist(ptr_add(ptrs[0], _fr, 4));
+    ldp32_g(out_cfg[3], ptrs[0], _fr);
 }
 
 @export macro nem_conv_load(state_loads, snaps, rcfg, sv) {
     if (rcfg.x != 0) {
-        reg u32 _lid = ldg32_persist(ptr_add(state_loads, rcfg.y, 4));
+        reg u32 _lid;
+    ldp32_g(_lid, state_loads, rcfg.y);
         if (_lid != 0) {
-            reg u32x2 _sr = ldg64_stream(ptr_add(snaps, mul_wide_u32(_lid - 1, rcfg.z) + u32_to_u64(rcfg.w), 8));
+            reg u32x2 _sr;
+    ldg_k(2, _sr, snaps, mul_wide_u32(_lid - 1, rcfg.z) + u32_to_u64(rcfg.w));
             lin_set_quad(sv, bf16_lo(_sr[0]), bf16_hi(_sr[0]), bf16_lo(_sr[1]), bf16_hi(_sr[1]));
         }
     }
@@ -119,11 +129,12 @@ macro nem_nvfp4_dot(w_row, s_row, a_row, cfg, out_acc) {
 
 @export macro nem_conv_save(state_saves, snaps, rcfg, sv) {
     if (rcfg.x != 0) {
-        reg u32 _sm = ldg32_persist(ptr_add(state_saves, rcfg.y, 4));
+        reg u32 _sm;
+    ldp32_g(_sm, state_saves, rcfg.y);
         reg u32x2 _spk = pack_u32x2(pack_bf16x2(sv[0], sv[1]), pack_bf16x2(sv[2], sv[3]));
         for (u32 _br = 0; _br < 8; _br += 1) {
             if (((_sm >> _br) & 1) != 0) {
-                stg64(ptr_add(snaps, mul_wide_u32(_br, rcfg.z) + u32_to_u64(rcfg.w), 8), _spk);
+                stg_k(2, snaps, mul_wide_u32(_br, rcfg.z) + u32_to_u64(rcfg.w), _spk);
             }
         }
     }
@@ -137,7 +148,7 @@ macro nem_nvfp4_dot(w_row, s_row, a_row, cfg, out_acc) {
             if constexpr (IS_BF16 == 1) {
                 hv[q_] = bf16_to_f32(ldg16_persist(ptr_add(base_p, idx_, 2)));
             } else {
-                hv[q_] = u32_as_f32(ldg32_stream(ptr_add(base_p, idx_, 4)));
+                ldc_k(0, hv[q_], base_p, idx_);
             }
         }
     }
@@ -147,7 +158,7 @@ macro nem_nvfp4_dot(w_row, s_row, a_row, cfg, out_acc) {
     unroll (q_ = 0..4) {
         reg u32 idx_ = lane + (q_ << 5);
         if (idx_ < d_state) {
-            stg32(ptr_add(base_p, idx_, 4), f32_as_u32(hv[q_]));
+            stgf32_g(base_p, idx_, hv[q_]);
         }
     }
 }
@@ -155,7 +166,7 @@ macro nem_nvfp4_dot(w_row, s_row, a_row, cfg, out_acc) {
 @export macro nem_ssm_snap(IS_SAVE, state_tbl, snaps, scfg, hv) {
     reg u32 _v = 0;
     if (scfg[0] != 0) {
-        _v = ldg32_persist(ptr_add(state_tbl, scfg[1], 4));
+        ldp32_g(_v, state_tbl, scfg[1]);
     }
     if constexpr (IS_SAVE == 0) {
         if (_v != 0) {
@@ -175,10 +186,11 @@ macro nem_nvfp4_dot(w_row, s_row, a_row, cfg, out_acc) {
 @export macro nem_ssm_step(ptrs, icfg, fcfg, hv) {
      
     reg u64 _xbc = ptr_add(ptrs[0], mul_wide_u32(icfg[0], icfg[1]), 2);
-    reg f32 _xv = bf16_to_f32(ldg16_stream(ptr_add(_xbc, icfg[4], 2)));
+    reg f32 _xv;
+    ldc_k(3, _xv, _xbc, icfg[4]);
     reg f32 _dtr = bf16_to_f32(ldg16_persist(ptr_add(ptrs[1], mul_wide_u32(icfg[0], icfg[3]) + u32_to_u64(icfg[8]),
         2)));
-    reg f32 _dt = 0.0f;
+    reg f32 _dt;
     softplus_exact_f32(_dtr + fcfg[2], _dt);
     _dt = minf(maxf(_dt, fcfg[3]), fcfg[4]);
     reg f32 _dA;
@@ -194,8 +206,7 @@ macro nem_nvfp4_dot(w_row, s_row, a_row, cfg, out_acc) {
         nem_ssm_ld4(1, ptr_add(_xbc, icfg[6], 2), icfg[7], lane_id(), _cv);
         reg f32 _dot = warp_sum(fma(hv[0], _cv[0], fma(hv[1], _cv[1], fma(hv[2], _cv[2], hv[3] * _cv[3]))));
         if (lane_id() == 0) {
-            stg32(ptr_add(ptrs[2], mul_wide_u32(icfg[0], icfg[2]) + u32_to_u64(icfg[4]), 4),
-                f32_as_u32(fma(fcfg[1], _xv, _dot)));
+            stgf32_g(ptrs[2], mul_wide_u32(icfg[0], icfg[2]) + u32_to_u64(icfg[4]), fma(fcfg[1], _xv, _dot));
         }
     }
 }
@@ -237,7 +248,7 @@ macro nem_nvfp4_dot(w_row, s_row, a_row, cfg, out_acc) {
             rcp_nr2_f32(_gl, _il);
             _ov = _acc * _il;
         }
-        stg16(ptr_add(out_p, tid_x(), 2), f32_to_bf16(_ov));
+        stg_k(0, out_p, tid_x(), f32_to_bf16(_ov));
     }
 }
 
@@ -261,8 +272,8 @@ macro nem_grp_pick(sh_gsc, sh_gmask, n_grp, topk_grp) {
 
 @export macro nem_grp_mask(sh_sc, sh_gsc, sh_gmask, gcfg) {
     reg u32 tid = tid_x();
-    reg u32 _gsz = 0;
-    reg u32 _gr = 0;
+    reg u32 _gsz;
+    reg u32 _gr;
     u32_divmod(gcfg.x, gcfg.y, _gsz, _gr);
     if (tid < gcfg.y) {
         reg f32 _m1 = u32_as_f32(NEM_NEG_INF);
@@ -297,10 +308,7 @@ macro nem_grp_pick(sh_gsc, sh_gmask, n_grp, topk_grp) {
      
     out_sub = tid_x() & 15;
     out_y = ctaid_y() * 16 + (tid_x() >> 4);
-    if (out_x >= lim_x || out_y >= lim_y) {
-        preexit();
-        return;
-    }
+    guard_cta(out_x >= lim_x || out_y >= lim_y);
 }
 
 @export macro nem_argmax_end(best_s, best_i, sh_s, sh_i, out_ptrs) {
@@ -345,11 +353,12 @@ macro nem_grp_pick(sh_gsc, sh_gmask, n_grp, topk_grp) {
 @export macro nem_sig_init(lrow, bias_f32, sh_sig, sh_sc, cfg) {
     for (u32 _e = tid_x(); _e < cfg.x; _e += 256) {
         reg f32 _sv = 0.0f;
-        reg f32 _lv = u32_as_f32(ldg32_stream(ptr_add(lrow, _e, 4)));
+        reg f32 _lv;
+    ldc_k(0, _lv, lrow, _e);
         sigmoid_exact_f32(_lv, _sv);
         reg f32 _bv = 0.0f;
         if (cfg.y != 0) {
-            _bv = u32_as_f32(ldg32_persist(ptr_add(bias_f32, _e, 4)));
+            ldpf32_g(_bv, bias_f32, _e);
         }
         sts32(sh_sig, _e, _sv);
         sts32(sh_sc, _e, _sv + _bv);
@@ -369,8 +378,8 @@ macro nem_grp_pick(sh_gsc, sh_gmask, n_grp, topk_grp) {
             _cw *= _iw;
         }
         reg u32 _le = (_ce >= cfg[3] && _ce < cfg[3] + cfg[4]) ? (_ce - cfg[3]) : 0xFFFFFFFF;
-        stg32(ptr_add(out_ptrs[0], tid, 4), _le);
-        stg32(ptr_add(out_ptrs[1], tid, 4), f32_as_u32(_cw * u32_as_f32(cfg[2])));
+        stg32_g(out_ptrs[0], tid, _le);
+        stgf32_g(out_ptrs[1], tid, _cw * u32_as_f32(cfg[2]));
     }
 }
 

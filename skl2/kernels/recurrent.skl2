@@ -365,8 +365,8 @@ macro gdn_lo_apply(COL_SLICE, K_SPLIT, K_BLOCKS, rows, warp_v, warp_k, lane, gid
     reg f32x4 p[4];
     reg f32x4 o[4];
     unroll (ct = 0..4) {
-        p[ct] = pack_f32x4(0.0f, 0.0f, 0.0f, 0.0f);
-        o[ct] = pack_f32x4(0.0f, 0.0f, 0.0f, 0.0f);
+        clear_fvec(p[ct]);
+        clear_fvec(o[ct]);
     }
     reg u32 base_k = (gid << 9) + (tg << 2) + warp_k * (K_BLOCKS << 5);
     gdn_lo_accum_po(K_BLOCKS, base_k, s, p, o);

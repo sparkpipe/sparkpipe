@@ -1,3 +1,4 @@
+import "stdlib/codecs.skl2";
 import "train_stdlib.skl2";
 
 macro moe_tail_add(p16, add_f32) {
@@ -6,7 +7,7 @@ macro moe_tail_add(p16, add_f32) {
     reg u32 sh = (plo & 2) << 3;
     reg u32 hi_w = (plo & 4) >> 2;
     reg u32 mask = ~(0xFFFF << sh);
-    reg u64 cur = ldg64_stream(p64);
+    reg u64 cur = ldg64_u64(p64);
     reg u32 done = 0;
     while (done == 0) {
         reg u32 w = (hi_w != 0) ? u64_hi(cur) : u64_lo(cur);
@@ -35,7 +36,7 @@ macro moe_unpermute_pairs(ptrs, hidden, tid, wt, dw_io) {
         reg u32 last = hidden - 1;
         reg f32 dyl = bf16_to_f32(ldg16_persist(ptr_add(ptrs[0], last, 2)));
         reg f32 xel = bf16_to_f32(ldg16_persist(ptr_add(ptrs[1], last, 2)));
-        dw_io = fma(dyl, xel, dw_io);
+        fma_to(dw_io, dyl, xel);
         moe_tail_add(ptr_add(ptrs[2], last, 2), wt * dyl);
     }
 }
@@ -46,15 +47,12 @@ macro moe_unpermute_pairs(ptrs, hidden, tid, wt, dw_io) {
     shared f32 s_red[8];
     acqbulk();
     reg u32 route = ctaid_x();
-    if (route >= tokens * top_k || top_k == 0) {
-        preexit();
-        return;
-    }
+    guard_cta(route >= tokens * top_k || top_k == 0);
     reg u32 tid = tid_x();
     reg u32 slot = ldg32_persist(ptr_add(route_slot, route, 4));
     if (slot == 0xFFFFFFFF || slot >= max_slots) {
         if (tid == 0) {
-            stg32(ptr_add(droute_weight_f32, route, 4), 0);
+            stg32_g(droute_weight_f32, route, 0);
         }
         preexit();
         return;
@@ -62,7 +60,8 @@ macro moe_unpermute_pairs(ptrs, hidden, tid, wt, dw_io) {
     reg u32 tok = 0;
     reg u32 k_idx = 0;
     u32_divmod(route, top_k, tok, k_idx);
-    reg f32 wt = u32_as_f32(ldg32_persist(ptr_add(route_weight, route, 4)));
+    reg f32 wt;
+    ldpf32_g(wt, route_weight, route);
     reg u64 ptrs[3];
     ptrs[0] = ptr_add(dy_bf16, mul_wide_u32(tok + (k_idx & 0), hidden), 2);
     ptrs[1] = ptr_add(x_exp_bf16, mul_wide_u32(slot, hidden), 2);
@@ -72,7 +71,7 @@ macro moe_unpermute_pairs(ptrs, hidden, tid, wt, dw_io) {
     reg f32 dw_sum = 0.0f;
     block_reduce_sum_exact(dw_loc, s_red, warp_id(), lane_id(), dw_sum);
     if (tid == 0) {
-        stg32(ptr_add(droute_weight_f32, route, 4), f32_as_u32(dw_sum));
+        stgf32_g(droute_weight_f32, route, dw_sum);
     }
     preexit();
 }
@@ -105,7 +104,8 @@ instantiate moe_unperm_bwd_tpl<0> as moe_combine_unpermute_bwd;
         rcp_nr2_f32(u32_to_f32(experts), inv_e);
         reg f32 target = u32_to_f32(total_routes) * inv_e;
         reg f32 cf = u32_to_f32(cnt);
-        reg f32 b = u32_as_f32(ldg32_persist(ptr_add(bias_f32, e, 4)));
+        reg f32 b;
+    ldpf32_g(b, bias_f32, e);
         reg f32 delta = 0.0f;
         if (cf > target) {
             delta = -step_size;
@@ -113,8 +113,8 @@ instantiate moe_unperm_bwd_tpl<0> as moe_combine_unpermute_bwd;
             delta = step_size;
         }
         reg f32 bn = minf(maxf(b + delta, -clamp_abs), clamp_abs);
-        stg32(ptr_add(bias_f32, e, 4), f32_as_u32(bn));
-        stg32(ptr_add(expert_counts, e, 4), 0);
+        stgf32_g(bias_f32, e, bn);
+        stg32_g(expert_counts, e, 0);
     }
     preexit();
 }

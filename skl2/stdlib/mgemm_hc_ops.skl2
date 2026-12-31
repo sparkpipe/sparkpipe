@@ -11,7 +11,7 @@ macro mgemm_hc_down_elem(HAS_INJ, low_inj, rcls, s_inv, val) {
         if (rcls.y < rcls.z) {
             write_tile(low_inj[0], rcls.x, rcls.z << 1, rcls.y, sc * sig);
         } else {
-            emit_word(ptr_add(low_inj[1], rcls.x, rcls.w << 2), rcls.y - rcls.z,
+            stg32_g(ptr_add(low_inj[1], rcls.x, rcls.w << 2), rcls.y - rcls.z,
                 f32_as_u32(bf16_lo(f32_to_bf16(2.0f * bf16_lo(f32_to_bf16(sig))))));
         }
     } else {
@@ -76,13 +76,13 @@ macro mgemm_hc_down_pair(HAS_INJ, low_inj, ud, s_inv, vp) {
     reg f32 inv_s = 0.0f;
     rcp_nr1_f32(s_f, inv_s);
     reg u64 li[2];
-    seed_pair(hc_low, hc_inject, li);
+    set_pair(li, hc_low, hc_inject);
     reg u32 ud_2 = rows;
     reg u32 ud_3 = total_n;
     unroll (i = 0..(HAS_INJ << 16 | K2 << 8 | TILE_N / 16) >> 8 & 255) {
         unroll (j = 0..(HAS_INJ << 16 | K2 << 8 | TILE_N / 16) & 255) {
             reg u32x8 cell;
-            rq_set_quad(cell, rc[0] + wmn[0] + (lane_id() >> 2) + (i << 4), rc[1] + wmn[1] + ((lane_id() & 3)
+            lin_set_quad(cell, rc[0] + wmn[0] + (lane_id() >> 2) + (i << 4), rc[1] + wmn[1] + ((lane_id() & 3)
                 << 1) + (j << 3), ud_2, ud_3);
             cell[4] = low_rank;
             cell[5] = streams;
@@ -127,8 +127,8 @@ macro mgemm_hc_up_tile(CFG, ptr, ui, acc, tot) {
     unroll (i = 0..CFG >> 8 & 255) {
         unroll (j = 0..CFG & 255) {
             reg u32x8 ci;
-            rq_set_quad(ci, ui[0] + (lane_id() >> 2) + (i << 4), ui[1] + ((lane_id() & 3) << 1) + (j << 3),
-                ui[2], ui[3]);
+            lin_set_quad(ci, ui[0] + (lane_id() >> 2) + (i << 4), ui[1] + ((lane_id() & 3) << 1) + (j << 3), ui[2],
+                ui[3]);
             ci[4] = ui[4];
             ci[5] = ui[5];
             mgemm_hc_up_cell(CFG >> 16, ptr, ci, acc[i * (CFG & 255) + j], tot[i * (CFG & 255) + j]);
@@ -176,7 +176,7 @@ macro mgemm_hc_up_wpipe(hc_low, up_si, ud, wmn, acc) {
         barrier();
     }
     if (ud[5] >= 64) {
-        wait_zero();
+        wait_depbar(0);
         mgemm_hc_up_wstep(sc_, a_off, bg_off, acc);
     }
     depbar_le(0);
@@ -187,13 +187,13 @@ macro mgemm_hc_up_wpipe(hc_low, up_si, ud, wmn, acc) {
     shared u32 smem[STAGES * (TILE_M + 64) * 32];
     if constexpr (TILE_M == 128) {
         ureg u64 ptrs[4];
-        rq_set_quad(ptrs, up, hc_low, hc_normed, mixed);
+        lin_set_quad(ptrs, up, hc_low, hc_normed, mixed);
         ureg u32x4 dims;
-        rq_set_quad(dims, rows, streams, width, low_rank);
+        lin_set_quad(dims, rows, streams, width, low_rank);
         ureg u32x2 rc_a;
         ureg u32x2 wmn_a;
-        seed_pair(0, 0, rc_a);
-        seed_pair(0, 0, wmn_a);
+        set_pair(rc_a, 0, 0);
+        set_pair(wmn_a, 0, 0);
         mgemm_prologue(128 << 20 | 64 << 10 | 8 << 4 | 4, dims.x, dims.z, rc_a, wmn_a);
         acqbulk();
         guard_cta(rc_a.x >= dims.x);
@@ -201,12 +201,12 @@ macro mgemm_hc_up_wpipe(hc_low, up_si, ud, wmn, acc) {
         mgemm_zero_vec(8, tot_a);
         ureg u32 s_bytes_a = dims.z * dims.w * 2;
         ureg u32 ud[7];
-        rq_set_quad(ud, rc_a.x, rc_a.y, dims.x, dims.z);
+        lin_set_quad(ud, rc_a.x, rc_a.y, dims.x, dims.z);
         ud[4] = dims.y;
         ud[5] = dims.w;
         ud[6] = smem_base(smem);
         reg u32 ui_a[6];
-        rq_set_quad(ui_a, rc_a.x + wmn_a.x, rc_a.y + wmn_a.y, dims.x, dims.z);
+        lin_set_quad(ui_a, rc_a.x + wmn_a.x, rc_a.y + wmn_a.y, dims.x, dims.z);
         ui_a[4] = dims.y;
         for (ureg u32 si_a = 0; si_a < dims.y; si_a += 1) {
             reg f32x4 acc_a[8];
@@ -253,7 +253,7 @@ macro mgemm_hc_up_wpipe(hc_low, up_si, ud, wmn, acc) {
     mgemm_zero_vec(K5, tot);
     reg u32 s_bytes = width * low_rank * 2;
     reg u32x8 ui;
-    rq_set_quad(ui, rc[0] + wmn[0], rc[1] + wmn[1], rows, width);
+    lin_set_quad(ui, rc[0] + wmn[0], rc[1] + wmn[1], rows, width);
     ui[4] = streams;
     for (u32 si = 0; si < streams; si += 1) {
         mgemm_zero_vec(K5, acc);

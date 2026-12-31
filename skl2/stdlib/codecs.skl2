@@ -40,26 +40,33 @@ codec NVFP4_UE4M3 {
 }
 
 @export macro lin_set_quad(arr, v0, v1, v2, v3) {
-    if constexpr (1 == 1) {
-        arr[0] = v0;
-        arr[1] = v1;
-        arr[2] = v2;
-        arr[3] = v3;
-    }
+    arr[0] = v0;
+    arr[1] = v1;
+    arr[2] = v2;
+    arr[3] = v3;
 }
-@export macro lin_set_tail(arr, v4, v5, v6) {
-    if constexpr (1 == 1) {
-        arr[4] = v4;
-        arr[5] = v5;
-        arr[6] = v6;
-    }
+@export macro set_pair_at(BASE, arr, v0, v1) {
+    arr[BASE] = v0;
+    arr[BASE + 1] = v1;
+}
+@export macro set_mid_quad(arr, v0, v1, v2, v3) {
+    set_pair_at(4, arr, v0, v1);
+    set_pair_at(6, arr, v2, v3);
 }
 @export macro skinny_set_cr3(cr3, v0, v1, v2) {
     cr3[0] = v0;
     cr3[1] = v1;
     cr3[2] = v2;
 }
-
+@export macro set_trio_at(BASE, arr, v0, v1, v2) {
+    arr[BASE] = v0;
+    arr[BASE + 1] = v1;
+    arr[BASE + 2] = v2;
+}
+@export macro set_pair(arr, v0, v1) {
+    arr[0] = v0;
+    arr[1] = v1;
+}
 @export macro kv_cap_replay_lim(rp_p, lim) {
     if ((rp_p[0] | rp_p[1]) != 0) {
         reg u32 rp_ = ldg32_persist(rp_p);
@@ -67,4 +74,195 @@ codec NVFP4_UE4M3 {
             lim = rp_ + 1;
         }
     }
+}
+@export macro stg32_g(p, i, v) {
+    stg32(ptr_add(p, i, 4), v);
+}
+@export macro stgf32_g(p, i, v) {
+    stg32(ptr_add(p, i, 4), f32_as_u32(v));
+}
+@export macro ldp32_g(v, p, i) {
+    v = ldg32_persist(ptr_add(p, i, 4));
+}
+@export macro ldpf32_g(v, p, i) {
+    v = u32_as_f32(ldg32_persist(ptr_add(p, i, 4)));
+}
+@export macro stg_k(KIND, p, i, v) {
+    if constexpr (KIND == 0) {
+        stg16(ptr_add(p, i, 2), v);
+    } else if constexpr (KIND == 1) {
+        stg128(ptr_add(p, i, 16), v);
+    } else if constexpr (KIND == 2) {
+        stg64(ptr_add(p, i, 8), v);
+    } else if constexpr (KIND == 3) {
+        stg8(ptr_add(p, i, 1), v);
+    } else if constexpr (KIND == 4) {
+        stg32(ptr_add(p, i, 1), v);
+    } else if constexpr (KIND == 5) {
+        stg32(ptr_add(p, i, 1), f32_as_u32(v));
+    } else if constexpr (KIND == 6) {
+        stg16(ptr_add(p, i, 2), f32_to_bf16(v));
+    } else {
+        stg64_sys(ptr_add(p, i, 1), v);
+    }
+}
+@export macro ldg_k(KIND, v, p, i) {
+    if constexpr (KIND == 0) {
+        v = ldg128_stream(ptr_add(p, i, 16));
+    } else if constexpr (KIND == 1) {
+        v = ldg128_persist(ptr_add(p, i, 16));
+    } else if constexpr (KIND == 2) {
+        v = ldg64_stream(ptr_add(p, i, 8));
+    } else if constexpr (KIND == 3) {
+        v = ldg64_persist(ptr_add(p, i, 8));
+    } else if constexpr (KIND == 4) {
+        v = ldg64_u64(ptr_add(p, i, 8));
+    } else if constexpr (KIND == 5) {
+        v = ldg32_stream(ptr_add(p, i, 4));
+    } else if constexpr (KIND == 6) {
+        v = ldg16_persist(ptr_add(p, i, 2));
+    } else if constexpr (KIND == 7) {
+        v = ldg32_persist(ptr_add(p, i, 1));
+    } else if constexpr (KIND == 8) {
+        v = ldg32_stream(ptr_add(p, i, 1));
+    } else if constexpr (KIND == 9) {
+        v = ldg128_stream(ptr_add(p, i, 1));
+    } else if constexpr (KIND == 10) {
+        v = ldg256_stream(ptr_add(p, i, 32));
+    } else if constexpr (KIND == 11) {
+        v = ldg256_persist(ptr_add(p, i, 32));
+    } else if constexpr (KIND == 12) {
+        v = ldg64_sys(ptr_add(p, i, 1));
+    } else {
+        v = ldg8_persist(ptr_add(p, i, 1));
+    }
+}
+@export macro ldc_k(KIND, v, p, i) {
+    if constexpr (KIND == 0) {
+        v = u32_as_f32(ldg32_stream(ptr_add(p, i, 4)));
+    } else if constexpr (KIND == 1) {
+        v = u32_as_f32(ldg32_persist(ptr_add(p, i, 1)));
+    } else if constexpr (KIND == 2) {
+        v = u32_as_f32(ldg32_stream(ptr_add(p, i, 1)));
+    } else if constexpr (KIND == 3) {
+        v = bf16_to_f32(ldg16_stream(ptr_add(p, i, 2)));
+    } else if constexpr (KIND == 4) {
+        v = bf16_lo(ldg16_persist(ptr_add(p, i, 2)));
+    } else if constexpr (KIND == 5) {
+        v = bf16_lo(ldg16_stream(ptr_add(p, i, 2)));
+    } else {
+        v = ue8m0_to_f32(ldg8_persist(ptr_add(p, i, 1)));
+    }
+}
+@export macro fma_to(acc, a, b) {
+    acc = fma(a, b, acc);
+}
+@export macro maxf_to(acc, x) {
+    acc = maxf(acc, x);
+}
+@export macro store_u32_stride(p, i, s, v) {
+    stg32(ptr_add(p, i, s), v);
+}
+@export macro store_f32_stride(p, i, s, v) {
+    stg32(ptr_add(p, i, s), f32_as_u32(v));
+}
+@export macro stg_str_k(KIND, p, i, s, v) {
+    if constexpr (KIND == 0) {
+        stg128(ptr_add(p, i, s), v);
+    } else if constexpr (KIND == 1) {
+        stg64(ptr_add(p, i, s), v);
+    } else {
+        stg16(ptr_add(p, i, s), v);
+    }
+}
+@export macro unpack_bf16_pair(a, b, w) {
+    a = bf16_lo(w);
+    b = bf16_hi(w);
+}
+@export macro sts_lane0_bar(ln, sm, w, v) {
+    if (ln == 0) {
+        sts32(sm, w, v);
+    }
+    barrier();
+}
+@export macro sts_wlane0_bar(sm, v) {
+    if (lane_id() == 0) {
+        sts32(sm, warp_id(), v);
+    }
+    barrier();
+}
+@export macro shfl_down_add2(v) {
+    v += shfl_down(v, 2);
+    v += shfl_down(v, 1);
+}
+@export macro zero_vec128(v) {
+    v = pack_u32x4(0, 0, 0, 0);
+}
+@export macro clear_uvec(IS_F32, v) {
+    if constexpr (IS_F32 == 1) {
+        v = pack_f32x4(0.0f, 0.0f, 0.0f, 0.0f);
+    } else {
+        v = pack_u32x4(0, 0, 0, 0);
+    }
+}
+@export macro fill_arr_n(N, arr, val) {
+    unroll (k_ = 0..N) {
+        arr[k_] = val;
+    }
+}
+@export macro load_pu32_stride(v, p, i, s) {
+    v = ldg32_persist(ptr_add(p, i, s));
+}
+@export macro ldg_str_k(KIND, v, p, i, s) {
+    if constexpr (KIND == 0) {
+        v = ldg128_stream(ptr_add(p, i, s));
+    } else if constexpr (KIND == 1) {
+        v = ldg128_persist(ptr_add(p, i, s));
+    } else {
+        v = ldg32_stream(ptr_add(p, i, s));
+    }
+}
+@export macro store_desc_u32(d, off, i, v) {
+    stg32(ptr_add(param_u64(d, off), i, 4), v);
+}
+@export macro store_desc_f32(d, off, i, v) {
+    stg32(ptr_add(param_u64(d, off), i, 4), f32_as_u32(v));
+}
+@export macro load_desc_pf32(v, d, off, i) {
+    v = u32_as_f32(ldg32_persist(ptr_add(param_u64(d, off), i, 4)));
+}
+@export macro load_desc_pu32(v, d, off, i) {
+    v = ldg32_persist(ptr_add(param_u64(d, off), i, 4));
+}
+@export macro desc_v128_k(KIND, d, off, i, v) {
+    if constexpr (KIND == 0) {
+        stg128(ptr_add(param_u64(d, off), i, 16), v);
+    } else if constexpr (KIND == 1) {
+        v = ldg128_persist(ptr_add(param_u64(d, off), i, 16));
+    } else {
+        v = ldg128_stream(ptr_add(param_u64(d, off), i, 16));
+    }
+}
+@export macro param_pair_0_8(d, a, b) {
+    a = param_u64(d, 0);
+    b = param_u64(d, 8);
+}
+@export macro gtid_1d(v, blk) {
+    v = ctaid_x() * blk + tid_x();
+}
+@export macro copy128_stream_idx(dst, src, idx) {
+    stg128(ptr_add(dst, idx, 16), ldg128_stream(ptr_add(src, idx, 16)));
+}
+@export macro sts_ldpf32_idx(sm, si, p, gi) {
+    sts32(sm, si, u32_as_f32(ldg32_persist(ptr_add(p, gi, 4))));
+}
+@export macro guard_cta(cond) {
+    if (cond) {
+        preexit();
+        return;
+    }
+}
+
+@export macro clear_fvec(v) {
+    clear_uvec(1, v);
 }

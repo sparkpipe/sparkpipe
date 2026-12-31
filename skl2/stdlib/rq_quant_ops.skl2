@@ -1,3 +1,5 @@
+import "stdlib/codecs.skl2";
+import "codecs.skl2";
 import "stdlib/math.skl2";
 
 const RQ_BLOCK = 256;
@@ -8,14 +10,7 @@ const RQ_KV_FLOOR = 0.01171875f;
 const RQ_EXPERTS = 384;
 const RQ_TOPK = 6;
 
-@export macro rq_set_quad(arr, a, b, c, d) {
-    arr[0] = a;
-    arr[1] = b;
-    arr[2] = c;
-    arr[3] = d;
-}
-
-@export macro rq_nibble_mag(av, out_m) {
+macro rq_nibble_mag(av, out_m) {
     out_m = 7;
     if (av <= 0.25f) {
         out_m = 0;
@@ -34,34 +29,23 @@ const RQ_TOPK = 6;
     }
 }
 
-@export macro rq_deq_mag(av, out_m) {
-    out_m = 6.0f;
-    if (av <= 0.25f) {
-        out_m = 0.0f;
-    } else if (av < 0.75f) {
-        out_m = 0.5f;
-    } else if (av <= 1.25f) {
-        out_m = 1.0f;
-    } else if (av < 1.75f) {
-        out_m = 1.5f;
-    } else if (av <= 2.5f) {
-        out_m = 2.0f;
-    } else if (av < 3.5f) {
-        out_m = 3.0f;
-    } else if (av <= 5.0f) {
-        out_m = 4.0f;
-    }
-}
-
-@export macro rq_quant_elem(IS_NIB, val, out_r) {
+macro rq_quant_elem(IS_NIB, val, out_r) {
     reg f32 a_ = fabsf(val);
     if constexpr (IS_NIB == 1) {
-        reg u32 m_ = 0;
+        reg u32 m_;
         rq_nibble_mag(a_, m_);
         out_r = ((f32_as_u32(val) >> 28) & 8) | m_;
     } else {
         reg f32 m_ = 0.0f;
-        rq_deq_mag(a_, m_);
+        
+    reg u32 z1_n_;
+    rq_nibble_mag(a_, z1_n_);
+    if (z1_n_ <= 4) {
+        m_ = u32_to_f32(z1_n_) * 0.5f;
+    } else {
+        m_ = (z1_n_ == 7) ? 6.0f : u32_to_f32(z1_n_ - 2);
+    }
+
         out_r = u32_as_f32((f32_as_u32(val) & 0x80000000) | f32_as_u32(m_));
     }
 }
@@ -76,9 +60,9 @@ const RQ_TOPK = 6;
 
 @export macro rq_scale_oct(POW2, am, sc_inv, out_sb) {
     if constexpr (POW2 == 0) {
-        reg f32 inv6_ = 0.0f;
+        reg f32 inv6_;
         rcp_nr1_f32(6.0f, inv6_);
-        reg f32 qsc_ = 0.0f;
+        reg f32 qsc_;
         div_nr1_f32(maxf(am, RQ_KV_FLOOR), 6.0f, inv6_, qsc_);
         sc_inv[0] = e4m3_to_f32(cvt_f32x2_e4m3x2(qsc_, 0.0f) & 0xFF);
         rcp_nr1_f32(sc_inv[0], sc_inv[1]);
@@ -90,34 +74,32 @@ const RQ_TOPK = 6;
     }
 }
 
-@export macro rq_qdq_pair(POW2, word_v, sc_inv, out_pk) {
-    reg f32 x0_ = bf16_lo(word_v);
-    reg f32 x1_ = bf16_hi(word_v);
-    if constexpr (POW2 == 0) {
-        div_nr1_f32(x0_, sc_inv[0], sc_inv[1], x0_);
-        div_nr1_f32(x1_, sc_inv[0], sc_inv[1], x1_);
-    } else {
-        x0_ = x0_ * sc_inv[1];
-        x1_ = x1_ * sc_inv[1];
-    }
-    rq_quant_elem(0, minf(maxf(x0_, -6.0f), 6.0f), x0_);
-    rq_quant_elem(0, minf(maxf(x1_, -6.0f), 6.0f), x1_);
-    out_pk = pack_bf16x2(x0_ * sc_inv[0], x1_ * sc_inv[0]);
-}
-
 @export macro rq_qdq_oct(POW2, raw, out_v) {
     reg u32x4 s_raw_ = raw;
-    reg f32 am_ = 0.0f;
+    reg f32 am_;
     rq_amax_oct(s_raw_, am_);
-    am_ = maxf(am_, shfl_xor(am_, 1));
+    maxf_to(am_, shfl_xor(am_, 1));
     if constexpr (POW2 == 1) {
-        am_ = maxf(am_, shfl_xor(am_, 2));
+        maxf_to(am_, shfl_xor(am_, 2));
     }
     reg f32 sc_inv_[2];
     reg u32 sb_ = 0;
     rq_scale_oct(POW2, am_, sc_inv_, sb_);
     unroll (qi_ = 0..4) {
-        rq_qdq_pair(POW2, s_raw_[qi_], sc_inv_, out_v[qi_]);
+        
+    reg f32 z2_x0_ = bf16_lo(s_raw_[qi_]);
+    reg f32 z2_x1_ = bf16_hi(s_raw_[qi_]);
+    if constexpr (POW2 == 0) {
+        div_nr1_f32(z2_x0_, sc_inv_[0], sc_inv_[1], z2_x0_);
+        div_nr1_f32(z2_x1_, sc_inv_[0], sc_inv_[1], z2_x1_);
+    } else {
+        z2_x0_ = z2_x0_ * sc_inv_[1];
+        z2_x1_ = z2_x1_ * sc_inv_[1];
+    }
+    rq_quant_elem(0, minf(maxf(z2_x0_, -6.0f), 6.0f), z2_x0_);
+    rq_quant_elem(0, minf(maxf(z2_x1_, -6.0f), 6.0f), z2_x1_);
+    out_v[qi_] = pack_bf16x2(z2_x0_ * sc_inv_[0], z2_x1_ * sc_inv_[0]);
+
     }
 }
 
@@ -125,8 +107,8 @@ const RQ_TOPK = 6;
     reg u32x4 s_raw_ = raw;
     reg f32 am_ = 0.0f;
     rq_amax_oct(s_raw_, am_);
-    am_ = maxf(am_, shfl_xor(am_, 1));
-    am_ = maxf(am_, shfl_xor(am_, 2));
+    maxf_to(am_, shfl_xor(am_, 1));
+    maxf_to(am_, shfl_xor(am_, 2));
     reg f32 sc_inv_[2];
     reg u32 sb_ = 0;
     rq_scale_oct(1, am_, sc_inv_, sb_);
@@ -152,15 +134,9 @@ const RQ_TOPK = 6;
     reg u32 key = (ctaid_x() * ntid_x() + tid_x()) >> 4;
     reg u32 wkey = key & 0xFFFFFFFE;
     reg u32 lane16 = tid_x() & 15;
-    if (wkey >= kcfg[0]) {
-        preexit();
-        return;
-    }
+    guard_cta(wkey >= kcfg[0]);
     reg u32 seq = ldg32_persist(ptrs[0]);
-    if (seq == RQ_NO_ROW) {
-        preexit();
-        return;
-    }
+    guard_cta(seq == RQ_NO_ROW);
     reg u32 deg = param_u32(view, 40);
     reg u32 rk = param_u32(view, 44);
     reg u32 gr = param_u32(view, 48);
@@ -170,10 +146,7 @@ const RQ_TOPK = 6;
     if constexpr (TILED == 1) {
         koff = kcfg[1];
     }
-    if (koff + wkey >= lim) {
-        preexit();
-        return;
-    }
+    guard_cta((koff + wkey) >= (lim));
     reg u32 gkey = koff + key;
     reg u32 vk = (key < kcfg[0] && gkey < lim) ? 1 : 0;
     reg u32 lpos = 0;
@@ -183,29 +156,31 @@ const RQ_TOPK = 6;
     if (vk != 0) {
         kv_shard_slot_addr_gen(view, seq, lpos, kcfg[2], kcfg[3], slot, ok);
     }
-    reg u32x4 raw = pack_u32x4(0, 0, 0, 0);
+    reg u32x4 raw;
+    zero_vec128(raw);
     if (ok != 0) {
-        raw = ldg128_stream(ptr_add(slot, lane16, 16));
+        ldg_k(0, raw, slot, lane16);
     }
     reg u32 packed = 0;
     reg u32 sc = 0;
     rq_pack_oct(raw, packed, sc);
     if (vk != 0) {
-        stg32(ptr_add(ptrs[2], key * 16 + lane16, 4), packed);
+        stg32_g(ptrs[2], key * 16 + lane16, packed);
     }
     reg u32 s4 = shfl_down(sc, 4);
     reg u32 s8 = shfl_down(sc, 8);
     reg u32 s12 = shfl_down(sc, 12);
     if (lane16 == 0 && vk != 0) {
-        stg32(ptr_add(ptrs[3], key, 4), sc | (s4 << 8) | (s8 << 16) | (s12 << 24));
+        stg32_g(ptrs[3], key, sc | (s4 << 8) | (s8 << 16) | (s12 << 24));
     }
 }
 
 @export macro rq_group_qdq_elem(MODE, base, dst, e, sc_inv) {
-    reg f32 v = bf16_lo(ldg16_stream(ptr_add(base, e, 2)));
+    reg f32 v;
+    ldc_k(5, v, base, e);
     if constexpr (MODE == 2) {
         reg u32 q = cvt_f32x2_e4m3x2(minf(maxf(v * sc_inv[1], -448.0f), 448.0f), 0.0f);
-        stg32(ptr_add(dst, e, 4), f32_as_u32(e4m3_to_f32(q & 0xFF) * sc_inv[0]));
+        stgf32_g(dst, e, e4m3_to_f32(q & 0xFF) * sc_inv[0]);
     } else {
         reg f32 qv = v * sc_inv[1];
         if constexpr (MODE == 0) {
@@ -213,7 +188,7 @@ const RQ_TOPK = 6;
         }
         reg f32 rv = 0.0f;
         rq_quant_elem(0, minf(maxf(qv, -6.0f), 6.0f), rv);
-        stg16(ptr_add(base, e, 2), f32_to_bf16(rv * sc_inv[0]));
+        stg_k(0, base, e, f32_to_bf16(rv * sc_inv[0]));
     }
 }
 

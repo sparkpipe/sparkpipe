@@ -1,7 +1,7 @@
 import "stdlib/mem_tile_ops.skl2";
 import "stdlib/moemma_qfp_ops.skl2";
 macro moemma_ling_warp_crd(CFG, tile_prefix, local_experts, out_c) {
-    seed_trio(ldg32_persist(ptr_add(tile_prefix, local_experts, 4)), tid_x(), lane_id(), out_c);
+    skinny_set_cr3(out_c, ldg32_persist(ptr_add(tile_prefix, local_experts, 4)), tid_x(), lane_id());
     reg u32 wm_ = 0;
     reg u32 wn_ = 0;
     u32_divmod(warp_id(), (CFG & 1023) / 32 / (CFG >> 26 & 15), wm_, wn_);
@@ -75,7 +75,7 @@ macro moemma_ling_warp_crd(CFG, tile_prefix, local_experts, out_c) {
             k_tiles, 0, a_sm, b_sm, a_src, b_src, a_mask, b_mask, a_off, bg_off, bu_off, a0_, a1_, bg0_, bg1_,
                 bu0_, bu1_, acc_g, acc_u);
         reg u64 sp[2];
-        seed_pair(out_ptr, packed_w, sp);
+        set_pair(sp, out_ptr, packed_w);
         reg u32 sc[5];
         sc[1] = tv[2];
         sc[3] = n_dim;
@@ -133,7 +133,7 @@ macro moemma_ling_slice_io(CFG, ptr, crd) {
         moemma_ling_slice_io(1 << 23 | 8 << 19 | 3 << 17 | K7, w2, pack_u32x4(tv[0], cb, n_dim, wc[1]));
         moemma_ling_slice_io(2 << 19 | 1 << 17 | K7, inter_in, pack_u32x4(tv[1], tv[2], 0, wc[1]));
         moemma_ling_slice_io(1 << 23 | 2 << 19 | 1 << 17 | K7, w2, pack_u32x4(tv[0], cb, n_dim, wc[1]));
-        wait_one();
+        wait_depbar(1);
         reg f32x4 acc[K5 * 2];
         moemma_zero_vec(K5 * 2, acc);
         reg u32x4 af[2];
@@ -141,7 +141,7 @@ macro moemma_ling_slice_io(CFG, ptr, crd) {
         reg u32 ar = wc[3] + (wc[2] & 15);
         unroll (ks = 0..5) {
             if constexpr (ks == 3) {
-                wait_zero();
+                wait_depbar(0);
             }
             unroll (st_ = ks == 0 ? 0 : ks + 1..ks < 4 ? ks + 2 : ks + 1) {
                 reg u32 swa = 0;
@@ -159,7 +159,7 @@ macro moemma_ling_slice_io(CFG, ptr, crd) {
             }
         }
         reg f32x4 dmy[1];
-        dmy[0] = pack_f32x4(0.0f, 0.0f, 0.0f, 0.0f);
+        clear_fvec(dmy[0]);
         moemma_store_tile(1 << 8 | K5 * 2, out_bf16, pack_u32x4(tv[1] + wc[3] + (wc[2] >> 2), tv[2], (tv[3]
             << 6) + wc[4] + ((wc[2] & 3) << 1), slice_cols), acc, dmy);
         sync_when(tile + grid_x() < wc[0]);

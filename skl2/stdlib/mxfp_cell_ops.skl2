@@ -18,8 +18,8 @@ macro cell_mx_prod_recv(WC, ucfg, all_ptrs) {
      
     reg u32 row_base = tid_x() >> 3;
     reg u32 chunk = tid_x() & 7;
-    reg u32 src_r = 0;
-    reg u32 within = 0;
+    reg u32 src_r;
+    reg u32 within;
     u32_divmod((ucfg[12] << 7) + (chunk << 4), ucfg[10], src_r, within);
     reg u64 rb;
     cell_mx_pick_recv(src_r, all_ptrs, rb);
@@ -82,22 +82,6 @@ macro cell_mx_prod_w(MCFG, ucfg, tcfg, all_ptrs) {
     }
 }
 
-macro cell_mx_recv_scale(scfg, all_ptrs, out_sw) {
-    reg u32 b0 = scfg[3] << 2;
-    reg u32 sr0 = 0;
-    reg u32 sb0 = 0;
-    reg u32 sr2 = 0;
-    reg u32 sb2 = 0;
-    u32_divmod(b0, scfg[5], sr0, sb0);
-    u32_divmod(b0 + 2, scfg[5], sr2, sb2);
-    reg u64 rb0;
-    reg u64 rb2;
-    cell_mx_pick_recv(sr0, all_ptrs, rb0);
-    cell_mx_pick_recv(sr2, all_ptrs, rb2);
-    reg u32 base = scfg[6] + scfg[2] * scfg[5];
-    out_sw = ldg16_persist(ptr_add(rb0, base + sb0, 1)) | (ldg16_persist(ptr_add(rb2, base + sb2, 1)) << 16);
-}
-
 macro cell_mx_load_scale(MCFG, scfg, all_ptrs) {
      
     reg u32 is_n64 = (MCFG >> 3) & 1;
@@ -107,11 +91,26 @@ macro cell_mx_load_scale(MCFG, scfg, all_ptrs) {
         reg u32 sw = 0;
         if (scfg[0] != 0) {
             if constexpr ((MCFG & 3) == 3) {
-                sw = ldg32_persist(ptr_add(ptr_add(all_ptrs[5], scfg[1], scfg[4]), scfg[3] << 2, 1));
+                ldg_k(7, sw, ptr_add(all_ptrs[5], scfg[1], scfg[4]), scfg[3] << 2);
             } else if constexpr ((MCFG & 3) != 1) {
-                sw = ldg32_persist(ptr_add(all_ptrs[5], scfg[1] * scfg[4] + (scfg[3] << 2), 1));
+                ldg_k(7, sw, all_ptrs[5], scfg[1] * scfg[4] + (scfg[3] << 2));
             } else {
-                cell_mx_recv_scale(scfg, all_ptrs, sw);
+                
+    reg u32 z3_b0 = scfg[3] << 2;
+    reg u32 z3_sr0 = 0;
+    reg u32 z3_sb0 = 0;
+    reg u32 z3_sr2 = 0;
+    reg u32 z3_sb2 = 0;
+    u32_divmod(z3_b0, scfg[5], z3_sr0, z3_sb0);
+    u32_divmod(z3_b0 + 2, scfg[5], z3_sr2, z3_sb2);
+    reg u64 z3_rb0;
+    reg u64 z3_rb2;
+    cell_mx_pick_recv(z3_sr0, all_ptrs, z3_rb0);
+    cell_mx_pick_recv(z3_sr2, all_ptrs, z3_rb2);
+    reg u32 z3_base = scfg[6] + scfg[2] * scfg[5];
+    sw = ldg16_persist(ptr_add(z3_rb0, z3_base + z3_sb0, 1)) | (ldg16_persist(ptr_add(z3_rb2, z3_base + z3_sb2,
+        1)) << 16);
+
             }
         }
         sts32_addr(scfg[7] + ((scfg[8] + tid_x()) << 2), sw);
@@ -173,7 +172,7 @@ macro cell_mx_store_row(MH_NF, row_out, col_base, c, acc) {
         reg u32 pk = pack_bf16x2(
             acc[(MH_NF >> 5) * (MH_NF & 15) + f][((MH_NF >> 4) & 1) * 2],
             acc[(MH_NF >> 5) * (MH_NF & 15) + f][((MH_NF >> 4) & 1) * 2 + 1]);
-        stg32(ptr_add(row_out, ((col_base + (f >> 1)) << 4) + ((f & 1) << 3) + (c << 1), 2), pk);
+        store_u32_stride(row_out, ((col_base + (f >> 1)) << 4) + ((f & 1) << 3) + (c << 1), 2, pk);
     }
 }
 
@@ -182,7 +181,7 @@ macro cell_mx_map_target(HAS_MAP, target_in, optrs, out_target, out_base) {
     out_base = optrs[0];
     if constexpr (HAS_MAP == 1) {
         if ((optrs[1][0] | optrs[1][1]) != 0) {
-            out_target = ldg32_persist(ptr_add(optrs[1], target_in, 4));
+            ldp32_g(out_target, optrs[1], target_in);
             if ((out_target & 0x80000000) != 0) {
                 out_base = optrs[2];
                 out_target &= 0x7FFFFFFF;
@@ -238,12 +237,12 @@ macro cell_mx_woff_kt(v, t_vecs, out_kt) {
 
 macro cell_mx_resolve_tok(MODE, idx, act_packed, rst_ptr, out_tok) {
     if constexpr (MODE == 0) {
-        out_tok = ldg32_persist(ptr_add(rst_ptr, idx, 4));
+        ldp32_g(out_tok, rst_ptr, idx);
     } else if constexpr (MODE == 3) {
         if (act_packed != 0) {
             out_tok = idx;
         } else {
-            out_tok = ldg32_persist(ptr_add(rst_ptr, idx, 4));
+            ldp32_g(out_tok, rst_ptr, idx);
         }
     } else {
         out_tok = idx;
@@ -266,7 +265,7 @@ macro cell_mx_resolve_tok(MODE, idx, act_packed, rst_ptr, out_tok) {
         }
     }
     unroll (ai = 0..(((MCFG >> 4) & 15) * (4 - (((MCFG >> 3) & 1) << 1)))) {
-        acc[ai] = pack_f32x4(0.0f, 0.0f, 0.0f, 0.0f);
+        clear_fvec(acc[ai]);
     }
 }
 
@@ -300,8 +299,8 @@ macro cell_mx_k_prolog(MCFG, ucfg, tcfg, all_ptrs) {
     }
     if (ucfg[2] > 0) {
         reg u32 scfg[9];
-        rq_set_quad(scfg, (tid_x() < ucfg[4]) ? 1 : 0, tcfg[1], ucfg[3] + tid_x(), 0);
-        lin_set_tail(scfg, ucfg[9], ucfg[10] >> 5, ucfg[15] * ucfg[10]);
+        lin_set_quad(scfg, (tid_x() < ucfg[4]) ? 1 : 0, tcfg[1], ucfg[3] + tid_x(), 0);
+        set_trio_at(4, scfg, ucfg[9], ucfg[10] >> 5, ucfg[15] * ucfg[10]);
         scfg[7] = ucfg[1];
         scfg[8] = 0;
         cell_mx_load_scale(MCFG, scfg, all_ptrs);
@@ -330,8 +329,8 @@ macro cell_mx_k_consume(MCFG, ucfg, tcfg, all_ptrs, acc) {
     reg u32 s_buf = (ucfg[18] & 1) * tile_m;
     if (ucfg[19] != 0) {
         reg u32 scfg[9];
-        rq_set_quad(scfg, (tid_x() < ucfg[4]) ? 1 : 0, tcfg[1], ucfg[3] + tid_x(), ucfg[18] + 1);
-        lin_set_tail(scfg, ucfg[9], ucfg[10] >> 5, ucfg[15] * ucfg[10]);
+        lin_set_quad(scfg, (tid_x() < ucfg[4]) ? 1 : 0, tcfg[1], ucfg[3] + tid_x(), ucfg[18] + 1);
+        set_trio_at(4, scfg, ucfg[9], ucfg[10] >> 5, ucfg[15] * ucfg[10]);
         scfg[7] = ucfg[1];
         scfg[8] = tile_m - s_buf;
         cell_mx_load_scale(MCFG, scfg, all_ptrs);
@@ -432,7 +431,7 @@ macro cell_mx_exp_setup_ucfg(MCFG, rcfg, gm, tile_stride, ucfg) {
     reg u32 is_wide = (MCFG >> 2) & 1;
     reg u32 wc = (MCFG >> 4) & 15;
      
-    rq_set_quad(ucfg, dyn_smem_base(), dyn_smem_base() + 3 * ((4096 >> is_wide) * wc + (8704 << is_wide)),
+    lin_set_quad(ucfg, dyn_smem_base(), dyn_smem_base() + 3 * ((4096 >> is_wide) * wc + (8704 << is_wide)),
         rcfg[5] >> 7, 0);
     ucfg[5] = gm[1];
     ucfg[6] = gm[0] * (wc << 4);
@@ -455,16 +454,13 @@ macro cell_mx_exp_setup_ucfg(MCFG, rcfg, gm, tile_stride, ucfg) {
     reg u32 start = 0;
     reg u32 end = 0;
     if (gsns[0] < rcfg[3]) {
-        start = ldg32_persist(ptr_add(wptrs[2], gsns[0], 4));
-        end = ldg32_persist(ptr_add(wptrs[2], gsns[0] + 1, 4));
+        ldp32_g(start, wptrs[2], gsns[0]);
+        ldp32_g(end, wptrs[2], gsns[0] + 1);
     }
-    if (start >= end) {
-        preexit();
-        return;
-    }
+    guard_cta(start >= end);
     reg u32 tile_stride = total_cells * 272;
     reg u32 gcfg[6];
-    rq_set_quad(gcfg, total_cells, gsns[2], gsns[0], rcfg[5]);
+    lin_set_quad(gcfg, total_cells, gsns[2], gsns[0], rcfg[5]);
     gcfg[4] = tile_stride;
     gcfg[5] = rcfg[0];
     reg u32 gm[5];

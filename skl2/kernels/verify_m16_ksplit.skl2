@@ -1,3 +1,4 @@
+import "stdlib/codecs.skl2";
 import "stdlib/math.skl2";
 
 macro vf_add4(a, b, o) {
@@ -5,11 +6,12 @@ macro vf_add4(a, b, o) {
 }
 
 macro vf_stg4(p, i, v) {
-    stg128(ptr_add(p, i, 16), pack_u32x4(f32_as_u32(v[0]), f32_as_u32(v[1]), f32_as_u32(v[2]), f32_as_u32(v[3])));
+    stg_k(1, p, i, pack_u32x4(f32_as_u32(v[0]), f32_as_u32(v[1]), f32_as_u32(v[2]), f32_as_u32(v[3])));
 }
 
 macro vf_ldg4(p, i, o) {
-    reg u32x4 q_ = ldg128_stream(ptr_add(p, i, 16));
+    reg u32x4 q_;
+    ldg_k(0, q_, p, i);
     o = pack_f32x4(u32_as_f32(q_[0]), u32_as_f32(q_[1]), u32_as_f32(q_[2]), u32_as_f32(q_[3]));
 }
 
@@ -34,7 +36,7 @@ macro vf_out_of_bounds(r, rlim, c, clim, oob) {
 }
 
 macro vf_zero_accs(acc0, acc1) {
-    acc0 = pack_f32x4(0.0f, 0.0f, 0.0f, 0.0f);
+    clear_fvec(acc0);
     acc1 = acc0;
 }
 
@@ -113,14 +115,10 @@ macro vf_reduce_tree_hi(p, bv, tid, acc0, acc1) {
     reg u32 nb = ctaid_x() << 6;
     reg u32 oob;
     vf_out_of_bounds(rb, m_rows, nb, n_dim, oob);
-    if (oob != 0) {
-        preexit();
-        return;
-    }
+    guard_cta(oob != 0);
     reg u32 mlim;
     vf_clamp_row(rb, M_TILE, m_rows, mlim);
     reg u32 tid = tid_x();
-    reg u32 wid = warp_id();
      
     reg u32 sb0 = smem_base(sm_ab);
     reg u32 kb;
@@ -163,7 +161,7 @@ macro vf_reduce_tree_hi(p, bv, tid, acc0, acc1) {
         ldgdepbar();
         depbar_le(0);
         barrier();
-        vf_mma_accum(cur_sb, wid, lane_id(), acc0, acc1);
+        vf_mma_accum(cur_sb, warp_id(), lane_id(), acc0, acc1);
         barrier();
         kt += 1;
     }
@@ -185,7 +183,7 @@ macro vf_reduce_tree_hi(p, bv, tid, acc0, acc1) {
     }
     if (emit != 0) {
         reg u32 r0_ = rb + (lane_id() >> 2);
-        reg u32 c0_ = nb + (wid << 4) + ((lane_id() & 3) << 1);
+        reg u32 c0_ = nb + (warp_id() << 4) + ((lane_id() & 3) << 1);
         if (c0_ < n_dim) {
             if (r0_ < mlim) {
                 store_bf16_pair_col(out_bf16, r0_, c0_, n_dim, acc0[0], acc0[1]);
@@ -226,26 +224,21 @@ macro vf_reduce_tree_hi(p, bv, tid, acc0, acc1) {
     reg u32 nb = ctaid_x() << 6;
     reg u32 oob;
     vf_out_of_bounds(tg, num_tiles, nb, n_dim, oob);
-    if (oob != 0) {
-        preexit();
-        return;
-    }
-    reg u32 rbeg = ldg32_persist(ptr_add(tile_offsets, tg, 4));
+    guard_cta(oob != 0);
+    reg u32 rbeg;
+    ldp32_g(rbeg, tile_offsets, tg);
     reg u32 rend = ldg32_persist(ptr_add(tile_offsets, tg + 1, 4));
-    if (rbeg >= rend) {
-        preexit();
-        return;
-    }
+    guard_cta(rbeg >= rend);
     reg u32 mlim;
     vf_clamp_row(rbeg, M_TILE, rend, mlim);
     reg u32 sb0 = smem_base(sm_ab);
     reg u32 tid = tid_x();
-    reg u32 wid = warp_id();
      
     reg u32 kb;
     reg u32 ke;
     vf_split_span(k_dim, K_SPLITS, ((K_SPLITS == 8) ? 3 : ((K_SPLITS == 4) ? 2 : 0)), kb, ke);
-    reg u32 exp_id = ldg32_persist(ptr_add(expert_ids, tg, 4));
+    reg u32 exp_id;
+    ldp32_g(exp_id, expert_ids, tg);
     reg f32x4 acc0;
     reg f32x4 acc1;
     vf_zero_accs(acc0, acc1);
@@ -259,7 +252,7 @@ macro vf_reduce_tree_hi(p, bv, tid, acc0, acc1) {
             reg u32 ok_ = 0;
             reg u32 srow_ = 0;
             if (rbeg + r_ < mlim) {
-                srow_ = ldg32_persist(ptr_add(token_rows, rbeg + r_, 4));
+                ldp32_g(srow_, token_rows, rbeg + r_);
                 vf_in_bounds(k_, k_dim, 0, 1, ok_);
             }
             vf_ldg_ok(
@@ -292,7 +285,7 @@ macro vf_reduce_tree_hi(p, bv, tid, acc0, acc1) {
         ldgdepbar();
         depbar_le(0);
         barrier();
-        vf_mma_accum(cur_sb, wid, lane_id(), acc0, acc1);
+        vf_mma_accum(cur_sb, warp_id(), lane_id(), acc0, acc1);
         barrier();
         kt += 1;
     }
@@ -311,7 +304,7 @@ macro vf_reduce_tree_hi(p, bv, tid, acc0, acc1) {
         }
     }
     if (emit != 0) {
-        reg u32 c0_ = nb + (wid << 4) + ((lane_id() & 3) << 1);
+        reg u32 c0_ = nb + (warp_id() << 4) + ((lane_id() & 3) << 1);
         reg u32 r0_ = rbeg + (lane_id() >> 2);
         if (r0_ < mlim) {
             if (c0_ < n_dim) {

@@ -5,10 +5,10 @@ macro moemma_skinny_store(IS_W1, out_p, wt_p, crd, a13) {
         reg f32 sg = 0.0f;
         silu_exact_f32(bf16_lo(f32_to_bf16(a13.x)), sg);
         reg f32 wt;
-        read_real(wt_p, crd.x, wt);
-        cast_half(out_p, crd.x * crd.y + crd.z, sg * bf16_lo(f32_to_bf16(a13.y)) * wt);
+        ldpf32_g(wt, wt_p, crd.x);
+        stg_k(6, out_p, crd.x * crd.y + crd.z, sg * bf16_lo(f32_to_bf16(a13.y)) * wt);
     } else {
-        cast_half(out_p, crd.x * crd.y + crd.z, a13.x);
+        stg_k(6, out_p, crd.x * crd.y + crd.z, a13.x);
     }
 }
 macro moemma_bf_skinny_one(CFG, u_ptrs, u_dim, r_crd) {
@@ -55,15 +55,15 @@ macro moemma_bf_skinny_quad(CFG, u_ptrs, u_dim, r_crd) {
         reg u32x4 vw1 = ldg128_stream(ptr_add(u_ptrs[0], r_crd[0] + c, 16));
         unroll (r = 0..4) {
             reg u32x4 va;
-            cache_vec(pa[r], vo, va);
+            ldg_k(1, va, pa[r], vo);
             bf16_dot8_regs(a1[r], vw1, va);
         }
         if constexpr (CFG >> 8 == 1) {
             reg u32x4 vw3;
-            stream_vec(u_ptrs[1], r_crd[0] + vo, vw3);
+            ldg_k(0, vw3, u_ptrs[1], r_crd[0] + vo);
             unroll (r = 0..4) {
                 reg u32x4 va;
-                cache_vec(pa[r], vo, va);
+                ldg_k(1, va, pa[r], vo);
                 bf16_dot8_regs(a3[r], vw3, va);
             }
         }
@@ -84,8 +84,8 @@ macro moemma_skinny_entry(CFG, group_row_offset, rm_in, u_dim, r_ns) {
     ureg u32 by_ = ctaid_y();
     ureg u32 lsh_ = 3 + ((CFG >> 2 & 63) >> 4);
     guard_cta(ctaid_x() * ((CFG >> 8 & 511) >> lsh_) + (warp_id() << 5 - lsh_) << (CFG & 3) >= u_dim[1]);
-    seed_pair(ctaid_x() * ((CFG >> 8 & 511) >> lsh_) + (tid_x() >> lsh_) << (CFG & 3), tid_x() & (CFG >> 2
-        & 63) - 1, r_ns);
+    set_pair(r_ns, ctaid_x() * ((CFG >> 8 & 511) >> lsh_) + (tid_x() >> lsh_) << (CFG & 3), tid_x() & (CFG >> 2
+        & 63) - 1);
     if constexpr ((CFG >> 18 & 1) == 0) {
         guard_cta(by_ >= shfl_idx(ldg32_persist(ptr_add(group_row_offset, u_dim[2], 4)), 0));
         bcast_word(rm_in, by_, u_dim[3]);
@@ -105,7 +105,7 @@ macro moemma_skinny_entry(CFG, group_row_offset, rm_in, u_dim, r_ns) {
             || IS_BATCHED == 0) global u32* row_map, global u32* out_buf, u32 k_dim, u32 n_dim, u32 local_experts) {
     acqbulk();
     ureg u64 u_ptrs[6];
-    put_quad(w1, w1, act, 0, u_ptrs);
+    lin_set_quad(u_ptrs, w1, w1, act, 0);
     u_ptrs[4] = out_buf;
     u_ptrs[5] = group_row_offset;
     if constexpr (IS_W1 == 1) {
@@ -156,11 +156,11 @@ macro moemma_nvfp_dot_pair(w01, act_row, a_off, sc, acc) {
     reg f32 p0_ = 0.0f;
     reg f32 p1_ = 0.0f;
     reg u32x4 a_;
-    cache_vec(act_row, a_off, a_);
+    ldg_k(1, a_, act_row, a_off);
     nvfp4_dot8(w01.x, a_, p0_, p1_);
-    cache_vec(act_row, a_off + 1, a_);
+    ldg_k(1, a_, act_row, a_off + 1);
     nvfp4_dot8(w01.y, a_, p0_, p1_);
-    acc = fma(sc, p0_ + p1_, acc);
+    fma_to(acc, sc, p0_ + p1_);
 }
 macro moemma_nvfp_dot_low(vw, sr_ci, glob, act_row, acc) {
     unroll (h_ = 0..2) {
@@ -173,9 +173,9 @@ macro moemma_nvfp_dot_low(vw, sr_ci, glob, act_row, acc) {
 macro moemma_nvfp_quad_pair(ws_u, pa, roff, c, acc) {
     reg f32 g = u32_as_f32(ws_u[2][0]);
     reg u32x4 vw_;
-    stream_vec(ws_u[0], roff + c, vw_);
+    ldg_k(0, vw_, ws_u[0], roff + c);
     reg u32 sr_;
-    pull_half(ws_u[1], roff + c, sr_);
+    ldg_k(6, sr_, ws_u[1], roff + c);
     unroll (h_ = 0..2) {
         reg f32 s0_ = 0.0f;
         nvfp4_ue4m3_decode(sr_ >> (h_ << 3), g, s0_);
@@ -202,9 +202,9 @@ macro moemma_nvfp_up_one(LANES, u_ptrs, u_dim, act_row, crd_a13) {
 }
 macro moemma_nvfp_up_batch(LANES, u_ptrs, u_dim, roff) {
     ureg u64 ws1[3];
-    seed_trio(u_ptrs[0], u_ptrs[1], u_dim[6], ws1);
+    skinny_set_cr3(ws1, u_ptrs[0], u_ptrs[1], u_dim[6]);
     ureg u64 ws3[3];
-    seed_trio(u_ptrs[2], u_ptrs[3], u_dim[7], ws3);
+    skinny_set_cr3(ws3, u_ptrs[2], u_ptrs[3], u_dim[7]);
     reg u32 col = ctaid_x() * (256 / LANES) + (tid_x() >> 3 + (LANES >> 4));
     for (ureg u32 first = u_dim[4]; first < u_dim[5]; first += 4) {
         ureg u32 cnt = u_dim[5] - first < 4 ? u_dim[5] - first : 4;
@@ -219,7 +219,7 @@ macro moemma_nvfp_up_batch(LANES, u_ptrs, u_dim, roff) {
         }
         if (cnt == 1) {
             reg f32x4 a13;
-            seed_trio(0.0f, 0.0f, u32_as_f32(roff), a13);
+            skinny_set_cr3(a13, 0.0f, 0.0f, u32_as_f32(roff));
             moemma_nvfp_up_one(LANES, u_ptrs, u_dim, pa[0], a13);
             a1.x = a13.x;
             a3.x = a13.y;
@@ -248,9 +248,9 @@ macro moemma_nvfp_down_single(LANES, u_ptrs, u_dim, crd) {
         unroll (k = 0..4) {
             reg u32 off_ = crd[0] + (k < crd[6] ? k * u_dim[0] : 0) + c;
             reg u32x4 vk_;
-            stream_vec(u_ptrs[0], off_, vk_);
+            ldg_k(0, vk_, u_ptrs[0], off_);
             reg u32 rk_;
-            pull_half(u_ptrs[1], off_, rk_);
+            ldg_k(6, rk_, u_ptrs[1], off_);
             moemma_nvfp_dot_low(vk_, pack_u32x2(rk_, c), glob, act_row, acc[k]);
         }
     }
@@ -260,7 +260,7 @@ macro moemma_nvfp_down_single(LANES, u_ptrs, u_dim, crd) {
     if (crd[1] == 0) {
         unroll (k = 0..4) {
             if (k < crd[6]) {
-                cast_half(u_ptrs[6], ctaid_y() * u_dim[1] + crd[5] + k, acc[k]);
+                stg_k(6, u_ptrs[6], ctaid_y() * u_dim[1] + crd[5] + k, acc[k]);
             }
         }
     }
@@ -286,7 +286,7 @@ macro moemma_nvfp_down_col(LANES, ws1, pa, crd, glob) {
     unroll (r = 0..4) {
         lanes_reduce_sum(LANES, acc[r]);
         if (crd_1 == 0 && r < crd[7] && crd[9] < crd[6]) {
-            cast_half(ws1[3], (crd[10] + r) * crd[11] + crd[5] + crd[9], acc[r]);
+            stg_k(6, ws1[3], (crd[10] + r) * crd[11] + crd[5] + crd[9], acc[r]);
         }
     }
 }
@@ -297,8 +297,8 @@ macro moemma_nvfp_down_col(LANES, ws1, pa, crd, glob) {
                 global u32* output, u32 k_dim, u32 n_dim, u32 groups) {
     acqbulk();
     ureg u64 u_ptrs[8];
-    put_quad(w1, ptr_add(w1_scale_blob, groups, 4), w1, u_ptrs[1], u_ptrs);
-    fill_high(act, 0, output, group_row_offset, u_ptrs);
+    lin_set_quad(u_ptrs, w1, ptr_add(w1_scale_blob, groups, 4), w1, u_ptrs[1]);
+    set_mid_quad(u_ptrs, act, 0, output, group_row_offset);
     if constexpr (IS_W1 == 1) {
         u_ptrs[2] = w3;
         u_ptrs[3] = ptr_add(w3_scale_blob, groups, 4);
@@ -317,13 +317,13 @@ macro moemma_nvfp_down_col(LANES, ws1, pa, crd, glob) {
     bcast_word(w1_scale_blob, u_dim[3], u_dim[6]);
     u_dim[7] = u_dim[6];
     reg u32 crd[12];
-    seed_trio((u_dim[3] * u_dim[1] + (r_ns[0] < u_dim[1] ? r_ns[0] : 0)) * u_dim[0], r_ns[1], u_dim[0], crd);
+    skinny_set_cr3(crd, (u_dim[3] * u_dim[1] + (r_ns[0] < u_dim[1] ? r_ns[0] : 0)) * u_dim[0], r_ns[1], u_dim[0]);
     crd[5] = r_ns[0];
     if constexpr (IS_W1 == 1) {
         bcast_word(w3_scale_blob, u_dim[3], u_dim[7]);
         if constexpr (IS_BATCHED == 0) {
             reg f32 a13[3];
-            seed_trio(0.0f, 0.0f, u32_as_f32(crd[0]), a13);
+            skinny_set_cr3(a13, 0.0f, 0.0f, u32_as_f32(crd[0]));
             moemma_nvfp_up_one(LANES, u_ptrs, u_dim, u_ptrs[4], a13);
             lanes_reduce_sum(LANES, a13[0]);
             lanes_reduce_sum(LANES, a13[1]);
@@ -340,7 +340,7 @@ macro moemma_nvfp_down_col(LANES, ws1, pa, crd, glob) {
             moemma_nvfp_down_single(LANES, u_ptrs, u_dim, crd);
         } else {
             ureg u64 ws1[4];
-            put_quad(u_ptrs[0], u_ptrs[1], u_dim[6], u_ptrs[6], ws1);
+            lin_set_quad(ws1, u_ptrs[0], u_ptrs[1], u_dim[6], u_ptrs[6]);
             reg f32 glob = u32_as_f32(u_dim[6]);
             crd[11] = u_dim[1];
             for (ureg u32 first = u_dim[4]; first < u_dim[5]; first += 4) {
@@ -421,7 +421,7 @@ macro moemma_nvfp_down_col(LANES, ws1, pa, crd, glob) {
             }
             reg f32 gate = 0.0f;
             sigmoid_exact_f32(bf16_lo(ldg16_persist(ptr_add(shared_logit, row, 2))), gate);
-            cast_half(output, row * hidden + col, total + bf16_lo(f32_to_bf16(bf16_lo(f32_to_bf16(acc)) * gate)));
+            stg_k(6, output, row * hidden + col, total + bf16_lo(f32_to_bf16(bf16_lo(f32_to_bf16(acc)) * gate)));
         }
     }
     preexit();

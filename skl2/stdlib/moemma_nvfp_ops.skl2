@@ -58,14 +58,14 @@ macro moemma_nvfp_step(CFG, ia, s01, acc0, acc1) {
     }
 }
 macro moemma_nvfp_load_sc(MAX_M_TILES, ab_ptrs, ok_kt, sc_out) {
-    put_quad(0, 0, 0, 0, sc_out);
+    lin_set_quad(sc_out, 0, 0, 0, 0);
     if (ok_kt.x) {
-        pull_word(ab_ptrs[MAX_M_TILES + 2], ok_kt.z << 1, sc_out.x);
-        pull_word(ab_ptrs[MAX_M_TILES + 2], (ok_kt.z << 1) + 1, sc_out.y);
+        ldp32_g(sc_out.x, ab_ptrs[MAX_M_TILES + 2], ok_kt.z << 1);
+        ldp32_g(sc_out.y, ab_ptrs[MAX_M_TILES + 2], (ok_kt.z << 1) + 1);
     }
     if (ok_kt.y) {
-        pull_word(ab_ptrs[MAX_M_TILES + 3], ok_kt.z << 1, sc_out.z);
-        pull_word(ab_ptrs[MAX_M_TILES + 3], (ok_kt.z << 1) + 1, sc_out.w);
+        ldp32_g(sc_out.z, ab_ptrs[MAX_M_TILES + 3], ok_kt.z << 1);
+        ldp32_g(sc_out.w, ab_ptrs[MAX_M_TILES + 3], (ok_kt.z << 1) + 1);
     }
 }
 macro moemma_nvfp_consume_kt(M, ia, sc_w, acc0, acc1) {
@@ -180,7 +180,7 @@ macro moemma_nvfp_pack_ka(M, c_uni, c_thr, ka) {
     reg u32 nr1 = n_base + b_row1;
     if constexpr (FUSED == 1) {
         w3_sc = ptr_add(w3_scale_blob, groups, 4);
-        pull_word(w3_scale_blob, grp, g1_u);
+        ldp32_g(g1_u, w3_scale_blob, grp);
         b_row0 = (wid << 3) + (lane >> 2);
         b_row1 = 64 + b_row0;
         wn_n0 = wid << 3;
@@ -230,7 +230,7 @@ macro moemma_nvfp_pack_ka(M, c_uni, c_thr, ka) {
         reg u32 c_b_ = n_base + wn_n0 + ((lane & 3) << 1);
         if constexpr (FUSED == 1) {
             reg u64 sp_[2];
-            seed_pair(output, packed_weight, sp_);
+            set_pair(sp_, output, packed_weight);
             moemma_store_up_tile(1 << 16 | MAX_M_TILES << 8 | 1, sp_, pack_u32x4(r_b_, row_end, c_b_,
                 output_dim), acc0, acc1);
         } else {

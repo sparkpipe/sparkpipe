@@ -43,10 +43,7 @@ import "stdlib/muse_spark_ops.skl2";
     acqbulk();
     reg u32 h = ctaid_y();
     reg u32 row = ctaid_x();
-    if (row >= rows || h >= q_heads + kv_heads) {
-        preexit();
-        return;
-    }
+    guard_cta(row >= rows || h >= q_heads + kv_heads);
     reg u32 tid = tid_x();
     reg u64 rbase = ptr_add(qkvg_bf16, mul_wide_u32(row, (q_heads + kv_heads) << 7), 2);
     reg u64 rptrs[2];
@@ -56,7 +53,7 @@ import "stdlib/muse_spark_ops.skl2";
     reg f32 out_v;
     ms_norm_rope64(rptrs, pack_u32x4(rpos, use_rope, f32_as_u32(eps), 0), sh_red, sh_buf, out_v);
     if (h < q_heads) {
-        stg16(ptr_add(q_out_bf16, ((row * q_heads + h) << 6) + tid, 2), f32_to_bf16(out_v));
+        stg_k(0, q_out_bf16, ((row * q_heads + h) << 6) + tid, f32_to_bf16(out_v));
     } else {
         reg u32 kh = h - q_heads;
         reg u32 vr = ldg16_stream(ptr_add(rbase, ((q_heads + kv_heads + kh) << 6) + tid, 2));
@@ -66,8 +63,8 @@ import "stdlib/muse_spark_ops.skl2";
         reg u32 ok = 0;
         kv_shard_slot_addr(kv_view, seq, spos, kv_heads << 8, slot, ok);
         if (ok != 0) {
-            stg16(ptr_add(slot, (kh << 6) + tid, 2), f32_to_bf16(out_v));
-            stg16(ptr_add(slot, ((kv_heads + kh) << 6) + tid, 2), vr);
+            stg_k(0, slot, (kh << 6) + tid, f32_to_bf16(out_v));
+            stg_k(0, slot, ((kv_heads + kh) << 6) + tid, vr);
         }
     }
     preexit();
@@ -88,24 +85,15 @@ import "stdlib/muse_spark_ops.skl2";
      
      
      
-    if (row >= rows || kh >= kv_heads) {
-        preexit();
-        return;
-    }
+    guard_cta(row >= rows || kh >= kv_heads);
     if constexpr (MODE >= 2) {
-        if (ctaid_z() >= splits) {
-            preexit();
-            return;
-        }
+        guard_cta(ctaid_z() >= splits);
     }
-    reg u32 q_per_kv = 0;
-    reg u32 rem_ = 0;
+    reg u32 q_per_kv;
+    reg u32 rem_;
     u32_divmod(q_heads, kv_heads, q_per_kv, rem_);
     reg u32 sq = ldg32_persist(ptr_add(seq_of_row, row, 4));
-    if (sq >= param_u32(kv_view, 20)) {
-        preexit();
-        return;
-    }
+    guard_cta((sq) >= (param_u32(kv_view, 20)));
     reg u64 p01;
     ms_gqa64_bounds(ctx_len, row_pos, u64_pack(sq, row), window, p01);
     reg u32 q_h = kh * q_per_kv + warp_id();
@@ -117,8 +105,7 @@ import "stdlib/muse_spark_ops.skl2";
     st_a[3] = u32_as_f32(MS_NEG_INF);
     if (warp_id() < q_per_kv) {
         reg u32 qp = ldg32_persist(ptr_add(q_bf16, ((row * q_heads + q_h) << 6) + (lane_id() << 1), 2));
-        st_a[0] = bf16_lo(qp);
-        st_a[1] = bf16_hi(qp);
+        unpack_bf16_pair(st_a[0], st_a[1], qp);
     }
     reg u32 p0 = u64_lo(p01);
     reg u32 p1 = u64_hi(p01);
@@ -131,8 +118,8 @@ import "stdlib/muse_spark_ops.skl2";
     }
      
     if constexpr (MODE == 1 || MODE == 3) {
-        st_a[7] = u32_as_f32(ldg32_persist(ptr_add(fork_pos, row, 4)));
-        st_a[8] = u32_as_f32(ldg32_persist(ptr_add(slot_off, row, 4)));
+        ldpf32_g(st_a[7], fork_pos, row);
+        ldpf32_g(st_a[8], slot_off, row);
     }
     ms_gqa64_loop(kv_view, u64_pack(p0, p1), u64_pack(sq, (((MODE == 1 || MODE == 3 ? 1 : 0) << 24)
         | (q_per_kv << 16) | (kh << 8) | kv_heads)), st_a, s_kv);
@@ -160,17 +147,15 @@ instantiate ms_gqa64_tpl<3> as ms_gqa64_tree_splitk;
     acqbulk();
     reg u32 row = ctaid_x();
     reg u32 h = ctaid_y();
-    if (row >= rows || h >= q_heads) {
-        preexit();
-        return;
-    }
+    guard_cta(row >= rows || h >= q_heads);
      
     reg f32 top = u32_as_f32(MS_NEG_INF);
     reg f32 sum = 0.0f;
     reg f32 acc = 0.0f;
     for (u32 sp = 0; sp < splits; sp += 1) {
         reg u64 part = ptr_add(partials, (row * q_heads + h) * splits + sp, 264);
-        reg f32 ptop = u32_as_f32(ldg32_persist(ptr_add(part, 64, 4)));
+        reg f32 ptop;
+    ldpf32_g(ptop, part, 64);
         if (ptop != u32_as_f32(MS_NEG_INF)) {
             reg f32 nxt = maxf(top, ptop);
             reg f32 carry = 0.0f;
@@ -192,11 +177,12 @@ instantiate ms_gqa64_tpl<3> as ms_gqa64_tree_splitk;
     div_nr1_f32(acc, sum, inv_s, o);
     reg f32 inv_o;
     ms_rsqrt64(o, o_eps, sh_red, inv_o);
-    reg f32 gv = bf16_lo(ldg16_stream(ptr_add(ptr_add(qkvg_bf16, row, (q_heads + kv_heads) << 8),
-        ((q_heads + (kv_heads << 1) + h) << 6) + tid_x(), 2)));
-    reg f32 sg = 0.0f;
+    reg f32 gv;
+    ldc_k(5, gv, ptr_add(qkvg_bf16, row, (q_heads + kv_heads) << 8), ((q_heads + (kv_heads << 1)
+        + h) << 6) + tid_x());
+    reg f32 sg;
     sigmoid_exact_f32(gv, sg);
-    stg16(ptr_add(ptr_add(out_bf16, row * q_heads + h, 128), tid_x(), 2), f32_to_bf16(o * inv_o * sg));
+    stg_k(0, ptr_add(out_bf16, row * q_heads + h, 128), tid_x(), f32_to_bf16(o * inv_o * sg));
     preexit();
 }
 
@@ -255,10 +241,7 @@ instantiate ms_gqa64_tpl<3> as ms_gqa64_tree_splitk;
      
      
     reg u32 exp_id = (ctaid_y() << 3) + warp_id();
-    if (ctaid_x() >= rows || exp_id >= experts) {
-        preexit();
-        return;
-    }
+    guard_cta(ctaid_x() >= rows || exp_id >= experts);
     reg u32 vec_h = hidden >> 2;
     reg u64 xr = ptr_add(x_f32, mul_wide_u32(ctaid_x(), vec_h), 16);
     reg u64 wr = ptr_add(w_f32, mul_wide_u32(exp_id, vec_h), 16);
@@ -267,12 +250,12 @@ instantiate ms_gqa64_tpl<3> as ms_gqa64_tree_splitk;
         reg u32x4 xv = ldg128_persist(ptr_add(xr, c, 16));
         reg u32x4 wv = ldg128_stream(ptr_add(wr, c, 16));
         unroll (z = 0..4) {
-            acc = fma(u32_as_f32(xv[z]), u32_as_f32(wv[z]), acc);
+            fma_to(acc, u32_as_f32(xv[z]), u32_as_f32(wv[z]));
         }
     }
     warp_sum_down(acc);
     if (lane_id() == 0) {
-        stg32(ptr_add(out_logits, ctaid_x() * experts + exp_id, 4), f32_as_u32(acc));
+        stgf32_g(out_logits, ctaid_x() * experts + exp_id, acc);
     }
     preexit();
 }
@@ -365,7 +348,7 @@ instantiate ms_gather_norm_tpl<1> as ms_post_ffn_gather_res_next_norm_256;
     reg u32 cnt = lds32(s_cnt, 0);
     if (cnt == 0) {
         for (u32 c = tid; c < vec_d; c += 256) {
-            stg64(ptr_add(out_bf16, row * vec_d + c, 8), pack_u32x2(0, 0));
+            stg_k(2, out_bf16, row * vec_d + c, pack_u32x2(0, 0));
         }
         preexit();
         return;
@@ -402,7 +385,7 @@ instantiate ms_gather_norm_tpl<1> as ms_post_ffn_gather_res_next_norm_256;
             ms_unpack_bf16(xv, fv);
             reg f32 sc_i = lds32(s_sc, i);
             unroll (z = 0..4) {
-                av[z] = fma(fv[z] * (1.0f + u32_as_f32(wv[z])), sc_i, av[z]);
+                fma_to(av[z], fv[z] * (1.0f + u32_as_f32(wv[z])), sc_i);
             }
         }
         ms_st4(0, out_bf16, row * vec_d + c, av);
@@ -419,8 +402,8 @@ instantiate ms_gather_norm_tpl<1> as ms_post_ffn_gather_res_next_norm_256;
     shared u32 s_vis[32];
     acqbulk();
      
-    reg u32 kvh_r = 0;
-    reg u32 qg_r = 0;
+    reg u32 kvh_r;
+    reg u32 qg_r;
     u32_divmod(ctaid_x(), q_groups, kvh_r, qg_r);
     ureg u32 kv_h = shfl_idx(kvh_r, 0);
     ureg u32 qg = shfl_idx(qg_r, 0);
@@ -486,11 +469,12 @@ instantiate ms_tk11_tpl<2> as draft_ms_split_gqa64_dflash2_256;
     shared f32 sh_n[64];
     shared f32 sh_red[2];
     acqbulk();
-    reg u32 row = 0;
-    reg u32 head = 0;
+    reg u32 row;
+    reg u32 head;
     u32_divmod(ctaid_x(), heads, row, head);
     reg u32 tid = tid_x();
-    reg f32 v = bf16_lo(ldg16_persist(ptr_add(input, ((row * heads + head) << 6) + tid, 2)));
+    reg f32 v;
+    ldc_k(4, v, input, ((row * heads + head) << 6) + tid);
     reg f32 inv;
     ms_rsqrt64(v, eps, sh_red, inv);
     sts32(sh_n, tid, v * inv);
@@ -505,7 +489,7 @@ instantiate ms_tk11_tpl<2> as draft_ms_split_gqa64_dflash2_256;
     reg f32 x1 = lds32(sh_n, (pair << 1) + 1);
     reg u32 rbf = f32_to_bf16(((tid & 1) == 0) ? fma(x0, cs, 0.0f - x1 * sn) : fma(x1, cs, x0 * sn));
     if ((output[0] | output[1]) != 0) {
-        stg16(ptr_add(output, ((row * heads + head) << 6) + tid, 2), rbf);
+        stg_k(0, output, ((row * heads + head) << 6) + tid, rbf);
     } else {
         reg u32 col = 0;
         reg u32 q_ = 0;
@@ -517,7 +501,7 @@ instantiate ms_tk11_tpl<2> as draft_ms_split_gqa64_dflash2_256;
         if ((cache_buf[0] | cache_buf[1]) == 0) {
             dst_k = ptr_add(ldg64_u64(draft_cache_ptr), layer_off, 2);
         }
-        stg16(ptr_add(dst_k, ((head * cols + col) << 6) + tid, 2), rbf);
+        stg_k(0, dst_k, ((head * cols + col) << 6) + tid, rbf);
     }
     preexit();
 }
@@ -527,13 +511,15 @@ instantiate ms_tk11_tpl<2> as draft_ms_split_gqa64_dflash2_256;
     shared f32 sh_red[2];
     acqbulk();
     reg u32 off = (ctaid_x() << 6) + tid_x();
-    reg f32 v = bf16_lo(ldg16_persist(ptr_add(attn_io, off, 2)));
+    reg f32 v;
+    ldc_k(4, v, attn_io, off);
     reg f32 inv;
     ms_rsqrt64(v, eps, sh_red, inv);
-    reg f32 gv = bf16_lo(ldg16_persist(ptr_add(gate_bf16, off, 2)));
-    reg f32 sg = 0.0f;
+    reg f32 gv;
+    ldc_k(4, gv, gate_bf16, off);
+    reg f32 sg;
     sigmoid_exact_f32(gv, sg);
-    stg16(ptr_add(attn_io, off, 2), f32_to_bf16(v * inv * sg));
+    stg_k(0, attn_io, off, f32_to_bf16(v * inv * sg));
     preexit();
 }
 
@@ -605,7 +591,8 @@ instantiate ms_tk11_tpl<2> as draft_ms_split_gqa64_dflash2_256;
 @concept(stage_mem) @pdl template kernel[256, 32] ms_k10_tpl<M>(u16* in_bf16, f32* out_f32, u32 count) {
     acqbulk();
     reg u32 vec_n = count >> 2;
-    reg u32 base_t = ctaid_x() * 256 + tid_x();
+    reg u32 base_t;
+    gtid_1d(base_t, 256);
     for (u32 idx = base_t; idx < vec_n; idx += grid_x() * 256) {
         reg u32x2 bv = ldg64_stream(ptr_add(in_bf16, idx, 8));
         reg f32 fv[4];
@@ -614,7 +601,7 @@ instantiate ms_tk11_tpl<2> as draft_ms_split_gqa64_dflash2_256;
     }
     reg u32 tail = (vec_n << 2) + base_t;
     if (tail < count) {
-        stg32(ptr_add(out_f32, tail, 4), f32_as_u32(bf16_lo(ldg16_stream(ptr_add(in_bf16, tail, 2)))));
+        stgf32_g(out_f32, tail, bf16_lo(ldg16_stream(ptr_add(in_bf16, tail, 2))));
     }
     preexit();
 }
@@ -623,7 +610,8 @@ instantiate ms_tk11_tpl<2> as draft_ms_split_gqa64_dflash2_256;
     u32* io_buf, u32 count, f32 scale_div_cap, f32 cap) {
     acqbulk();
     reg u32 vec_n = count >> 2;
-    reg u32 base_t = ctaid_x() * 256 + tid_x();
+    reg u32 base_t;
+    gtid_1d(base_t, 256);
     for (u32 idx = base_t; idx < vec_n; idx += grid_x() * 256) {
         reg f32 xv[4];
         if constexpr (IS_F32 == 1) {
@@ -654,16 +642,16 @@ instantiate ms_tk11_tpl<2> as draft_ms_split_gqa64_dflash2_256;
             xt = u32_as_f32(ldg32_stream(ptr_add(io_buf, tail, 4)));
         }
         else {
-            xt = bf16_lo(ldg16_stream(ptr_add(io_buf, tail, 2)));
+            ldc_k(5, xt, io_buf, tail);
         }
         reg f32 tt;
          
         tanh_exact_f32((xt * scale_div_cap), tt);
         if constexpr (IS_F32 == 1) {
-            stg32(ptr_add(io_buf, tail, 4), f32_as_u32(tt * cap));
+            stgf32_g(io_buf, tail, tt * cap);
         }
         else {
-            stg16(ptr_add(io_buf, tail, 2), f32_to_bf16(tt * cap));
+            stg_k(0, io_buf, tail, f32_to_bf16(tt * cap));
         }
     }
     preexit();

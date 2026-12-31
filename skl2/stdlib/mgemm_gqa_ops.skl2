@@ -41,13 +41,13 @@ macro mgemm_gqa_peak_red(tile, vp, s_peak, sc) {
         mgemm_gqa_mask(vp[0], k0_ + 1, vp[2], sc[f_][1]);
         mgemm_gqa_mask(vp[1], k0_, vp[3], sc[f_][2]);
         mgemm_gqa_mask(vp[1], k0_ + 1, vp[3], sc[f_][3]);
-        pk0_ = maxf(pk0_, maxf(sc[f_][0], sc[f_][1]));
-        pk1_ = maxf(pk1_, maxf(sc[f_][2], sc[f_][3]));
+        maxf_to(pk0_, maxf(sc[f_][0], sc[f_][1]));
+        maxf_to(pk1_, maxf(sc[f_][2], sc[f_][3]));
     }
-    pk0_ = maxf(pk0_, shfl_xor(pk0_, 1));
-    pk0_ = maxf(pk0_, shfl_xor(pk0_, 2));
-    pk1_ = maxf(pk1_, shfl_xor(pk1_, 1));
-    pk1_ = maxf(pk1_, shfl_xor(pk1_, 2));
+    maxf_to(pk0_, shfl_xor(pk0_, 1));
+    maxf_to(pk0_, shfl_xor(pk0_, 2));
+    maxf_to(pk1_, shfl_xor(pk1_, 1));
+    maxf_to(pk1_, shfl_xor(pk1_, 2));
     if (quad == 0) {
         sts32(s_peak, (warp_id() << 4) + q_lo, pk0_);
         sts32(s_peak, (warp_id() << 4) + q_lo + 8, pk1_);
@@ -59,7 +59,7 @@ macro mgemm_gqa_rescale(s_peak, rrs, out) {
     reg f32 nmx1_ = maxf(rrs[1], maxf(lds32(s_peak, q_lo + 8), lds32(s_peak, 16 + (q_lo + 8))));
     reg f32 rsc0_ = rrs[0] == u32_as_f32(0xFF800000) ? 0.0f : exp2_ftz((rrs[0] - nmx0_) * rrs[4]);
     reg f32 rsc1_ = rrs[1] == u32_as_f32(0xFF800000) ? 0.0f : exp2_ftz((rrs[1] - nmx1_) * rrs[4]);
-    seed_pair(nmx0_, nmx1_, rrs);
+    set_pair(rrs, nmx0_, nmx1_);
     rrs[5] = rsc0_;
     rrs[6] = rsc1_;
     unroll (f_ = 0..8) {
@@ -206,12 +206,12 @@ macro mgemm_gqa_st_merged(ptrs, ui, rrs, out) {
     reg f32x4 out[8];
     mgemm_zero_vec(8, out);
     reg f32 rrs[7];
-    put_quad(u32_as_f32(0xFF800000), u32_as_f32(0xFF800000), 0.0f, 0.0f, rrs);
+    lin_set_quad(rrs, u32_as_f32(0xFF800000), u32_as_f32(0xFF800000), 0.0f, 0.0f);
     rrs[4] = qk_scale * 1.4426950408889634f;
     reg u64 kvp[2];
-    seed_pair(kv_prior, kv_cur, kvp);
+    set_pair(kvp, kv_prior, kv_cur);
     reg u32 kcfg[7];
-    rq_set_quad(kcfg, s_prior_keys + s_rows, s_prior_keys, s_prior_off, s_row_begin);
+    lin_set_quad(kcfg, s_prior_keys + s_rows, s_prior_keys, s_prior_off, s_row_begin);
     kcfg[4] = total_prior;
     kcfg[5] = rows;
     kcfg[6] = qkvh - kv_first;
@@ -220,7 +220,7 @@ macro mgemm_gqa_st_merged(ptrs, ui, rrs, out) {
     }
     for (u32 tile = tbeg; tile < tend; tile += 1) {
         mgemm_gqa_copy_kv(pack_u32x4(vb, tile, 128, 0), kvp, kcfg);
-        wait_one();
+        wait_depbar(1);
         reg f32x4 sc[4];
         mgemm_zero_vec(4, sc);
         unroll (ks_ = 0..8) {
@@ -231,7 +231,7 @@ macro mgemm_gqa_st_merged(ptrs, ui, rrs, out) {
             }
         }
         mgemm_gqa_peak_red(tile, vp, s_peak, sc);
-        wait_zero();
+        wait_depbar(0);
         if (tile + 1 < tend) {
             mgemm_gqa_copy_kv(pack_u32x4(kb, tile + 1, 0, 0), kvp, kcfg);
         }
@@ -243,8 +243,8 @@ macro mgemm_gqa_st_merged(ptrs, ui, rrs, out) {
     reg u64 op[3];
     skinny_set_cr3(op, gate_bf16, merged_out, partials);
     reg u32 ui[8];
-    rq_set_quad(ui, chunk_idx, rows, rank_heads, local_h);
-    fill_high(rlo, rhi, vp[0], vp[1], ui);
+    lin_set_quad(ui, chunk_idx, rows, rank_heads, local_h);
+    set_mid_quad(ui, rlo, rhi, vp[0], vp[1]);
     if constexpr (CHUNKED == 1) {
         reg u64 coff_ = u32_to_u64(ui[0]) * mul_wide_u32(ui[1], ui[2] * 130);
         if (ui[6]) {
@@ -278,8 +278,8 @@ macro mgemm_gqa_st_merged(ptrs, ui, rrs, out) {
     reg f32 sv_0 = 0.0f;
     reg f32 sv_1 = 0.0f;
     if (cend == 1) {
-        sv_0 = u32_as_f32(ldg32_persist(ptr_add(p0, 1, 4)));
-        sv_1 = u32_as_f32(ldg32_persist(ptr_add(p0, 2 + tid_x(), 4)));
+        ldpf32_g(sv_0, p0, 1);
+        ldpf32_g(sv_1, p0, 2 + tid_x());
     } else {
         reg f32 gmax = u32_as_f32(0xFF800000);
         for (u32 c = 0; c < cend; c += 1) {

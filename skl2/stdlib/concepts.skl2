@@ -6,10 +6,7 @@ import "stdlib/rq_quant_ops.skl2";
 @export macro attn_prep_row_guard(IS_LOCAL, rows, eps, cfg, fcfg) {
     cfg[0] = rows;
     cfg[1] = (IS_LOCAL == 1) ? ctaid_x() : ctaid_y();
-    if (cfg[1] >= rows) {
-        preexit();
-        return;
-    }
+    guard_cta(cfg[1] >= rows);
     fcfg[1] = eps;
 }
 
@@ -24,8 +21,8 @@ import "stdlib/rq_quant_ops.skl2";
 @export macro attn_prep_loads(pos_p, seq_p, spos_p, cfg, fcfg) {
     reg u32 _r = cfg[1];
     fcfg[0] = u32_to_f32(ldg32_persist(ptr_add(pos_p, _r, 4)));
-    cfg[7] = ldg32_persist(ptr_add(seq_p, _r, 4));
-    cfg[8] = ldg32_persist(ptr_add(spos_p, _r, 4));
+    ldp32_g(cfg[7], seq_p, _r);
+    ldp32_g(cfg[8], spos_p, _r);
 }
 
 @export macro attn_prep_slot(kv_view, ptrs, cfg, kv_cur, lkvh) {

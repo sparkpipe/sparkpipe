@@ -1,3 +1,4 @@
+import "stdlib/codecs.skl2";
 import "stdlib/collective_pub_ops.skl2";
 import "stdlib/collective_fused_rsag.skl2";
 import "stdlib/collective_tp_piece.skl2";
@@ -10,11 +11,13 @@ import "stdlib/collective_tp_piece.skl2";
     reg u64 step;
     mesh_grid_span_u64(256, i0, step);
     for (u64 i = i0; i < u32_to_u64(elements); i += step) {
-        reg f32 a = bf16_to_f32(ldg16_stream(ptr_add(r0, i, 2)));
+        reg f32 a;
+    ldc_k(3, a, r0, i);
         a += bf16_to_f32(ldg16_stream(ptr_add(r1, i, 2)));
-        reg f32 b = bf16_to_f32(ldg16_stream(ptr_add(r2, i, 2)));
+        reg f32 b;
+    ldc_k(3, b, r2, i);
         b += bf16_to_f32(ldg16_stream(ptr_add(r3, i, 2)));
-        stg16(ptr_add(dst, i, 2), f32_to_bf16(a + b));
+        stg_k(0, dst, i, f32_to_bf16(a + b));
     }
     preexit();
 }
@@ -42,11 +45,12 @@ import "stdlib/collective_tp_piece.skl2";
     acqbulk();
     reg u32 tid = tid_x();
     reg u32 bx = ctaid_x();
-    reg u64 words = ptr_add(blocks, mul_wide_u32(bx, u64_lo(pitch)) + u64_pack(0, bx * u64_hi(pitch)), 1);
+     
     reg u64 nwords = block_bytes >> 2;
     reg u64 sum = 0;
     for (u64 i = u32_to_u64(tid); i < nwords; i += 256) {
-        sum += mul_wide_u32(ldg32_stream(ptr_add(words, i, 4)), (u64_lo(i) << 1) + 1);
+        sum += mul_wide_u32(ldg32_stream(ptr_add(ptr_add(blocks, mul_wide_u32(bx, u64_lo(pitch)) + u64_pack(0, bx
+            * u64_hi(pitch)), 1), i, 4)), (u64_lo(i) << 1) + 1);
     }
     sts64(partial, tid, sum);
     barrier();
@@ -94,7 +98,8 @@ import "stdlib/collective_tp_piece.skl2";
     acqbulk();
      
     if (ctaid_x() < rows) {
-        reg u32 rem = ldg32_stream(ptr_add(tokens, ctaid_x(), 4));
+        reg u32 rem;
+    ldg_k(5, rem, tokens, ctaid_x());
         reg u32 sl = 0;
         while (sl < num_slices && rem >= slice_rows) {
             rem -= slice_rows;
@@ -104,14 +109,15 @@ import "stdlib/collective_tp_piece.skl2";
         if (src) {
             src = ptr_add(src, mul_wide_u32(rem, width) << 1, 1);
         }
-        reg u64 dst = ptr_add(hidden, mul_wide_u32(ctaid_x(), width) << 1, 1);
+         
         reg u32 q = width >> 3;
         for (u32 i = tid_x(); i < q; i += 256) {
-            reg u32x4 v = pack_u32x4(0, 0, 0, 0);
+            reg u32x4 v;
+    zero_vec128(v);
             if (src) {
-                v = ldg128_stream(ptr_add(src, i, 16));
+                ldg_k(0, v, src, i);
             }
-            stg128(ptr_add(dst, i, 16), v);
+            stg_k(1, ptr_add(hidden, mul_wide_u32(ctaid_x(), width) << 1, 1), i, v);
         }
     }
     preexit();
@@ -127,17 +133,17 @@ import "stdlib/collective_tp_piece.skl2";
     for (u64 i = i0; i < elements; i += step) {
         reg f32 sum = 0.0f;
         if (out_f32 && accumulate) {
-            sum = u32_as_f32(ldg32_stream(ptr_add(out_f32, i, 4)));
+            ldc_k(0, sum, out_f32, i);
         }
         for (u32 b = 0; b < 16; b += 1) {
             sum += bf16_to_f32(ldg16_stream(ptr_add(blocks, (mul_wide_u32(b, u64_lo(block_elements)) + u64_pack(0,
                 b * u64_hi(block_elements)) + i), 2)));
         }
         if (out_f32) {
-            stg32(ptr_add(out_f32, i, 4), f32_as_u32(sum));
+            stgf32_g(out_f32, i, sum);
         }
         if (out_bf16) {
-            stg16(ptr_add(out_bf16, i, 2), f32_to_bf16(sum));
+            stg_k(0, out_bf16, i, f32_to_bf16(sum));
         }
     }
     preexit();
@@ -165,10 +171,12 @@ import "stdlib/collective_tp_piece.skl2";
             pos = (q * degree + ctaid_y()) * grain + r;
         }
         if (pos < keys) {
-            reg u64 src = ptr_add(gathered, mul_wide_u32(ctaid_y() * rows_per_rank + rem, slot_bytes), 1);
-            reg u64 dst = ptr_add(latent_keys, mul_wide_u32(pos, slot_bytes), 1);
+             
+             
             for (u32 idx = tid_x(); idx < q16; idx += 256) {
-                stg128(ptr_add(dst, idx, 16), ldg128_stream(ptr_add(src, idx, 16)));
+                stg128(ptr_add(ptr_add(latent_keys, mul_wide_u32(pos, slot_bytes), 1), idx, 16),
+                    ldg128_stream(ptr_add(ptr_add(gathered, mul_wide_u32(ctaid_y() * rows_per_rank + rem,
+                        slot_bytes), 1), idx, 16)));
             }
         }
     }
@@ -235,21 +243,21 @@ macro tp_wait_peer_loop(wctx, cne, spins_io, abort_o) {
     reg u64 spins = 0;
     reg u32 ab = 0;
     reg u64 wctx[11];
-    mesh_set_triple(wctx, 1, seq, error_word, diag_word);
-    mesh_set_pair(wctx, 4, cancel_cell, u32_to_u64(has_ce));
-    mesh_set_pair(wctx, 9, (globaltimer_u64() + deadline_ns), spin_cap);
+    set_trio_at(1, wctx, seq, error_word, diag_word);
+    set_pair_at(4, wctx, cancel_cell, u32_to_u64(has_ce));
+    set_pair_at(9, wctx, (globaltimer_u64() + deadline_ns), spin_cap);
     for (u32 p = 0; p < degree - 1; p += 1) {
         reg u32 prk = p < rank ? p : (p + 1);
         reg u64 sidx = u32_to_u64(prk * u64_lo(slots_per_rank)) + ring;
         mesh_own_slot(band_base, sidx, slot_bytes, slot_bytes - 8, wctx[0]);
-        mesh_set_triple(wctx, 6, u32_to_u64(prk), ring, sidx);
+        set_trio_at(6, wctx, u32_to_u64(prk), ring, sidx);
         tp_wait_peer_loop(wctx, exp_c, spins, ab);
         if (ab) {
             return;
         }
     }
     if (arrival_ring) {
-        stg64(ptr_add(arrival_ring, (u64_lo(seq) & 255) << 3, 1), globaltimer_u64());
+        stg_str_k(1, arrival_ring, (u64_lo(seq) & 255) << 3, 1, globaltimer_u64());
     }
 }
 
@@ -261,7 +269,7 @@ macro tp_sum_one_bf16(dst_bf, sources, source_count, idx_v) {
             acc_ += bf16_lo(ldg16_stream(ptr_add(param_u64(sources, s_ * 8), boff_, 1)));
         }
     }
-    stg16(ptr_add(dst_bf, boff_, 1), f32_to_bf16(acc_));
+    stg_str_k(2, dst_bf, boff_, 1, f32_to_bf16(acc_));
 }
 
 @concept(allreduce) kernel[256, 40] tp_sum_ranks_f32(
@@ -289,12 +297,13 @@ macro tp_sum_one_bf16(dst_bf, sources, source_count, idx_v) {
         reg f32 acc_y = 0.0f;
         unroll (s = 0..16) {
             if (s < source_count) {
-                reg u32 pk = ldg32_stream(ptr_add(param_u64(sources, s * 8), pair, 4));
+                reg u32 pk;
+    ldg_k(5, pk, param_u64(sources, s * 8), pair);
                 acc_x += bf16_lo(pk);
                 acc_y += bf16_hi(pk);
             }
         }
-        stg32(ptr_add(dst_bf16, pair, 4), pack_bf16x2(acc_x, acc_y));
+        stg32_g(dst_bf16, pair, pack_bf16x2(acc_x, acc_y));
     }
     if ((element_count & 1) && (ctaid_x() | tid_x()) == 0) {
         tp_sum_one_bf16(dst_bf16, sources, source_count, u32_to_u64(element_count - 1));

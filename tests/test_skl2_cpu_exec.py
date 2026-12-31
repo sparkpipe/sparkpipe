@@ -2792,7 +2792,7 @@ def _test_wave17_2771_and_kllm01_train_kernels():
     rs_b, rs_p = make_u32_buf(mc_rs); rw_b, rw_p = make_f32_buf(mc_rw)
     dxe_b, dxe_p = make_bf16_buf([0.0] * (mc_slots * mc_h))
     drw_b, drw_p = make_f32_buf([-9.0] * (mc_toks * mc_tk))
-    w17fns["moe_combine_unpermute_bwd"](mc_toks * mc_tk, 1, 1, 0, mc_dy_p, mc_xe_p, rs_p, rw_p, dxe_p, drw_p, mc_toks, mc_tk, mc_h)
+    w17fns["moe_combine_unpermute_bwd"](mc_toks * mc_tk, 1, 1, 0, mc_dy_p, mc_xe_p, rs_p, rw_p, dxe_p, drw_p, mc_toks, mc_tk, mc_h, mc_slots)
     dy_f, xe_f = read_bf16_buf(mc_dy_b), read_bf16_buf(mc_xe_b)
     exp_drw = [0.0 if mc_rs[r] == 0xFFFFFFFF else sum(dy_f[(r // mc_tk) * mc_h + c] * xe_f[mc_rs[r] * mc_h + c] for c in range(mc_h)) for r in range(4)]
     exp_dxe = [0.0] * (mc_slots * mc_h)
@@ -2905,7 +2905,7 @@ def _test_wave17_2771_and_kllm01_train_kernels():
     wts_b, wts_p = make_u8_buf([127] * gm_k)
     goff_b, goff_p = make_u32_buf([0, gm_toks])
     dx_o_b, dx_o_p = make_f32_buf([0.0] * (gm_toks * gm_k))
-    w17fns["grouped_moe_bwd_dx_mxfp8"](1, 1, 1, 0, dyc_p, dys_p, wtc_p, wts_p, goff_p, dx_o_p, 1, gm_n, gm_k)
+    w17fns["grouped_moe_bwd_dx_mxfp8"](1, 1, 1, 0, dyc_p, dys_p, wtc_p, wts_p, goff_p, dx_o_p, 1, gm_n, gm_k, gm_toks)
     exp_dx = [sum(dy_ex[m * gm_n + n] * wt_ex[k * gm_n + n] for n in range(gm_n)) for m in range(gm_toks) for k in range(gm_k)]
     assert_close("grouped_moe_bwd_dx_mxfp8", list(dx_o_b), exp_dx, atol=1e-5, rtol=1e-5)
 
@@ -6698,8 +6698,8 @@ def _test_centralized_kllm_train_enhancements():
     dwt_b, dwt_p = make_f32_buf([0.0] * len(wtok))
     dwk_b, dwk_p = make_f32_buf([0.0] * len(wktok))
     dwe_b, dwe_p = make_f32_buf([0.0] * len(weng))
-    tfns["embed_ktok_engram_fwd"](nr, 1, 1, 0, tok_p, met_p, wt_p, wk_p, we_p, ox_p, nr, dm, kh_mask, e_mask, k_sc, e_sc)
-    tfns["embed_ktok_engram_bwd"](nr, 1, 1, 0, tok_p, met_p, dx_p, dwt_p, dwk_p, dwe_p, nr, dm, kh_mask, e_mask, k_sc, e_sc)
+    tfns["embed_ktok_engram_fwd"](nr, 1, 1, 0, tok_p, met_p, wt_p, wk_p, we_p, ox_p, nr, dm, 5, kh_mask, e_mask, k_sc, e_sc)
+    tfns["embed_ktok_engram_bwd"](nr, 1, 1, 0, tok_p, met_p, dx_p, dwt_p, dwk_p, dwe_p, nr, dm, 5, kh_mask, e_mask, k_sc, e_sc)
 
     def _emb_row(wt_v, wk_v, we_v, r):
         half = kh_mask + 1

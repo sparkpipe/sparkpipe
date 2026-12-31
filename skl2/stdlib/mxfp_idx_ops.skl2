@@ -16,7 +16,7 @@ macro mx_idx_load_half(qptrs, hcfg, a_out, sw_out) {
         ldg32_persist(ptr_add(qptrs[0], (h1 << 4) + 8 + c, 4)),
         ldg32_persist(ptr_add(qptrs[0], (h0 << 4) + 12 + c, 4)),
         ldg32_persist(ptr_add(qptrs[0], (h1 << 4) + 12 + c, 4)));
-    sw_out[0] = ldg32_persist(ptr_add(qptrs[1], hcfg[0] + hcfg[3], 4));
+    ldp32_g(sw_out[0], qptrs[1], hcfg[0] + hcfg[3]);
     sw_out[1] = pack_u16x2(ldg16_persist(ptr_add(qptrs[2], h0, 2)), ldg16_persist(ptr_add(qptrs[2], h1, 2)));
 }
 
@@ -25,7 +25,8 @@ macro mx_idx_load_half(qptrs, hcfg, a_out, sw_out) {
     if (qcfg[0] < qcfg[1]) {
         reg u32 rb = qcfg[2];
         if ((ptrs[0][0] | ptrs[0][1]) != 0) {
-            reg u32 b = ldg32_persist(ptr_add(ptrs[0], qcfg[0], 4));
+            reg u32 b;
+    ldp32_g(b, ptrs[0], qcfg[0]);
             reg u32 cl = (b + 1 < rb) ? (b + 1) : rb;
             rb = (b == 0xFFFFFFFF) ? 0 : cl;
         }
@@ -67,7 +68,7 @@ macro mx_idx_load_half(qptrs, hcfg, a_out, sw_out) {
         reg u32 gs = ucfg[4] + ts;
         reg u32 sv = 0x7F7F7F7F;
         if (ts < ucfg[3] && gs < ucfg[2] && gs < ucfg[5]) {
-            sv = ldg32_persist(ptr_add(kptrs[1], ts, 4));
+            ldp32_g(sv, kptrs[1], ts);
         }
         sts32_addr(ucfg[9] + (((st << 6) + tid) << 2), sv);
     }
@@ -109,7 +110,7 @@ macro mx_idx_mma_red(ROUND_BF16, bv_sb, qa, qsw, lh) {
     mx_idx_half_acc(ROUND_BF16, acc, qsw[3], lh);
     unroll (j_ = 0..2) {
         lh[j_] += shfl_xor(lh[j_], 4);
-        lh[j_] = lh[j_] + shfl_xor(lh[j_], 8);
+        lh[j_] += shfl_xor(lh[j_], 8);
         if constexpr (ROUND_BF16 == 1) {
             lh[j_] = bf16_lo(f32_to_bf16(lh[j_] + shfl_xor(lh[j_], 16)));
         } else {
