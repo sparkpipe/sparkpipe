@@ -19,12 +19,12 @@ MIN_CLONE_TOKENS = 80
 SHINGLE_K = 12
 JACCARD_THRESHOLD = 0.80
 
-INLINE_MAX_CLONE_PAIRS = 122
-INLINE_MAX_CLONED_FUNCTIONS = 137
-INLINE_MAX_DUP_STRUCTS = 107
-INLINE_MAX_DUP_MACROS = 11
-INLINE_MAX_DUP_SKL2 = 64
-INLINE_MAX_DUP_TABLES = 14
+INLINE_MAX_CLONE_PAIRS = 0
+INLINE_MAX_CLONED_FUNCTIONS = 0
+INLINE_MAX_DUP_STRUCTS = 12
+INLINE_MAX_DUP_MACROS = 0
+INLINE_MAX_DUP_SKL2 = 40
+INLINE_MAX_DUP_TABLES = 0
 
 C_KEYWORDS = {
     "auto", "break", "case", "char", "const", "continue", "default", "do", "double",
@@ -294,7 +294,8 @@ def main(argv: list[str] | None = None) -> int:
     items: list[tuple[str, int, set[bytes]]] = []
     for p in files:
         rel = str(p.relative_to(repo_root)).replace("\\", "/")
-        items.extend(extract_func_shingles(rel, p))
+        if rel.endswith((".c", ".h")):
+            items.extend(extract_func_shingles(rel, p))
 
     pairs = find_clone_pairs(items)
     cloned_funcs = len({a for _, a, _ in pairs} | {b for _, _, b in pairs})

@@ -800,34 +800,38 @@ SparkStatus SparkResidentDeployCheckAdapter(
 	return SPARK_STATUS_OK;
 }
 
-const SparkModelResidentDeploymentNode *SparkResidentDeployFindRank(
+static const SparkModelResidentDeploymentNode *ResidentDeployFindByU32(
 	const SparkModelResidentDeployment *deployment,
-	uint32_t rank_index)
+	size_t field_offset,
+	uint32_t target)
 {
 	if (deployment == 0 || deployment->node_count > SPARK_MODEL_RESIDENT_DEPLOYMENT_MAX_NODE_COUNT) {
 		return 0;
 	}
 	for (uint32_t idx = 0u; idx < deployment->node_count; idx++) {
-		if (deployment->nodes[idx].rank_index == rank_index) {
+		uint32_t val = 0u;
+		memcpy(&val, (const uint8_t *)&deployment->nodes[idx] + field_offset, sizeof(val));
+		if (val == target) {
 			return &deployment->nodes[idx];
 		}
 	}
 	return 0;
 }
 
+const SparkModelResidentDeploymentNode *SparkResidentDeployFindRank(
+	const SparkModelResidentDeployment *deployment,
+	uint32_t rank_index)
+{
+	return ResidentDeployFindByU32(
+		deployment, offsetof(SparkModelResidentDeploymentNode, rank_index), rank_index);
+}
+
 const SparkModelResidentDeploymentNode *SparkResidentDeployFindStage(
 	const SparkModelResidentDeployment *deployment,
 	uint32_t stage_index)
 {
-	if (deployment == 0 || deployment->node_count > SPARK_MODEL_RESIDENT_DEPLOYMENT_MAX_NODE_COUNT) {
-		return 0;
-	}
-	for (uint32_t idx = 0u; idx < deployment->node_count; idx++) {
-		if (deployment->nodes[idx].stage_index == stage_index) {
-			return &deployment->nodes[idx];
-		}
-	}
-	return 0;
+	return ResidentDeployFindByU32(
+		deployment, offsetof(SparkModelResidentDeploymentNode, stage_index), stage_index);
 }
 
 SparkStatus SparkResidentDeployResolvePath(
