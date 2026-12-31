@@ -818,7 +818,7 @@ static inline void QwenLaneSharedCopy(void *to, const void *from)
 	d->ple_window = s->ple_window;
 	d->ple_history = s->ple_history;
 	d->index_tail = s->index_tail;
-	d->pack.base.kv_error = s->pack.base.kv_error;
+	CUDA_STAGE_COPY_KV_ERR(d, s);
 }
 
 static inline void QwenInitSpec(CudaStageKvViewDesc kv[2], SparkGpuStageSpec *spec, const QwenHybridConfig *c)

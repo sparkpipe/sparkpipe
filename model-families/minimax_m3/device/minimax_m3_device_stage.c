@@ -157,15 +157,14 @@ static SparkStatus Mm3BindLayer(void *raw, const SparkStageRunnerDeviceWeights *
 	return st == SPARK_STATUS_OK ? Mm3BindLayerFfn(state, w, i, l) : st;
 }
 
+_Static_assert(offsetof(Mm3State, base) == 0u, "base at 0");
 static SparkStatus Mm3BindWeights(void *raw, const SparkStageRunnerDeviceWeights *w)
 {
 	Mm3State *state = (Mm3State *)raw;
-	const SdsBindPlan plan = {
-		&state->base.stage, w, "head_norm", "bf16",
-		(uint64_t)kHidden * 2u, &state->head_norm,
-		MM3_LAYERS, state, Mm3BindLayer
-	};
-	return SdsBindModelLayers(&plan);
+	return SdsBindBaseLayers(&state->base, w,
+		SdsBf16Spec("head_norm", kHidden, &state->head_norm), MM3_LAYERS, Mm3BindLayer);
+},
+		MM3_LAYERS, Mm3BindLayer);
 }
 
 static SparkStatus Mm3SplitMlp(Mm3State *state, const SparkDeviceFrame *frame, const Mm3Layer *l, bool shared)

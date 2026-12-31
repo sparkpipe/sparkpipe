@@ -18,8 +18,8 @@ typedef struct SparkNvrmOccupancyLimits {
 	uint32_t registers_per_sm;
 	uint32_t blocks_per_sm;
 	uint32_t shared_per_sm;
-	uint32_t register_unit;
-	uint32_t shared_unit;
+	uint16_t register_unit;
+	uint16_t shared_unit;
 } SparkNvrmOccupancyLimits;
 
 uint32_t SparkNvrmOccupancy(const SparkNvrmOccupancyLimits *limits, uint32_t threads,

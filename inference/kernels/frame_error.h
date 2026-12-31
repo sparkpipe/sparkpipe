@@ -22,9 +22,11 @@ LmFrameErrorCode;
 #define LM_FRAME_ERROR_RECORDING 0xffffffffu
 #define LM_FRAME_ERROR_WORDS 6u
 
+typedef uint32_t LmFrameErrorWord;
+
 typedef struct LmFrameError
 {
-	uint32_t error_code;
+	LmFrameErrorWord error_code;
 	uint32_t access_kind;
 	uint32_t row;
 	uint32_t sequence;
@@ -32,6 +34,8 @@ typedef struct LmFrameError
 	uint32_t page;
 }
 LmFrameError;
+
+_Static_assert(sizeof(LmFrameError) == LM_FRAME_ERROR_WORDS * sizeof(uint32_t), "LmFrameError size");
 
 static inline void LmFrameErrorReset(LmFrameError *error)
 {

@@ -9,6 +9,11 @@
 #define LM_KV_SHARD_UNPACK_BLOCKS 4096u
 #define LM_KV_SHARD_KEYS_ALL 0xffffffffu
 
+static inline uint32_t LmIdxShardSpanBad(SparkKvShard shard, uint32_t rows, uint32_t keep)
+{
+	return (rows == 0u || keep == 0u || shard.degree == 0u || shard.grain == 0u) ? 1u : 0u;
+}
+
 typedef struct LmKvShardView
 {
 	LmKvView pages;

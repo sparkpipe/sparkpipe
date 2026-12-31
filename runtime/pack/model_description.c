@@ -265,15 +265,20 @@ static void md_destroy_children(void *items, uint32_t count, size_t stride,
     md_free(items);
 }
 
+static void md_reset_named(void *node, size_t bytes, char *a, char *b)
+{
+    md_free(a);
+    md_free(b);
+    memset(node, 0, bytes);
+}
+
 static void md_destroy_prog(SparkModelProgramDescription *program)
 {
-    if (program == 0) {
-        return;
+    if (program != 0) {
+        md_destroy_children(program->operations, program->operation_count,
+            sizeof(*program->operations), md_destroy_op_item);
+        md_reset_named(program, sizeof(*program), program->name, 0);
     }
-    md_destroy_children(program->operations, program->operation_count,
-        sizeof(*program->operations), md_destroy_op_item);
-    md_free(program->name);
-    memset(program, 0, sizeof(*program));
 }
 
 static void md_destroy_prog_item(void *item)
@@ -283,14 +288,11 @@ static void md_destroy_prog_item(void *item)
 
 static void md_destroy_stage(SparkModelStageDescription *stage)
 {
-    if (stage == 0) {
-        return;
+    if (stage != 0) {
+        md_destroy_children(stage->programs, stage->program_count,
+            sizeof(*stage->programs), md_destroy_prog_item);
+        md_reset_named(stage, sizeof(*stage), stage->name, stage->target);
     }
-    md_destroy_children(stage->programs, stage->program_count,
-        sizeof(*stage->programs), md_destroy_prog_item);
-    md_free(stage->name);
-    md_free(stage->target);
-    memset(stage, 0, sizeof(*stage));
 }
 
 void SparkModelDescriptionReset(SparkModelDescription *description)

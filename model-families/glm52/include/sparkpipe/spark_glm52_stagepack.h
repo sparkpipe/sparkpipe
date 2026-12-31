@@ -97,17 +97,19 @@ static inline uint32_t SparkGlmPackIsGate(uint32_t kind)
         kind <= SPARK_GLM52_STAGEPACK_TENSOR_POST_NORM_GATE_UP);
 }
 
+static inline uint32_t SparkGlmMaskBit(uint32_t mask, uint32_t kind)
+{
+    return kind < SPARK_GLM52_STAGEPACK_TENSOR_KIND_COUNT ? ((mask >> kind) & 1u) : 0u;
+}
+
 static inline uint32_t SparkGlmPackShardsRows(uint32_t kind)
 {
-    uint32_t mask = (1u << 0u) | (1u << 2u) | (1u << 6u) | (1u << 18u) | (1u << 22u) | (1u << 24u);
-    return kind < SPARK_GLM52_STAGEPACK_TENSOR_KIND_COUNT ? ((mask >> kind) & 1u) : 0u;
+    return SparkGlmMaskBit(0x01440045u, kind);
 }
 
 static inline uint32_t SparkGlmPackIsLinear(uint32_t kind)
 {
-    uint32_t mask = (1u << 4u) | (1u << 6u) | (1u << 7u) | (1u << 11u) | (1u << 13u) |
-        (1u << 14u) | (1u << 18u) | (1u << 19u) | (1u << 24u) | (1u << 25u);
-    return kind < SPARK_GLM52_STAGEPACK_TENSOR_KIND_COUNT ? ((mask >> kind) & 1u) : 0u;
+    return SparkGlmMaskBit(0x030c68d0u, kind);
 }
 
 #include "sparkpipe/family/stagepack/spark_stagepack_shape_bf16.h"

@@ -80,6 +80,25 @@ SparkStatus SparkReadEntireFile(const char *path, char **data, size_t *data_byte
 }
 
 
+SparkStatus SparkWriteFdAll(int32_t fd, const uint8_t *data, size_t data_bytes)
+{
+    size_t off = 0u;
+    while (off < data_bytes) {
+        ssize_t wr = write(fd, data + off, data_bytes - off);
+        if (wr < 0) {
+            if (errno == EINTR) {
+                continue;
+            }
+            return SPARK_STATUS_IO_ERROR;
+        }
+        if (wr == 0) {
+            return SPARK_STATUS_IO_ERROR;
+        }
+        off += (size_t)wr;
+    }
+    return SPARK_STATUS_OK;
+}
+
 SparkStatus SparkWriteEntireFile(const char *path, const void *data, size_t data_bytes)
 {
     FILE *file;

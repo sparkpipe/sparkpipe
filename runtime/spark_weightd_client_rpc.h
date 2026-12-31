@@ -42,26 +42,29 @@ static SparkStatus wd_cli_call_status_only(SparkWeightdClient *client,
     return st == SPARK_STATUS_OK ? wd_status_from_wire(*spec->wire_status) : st;
 }
 
+static SparkStatus wd_cli_mesh_req(SparkWeightdClient *client, uint32_t kind,
+    const void *in_wire, uint32_t req_bytes, uint64_t timeout_ns) {
+    _Static_assert(sizeof(SparkWeightdIpcMeshWriteResult) == sizeof(SparkWeightdIpcMeshBroadcastResult), "mesh res");
+    _Static_assert(offsetof(SparkWeightdIpcMeshWriteResult, status) ==
+        offsetof(SparkWeightdIpcMeshBroadcastResult, status), "mesh status");
+    uint64_t wire_buf[16];
+    SparkWeightdIpcMeshWriteResult wr;
+    if (in_wire == 0 || req_bytes > sizeof(wire_buf)) {
+        SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
+    }
+    memcpy(wire_buf, in_wire, req_bytes);
+    const WdCliStatusOnlySpec s = { kind, wire_buf, req_bytes, &wr, sizeof(wr), &wr.status, timeout_ns };
+    return wd_cli_call_status_only(client, &s);
+}
+
 static SparkStatus wd_cli_mesh_write(SparkWeightdClient *client,
     const SparkWeightdIpcMeshWrite *in_wire, uint64_t timeout_ns) {
-    SparkWeightdIpcMeshWrite wire = *in_wire;
-    SparkWeightdIpcMeshWriteResult wr;
-    const WdCliStatusOnlySpec s = {
-        SPARK_WEIGHTD_IPC_KIND_MESH_WRITE, &wire, sizeof(wire),
-        &wr, sizeof(wr), &wr.status, timeout_ns
-    };
-    return wd_cli_call_status_only(client, &s);
+    return wd_cli_mesh_req(client, SPARK_WEIGHTD_IPC_KIND_MESH_WRITE, in_wire, sizeof(*in_wire), timeout_ns);
 }
 
 static SparkStatus wd_cli_mesh_broadcast(SparkWeightdClient *client,
     const SparkWeightdIpcMeshBroadcast *in_wire, uint64_t timeout_ns) {
-    SparkWeightdIpcMeshBroadcast wire = *in_wire;
-    SparkWeightdIpcMeshBroadcastResult wr;
-    const WdCliStatusOnlySpec s = {
-        SPARK_WEIGHTD_IPC_KIND_MESH_BROADCAST, &wire, sizeof(wire),
-        &wr, sizeof(wr), &wr.status, timeout_ns
-    };
-    return wd_cli_call_status_only(client, &s);
+    return wd_cli_mesh_req(client, SPARK_WEIGHTD_IPC_KIND_MESH_BROADCAST, in_wire, sizeof(*in_wire), timeout_ns);
 }
 
 static SparkStatus wd_cli_lane_bind(SparkWeightdClient *owner, SparkWeightdClient *peer,

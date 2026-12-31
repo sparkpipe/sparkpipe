@@ -10,6 +10,7 @@
 
 void SparkSetError(char *error_buffer, uint32_t error_buffer_bytes, const char *format, ...);
 SparkStatus SparkReadEntireFile(const char *path, char **data, size_t *data_bytes);
+SparkStatus SparkWriteFdAll(int32_t fd, const uint8_t *data, size_t data_bytes);
 SparkStatus SparkWriteEntireFile(const char *path, const void *data, size_t data_bytes);
 SparkStatus SparkWriteEntireFileAtomically(const char *path, const void *data, size_t data_bytes);
 SparkStatus SparkCopyFile(const char *source_path, const char *destination_path);

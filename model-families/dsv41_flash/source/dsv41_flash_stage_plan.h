@@ -479,6 +479,13 @@ static SparkStatus DfOpenEngramShard(D41ModelState *s, const char *pack_path)
 	return SPARK_STATUS_OK;
 }
 
+static void DfDestroyAheadSync(D41EngramAhead *a)
+{
+	pthread_cond_destroy(&a->done);
+	pthread_cond_destroy(&a->wake);
+	pthread_mutex_destroy(&a->lock);
+}
+
 static void DfStopEngramAhead(D41EngramAhead *a)
 {
 	if (!a->started)
@@ -488,9 +495,7 @@ static void DfStopEngramAhead(D41EngramAhead *a)
 	pthread_cond_signal(&a->wake);
 	pthread_mutex_unlock(&a->lock);
 	pthread_join(a->thread, 0);
-	pthread_cond_destroy(&a->done);
-	pthread_cond_destroy(&a->wake);
-	pthread_mutex_destroy(&a->lock);
+	DfDestroyAheadSync(a);
 }
 
 static void df_release_stage(void *m)

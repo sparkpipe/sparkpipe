@@ -147,20 +147,7 @@ static inline uint32_t D41EngramLayer(uint32_t which)
 
 static inline SparkIndexerShape D41IndexShape(uint32_t ratio)
 {
-	return (SparkIndexerShape){
-		.heads = DD_INDEX_HEADS,
-		.head_dimension = DD_INDEX_DIM,
-		.key_norm = SPARK_INDEXER_NORM_NONE,
-		.key_norm_epsilon = DD_EPSILON,
-		.score_scale = 1.0f,
-		.topk = DD_DENSE_KEYS,
-		.key_ratio = ratio,
-		.query_stride = DD_INDEX_WIDTH,
-		.weight_stride = DD_INDEX_HEADS,
-		.heads_in_order = 1u,
-		.round_bf16 = 1u,
-		.key_stride = DD_INDEX_DIM
-	};
+	return SparkIndexerDenseShape(DD_INDEX_HEADS, DD_INDEX_DIM, DD_DENSE_KEYS, ratio, DD_EPSILON);
 }
 
 static inline SparkHeadRopeParams D41TailRope(

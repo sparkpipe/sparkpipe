@@ -462,10 +462,9 @@ static inline SparkStatus ErgoKeepRows(
 	void *model, const SparkStageRunnerStep *step, const uint32_t *kept, SparkDeviceQueue *stream_void)
 {
 	ErgoState *s = (ErgoState *)model;
-	const uint32_t kv_elems = 2u * ERGO_KV_HEADS * ERGO_HEAD_DIM;
-	return CudaStageKeepMoveTwoViewsC(
-		ERGO_PAGE_SLOTS, ERGO_KV_SLOT_BYTES, s->sliding_views, ERGO_SLIDING_LAYERS, kv_elems,
-		ERGO_KV_SLOT_BYTES, s->full_views, ERGO_FULL_LAYERS, kv_elems, ErgoBaseC(s), step, kept, stream_void, true);
+	return CUDA_STAGE_KEEP_HYBRID(
+		ERGO_PAGE_SLOTS, ERGO_KV_SLOT_BYTES, s->sliding_views, ERGO_SLIDING_LAYERS,
+		s->full_views, ERGO_FULL_LAYERS, 2u * ERGO_KV_HEADS * ERGO_HEAD_DIM, ErgoBaseC(s), step, kept, stream_void);
 }
 
 static inline SparkStatus ErgoTapPlan(void *model, const SparkStageRunnerTapPlan *plan)
@@ -545,11 +544,8 @@ static inline uint64_t ErgoPlan(void *model, uint8_t *base_ptr, uint32_t lane)
 static inline SparkStatus ErgoHead(void *model, SparkStageRunnerModelGeometry *geometry)
 {
 	ErgoState *s = (ErgoState *)model;
-	geometry->tree_verify = 1u;
-	geometry->head_prenormed = 1u;
-	geometry->logit_scale = 1.0f;
-	return CudaStageHeadCheckC(
-		ERGO_TAG, &s->pack.pack, ErgoBaseC(s)->tp_degree, ERGO_VOCAB, ERGO_HIDDEN, geometry, false, true, true);
+	return CudaStageTreeHead(
+		ERGO_TAG, &s->pack.pack, ErgoBaseC(s)->tp_degree, ((uint64_t)ERGO_VOCAB << 32u) | ERGO_HIDDEN, geometry);
 }
 
 static inline SparkStatus ErgoGlobalTensors(void *model, CudaStageTensors *t)
@@ -629,30 +625,20 @@ static inline SparkStatus ErgoArrange(void *model)
 static inline SparkStatus ErgoUpload(void *model)
 {
 	ErgoState *s = (ErgoState *)model;
-	if ( SparkGpuMemcpy(s->rope_turns, s->rope_host, sizeof(s->rope_host), SPARK_GPU_COPY_HOST_TO_DEVICE) !=
-			SPARK_GPU_SUCCESS )
-		SPARK_FAIL(SPARK_STATUS_IO_ERROR);
-	s->rope_uploaded = 1u;
-	return SPARK_STATUS_OK;
+	return CudaStageUploadRope(s->rope_turns, s->rope_host, sizeof(s->rope_host), &s->rope_uploaded);
 }
 
 static inline uint32_t ErgoReportFields(const void *model, CudaStageReportField *fields)
 {
 	const ErgoState *s = (const ErgoState *)model;
-	const CudaStageReportField extra[2] = {
-		{ "expert_first", s->expert_first }, { "record_stride", s->record_stride }
-	};
-	return CudaStageReportExtra(ErgoBaseC(s), fields, extra, 2u);
+	return CudaStageReportPair(ErgoBaseC(s), fields,
+		(CudaStageReportField){ "expert_first", s->expert_first },
+		(CudaStageReportField){ "record_stride", s->record_stride });
 }
 
 static inline void ErgoLaneSharedCopy(void *to_void, const void *from_void)
 {
-	ErgoState *to = (ErgoState *)to_void;
-	const ErgoState *from = (const ErgoState *)from_void;
-	to->rope_turns = from->rope_turns;
-	to->rope_uploaded = from->rope_uploaded;
-	memcpy(to->rope_host, from->rope_host, sizeof(to->rope_host));
-	CUDA_STAGE_COPY_TAP(to, from);
+	CUDA_STAGE_COPY_ROPE_TAP((ErgoState *)to_void, (const ErgoState *)from_void);
 }
 
 static const CudaStageKvViewDesc kErgoKv[2] = {

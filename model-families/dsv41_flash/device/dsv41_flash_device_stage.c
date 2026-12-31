@@ -122,29 +122,22 @@ static SparkStatus D41Norm(
 	return SparkOpsRmsNormResidual(s->base.stage.ops, f->queue, in_t, 0, w, out, &p);
 }
 
-static SparkStatus D41QdqFp8(
-	D41State *s,
-	const SparkDeviceFrame *f,
-	SparkTensor io_t,
-	SparkTensor out,
-	uint32_t w)
+static SparkQdqParams D41QdqSpec(uint32_t rows, uint32_t w, uint32_t fmt)
 {
-	const SparkQdqParams p = {
-		.rows = f->t.rows, .width = w, .input_stride = w, .output_stride = w, .format = SPARK_QDQ_FP8
-	};
+	return (SparkQdqParams){ .rows = rows, .width = w, .input_stride = w, .output_stride = w, .format = fmt };
+}
+
+static SparkStatus D41QdqFp8(
+	D41State *s, const SparkDeviceFrame *f, SparkTensor io_t, SparkTensor out, uint32_t w)
+{
+	const SparkQdqParams p = D41QdqSpec(f->t.rows, w, SPARK_QDQ_FP8);
 	return SparkOpsBlockQdq(s->base.stage.ops, f->queue, io_t, out, &p);
 }
 
 static SparkStatus D41QdqInPlace(
-	D41State *s,
-	const SparkDeviceFrame *f,
-	SparkTensor io_t,
-	uint32_t w,
-	uint32_t fmt)
+	D41State *s, const SparkDeviceFrame *f, SparkTensor io_t, uint32_t w, uint32_t fmt)
 {
-	const SparkQdqParams p = {
-		.rows = f->t.rows, .width = w, .input_stride = w, .output_stride = w, .format = fmt
-	};
+	const SparkQdqParams p = D41QdqSpec(f->t.rows, w, fmt);
 	return SparkOpsBlockQdq(s->base.stage.ops, f->queue, io_t, io_t, &p);
 }
 

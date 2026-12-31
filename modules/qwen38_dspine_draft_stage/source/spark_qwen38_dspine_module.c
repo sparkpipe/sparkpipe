@@ -285,8 +285,7 @@ static SparkStatus Q38IngestRows(DsparkRingSequence *seq, uint32_t rows, void *c
 static SparkStatus Q38Ingest(void *o, const SparkTapStreamReaderFrame *fr)
 {
 	Q38State *st = (Q38State *)o;
-	return DsparkRingIngestFrame(&st->ring, Q38_TAPS, Q38_HIDDEN, Q38_INGEST_ROWS, fr, st->host->taps,
-		st->host->positions, st->dev->taps, st->dev->positions, st->stream, &st->frames, &st->rows, Q38IngestRows, st);
+	return DSPARK_STAGE_INGEST_RING(st, Q38_TAPS, Q38_HIDDEN, Q38_INGEST_ROWS, fr, Q38IngestRows);
 }
 DSPARK_GRID_PREPARE_RING(Q38Prepare, Q38State, Q38Draft,
 	Q38_VOCAB, Q38_BLOCK, Q38_WINDOW, Q38_SLIDING, false, Q38_SPLIT_KEYS)
@@ -459,14 +458,7 @@ static SparkStatus Q38Close(void *o)
 	return SparkDraftStageClose(st, st->stream, &st->graphs, &st->forward.topk_ws,
 		bufs, 2u, hbufs, 1u, st->pack, &st->ring, 0);
 }
-static SparkStatus Q38InitCb(void *o, const SparkDrafterModuleLane *l)
-{
-	Q38State *st = (Q38State *)o;
-	SparkStatus s = Q38Weights(st, l->pack_path);
-	if ( s == SPARK_STATUS_OK )
-		s = Q38Scratch(st, l->context_bytes);
-	return s == SPARK_STATUS_OK ? Q38Tables(st) : s;
-}
+SPARK_DRAFT_STAGE_INIT_STEPS(Q38InitCb, Q38State, Q38Weights, Q38Scratch, Q38Tables)
 SPARK_DRAFT_STAGE_RING_OPEN(Q38, Q38State, Q38_SEQUENCE_BYTES,
 	"lane %s: the pack %s is not a Qwen3.8-27B DSpine pack this module reads", Q38Close, Q38InitCb)
 static SparkStatus Q38CopyCb(DsparkRingSequence *d, const DsparkRingSequence *s, uint32_t slot, uint32_t n, void *ctx)

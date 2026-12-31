@@ -23,6 +23,10 @@ static inline const uint64_t *DsparkDevPtrAddr(const void *slot) {
 		PicksT picks; \
 	} Name
 
+#define DSPARK_STAGE_INGEST_RING(st, taps_n, hid, rows_cap, fr, fn) \
+	DsparkRingIngestFrame(&(st)->ring, (taps_n), (hid), (rows_cap), (fr), (st)->host->taps, \
+		(st)->host->positions, (st)->dev->taps, (st)->dev->positions, (st)->stream, &(st)->frames, &(st)->rows, (fn), (st))
+
 typedef struct SparkDraftProposePlan {
     uint32_t source;
     uint32_t requested;
@@ -273,6 +277,48 @@ static inline SparkStatus SparkDraftPagedBegin(const SparkDraftPagedBeginCtx *a)
         return &PREFIX##_interface; \
     }
 
+static inline SparkStatus SparkDraftSettleInit(SparkGpuStream stream, SparkStatus status)
+{
+    return status == SPARK_STATUS_OK ? DsparkSettle(stream, SPARK_STATUS_OK) : status;
+}
+
+typedef struct SparkDraftOpenSpec {
+    uint64_t ring_bytes;
+    size_t state_bytes;
+    size_t pack_off;
+    size_t stream_off;
+    const char *cap_msg;
+    const char *pack_msg;
+    DsparkCloseFn close_fn;
+    DsparkInitFn init_fn;
+    DsparkCapFn cap_fn;
+} SparkDraftOpenSpec;
+
+static inline SparkStatus SparkDraftOpenRing(
+    const SparkDraftOpenSpec *spec,
+    const SparkDrafterModuleLane *lane,
+    void **state_out,
+    SparkDrafterModuleBind *bind)
+{
+    uint8_t *st = (uint8_t *)calloc(1u, spec->state_bytes);
+    SparkWeightdLazyPack **pk = st != 0 ? (SparkWeightdLazyPack **)(void *)(st + spec->pack_off) : 0;
+    SparkGpuStream *sm = st != 0 ? (SparkGpuStream *)(void *)(st + spec->stream_off) : 0;
+    return DsparkDrafterOpen(
+        lane, spec->ring_bytes, spec->cap_msg, spec->pack_msg,
+        true, state_out, bind, st, pk, sm, spec->close_fn, spec->init_fn, spec->cap_fn);
+}
+
+#define SPARK_DRAFT_STAGE_INIT_STEPS(FN_NAME, STATE_T, WEIGHTS_FN, SCRATCH_FN, TAIL_FN) \
+    static SparkStatus FN_NAME(void *o, const SparkDrafterModuleLane *l) \
+    { \
+        STATE_T *st = (STATE_T *)o; \
+        SparkStatus s = WEIGHTS_FN(st, l->pack_path); \
+        if (s == SPARK_STATUS_OK) { \
+            s = SCRATCH_FN(st, l->context_bytes); \
+        } \
+        return s == SPARK_STATUS_OK ? TAIL_FN(st) : s; \
+    }
+
 #define SPARK_DRAFT_STAGE_RING_OPEN(PREFIX, STATE_TYPE, RING_BYTES, PACK_MSG, CLOSE_FN, INIT_FN) \
     static uint32_t PREFIX##CapCb(const void *opaque) \
     { \
@@ -281,14 +327,11 @@ static inline SparkStatus SparkDraftPagedBegin(const SparkDraftPagedBeginCtx *a)
     static SparkStatus PREFIX##Open( \
         const SparkDrafterModuleLane *lane, void **state_out, SparkDrafterModuleBind *bind) \
     { \
-        STATE_TYPE *state = (STATE_TYPE *)calloc(1u, sizeof(*state)); \
-        return DsparkDrafterOpen( \
-            lane, (RING_BYTES), \
-            "lane %s has a context cap below one sequence's window", \
-            PACK_MSG, true, state_out, bind, state, \
-            state != 0 ? &state->pack : 0, \
-            state != 0 ? &state->stream : 0, \
-            CLOSE_FN, INIT_FN, PREFIX##CapCb); \
+        const SparkDraftOpenSpec spec = { \
+            (RING_BYTES), sizeof(STATE_TYPE), offsetof(STATE_TYPE, pack), offsetof(STATE_TYPE, stream), \
+            "lane %s has a context cap below one sequence's window", PACK_MSG, CLOSE_FN, INIT_FN, PREFIX##CapCb \
+        }; \
+        return SparkDraftOpenRing(&spec, lane, state_out, bind); \
     }
 
 #define SPARK_DRAFT_STAGE_RING_CACHE_EXPORT(FN_NAME, STATE_TYPE, LAYERS, LAYER_KV) \
@@ -614,29 +657,42 @@ static inline SparkStatus SparkDraftIngestTapRing(
         ht, hp, dt, dp, sm, fm, rw, desc->ingest_fn, state);
 }
 
-typedef void (*SparkDraftPrepRingFn)(
-    void *host_draft,
-    DsparkRingSequence *seq,
-    const SparkDraftServerRequest *req,
-    uint64_t checked);
-
 typedef struct SparkDraftMarkovDesc {
-    SparkStatus (*copy_slots)(DsparkRingSequence *, const DsparkRingSequence *, uint32_t, uint32_t, void *);
-    SparkDraftPrepRingFn prep_draft;
     SparkDrafterReplayFn replay;
     size_t ring_off;
     size_t graphs_off;
     size_t stream_off;
     size_t host_draft_off;
+    size_t draft_pos_off;
+    size_t draft_valid_off;
     size_t host_picks_off;
     size_t alt_tok_off;
     size_t scores_off;
     size_t alt_scores_off;
     uint64_t graph_key;
+    uint64_t copy_layers_slot;
+    uint64_t copy_layer_ring;
     uint32_t vocab;
     uint32_t window;
     uint32_t block;
 } SparkDraftMarkovDesc;
+
+typedef struct SparkDraftMarkovCopyCtx {
+    const SparkDraftMarkovDesc *desc;
+    SparkGpuStream stream;
+} SparkDraftMarkovCopyCtx;
+
+static inline SparkStatus SparkDraftMarkovCopy(
+    DsparkRingSequence *dst,
+    const DsparkRingSequence *src,
+    uint32_t slot,
+    uint32_t count,
+    void *raw_ctx)
+{
+    const SparkDraftMarkovCopyCtx *c = (const SparkDraftMarkovCopyCtx *)raw_ctx;
+    const uint64_t dims[2] = { c->desc->copy_layers_slot, c->desc->copy_layer_ring };
+    return SparkDraftCopyRingLayers(dst, src, c->stream, ((uint64_t)slot << 32u) | count, dims);
+}
 
 typedef struct SparkDraftNodeBuf {
     SparkDraftBridgeNode *nodes;
@@ -697,14 +753,21 @@ static inline SparkStatus SparkDraftProposeMarkov(
     DsparkRingPool *ring = (DsparkRingPool *)(void *)(base + desc->ring_off);
     SparkGpuStream sm = *(SparkGpuStream *)(void *)(base + desc->stream_off);
     const uint64_t first = req->position > desc->window ? req->position - desc->window : 0u;
+    SparkDraftMarkovCopyCtx copy_ctx = { desc, sm };
     s = SparkDraftStageProposeRingBegin(
         ring, req, first, desc->block, (uint32_t)out->cap, sm,
-        desc->copy_slots, state, &seq, &plan, out->count);
+        SparkDraftMarkovCopy, &copy_ctx, &seq, &plan, out->count);
     if (s != SPARK_STATUS_OK) {
         return s;
     }
-    void *hd = *(void **)(void *)(base + desc->host_draft_off);
-    desc->prep_draft(hd, seq, req, plan.checked);
+    uint8_t *hd = *(uint8_t **)(void *)(base + desc->host_draft_off);
+    const SparkDraftRingOut ring_out = {
+        (SparkDraftRingHead *)(void *)hd,
+        (uint32_t *)(void *)(hd + desc->draft_pos_off),
+        hd + desc->draft_valid_off,
+        (plan.checked << 32u) | ((uint64_t)desc->window << 16u) | desc->block,
+    };
+    SparkDraftFillRingHead(&ring_out, seq, req);
     return SparkDraftRunMarkovTail(desc, base, req, &plan, out);
 }
 

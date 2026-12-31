@@ -301,10 +301,8 @@ static inline SparkStatus KeyeStepBegin(
 	void *model, const SparkStageRunnerStep *step, void *frame_void, void *queue)
 {
 	KeyeState *s = (KeyeState *)model;
-	const CudaStageStepNorm n = {
-		NormSkl2_bf16_rmsnorm_pdl_bf16x8, s->layers[0].input_norm, s->mla.normed, KEYE_HIDDEN, KEYE_EPS, 0u
-	};
-	return CudaStageStepBeginNorm(KeyeBaseC(s), step, (CudaStageFrame *)frame_void, queue, &n);
+	return CudaStageStepBeginNorm(KeyeBaseC(s), step, frame_void, queue, &(const CudaStageStepNorm){
+		NormSkl2_bf16_rmsnorm_pdl_bf16x8, s->layers[0].input_norm, s->mla.normed, KEYE_HIDDEN, KEYE_EPS, 0u });
 }
 
 static inline SparkStatus KeyeTapOut(const KeyeState *s, const KeyeFrame *f, uint32_t index)
@@ -463,12 +461,8 @@ static inline uint64_t KeyePlan(void *model, uint8_t *base_ptr, uint32_t lane)
 static inline SparkStatus KeyeHead(void *model, SparkStageRunnerModelGeometry *geometry)
 {
 	KeyeState *s = (KeyeState *)model;
-	geometry->tree_verify = 1u;
-	geometry->head_prenormed = 1u;
-	geometry->logit_softcap = 0.0f;
-	geometry->logit_scale = 1.0f;
-	return CudaStageHeadCheckC(
-		KEYE_TAG, &s->pack.pack, KeyeBaseC(s)->tp_degree, KEYE_VOCAB, KEYE_HIDDEN, geometry, false, true, true);
+	return CudaStageTreeHead(
+		KEYE_TAG, &s->pack.pack, KeyeBaseC(s)->tp_degree, ((uint64_t)KEYE_VOCAB << 32u) | KEYE_HIDDEN, geometry);
 }
 
 static inline SparkStatus KeyeGlobalTensors(void *model, CudaStageTensors *t)
@@ -527,10 +521,10 @@ static inline SparkStatus KeyeArrange(void *model)
 static inline uint32_t KeyeReportFields(const void *model, CudaStageReportField *fields)
 {
 	const KeyeState *s = (const KeyeState *)model;
-	const CudaStageReportField extra[3] = {
-		{ "is_fp8", s->is_fp8 }, { "expert_first", s->expert_first }, { "partial_stride", s->partial_stride }
-	};
-	return CudaStageReportExtra(KeyeBaseC(s), fields, extra, 3u);
+	return CudaStageReportTriple(KeyeBaseC(s), fields,
+		(CudaStageReportField){ "is_fp8", s->is_fp8 },
+		(CudaStageReportField){ "expert_first", s->expert_first },
+		(CudaStageReportField){ "partial_stride", s->partial_stride });
 }
 
 static inline void KeyeLaneSharedCopy(void *to_void, const void *from_void)

@@ -39,11 +39,14 @@ static uint64_t read_u64_le(const uint8_t *p)
 	return value;
 }
 
+static int32_t cmp_wide(uint64_t left, uint64_t right)
+{
+	return left < right ? -1 : (left > right ? 1 : 0);
+}
+
 static int32_t compare_offset(const void *a, const void *b)
 {
-	const SparkWeightdRange *left = (const SparkWeightdRange *)a;
-	const SparkWeightdRange *right = (const SparkWeightdRange *)b;
-	return left->offset < right->offset ? -1 : (left->offset > right->offset ? 1 : 0);
+	return cmp_wide(((const SparkWeightdRange *)a)->offset, ((const SparkWeightdRange *)b)->offset);
 }
 
 static int32_t compare_group(const void *a, const void *b)
@@ -317,9 +320,7 @@ SparkStatus SparkWeightdManifestSpineSlice(const SparkWeightdManifest *manifest,
 
 static int32_t compare_chunk_span(const void *a, const void *b)
 {
-	const ChunkSpan *left = (const ChunkSpan *)a;
-	const ChunkSpan *right = (const ChunkSpan *)b;
-	return left->first < right->first ? -1 : (left->first > right->first ? 1 : 0);
+	return cmp_wide(((const ChunkSpan *)a)->first, ((const ChunkSpan *)b)->first);
 }
 
 static int32_t layer_in_filter(const LayerFilter *filter, uint32_t layer)

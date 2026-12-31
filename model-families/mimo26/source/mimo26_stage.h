@@ -785,10 +785,9 @@ static inline SparkStatus MimoUpload(void *model)
 static inline uint32_t MimoReportFields(const void *model, CudaStageReportField *fields)
 {
 	const MimoState *state = (const MimoState *)model;
-	const CudaStageReportField extra[2] = {
-		{ "expert_first", state->expert_first }, { "record_stride", state->record_stride }
-	};
-	return CudaStageReportExtra(MimoBaseC(state), fields, extra, 2u);
+	return CudaStageReportPair(MimoBaseC(state), fields,
+		(CudaStageReportField){ "expert_first", state->expert_first },
+		(CudaStageReportField){ "record_stride", state->record_stride });
 }
 
 static inline void MimoLaneSharedCopy(void *to_void, const void *from_void)

@@ -64,10 +64,6 @@ typedef struct M4dState {
 	uint64_t frames, rows;
 } M4dState;
 
-static M4dState *m4d_alloc_state(void)
-{
-	return (M4dState *)calloc(1u, sizeof(M4dState));
-}
 
 static void m4d_free_state(M4dState *st)
 {
@@ -275,16 +271,16 @@ static uint32_t MtlCap(const void *o)
 	return ((const M4dState *)o)->ring.capacity;
 }
 
+static const SparkDraftOpenSpec kMtlOpen = {
+	M4D_RING_BYTES, sizeof(M4dState), offsetof(M4dState, pack), offsetof(M4dState, stream),
+	"lane %s context cap is below one Mistral Large 4 DSpark ring window",
+	"lane %s: the pack %s is not a Mistral Large 4 DSpark pack this module reads",
+	MtlClose, MtlInit, MtlCap
+};
+
 static SparkStatus MtlOpen(const SparkDrafterModuleLane *lane, void **state_out, SparkDrafterModuleBind *bind)
 {
-	M4dState *st = m4d_alloc_state();
-	return DsparkDrafterOpen(
-		lane, M4D_RING_BYTES,
-		"lane %s context cap is below one Mistral Large 4 DSpark ring window",
-		"lane %s: the pack %s is not a Mistral Large 4 DSpark pack this module reads",
-		true, state_out, bind, st,
-		st != 0 ? &st->pack : 0, st != 0 ? &st->stream : 0,
-		MtlClose, MtlInit, MtlCap);
+	return SparkDraftOpenRing(&kMtlOpen, lane, state_out, bind);
 }
 
 static SparkStatus MtlIngestStep(M4dState *st, uint32_t part)
@@ -330,12 +326,6 @@ static SparkStatus MtlIngest(void *o, const SparkTapStreamReaderFrame *fr)
 	return SparkDraftIngestTapRing(&kMtlTap, o, fr);
 }
 
-static SparkStatus MtlCopySlots(
-	DsparkRingSequence *dst, const DsparkRingSequence *src, uint32_t slot, uint32_t count, void *ctx)
-{
-	const uint64_t dims[2] = { ((uint64_t)M4D_LAYERS << 32u) | M4D_SLOT, M4D_LAYER_RING };
-	return SparkDraftCopyRingLayers(dst, src, ((M4dState *)ctx)->stream, ((uint64_t)slot << 32u) | count, dims);
-}
 
 static SparkStatus MtlAttnPrep(M4dState *st, const M4dLayer *L, uint64_t loff)
 {
@@ -443,22 +433,14 @@ static SparkStatus MtlReplay(void *ctx)
 	return SPARK_STATUS_OK;
 }
 
-static void MtlFillDraft(
-	void *raw_hd, DsparkRingSequence *seq, const SparkDraftServerRequest *req, uint64_t checked)
-{
-	M4dDraft *hd = (M4dDraft *)raw_hd;
-	const SparkDraftRingOut out = {
-		&hd->h, hd->positions, hd->valid, (checked << 32u) | ((uint64_t)M4D_WINDOW << 16u) | M4D_BLOCK,
-	};
-	SparkDraftFillRingHead(&out, seq, req);
-}
-
 static const SparkDraftMarkovDesc kMtlMarkov = {
-	MtlCopySlots, MtlFillDraft, MtlReplay,
+	MtlReplay,
 	offsetof(M4dState, ring), offsetof(M4dState, graphs), offsetof(M4dState, stream),
-	offsetof(M4dState, host_draft), offsetof(M4dState, host_picks),
+	offsetof(M4dState, host_draft), offsetof(M4dDraft, positions), offsetof(M4dDraft, valid),
+	offsetof(M4dState, host_picks),
 	offsetof(M4dPicks, alt_tokens), offsetof(M4dPicks, scores), offsetof(M4dPicks, alt_scores),
-	1u, M4D_VOCAB, M4D_WINDOW, M4D_BLOCK,
+	1u, ((uint64_t)M4D_LAYERS << 32u) | M4D_SLOT, M4D_LAYER_RING,
+	M4D_VOCAB, M4D_WINDOW, M4D_BLOCK,
 };
 
 static SparkStatus MtlPropose(

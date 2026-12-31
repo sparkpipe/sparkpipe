@@ -220,6 +220,24 @@ static inline SparkStatus SdsBindModelLayers(const SdsBindPlan *plan)
 	return st;
 }
 
+static inline SdsTensorSpec SdsBf16Spec(const char *name, uint32_t elems, SparkTensor *out)
+{
+	return (SdsTensorSpec){ name, "bf16", (uint64_t)elems * 2u, out };
+}
+
+static inline SparkStatus SdsBindBaseLayers(
+	SparkDeviceStageBase *base,
+	const SparkStageRunnerDeviceWeights *weights,
+	SdsTensorSpec head,
+	uint32_t layers,
+	SdsBindLayerFn fn)
+{
+	const SdsBindPlan plan = {
+		&base->stage, weights, head.name, head.kind, head.bytes, head.out, layers, base, fn
+	};
+	return SdsBindModelLayers(&plan);
+}
+
 static inline SparkStatus SdsReadPackDim(
 	SparkNamedPack *pack,
 	const char *key,
@@ -626,4 +644,27 @@ static inline void SdsBindLatentAttn(
 	ctx->attn_shape = shape;
 	ctx->rope = rope;
 	ctx->attn_scratch = scratch;
+}
+
+static inline uint32_t SdsFrameMaxPos(const SparkDeviceFrame *frame)
+{
+	uint32_t best = 0u;
+	for ( uint32_t r = 0u; frame->t.host_positions != 0 && r < frame->t.rows; r++ )
+	{
+		if ( frame->t.host_positions[r] > best )
+		{
+			best = frame->t.host_positions[r];
+		}
+	}
+	return best;
+}
+
+static inline uint32_t SdsDeltaPools(
+	uint32_t layers,
+	const SparkChannelDeltaShape *shape,
+	SparkDeviceStageRecurrentPlan *pools)
+{
+	pools[0] = (SparkDeviceStageRecurrentPlan){ layers, SparkDeviceChannelDeltaStateBytes(shape) };
+	pools[1] = (SparkDeviceStageRecurrentPlan){ layers, SparkDeviceChannelDeltaWindowBytes(shape) };
+	return SPARK_DEVICE_GATED_DELTA_POOLS;
 }

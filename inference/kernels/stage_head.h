@@ -264,15 +264,17 @@ static inline int32_t LmCertSlicePtr(
 
 #define LmStageHeadCertifiedSlicePtr LmCertSlicePtr
 
+static inline int32_t LmHeadStatus(SparkGpuError err)
+{
+	return err == SPARK_GPU_SUCCESS ? LM_LAUNCH_OK : LM_LAUNCH_ERR_LAUNCH;
+}
+
 static inline int32_t LmMaxlocPack(
 	const float *sc, const uint32_t *t, uint64_t *ml, uint32_t r, SparkGpuStream s)
 {
-	if ( r == 0u )
-		return LM_LAUNCH_OK;
-	const SparkGpuError err = HEAD_SKL2_LAUNCH(
+	return r == 0u ? LM_LAUNCH_OK : LmHeadStatus(HEAD_SKL2_LAUNCH(
 		1u, HEADSKL2_stage_maxloc_pack_pdl_f32_u32, 1u, r, LM_STAGE_HEAD_THREADS, 0u, s,
-		SG_P(sc), SG_P(t), SG_P(ml), SG_U32(r));
-	return err == SPARK_GPU_SUCCESS ? LM_LAUNCH_OK : LM_LAUNCH_ERR_LAUNCH;
+		SG_P(sc), SG_P(t), SG_P(ml), SG_U32(r)));
 }
 
 #define LmStageMaxlocPack LmMaxlocPack
@@ -280,12 +282,9 @@ static inline int32_t LmMaxlocPack(
 static inline int32_t LmMaxlocUnpack(
 	const uint64_t *ml, uint32_t *t, float *sc, uint32_t r, SparkGpuStream s)
 {
-	if ( r == 0u )
-		return LM_LAUNCH_OK;
-	const SparkGpuError err = HEAD_SKL2_LAUNCH(
+	return r == 0u ? LM_LAUNCH_OK : LmHeadStatus(HEAD_SKL2_LAUNCH(
 		1u, HEADSKL2_stage_maxloc_unpack_pdl_u64, 1u, r, LM_STAGE_HEAD_THREADS, 0u, s,
-		SG_P(ml), SG_P(t), SG_P(sc), SG_U32(r));
-	return err == SPARK_GPU_SUCCESS ? LM_LAUNCH_OK : LM_LAUNCH_ERR_LAUNCH;
+		SG_P(ml), SG_P(t), SG_P(sc), SG_U32(r)));
 }
 
 #define LmStageMaxlocUnpack LmMaxlocUnpack
@@ -307,10 +306,9 @@ typedef struct LmRowsMapReq
 
 static inline int32_t LmLastGatherRun(const LmRowsMapReq *q)
 {
-	const SparkGpuError err = HEAD_SKL2_LAUNCH(
+	return LmHeadStatus(HEAD_SKL2_LAUNCH(
 		0u, HEADSKL2_stage_last_rows_gather_pdl_bf16x8, q->count, 1u, LM_STAGE_HEAD_THREADS, 0u, q->stream,
-		SG_P(q->row_begin), SG_P(q->row_indices), SG_P(q->hidden_bf16), SG_P(q->out_bf16), SG_U32(q->hidden));
-	return err == SPARK_GPU_SUCCESS ? LM_LAUNCH_OK : LM_LAUNCH_ERR_LAUNCH;
+		SG_P(q->row_begin), SG_P(q->row_indices), SG_P(q->hidden_bf16), SG_P(q->out_bf16), SG_U32(q->hidden)));
 }
 
 #define LmStageLastRowsGather(rb_, ri_, h_, o_, seq_, hid_, s_) \
@@ -331,10 +329,9 @@ static inline int32_t LmLastScatterRun(const LmRowsMapReq *q)
 
 static inline int32_t LmRowsGatherRun(const LmRowsMapReq *q)
 {
-	const SparkGpuError err = HEAD_SKL2_LAUNCH(
+	return LmHeadStatus(HEAD_SKL2_LAUNCH(
 		0u, HEADSKL2_stage_rows_gather_pdl_bf16x8, q->count, 1u, LM_STAGE_HEAD_THREADS, 0u, q->stream,
-		SG_P(q->row_indices), SG_P(q->hidden_bf16), SG_P(q->out_bf16), SG_U32(q->hidden));
-	return err == SPARK_GPU_SUCCESS ? LM_LAUNCH_OK : LM_LAUNCH_ERR_LAUNCH;
+		SG_P(q->row_indices), SG_P(q->hidden_bf16), SG_P(q->out_bf16), SG_U32(q->hidden)));
 }
 
 #define LmStageRowsGather(ri_, h_, o_, r_, hid_, s_) \

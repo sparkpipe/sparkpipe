@@ -148,23 +148,6 @@ static SparkStatus rel_expand_ctx(const char *src, const RelExpandCtx *ctx, char
     return SPARK_STATUS_OK;
 }
 
-static SparkStatus rel_write_fd_all(int32_t fd, const uint8_t *buf, size_t count) {
-    size_t off = 0u;
-    while (off < count) {
-        ssize_t wr = write(fd, buf + off, count - off);
-        if (wr < 0) {
-            if (errno == EINTR) {
-                continue;
-            }
-            return SPARK_STATUS_IO_ERROR;
-        }
-        if (wr == 0) {
-            return SPARK_STATUS_IO_ERROR;
-        }
-        off += (size_t)wr;
-    }
-    return SPARK_STATUS_OK;
-}
 
 static SparkStatus rel_stream_fds(int32_t src_fd, int32_t dst_fd, uint64_t expected_bytes) {
     uint8_t chunk[REL_STREAM_CHUNK_BYTES];
@@ -180,7 +163,7 @@ static SparkStatus rel_stream_fds(int32_t src_fd, int32_t dst_fd, uint64_t expec
         if (rd == 0) {
             break;
         }
-        if (rel_write_fd_all(dst_fd, chunk, (size_t)rd) != SPARK_STATUS_OK) {
+        if (SparkWriteFdAll(dst_fd, chunk, (size_t)rd) != SPARK_STATUS_OK) {
             return SPARK_STATUS_IO_ERROR;
         }
         total += (uint64_t)rd;

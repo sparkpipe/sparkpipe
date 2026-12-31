@@ -225,26 +225,26 @@ static uint32_t wd_on_hello(WdDispatchCtx *d) {
     return SPARK_WEIGHTD_IPC_HELLO_ACK_BYTES;
 }
 
-static uint32_t wd_on_attach(WdDispatchCtx *d) {
-    SparkWeightdIpcAttachResult *res = (SparkWeightdIpcAttachResult *)d->resp;
-    memset(res, 0, sizeof(*res));
+static void *wd_init_resp(WdDispatchCtx *d, size_t bytes) {
+    memset(d->resp, 0, bytes);
     SparkWeightdBuildHeader(d->resp, d->res_kind, d->req_id);
+    return d->resp;
+}
+
+static uint32_t wd_on_attach(WdDispatchCtx *d) {
+    SparkWeightdIpcAttachResult *res = (SparkWeightdIpcAttachResult *)wd_init_resp(d, sizeof(*res));
     wd_srv_attach_cold(d->server, d->conn, (const SparkWeightdIpcAttach *)d->req, res);
     return SPARK_WEIGHTD_IPC_ATTACH_RESULT_BYTES;
 }
 
 static uint32_t wd_on_export(WdDispatchCtx *d) {
-    SparkWeightdIpcExportResult *res = (SparkWeightdIpcExportResult *)d->resp;
-    memset(res, 0, sizeof(*res));
-    SparkWeightdBuildHeader(d->resp, d->res_kind, d->req_id);
+    SparkWeightdIpcExportResult *res = (SparkWeightdIpcExportResult *)wd_init_resp(d, sizeof(*res));
     wd_export_batch(d->server, d->conn, (const SparkWeightdIpcExport *)d->req, res);
     return SPARK_WEIGHTD_IPC_EXPORT_RESULT_BYTES;
 }
 
 static uint32_t wd_on_export_lease(WdDispatchCtx *d) {
-    SparkWeightdIpcExportLeaseResult *res = (SparkWeightdIpcExportLeaseResult *)d->resp;
-    memset(res, 0, sizeof(*res));
-    SparkWeightdBuildHeader(d->resp, d->res_kind, d->req_id);
+    SparkWeightdIpcExportLeaseResult *res = (SparkWeightdIpcExportLeaseResult *)wd_init_resp(d, sizeof(*res));
     wd_export_lease(d->server, d->conn, (const SparkWeightdIpcExportLease *)d->req, res);
     return sizeof(*res);
 }

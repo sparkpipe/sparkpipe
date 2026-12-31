@@ -66,13 +66,16 @@ static inline SparkGpuError LmPackedRouteWeightLaunch(
 		route_packed_row, route_weight, packed_weight, routes);
 }
 
+static inline uint32_t LmMoeGridBlocks(uint32_t rows, uint32_t width)
+{
+	return (rows == 0u || width == 0u) ? 0u : LmMoeWidthBlocks(width);
+}
+
 static inline SparkGpuError LmSwigluPackedRun(const LmSwigluPackReq *r, SparkGpuStream stream)
 {
-	if (r->rows == 0u || r->width == 0u) {
-		return SPARK_GPU_SUCCESS;
-	}
-	return RouteSkl2_route_act_packed_256(
-		LmMoeWidthBlocks(r->width), r->rows, 1u, 0u, 1u, stream,
+	const uint32_t gx = LmMoeGridBlocks(r->rows, r->width);
+	return gx == 0u ? SPARK_GPU_SUCCESS : RouteSkl2_route_act_packed_256(
+		gx, r->rows, 1u, 0u, 1u, stream,
 		r->gate, r->up, r->weight, r->output, r->width, 0u, r->limit);
 }
 
@@ -93,11 +96,9 @@ static inline SparkGpuError LmRouterSoftmaxRun(
 
 static inline SparkGpuError LmMoeFinalRun(const LmMoeFinalReq *r, SparkGpuStream stream)
 {
-	if (r->rows == 0u || r->width == 0u) {
-		return SPARK_GPU_SUCCESS;
-	}
-	return RouteSkl2_route_moe_finalize_256(
-		LmMoeWidthBlocks(r->width), r->rows, 1u, 0u, 1u, stream,
+	const uint32_t gx = LmMoeGridBlocks(r->rows, r->width);
+	return gx == 0u ? SPARK_GPU_SUCCESS : RouteSkl2_route_moe_finalize_256(
+		gx, r->rows, 1u, 0u, 1u, stream,
 		r->packed, r->route_packed_row, r->route_expert, r->route_weight,
 		r->shared, r->output, r->top_k, r->local_experts, r->width, r->weighted);
 }
