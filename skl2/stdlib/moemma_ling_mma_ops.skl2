@@ -94,33 +94,28 @@ macro moemma_ling_warp_crd(CFG, tile_prefix, local_experts, out_c) {
 macro moemma_ling_swz(r, c, out_s) {
     out_s = c < 8 ? c ^ ((r & 1) << 2 | r >> 1 & 3) : 8 + (c - 8 ^ r & 1);
 }
-macro moemma_ling_slice_act(COLS, SH, CFG, inter_in, crd) {
-    unroll (q = 0..((CFG >> 10 & 255) * COLS + (CFG & 1023) - 1) / (CFG & 1023)) {
+macro moemma_ling_slice_io(CFG, ptr, crd) {
+    reg u32 lim = CFG >> 23 ? (CFG >> 19 & 15) << 6 : (CFG >> 10 & 127) * (CFG >> 19 & 15);
+    unroll (q = 0..((CFG >> 23 ? 64 : CFG >> 10 & 127) * (CFG >> 19 & 15) + (CFG & 1023) - 1) / (CFG & 1023)) {
         reg u32 ch = crd.w + q * (CFG & 1023);
-        if (ch < (CFG >> 10 & 255) * COLS) {
-            reg u32 r = ch >> SH;
-            reg u32 c = COLS == 8 ? ch & 7 : 8 + (ch & 1);
-            reg u32 va = crd.x + r < crd.y ? 1 : 0;
+        if (ch < lim) {
+            reg u32 r = ch >> (CFG >> 17 & 3);
+            reg u32 c = ((CFG >> 19 & 15) == 2) * 8 + (ch & (CFG >> 19 & 15) - 1);
             reg u32 sw = 0;
             moemma_ling_swz(r, c, sw);
-            ldgsts128_z(r * 160 + (sw << 4), va ? ptr_add(inter_in, (crd.x + r) * 80 + (c << 3), 2) : inter_in, va);
+            if constexpr (CFG >> 23 == 1) {
+                reg u32 vb = crd.y + r < crd.z;
+                ldgsts128_z(((CFG >> 10 & 127) + r) * 160 + (sw << 4), ptr_add(ptr_add(ptr, crd.x * crd.z
+                    + crd.y + vb * r, 160), c << 3, 2), vb);
+            } else {
+                reg u32 va = crd.x + r < crd.y;
+                ldgsts128_z(r * 160 + (sw << 4), ptr_add(ptr, va * ((crd.x + r) * 80 + (c << 3)), 2), va);
+            }
         }
     }
-}
-macro moemma_ling_slice_wgt(LIM, SH, CFG, w2, crd) {
-    unroll (q = 0..(LIM + (CFG & 1023) - 1) / (CFG & 1023)) {
-        reg u32 ch = crd.w + q * (CFG & 1023);
-        if (ch < LIM) {
-            reg u32 r = ch >> SH;
-            reg u32 c = LIM == 512 ? ch & 7 : 8 + (ch & 1);
-            reg u32 vb = crd.y + r < crd.z ? 1 : 0;
-            reg u32 sw = 0;
-            moemma_ling_swz(r, c, sw);
-            ldgsts128_z((CFG >> 10 & 255) * 160 + r * 160 + (sw << 4), ptr_add(ptr_add(w2, crd.x * crd.z
-                + crd.y + (vb ? r : 0), 160), c << 3, 2), vb);
-        }
+    if constexpr (CFG >> 23 == 1) {
+        ldgdepbar();
     }
-    ldgdepbar();
 }
 @pdl @concept(moe) @export template kernel[THREADS, REGS] moemma_ling_mma_slice_tpl<TILE_M, THREADS, WARPS_M,
     M_SHIFT, REGS, K5, K7>(global u32* w2, global u32* inter_in, global u32* group_row_offset,
@@ -134,50 +129,33 @@ macro moemma_ling_slice_wgt(LIM, SH, CFG, w2, crd) {
         reg u32 tv[4];
         moemma_tile_lookup(M_SHIFT, group_row_offset, tile_prefix, pack_u32x4(local_experts, tile, n_tiles, 0), tv);
         reg u32 cb = col_begin + (tv[3] << 6);
-        moemma_ling_slice_act(8, 3, K7, inter_in, pack_u32x4(tv[1], tv[2], 0, wc[1]));
-        moemma_ling_slice_wgt(512, 3, K7, w2, pack_u32x4(tv[0], cb, n_dim, wc[1]));
-        moemma_ling_slice_act(2, 1, K7, inter_in, pack_u32x4(tv[1], tv[2], 0, wc[1]));
-        moemma_ling_slice_wgt(128, 1, K7, w2, pack_u32x4(tv[0], cb, n_dim, wc[1]));
+        moemma_ling_slice_io(8 << 19 | 3 << 17 | K7, inter_in, pack_u32x4(tv[1], tv[2], 0, wc[1]));
+        moemma_ling_slice_io(1 << 23 | 8 << 19 | 3 << 17 | K7, w2, pack_u32x4(tv[0], cb, n_dim, wc[1]));
+        moemma_ling_slice_io(2 << 19 | 1 << 17 | K7, inter_in, pack_u32x4(tv[1], tv[2], 0, wc[1]));
+        moemma_ling_slice_io(1 << 23 | 2 << 19 | 1 << 17 | K7, w2, pack_u32x4(tv[0], cb, n_dim, wc[1]));
         wait_one();
-        reg f32x4 acc[1 * (K5 * 2)];
-        moemma_zero_vec(1 * (K5 * 2), acc);
-        reg u32x4 af[2 * 1];
+        reg f32x4 acc[K5 * 2];
+        moemma_zero_vec(K5 * 2, acc);
+        reg u32x4 af[2];
         reg u32x4 bf[2 * K5];
-        unroll (ii = 0..1) {
-            reg u32 ar = wc[3] + (ii << 4) + (wc[2] & 15);
-            reg u32 sw = 0;
-            moemma_ling_swz(ar, wc[2] >> 4 & 1, sw);
-            af[ii] = ldsm_x4(ar * 160 + (sw << 4));
-        }
-        unroll (jh = 0..K5) {
-            reg u32 br = wc[4] + (jh << 4) + (wc[2] & 7) + ((wc[2] >> 4 & 1) << 3);
-            reg u32 sw = 0;
-            moemma_ling_swz(br, wc[2] >> 3 & 1, sw);
-            bf[jh] = ldsm_x4(TILE_M * 160 + br * 160 + (sw << 4));
-        }
+        reg u32 ar = wc[3] + (wc[2] & 15);
         unroll (ks = 0..5) {
             if constexpr (ks == 3) {
                 wait_zero();
             }
-            if constexpr (ks + 1 < 5) {
-                unroll (ii = 0..1) {
-                    reg u32 ar = wc[3] + (ii << 4) + (wc[2] & 15);
-                    reg u32 sw = 0;
-                    moemma_ling_swz(ar, (ks + 1 << 1) + (wc[2] >> 4 & 1), sw);
-                    af[(ks + 1 & 1) * 1 + ii] = ldsm_x4(ar * 160 + (sw << 4));
-                }
+            unroll (st_ = ks == 0 ? 0 : ks + 1..ks < 4 ? ks + 2 : ks + 1) {
+                reg u32 swa = 0;
+                moemma_ling_swz(ar, (st_ << 1) + (wc[2] >> 4 & 1), swa);
+                af[st_ & 1] = ldsm_x4(ar * 160 + (swa << 4));
                 unroll (jh = 0..K5) {
                     reg u32 br = wc[4] + (jh << 4) + (wc[2] & 7) + ((wc[2] >> 4 & 1) << 3);
-                    reg u32 sw = 0;
-                    moemma_ling_swz(br, (ks + 1 << 1) + (wc[2] >> 3 & 1), sw);
-                    bf[(ks + 1 & 1) * K5 + jh] = ldsm_x4(TILE_M * 160 + br * 160 + (sw << 4));
+                    reg u32 swb = 0;
+                    moemma_ling_swz(br, (st_ << 1) + (wc[2] >> 3 & 1), swb);
+                    bf[(st_ & 1) * K5 + jh] = ldsm_x4((TILE_M + br) * 160 + (swb << 4));
                 }
             }
             unroll (jh = 0..K5) {
-                unroll (ii = 0..1) {
-                    mma_pair(af[(ks & 1) * 1 + ii], bf[(ks & 1) * K5 + jh], acc[(ii * K5 + jh) * 2], acc[(ii
-                        * K5 + jh) * 2 + 1]);
-                }
+                mma_pair(af[ks & 1], bf[(ks & 1) * K5 + jh], acc[jh * 2], acc[jh * 2 + 1]);
             }
         }
         reg f32x4 dmy[1];
