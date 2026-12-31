@@ -30,8 +30,8 @@ macro moemma_nvfp_step(CFG, ia, s01, acc0, acc1) {
     reg u32x2 b1_ = pack_u32x2(pack_bf16x2(p10_.x * s01.y, p10_.y * s01.y), pack_bf16x2(p11_.x * s01.y, p11_.y
         * s01.y));
     unroll (m_ = 0..CFG >> 4 & 15) {
-        acc0[m_] = hmma16816_bf16(af_[m_], b0_, acc0[m_]);
-        acc1[m_] = hmma16816_bf16(af_[m_], b1_, acc1[m_]);
+        mma_acc(af_[m_], b0_, acc0[m_]);
+        mma_acc(af_[m_], b1_, acc1[m_]);
     }
 }
 @export macro moemma_nvfp_half(CFG, ia, g01, acc0, acc1) {
@@ -245,7 +245,7 @@ macro moemma_nvfp_pack_ka(M, c_uni, c_thr, ka) {
     reg u32 nr1 = n_base + b_row1;
     if constexpr (FUSED == 1) {
         w3_sc = ptr_add(w3_scale_blob, groups, 4);
-        g1_u = ldg32_persist(ptr_add(w3_scale_blob, grp, 4));
+        pull_word(w3_scale_blob, grp, g1_u);
         b_row0 = (wid << 3) + (lane >> 2);
         b_row1 = 64 + b_row0;
         wn_n0 = wid << 3;

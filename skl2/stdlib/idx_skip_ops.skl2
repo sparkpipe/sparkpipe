@@ -79,17 +79,6 @@ macro idx_scaled_col_acc(IS_MX_COL, act_cnt, ws_ap, c, acc) {
         }
     }
 }
-macro idx_scaled_prep_ws(IS_MX, weight, scale, udims, out_ws) {
-    ureg u32 col_u = (ctaid_x() << 2) + warp_id() << 1;
-    ureg u32 has1_u = col_u + 1 < udims.x ? 1 : 0;
-    ureg u32 chunks = udims.y >> 4;
-    ureg u32 sc_cols = IS_MX == 1 ? udims.y >> 5 : udims.y + 127 >> 7;
-    ureg u32 s_el = IS_MX == 1 ? 1 : 4;
-    out_ws[0] = ptr_add(weight, col_u * chunks, 16);
-    out_ws[1] = has1_u ? ptr_add(out_ws[0], chunks, 16) : out_ws[0];
-    out_ws[2] = ptr_add(scale, col_u * sc_cols, s_el);
-    out_ws[3] = has1_u ? ptr_add(out_ws[2], sc_cols, s_el) : out_ws[2];
-}
 macro idx_bf16_skip_run(MODE, rows_sm, uptrs, udims) {
     ureg u32 chunks = udims[3] >> 3;
     ureg u64 w0 = ptr_add(uptrs[1], udims[1] * chunks, 16);
@@ -214,7 +203,15 @@ macro idx_exact_stage_rows(MODE, rctx, udims, s_rows, s_krows) {
     ureg u32x2 udm;
     seed_pair(n_dim, hidden, udm);
     ureg u64 ws_ap[12];
-    idx_scaled_prep_ws(IS_MX, weight, scale, udm, ws_ap);
+    ureg u32 col_u = (ctaid_x() << 2) + warp_id() << 1;
+    ureg u32 has1_u = col_u + 1 < udm.x ? 1 : 0;
+    ureg u32 chunks = udm.y >> 4;
+    ureg u32 sc_cols = IS_MX == 1 ? udm.y >> 5 : udm.y + 127 >> 7;
+    ureg u32 s_el = IS_MX == 1 ? 1 : 4;
+    ws_ap[0] = ptr_add(weight, col_u * chunks, 16);
+    ws_ap[1] = has1_u ? ptr_add(ws_ap[0], chunks, 16) : ws_ap[0];
+    ws_ap[2] = ptr_add(scale, col_u * sc_cols, s_el);
+    ws_ap[3] = has1_u ? ptr_add(ws_ap[2], sc_cols, s_el) : ws_ap[2];
     unroll (r_a = 0..8) {
         reg u32 sr = lds32(s_rows, r_a < q_cnt ? r_a : 0);
         ws_ap[4 + r_a] = ptr_add(activation, shfl_idx(sr, 0), hidden << 1);
@@ -357,7 +354,7 @@ macro idx_exact_stage_rows(MODE, rctx, udims, s_rows, s_krows) {
             unroll (w = 0..8) {
                 tot += lds32(partial, (w << 3) + lane);
             }
-            stg32(ptr_add(output, lds32(s_rows, lane) * n_heads + head, 4), f32_as_u32(tot));
+            emit_real(output, lds32(s_rows, lane) * n_heads + head, tot);
         }
     }
     else if (wid < act_cnt) {
@@ -370,7 +367,7 @@ macro idx_exact_stage_rows(MODE, rctx, udims, s_rows, s_krows) {
         }
         acc = warp_sum(acc);
         if (lane == 0) {
-            stg32(ptr_add(output, sr * n_heads + head, 4), f32_as_u32(acc));
+            emit_real(output, sr * n_heads + head, acc);
         }
     }
     preexit();
@@ -524,7 +521,7 @@ macro idx_q_mma_consume(CODEC, TILE_M, scale, ccfg, acc) {
                 >> 1 & 3)) << 4));
             reg u32x4 bf = ldsm_x4(ccfg.x + 2048 + (brl << 7) + (((ks << 1) + (lane >> 3 & 1) ^ ((brl & 1) << 2
                 | brl >> 1 & 3)) << 4));
-            acc[0] = hmma16816_bf16(af, lo_u32x2(bf), acc[0]);
+            mma_acc(af, lo_u32x2(bf), acc[0]);
         }
     }
     else {

@@ -47,8 +47,8 @@ macro idx_d41_mma_tile(d41_sm, wf, out_lh) {
             lds32(d41_sm, qo + 1540));
         reg u32x2 bv = pack_u32x2(lds32(d41_sm, kbase + ((st << 1 ^ grp) << 2)), lds32(d41_sm, kbase + (((st
             << 1) + 1 ^ grp) << 2)));
-        c0 = hmma16816_bf16(a0v, bv, c0);
-        c1 = hmma16816_bf16(a1v, bv, c1);
+        mma_acc(a0v, bv, c0);
+        mma_acc(a1v, bv, c1);
     }
     relu4_weighted_reduce(c0, c1, wf[0], wf[1], wf[2], wf[3], out_lh.x, out_lh.y);
 }
@@ -121,8 +121,8 @@ macro idx_d41_dispatch(index_view, d41_sm, dptrs, ucfg, wf) {
     wf[4] = qk_scale;
     if (block_first < bound) {
         reg u64 qbase = ptr_add(index_query, row * 32, 256);
-        sts128(d41_sm, 4096 + tid * 4, ldg128_persist(ptr_add(qbase, tid, 16)));
-        sts128(d41_sm, 4096 + (tid + 256) * 4, ldg128_persist(ptr_add(qbase, tid + 256, 16)));
+        stage_pvec(d41_sm, 4096 + tid * 4, qbase, tid);
+        stage_pvec(d41_sm, 4096 + (tid + 256) * 4, qbase, tid + 256);
         reg u64 hw = ptr_add(head_weight, row * 32, 2);
         wf[0] = bf16_lo(ldg16_persist(ptr_add(hw, grp, 2)));
         wf[1] = bf16_lo(ldg16_persist(ptr_add(hw, grp + 8, 2)));
@@ -135,11 +135,11 @@ macro idx_d41_dispatch(index_view, d41_sm, dptrs, ucfg, wf) {
     ucfg[5] = bound;
     ucfg[6] = 0xFFFFFFFF;
     if ((fork_positions[0] | fork_positions[1]) != 0) {
-        ucfg[6] = ldg32_persist(ptr_add(fork_positions, row, 4));
+        pull_word(fork_positions, row, ucfg[6]);
     }
     ucfg[7] = 0;
     if ((slot_offsets[0] | slot_offsets[1]) != 0) {
-        ucfg[7] = ldg32_persist(ptr_add(slot_offsets, row, 4));
+        pull_word(slot_offsets, row, ucfg[7]);
     }
     ucfg[8] = page_slots;
     ucfg[9] = slot_bytes;
@@ -352,11 +352,11 @@ macro gpool_resolve_1d(idx_view, scores, ucfg, gp_st, out_valid) {
     reg u32 has_fk = fork_pos[0] | fork_pos[1];
     reg u32 fk = 0xFFFFFFFF;
     if (has_fk) {
-        fk = ldg32_persist(ptr_add(fork_pos, row, 4));
+        pull_word(fork_pos, row, fk);
     }
     reg u32 soff = 0;
     if ((slot_off_p[0] | slot_off_p[1]) != 0) {
-        soff = ldg32_persist(ptr_add(slot_off_p, row, 4));
+        pull_word(slot_off_p, row, soff);
     }
     reg u64 ptrs[5];
     rq_set_quad(ptrs, query_bf16, hw_bf16, ape_f32, scores);
@@ -481,28 +481,6 @@ macro gpool_tiled_row(ptrs, ucfg, pkey, slh_rdy, contrib) {
     }
     barrier();
 }
-macro gpool_mma_keys(keys_in, first_l) {
-    for (u32 idx = tid_x(); idx < 2048; idx += 256) {
-        reg u32 lp = idx >> 5;
-        reg u32 c0 = (idx & 31) << 2;
-        reg u32 bo = lp * 132 + c0;
-        if (dyn_lds32(19072 + lp)) {
-            reg u32x4 kv = ldg128_persist(ptr_add(keys_in, (first_l + lp << 7) + c0, 4));
-            reg u32x4 hi;
-            reg u32x4 lo;
-            unroll (k = 0..4) {
-                tf32_split(u32_as_f32(kv[k]), hi[k], lo[k]);
-            }
-            dyn_sts128(bo, hi);
-            dyn_sts128(8448 + bo, lo);
-        }
-        else {
-            dyn_sts128(bo, pack_u32x4(0, 0, 0, 0));
-            dyn_sts128(8448 + bo, pack_u32x4(0, 0, 0, 0));
-        }
-    }
-    barrier();
-}
 macro gpool_mma_pair(af, p_off, acc_v) {
     acc_v = hmma1688_tf32(af, pack_u32x2(dyn_lds32(p_off), dyn_lds32(p_off + 4)), acc_v);
     acc_v = hmma1688_tf32(af, pack_u32x2(dyn_lds32(8448 + p_off), dyn_lds32(8448 + p_off + 4)), acc_v);
@@ -584,15 +562,15 @@ macro gpool_mma_epilogue(scores, ucfg, sm_scale, acc) {
         if (tid < 32) {
             reg u32 rdy = 0;
             if (first_l + tid < local_stride) {
-                rdy = ldg32_persist(ptr_add(ready_in, first_l + tid, 4));
+                pull_word(ready_in, first_l + tid, rdy);
             }
             sts32(slh_rdy, tid, rdy);
         }
         barrier();
         for (u32 it = tid; it < 1024; it += 256) {
-            reg u32 lp = it >> 5;
-            if (lds32(slh_rdy, lp)) {
-                sts128(pkey, it << 2, ldg128_persist(ptr_add(keys_in, (first_l + lp << 7) + ((it & 31) << 2), 4)));
+            if (lds32(slh_rdy, it >> 5)) {
+                sts128(pkey, it << 2, ldg128_persist(ptr_add(keys_in, (first_l + (it >> 5) << 7) + ((it & 31)
+                    << 2), 4)));
             }
         }
         barrier();
@@ -601,12 +579,31 @@ macro gpool_mma_epilogue(scores, ucfg, sm_scale, acc) {
         if (tid < 64) {
             reg u32 rdy = 0;
             if (first_l + tid < local_stride) {
-                rdy = ldg32_persist(ptr_add(ready_in, first_l + tid, 4));
+                pull_word(ready_in, first_l + tid, rdy);
             }
             dyn_sts32(19072 + tid, rdy);
         }
         barrier();
-        gpool_mma_keys(keys_in, first_l);
+        for (u32 idx = tid_x(); idx < 2048; idx += 256) {
+            reg u32 lp_a = idx >> 5;
+            reg u32 c0 = (idx & 31) << 2;
+            reg u32 bo = lp_a * 132 + c0;
+            if (dyn_lds32(19072 + lp_a)) {
+                reg u32x4 kv = ldg128_persist(ptr_add(keys_in, (first_l + lp_a << 7) + c0, 4));
+                reg u32x4 hi;
+                reg u32x4 lo;
+                unroll (k = 0..4) {
+                    tf32_split(u32_as_f32(kv[k]), hi[k], lo[k]);
+                }
+                dyn_sts128(bo, hi);
+                dyn_sts128(8448 + bo, lo);
+            }
+            else {
+                dyn_sts128(bo, pack_u32x4(0, 0, 0, 0));
+                dyn_sts128(8448 + bo, pack_u32x4(0, 0, 0, 0));
+            }
+        }
+        barrier();
     }
     reg u32 cached = 0xFFFFFFFF;
     ureg u32 rem_r = first_r < rows ? rows - first_r : 0;
@@ -624,7 +621,7 @@ macro gpool_mma_epilogue(scores, ucfg, sm_scale, acc) {
             if (seq != cached) {
                 reg u32 cseq = 0;
                 if (seq < param_u32(idx_view, 20)) {
-                    cseq = ldg32_persist(ptr_add(ctx_len, seq, 4));
+                    pull_word(ctx_len, seq, cseq);
                 }
                 reg u32 lcfg[7];
                 gpool_set_owner(pack_u32x2(seq, cseq), first_l, pack_u32x2(local_stride, pools),

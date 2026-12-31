@@ -145,7 +145,7 @@ macro moemma_hy_fast_down_col(IS_FP8, LANES, ptrs, crd) {
                 unroll (r = 0..4) {
                     reg u32 sr_r = 0;
                     if (r < cnt && rows > 1) {
-                        sr_r = ldg32_persist(ptr_add(route_src, r0 + r, 4));
+                        pull_word(route_src, r0 + r, sr_r);
                     }
                     srow[r] = shfl_idx(sr_r, 0);
                 }
@@ -169,37 +169,6 @@ macro moemma_hy_fast_down_col(IS_FP8, LANES, ptrs, crd) {
     }
     preexit();
 }
-macro moemma_hy_small_kstep(CFG, ptrs, crd, tot) {
-    reg u32x4 mul_;
-    put_quad(0, crd[3], crd[4] << 1, crd[5] * 3, mul_);
-    reg u64 wp_[4];
-    reg u64 sp_[4];
-    unroll (i_ = 0..4) {
-        wp_[i_] = ptr_add(ptrs[0], (crd[0] + mul_[i_]) * crd[1], 16);
-        sp_[i_] = ptr_add(ptrs[1], (crd[0] + mul_[i_]) * crd[2], (CFG >> 8 & 1) == 1 ? 4 : 1);
-    }
-    reg f32x4 a;
-    moemma_zero_flt(4, a);
-    for (u32 c = crd[6]; c < crd[1]; c += CFG & 63) {
-        unroll (i_ = 0..4) {
-            reg u64 val_1 = sp_[i_];
-            reg u64 val_2 = ptrs[2];
-            reg u32x4 vw_;
-            stream_vec(wp_[i_], c, vw_);
-            reg f32 sc_ = 0.0f;
-            moemma_hy_sc_load(CFG >> 8 & 1, val_1, c, sc_);
-            fp8_dot_regs(a[i_], sc_, vw_, val_2, c);
-        }
-    }
-    unroll (i_ = 0..4) {
-        lanes_reduce_sum(CFG & 63, a[i_]);
-    }
-    if (crd[6] == 0) {
-        unroll (i_ = 0..4) {
-            tot[i_] += bf16_lo(f32_to_bf16(a[i_]));
-        }
-    }
-}
 @pdl @concept(moe) @export template kernel[MMOE_BLK128, 64] moemma_hy_small_fin_tpl<IS_FP8, LANES>(global u8* w2,
     global u8* s2, global u32* act, global u32* route_packed_row, global u32* route_expert,
         global u16* shared_buf, global u16* out_bf16, u32 top_k, u32 local_experts, u32 k_dim, u32 n_dim) {
@@ -208,17 +177,15 @@ macro moemma_hy_small_kstep(CFG, ptrs, crd, tot) {
     shared u32 s_cnt[1];
     acqbulk();
     ureg u32 row = ctaid_y();
-    reg u32 tid = tid_x();
-    if (tid == 0) {
+    if (tid_x() == 0) {
         reg u64 rp[2];
         rp[0] = route_expert;
         rp[1] = route_packed_row;
         moemma_stage_row_idx(rp, s_exp, s_pr, s_cnt, pack_u32x4(row * top_k, top_k, local_experts, 0));
     }
     barrier();
-    reg u32 grp = tid >> 4 + (LANES >> 5);
-    reg u32 sub = tid & LANES - 1;
-    reg u32 col0 = ctaid_x() * (128 / LANES) + grp << 2;
+    reg u32 sub = tid_x() & LANES - 1;
+    reg u32 col0 = ctaid_x() * (128 / LANES) + (tid_x() >> 4 + (LANES >> 5)) << 2;
     ureg u32 wcol0 = ctaid_x() * (128 / LANES) + (warp_id() << 5 - (4 + (LANES >> 5))) << 2;
     if (wcol0 >= n_dim) {
         preexit();
@@ -233,20 +200,41 @@ macro moemma_hy_small_kstep(CFG, ptrs, crd, tot) {
     moemma_zero_flt(4, tot);
     ureg u32 chunks = k_dim >> 4;
     ureg u32 sc_str = k_dim >> 5 + (IS_FP8 << 1);
-    reg u64 ptrs[3];
-    ptrs[0] = w2;
-    ptrs[1] = s2;
-    reg u32 crd[7];
-    crd[1] = chunks;
-    crd[2] = sc_str;
-    crd[3] = h1;
-    crd[4] = h2;
-    crd[5] = h3;
-    crd[6] = sub;
+    reg u64 ptrs_2;
+    reg u32 crd_0;
+    reg u32 crd_3 = h1;
     for (ureg u32 k = 0; k < count; k += 1) {
-        ptrs[2] = ptr_add(act, lds32(s_pr, k) * chunks, 32);
-        crd[0] = lds32(s_exp, k) * n_dim + c0;
-        moemma_hy_small_kstep(IS_FP8 << 8 | LANES, ptrs, crd, tot);
+        ptrs_2 = ptr_add(act, lds32(s_pr, k) * chunks, 32);
+        crd_0 = lds32(s_exp, k) * n_dim + c0;
+        reg u32x4 mul_;
+        put_quad(0, crd_3, h2 << 1, h3 * 3, mul_);
+        reg u64 wp_[4];
+        reg u64 sp_[4];
+        unroll (i_ = 0..4) {
+            wp_[i_] = ptr_add(w2, (crd_0 + mul_[i_]) * chunks, 16);
+            sp_[i_] = ptr_add(s2, (crd_0 + mul_[i_]) * sc_str, ((IS_FP8 << 8 | LANES) >> 8 & 1) == 1 ? 4 : 1);
+        }
+        reg f32x4 a;
+        moemma_zero_flt(4, a);
+        for (u32 c = sub; c < chunks; c += (IS_FP8 << 8 | LANES) & 63) {
+            unroll (i_ = 0..4) {
+                reg u64 val_1 = sp_[i_];
+                reg u64 val_2 = ptrs_2;
+                reg u32x4 vw_;
+                stream_vec(wp_[i_], c, vw_);
+                reg f32 sc_ = 0.0f;
+                moemma_hy_sc_load((IS_FP8 << 8 | LANES) >> 8 & 1, val_1, c, sc_);
+                fp8_dot_regs(a[i_], sc_, vw_, val_2, c);
+            }
+        }
+        unroll (i_ = 0..4) {
+            lanes_reduce_sum((IS_FP8 << 8 | LANES) & 63, a[i_]);
+        }
+        if (sub == 0) {
+            unroll (i_ = 0..4) {
+                tot[i_] += bf16_lo(f32_to_bf16(a[i_]));
+            }
+        }
     }
     if (sub == 0 && col0 < n_dim) {
         reg u64 shp = ptr_add(shared_buf, row * n_dim + col0, 2);

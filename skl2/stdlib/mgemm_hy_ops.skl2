@@ -101,20 +101,6 @@ macro mgemm_hy_kloop_tri(CFG, a_src, bws_ptr, lcfg, acc) {
     }
     mgemm_hy_drain_tri(CFG, pack_u32x2(sc_, kt), bws_ptr[2], lcfg, acc);
 }
-macro mgemm_hy_pick(TILE_N, args, ntg, out_p, out_kn) {
-    out_kn.x = 0;
-    reg u32 fb0_ = param_u32(args, 112);
-    unroll (k_ = 1..4) {
-        reg u32 fb_ = param_u32(args, 112 + k_ * 4);
-        if (param_u32(args, 132) > k_ && ntg >= fb_) {
-            out_kn.x = k_;
-            fb0_ = fb_;
-        }
-    }
-    seed_pair(param_u64(args, out_kn.x << 3), param_u64(args, 32 + (out_kn.x << 3)), out_p);
-    out_kn.y = param_u32(args, 96 + (out_kn.x << 2));
-    out_kn.z = (ntg - fb0_) * TILE_N;
-}
 macro mgemm_hy_st_row(CFG, rp, rcl, acc) {
     unroll (j_ = 0..CFG & 255) {
         reg u32 col_ = rcl[1] + (j_ << 3);
@@ -176,42 +162,6 @@ macro mgemm_hy_mlin_gen(CFG, STAGES, wsa_ptr, dims, acc) {
         mgemm_hy_kloop_tri(CFG, a_src, bws, lcfg, acc);
     }
 }
-macro mgemm_hy_mlin_wide(IS_FP, args, activation, rk_dims, acc) {
-    ureg u32 u_ks = shfl_idx(rk_dims[0], 0);
-    ureg u32 u_rb = shfl_idx(rk_dims[1], 0);
-    ureg u32 u_nb = shfl_idx(rk_dims[2], 0);
-    ureg u32 u_on = shfl_idx(rk_dims[3], 0);
-    ureg u32 wid = shfl_idx(warp_id(), 0);
-    ureg u32x2 wmn;
-    ureg u32 dims[7];
-    dims[1] = 1;
-    dims[2] = u_rb;
-    dims[3] = u_nb;
-    dims[4] = rk_dims[4];
-    dims[5] = rk_dims[5];
-    dims[6] = u_on;
-    if constexpr (IS_FP == 0) {
-        seed_pair(wid >> 2 << 6, (wid & 3) << 5, wmn);
-        dims[0] = rk_dims[5] >> 5;
-        ureg u64 ptrs[3];
-        skinny_set_cr3(ptrs, param_u64(args, u_ks << 3), activation, param_u64(args, 32 + (u_ks << 3)));
-        mgemm_qmma_wide_run(2, ptrs, dims, wmn, acc);
-        reg u32x4 rcl_;
-        rq_set_quad(rcl_, u_rb + wmn.x, u_nb + wmn.y, rk_dims[4], u_on);
-        mgemm_hy_store(4 << 8 | 4, param_u64(args, 64 + (u_ks << 3)), rcl_, acc);
-    }
-    else {
-        seed_pair(0, wid << 4, wmn);
-        dims[0] = rk_dims[5] >> 7;
-        ureg u64 ptrs[4];
-        rq_set_quad(ptrs, param_u64(args, u_ks << 3), activation, param_u64(args, 32 + (u_ks << 3)),
-            param_u64(args, 32 + (u_ks << 3)));
-        mgemm_qwide_hmma_run(1 << 8 | 2, ptrs, dims, wmn, acc);
-        reg u32x4 rcl_;
-        rq_set_quad(rcl_, u_rb, u_nb + wmn.y, rk_dims[4], u_on);
-        mgemm_hy_store(8 << 8 | 2, param_u64(args, 64 + (u_ks << 3)), rcl_, acc);
-    }
-}
 @pdl @concept(linear) template kernel[256, REGS] mgemm_hy_mlin_tpl<IS_FP8, TILE_M, TILE_N, WARPS_M, WARPS_N,
     STAGES, REGS>(blob[136, 8] args, global u32* activation, u32 rows, u32 k_dim) {
     acqbulk();
@@ -229,50 +179,77 @@ macro mgemm_hy_mlin_wide(IS_FP, args, activation, rk_dims, acc) {
         preexit();
         return;
     }
-    reg u64 ws[2];
-    reg u32x4 kn;
-    mgemm_hy_pick(TILE_N, args, nt_, ws, kn);
+    reg u32 kn_0 = 0;
+    reg u32 fb0_ = param_u32(args, 112);
+    unroll (k_ = 1..4) {
+        reg u32 fb_ = param_u32(args, 112 + k_ * 4);
+        if (param_u32(args, 132) > k_ && nt_ >= fb_) {
+            kn_0 = k_;
+            fb0_ = fb_;
+        }
+    }
+    reg u64 ws_0 = param_u64(args, kn_0 << 3);
+    reg u64 ws_1 = param_u64(args, 32 + (kn_0 << 3));
+    reg u32 kn_1 = param_u32(args, 96 + (kn_0 << 2));
+    reg u32 kn_2 = (nt_ - fb0_) * TILE_N;
     reg f32x4 acc[TILE_M / WARPS_M / 16 * (TILE_N / WARPS_N / 8)];
     if constexpr (TILE_M == 128 && TILE_N == 128 && (IS_FP8 == 0 || WARPS_M == 1)) {
         ureg u32 rkd[6];
-        rq_set_quad(rkd, shfl_idx(kn[0], 0), shfl_idx(row_base, 0), shfl_idx(kn[2], 0), shfl_idx(kn[1], 0));
+        rq_set_quad(rkd, shfl_idx(kn_0, 0), shfl_idx(row_base, 0), shfl_idx(kn_2, 0), shfl_idx(kn_1, 0));
         rkd[4] = rows;
         rkd[5] = k_dim;
-        mgemm_hy_mlin_wide(IS_FP8, args, activation, rkd, acc);
+        ureg u32 u_ks = shfl_idx(rkd[0], 0);
+        ureg u32 u_rb = shfl_idx(rkd[1], 0);
+        ureg u32 u_nb = shfl_idx(rkd[2], 0);
+        ureg u32 u_on = shfl_idx(rkd[3], 0);
+        ureg u32 wid = shfl_idx(warp_id(), 0);
+        ureg u32x2 wmn;
+        ureg u32 dims_a[7];
+        dims_a[1] = 1;
+        dims_a[2] = u_rb;
+        dims_a[3] = u_nb;
+        dims_a[4] = rkd[4];
+        dims_a[5] = rkd[5];
+        dims_a[6] = u_on;
+        if constexpr (IS_FP8 == 0) {
+            seed_pair(wid >> 2 << 6, (wid & 3) << 5, wmn);
+            dims_a[0] = rkd[5] >> 5;
+            ureg u64 ptrs[3];
+            skinny_set_cr3(ptrs, param_u64(args, u_ks << 3), activation, param_u64(args, 32 + (u_ks << 3)));
+            mgemm_qmma_wide_run(2, ptrs, dims_a, wmn, acc);
+            reg u32x4 rcl_;
+            rq_set_quad(rcl_, u_rb + wmn.x, u_nb + wmn.y, rkd[4], u_on);
+            mgemm_hy_store(4 << 8 | 4, param_u64(args, 64 + (u_ks << 3)), rcl_, acc);
+        }
+        else {
+            seed_pair(0, wid << 4, wmn);
+            dims_a[0] = rkd[5] >> 7;
+            ureg u64 ptrs[4];
+            rq_set_quad(ptrs, param_u64(args, u_ks << 3), activation, param_u64(args, 32 + (u_ks << 3)),
+                param_u64(args, 32 + (u_ks << 3)));
+            mgemm_qwide_hmma_run(1 << 8 | 2, ptrs, dims_a, wmn, acc);
+            reg u32x4 rcl_;
+            rq_set_quad(rcl_, u_rb, u_nb + wmn.y, rkd[4], u_on);
+            mgemm_hy_store(8 << 8 | 2, param_u64(args, 64 + (u_ks << 3)), rcl_, acc);
+        }
         preexit();
         return;
     }
-    reg u32 wid = warp_id();
-    reg u32 wm_r0 = (WARPS_N == 8 ? 0 : wid >> 2) * (TILE_M / WARPS_M);
-    reg u32 wn_n0 = (wid & WARPS_N - 1) * (TILE_N / WARPS_N);
+    reg u32 wm_r0 = (WARPS_N == 8 ? 0 : warp_id() >> 2) * (TILE_M / WARPS_M);
+    reg u32 wn_n0 = (warp_id() & WARPS_N - 1) * (TILE_N / WARPS_N);
     mgemm_zero_vec(TILE_M / WARPS_M / 16 * (TILE_N / WARPS_N / 8), acc);
     reg u64 wsa[3];
-    skinny_set_cr3(wsa, ws[0], ws[1], activation);
+    skinny_set_cr3(wsa, ws_0, ws_1, activation);
     reg u32 dims[7];
-    rq_set_quad(dims, row_base, kn[2], rows, k_dim);
-    dims[4] = kn[1];
+    rq_set_quad(dims, row_base, kn_2, rows, k_dim);
+    dims[4] = kn_1;
     dims[5] = wm_r0;
     dims[6] = wn_n0;
     mgemm_hy_mlin_gen(IS_FP8 << 24 | TILE_M << 16 | TILE_N << 8 | WARPS_M << 4 | WARPS_N, STAGES, wsa, dims, acc);
     ureg u32x4 urcl;
-    rq_set_quad(urcl, shfl_idx(row_base + wm_r0, 0), shfl_idx(kn[2] + wn_n0, 0), rows, shfl_idx(kn[1], 0));
-    mgemm_hy_store(TILE_M / WARPS_M / 16 << 8 | TILE_N / WARPS_N / 8, param_u64(args, 64 + (kn[0] << 3)), urcl,
-        acc);
+    rq_set_quad(urcl, shfl_idx(row_base + wm_r0, 0), shfl_idx(kn_2 + wn_n0, 0), rows, shfl_idx(kn_1, 0));
+    mgemm_hy_store(TILE_M / WARPS_M / 16 << 8 | TILE_N / WARPS_N / 8, param_u64(args, 64 + (kn_0 << 3)), urcl, acc);
     preexit();
-}
-macro mgemm_grp_fp_init(TILE_M, as_ptr, rgh_id, tid, a_src) {
-    reg u32 am = 0;
-    unroll (q = 0..TILE_M / 16) {
-        reg u32 r = rgh_id.x + (tid >> 4) + (q << 4);
-        reg u32 ok = r < rgh_id.y ? 1 : 0;
-        reg u32 sr = r;
-        if (ok && rgh_id.z) {
-            pull_word(as_ptr[1], r, sr);
-        }
-        a_src[q] = ptr_add(ptr_add(as_ptr[0], (tid & 15) << 3, 2), ok ? sr : 0, rgh_id.w << 1);
-        am |= ok << q;
-    }
-    rgh_id.z = am;
 }
 @pdl @concept(linear) template kernel[256, REGS] mgemm_grp_fp_tpl<TILE_M, WARPS_M, STAGES,
     REGS>(global u8* weight, global u16* act, global u16* out_bf16, global u8* scale_data,
@@ -293,9 +270,8 @@ macro mgemm_grp_fp_init(TILE_M, as_ptr, rgh_id, tid, a_src) {
         return;
     }
     reg u32 tid = tid_x();
-    reg u32 wid = warp_id();
-    reg u32 wm_r0 = (WARPS_M == 1 ? 0 : wid >> 2) * (TILE_M / WARPS_M);
-    reg u32 wn_n0 = (wid & 8 / WARPS_M - 1) * (128 / (8 / WARPS_M));
+    reg u32 wm_r0 = (WARPS_M == 1 ? 0 : warp_id() >> 2) * (TILE_M / WARPS_M);
+    reg u32 wn_n0 = (warp_id() & 8 / WARPS_M - 1) * (128 / (8 / WARPS_M));
     reg u64 w_ptr = ptr_add(weight, grp << 4, w_grp_chunks);
     reg u64 s_ptr = ptr_add(scale_data, grp << 2, sc_grp_stride);
     reg u32 bm = 0;
@@ -311,9 +287,7 @@ macro mgemm_grp_fp_init(TILE_M, as_ptr, rgh_id, tid, a_src) {
             bm |= 1 << q;
         }
     }
-    reg u64 as_ptr[2];
-    as_ptr[0] = act;
-    as_ptr[1] = src_map;
+    reg u64 as_ptr_1 = src_map;
     reg u32 lcfg[8];
     rq_set_quad(lcfg, (tid >> 4 << 8) + ((tid >> 3 & 1) << 7) + (swz_a & 127), TILE_M * 256 + swz_b, in_dim,
         in_dim >> 7);
@@ -323,10 +297,20 @@ macro mgemm_grp_fp_init(TILE_M, as_ptr, rgh_id, tid, a_src) {
     reg u64 b_base0 = ptr_add(w_ptr, (nbase + br0) * in_dim + ((tid & 7) << 4), 1);
     for (u32 rb = rb0; rb < gend; rb += step_r) {
         reg u64 a_src[TILE_M / 16];
-        reg u32x4 rgh;
-        rq_set_quad(rgh, rb, gend, has_src, in_dim);
-        mgemm_grp_fp_init(TILE_M, as_ptr, rgh, tid, a_src);
-        lcfg[6] = rgh[2] | bm << 8;
+        reg u32 rgh_2 = has_src;
+        reg u32 am = 0;
+        unroll (q_a = 0..TILE_M / 16) {
+            reg u32 r = rb + (tid >> 4) + (q_a << 4);
+            reg u32 ok = r < gend ? 1 : 0;
+            reg u32 sr = r;
+            if (ok && rgh_2) {
+                pull_word(as_ptr_1, r, sr);
+            }
+            a_src[q_a] = ptr_add(ptr_add(act, (tid & 15) << 3, 2), ok ? sr : 0, in_dim << 1);
+            am |= ok << q_a;
+        }
+        rgh_2 = am;
+        lcfg[6] = rgh_2 | bm << 8;
         reg f32x4 acc[TILE_M / WARPS_M / 16 * (128 / (8 / WARPS_M) / 8)];
         mgemm_zero_vec(TILE_M / WARPS_M / 16 * (128 / (8 / WARPS_M) / 8), acc);
         reg u64 bws[3];

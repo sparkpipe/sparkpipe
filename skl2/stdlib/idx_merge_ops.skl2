@@ -252,40 +252,6 @@ macro idx_merge_radix(ptrs, rcfg, mrg_sm, s_st, out_st) {
     }
     barrier();
 }
-macro idx_merge_body(IS_SELECT, ptrs, bcfg, mrg_sm, s_st) {
-    reg u32x8 st_;
-    idx_merge_radix(ptrs, bcfg, mrg_sm, s_st, st_);
-    reg u32 tcfg[10];
-    rq_set_quad(tcfg, bcfg.x, bcfg.y, bcfg.z, st_[5]);
-    fill_high(st_.y, st_.x, st_.z, st_[4], tcfg);
-    tcfg[8] = st_.w;
-    tcfg[9] = bcfg.w;
-    reg u32 cnt_ = 0;
-    idx_merge_collect(ptrs, tcfg, mrg_sm, s_st, cnt_);
-    reg u32 pad_ = 1;
-    while (pad_ < bcfg.w) {
-        pad_ = pad_ << 1;
-    }
-    for (u32 i_ = cnt_ + tid_x(); i_ < pad_; i_ += IDX_BLK256) {
-        sts32(mrg_sm, i_, 0xFFFFFFFF);
-    }
-    barrier();
-    if constexpr (IS_SELECT == 0) {
-        ureg u32 sorts_ = shfl_idx(bcfg[4] && cnt_ < bcfg.w ? 2 : 1, 0);
-        for (ureg u32 s_ = 0; s_ < sorts_; s_ += 1) {
-            if (s_ == 1) {
-                idx_merge_fill(cnt_, bcfg.w, bcfg.z, mrg_sm);
-            }
-            idx_bitonic_sort(mrg_sm, pad_);
-        }
-    }
-    else {
-        idx_bitonic_sort(mrg_sm, pad_);
-    }
-    for (u32 i_ = tid_x(); i_ < bcfg.w; i_ += IDX_BLK256) {
-        emit_word(ptrs[1], i_, lds32(mrg_sm, i_));
-    }
-}
 @pdl @concept(route_topk) template kernel[IDX_BLK256, 80] idx_merge_topk_tpl<IS_SELECT>(global u32* gathered,
     global u32* selected, if (IS_SELECT == 1) global u32* seq_of_row, if (IS_SELECT == 1) global u32* ctx_len,
         if (IS_SELECT == 1) global u32* row_pos, if (IS_SELECT == 1) global u32* error, u64 rank_stride,
@@ -326,7 +292,38 @@ macro idx_merge_body(IS_SELECT, ptrs, bcfg, mrg_sm, s_st) {
     reg u32x8 bcfg;
     rq_set_quad(bcfg, degree, span, bound, k);
     bcfg[4] = do_fill;
-    idx_merge_body(IS_SELECT, ptrs, bcfg, mrg_sm, s_st);
+    reg u32x8 st_;
+    idx_merge_radix(ptrs, bcfg, mrg_sm, s_st, st_);
+    reg u32 tcfg[10];
+    rq_set_quad(tcfg, bcfg.x, bcfg.y, bcfg.z, st_[5]);
+    fill_high(st_.y, st_.x, st_.z, st_[4], tcfg);
+    tcfg[8] = st_.w;
+    tcfg[9] = bcfg.w;
+    reg u32 cnt_ = 0;
+    idx_merge_collect(ptrs, tcfg, mrg_sm, s_st, cnt_);
+    reg u32 pad_ = 1;
+    while (pad_ < bcfg.w) {
+        pad_ = pad_ << 1;
+    }
+    for (u32 i_ = cnt_ + tid_x(); i_ < pad_; i_ += IDX_BLK256) {
+        sts32(mrg_sm, i_, 0xFFFFFFFF);
+    }
+    barrier();
+    if constexpr (IS_SELECT == 0) {
+        ureg u32 sorts_ = shfl_idx(bcfg[4] && cnt_ < bcfg.w ? 2 : 1, 0);
+        for (ureg u32 s_ = 0; s_ < sorts_; s_ += 1) {
+            if (s_ == 1) {
+                idx_merge_fill(cnt_, bcfg.w, bcfg.z, mrg_sm);
+            }
+            idx_bitonic_sort(mrg_sm, pad_);
+        }
+    }
+    else {
+        idx_bitonic_sort(mrg_sm, pad_);
+    }
+    for (u32 i_ = tid_x(); i_ < bcfg.w; i_ += IDX_BLK256) {
+        emit_word(ptrs[1], i_, lds32(mrg_sm, i_));
+    }
     preexit();
 }
 @pdl @concept(route_topk) template kernel[IDX_BLK256, 64] idx_quant_fp8_tpl<IS_QUERY>(global u32* src_bf16,
@@ -369,11 +366,11 @@ macro idx_merge_body(IS_SELECT, ptrs, bcfg, mrg_sm, s_st) {
     }
     if (lane == 0) {
         if constexpr (IS_QUERY == 1) {
-            stg32(ptr_add(dst_scales, item, 4), f32_as_u32(bf16_lo(ldg16_persist(ptr_add(head_weight_bf16, item,
-                2))) * sc * weight_scale));
+            emit_real(dst_scales, item, bf16_lo(ldg16_persist(ptr_add(head_weight_bf16, item, 2))) * sc
+                * weight_scale);
         }
         else {
-            stg32(ptr_add(dst_scales, item, 4), f32_as_u32(sc));
+            emit_real(dst_scales, item, sc);
         }
     }
     preexit();

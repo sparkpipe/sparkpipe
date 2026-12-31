@@ -47,7 +47,7 @@ macro moemma_ling_warp_crd(CFG, tile_prefix, local_experts, out_c) {
             reg u32 va = in_t ? tv[1] + r < tv[2] ? 1 : 0 : 0;
             reg u32 sr = 0;
             if (va) {
-                sr = ldg32_persist(ptr_add(route_src, tv[1] + r, 4));
+                pull_word(route_src, tv[1] + r, sr);
             }
             a_sm[q] = in_t ? r << 7 | (c ^ ((r & 1) << 2 | r >> 1 & 3)) << 4 : (TILE_M + 2 * TILE_N) * 128;
             a_src[q] = ptr_add(ptr_add(act, sr, k_dim << 1), c << 3, 2);
@@ -186,12 +186,10 @@ macro moemma_ling_slice_wgt(LIM, SH, CFG, w2, crd) {
             }
             unroll (jh = 0..64 / (THREADS / 32 / WARPS_M) / 16) {
                 unroll (ii = 0..TILE_M / WARPS_M / 16) {
-                    acc[(ii * (64 / (THREADS / 32 / WARPS_M) / 16) + jh) * 2] = hmma16816_bf16(af[(ks & 1)
-                        * (TILE_M / WARPS_M / 16) + ii], lo_u32x2(bf[(ks & 1) * (64 / (THREADS / 32 / WARPS_M)
-                            / 16) + jh]), acc[(ii * (64 / (THREADS / 32 / WARPS_M) / 16) + jh) * 2]);
-                    acc[(ii * (64 / (THREADS / 32 / WARPS_M) / 16) + jh) * 2 + 1] = hmma16816_bf16(af[(ks & 1)
-                        * (TILE_M / WARPS_M / 16) + ii], hi_u32x2(bf[(ks & 1) * (64 / (THREADS / 32 / WARPS_M)
-                            / 16) + jh]), acc[(ii * (64 / (THREADS / 32 / WARPS_M) / 16) + jh) * 2 + 1]);
+                    mma_acc(af[(ks & 1) * (TILE_M / WARPS_M / 16) + ii], lo_u32x2(bf[(ks & 1) * (64 / (THREADS
+                        / 32 / WARPS_M) / 16) + jh]), acc[(ii * (64 / (THREADS / 32 / WARPS_M) / 16) + jh) * 2]);
+                    mma_hi(af[(ks & 1) * (TILE_M / WARPS_M / 16) + ii], bf[(ks & 1) * (64 / (THREADS / 32
+                        / WARPS_M) / 16) + jh], acc[(ii * (64 / (THREADS / 32 / WARPS_M) / 16) + jh) * 2 + 1]);
                 }
             }
         }

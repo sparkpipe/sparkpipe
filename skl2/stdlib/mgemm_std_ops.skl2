@@ -82,61 +82,6 @@ macro mgemm_bfrun_pipe(STAGES, ptrs, b_src, bcfg, acc) {
     pcfg[10] = bcfg[8];
     mgemm_run_bf_pipe(2 << 16 | 2 << 12 | 4 << 8 | 4 << 4 | STAGES, ab_sm, ab_src, pcfg, acc);
 }
-macro mgemm_bfrun_init(ptrs, st, dims, bcfg, b_src) {
-    reg u32 r0_ = st[0] >> 3;
-    reg u32 c0_ = st[0] & 7;
-    bcfg[8] = 0;
-    unroll (q_ = 0..4) {
-        reg u32 br_ = r0_ + (q_ << 4);
-        reg u32 vb_ = st[11] + br_ < dims[2] ? 1 : 0;
-        reg u32 swz = 0;
-        mgemm_swz_bf(br_, c0_, swz);
-        bcfg[q_] = 8192 + swz;
-        b_src[q_] = ptr_add(ptr_add(ptrs[3], vb_ ? st[11] + br_ : 0, dims[1] << 1), vb_ ? c0_ << 3 : 0, 2);
-        bcfg[8] |= vb_ << q_;
-    }
-    reg u32x2 a_off_;
-    reg u32x2 bg_off_;
-    reg u32 bu_off_[1];
-    qmma_init_foffs(0, 2, 2, 64, 64, st[3], st[4], st[2], a_off_, bg_off_, bu_off_);
-    fill_high(a_off_.x, a_off_.y, bg_off_.x, bg_off_.y, bcfg);
-    reg u32 fast_k_ = (dims[1] & 7) == 0 && (ptrs[0][0] & 15) == 0 && (ptrs[3][0] & 15) == 0 ? 1 : 0;
-    bcfg[9] = fast_k_ ? dims[1] >> 6 : 0;
-}
-macro mgemm_bfrun_grp(STAGES, smem, ptrs, st, dims) {
-    reg u32 bcfg[17];
-    reg u64 b_src_[4];
-    mgemm_bfrun_init(ptrs, st, dims, bcfg, b_src_);
-    bcfg[10] = smem_base(smem);
-    reg u32 k_tail_ = bcfg[9] << 6;
-    for (u32 rb_ = st[7]; rb_ < st[8]; rb_ += st[9]) {
-        reg f32x4 acc_[8];
-        std_mma_zero_acc(acc_);
-        bcfg[11] = st[5];
-        bind_top(dims[0], rb_, st[8], dims[1], bcfg);
-        bcfg[16] = st[0];
-        if (bcfg[9] > 0) {
-            mgemm_bfrun_pipe(STAGES, ptrs, b_src_, bcfg, acc_);
-        }
-        if (k_tail_ < dims[1]) {
-            reg u32 ucfg[9];
-            rq_set_quad(ucfg, st[5], dims[0], rb_, st[8]);
-            fill_high(dims[1], st[11], dims[2], k_tail_, ucfg);
-            ucfg[8] = bcfg[10];
-            for (u32 k0_ = ucfg[7]; k0_ < ucfg[4]; k0_ += 32) {
-                barrier();
-                mgemm_bftail_ld(ptrs, ucfg, pack_u32x2(k0_, ucfg[8]));
-                barrier();
-                std_mma_k32_consume_addr(ucfg[8], ucfg[8] + 4096, st[3], st[4], lane_id(), acc_);
-            }
-        }
-        std_mma_store_tile(ptrs[4], ptrs[5], ptrs[6], rb_, st[8], st[3], st[11], st[4], dims[2], dims[3],
-            dims[4], st[2], acc_);
-        if (rb_ + st[9] < st[8]) {
-            barrier();
-        }
-    }
-}
 macro mgemm_qfpld_w(NF, base, sk, w01) {
     unroll (j_ = 0..NF) {
         reg u32 ad_ = sk + (j_ << 9);
@@ -162,8 +107,7 @@ macro mgemm_qcons_fp_m(CFG, kxn, ac, bf, acc) {
             ac[m_ + 1 & 1] = ldsm_x4(kxn.z + (kxn.w + (m_ + 1 << 11) ^ kxn.x));
         }
         unroll (j_ = 0..CFG & 255) {
-            acc[m_ * (CFG & 255) + j_] = hmma16816_bf16(ac[(CFG >> 8 & 255) > 1 ? m_ & 1 : CFG >> 24 & 1],
-                bf[j_], acc[m_ * (CFG & 255) + j_]);
+            mma_acc(ac[(CFG >> 8 & 255) > 1 ? m_ & 1 : CFG >> 24 & 1], bf[j_], acc[m_ * (CFG & 255) + j_]);
         }
         if constexpr ((CFG >> 8 & 255) > 1 && m_ + 1 == (CFG >> 8 & 255) && CFG >> 24 < 3) {
             ac[0] = ldsm_x4(kxn.z + (kxn.w ^ kxn.y));
@@ -184,10 +128,8 @@ macro mgemm_qcons_mx(MF, sc_raw, st_ab, bsw_sh, acc) {
                 & 255) << 8));
             mxfp4_w_frag(wv_, bsw_sh[1], ue8m0_to_f32(sc_raw[j_] >> (kh_ << 3) & 0xFF), b0_, b1_);
             unroll (m_a = 0..(MF << 8 | j_) >> 8) {
-                acc[m_a * 4 + ((MF << 8 | j_) & 255)] = hmma16816_bf16(a01_[m_a], b0_, acc[m_a * 4 + ((MF << 8
-                    | j_) & 255)]);
-                acc[m_a * 4 + ((MF << 8 | j_) & 255)] = hmma16816_bf16(a01_[((MF << 8 | j_) >> 8) + m_a], b1_,
-                    acc[m_a * 4 + ((MF << 8 | j_) & 255)]);
+                mma_acc(a01_[m_a], b0_, acc[m_a * 4 + ((MF << 8 | j_) & 255)]);
+                mma_acc(a01_[((MF << 8 | j_) >> 8) + m_a], b1_, acc[m_a * 4 + ((MF << 8 | j_) & 255)]);
             }
         }
     }
@@ -662,7 +604,54 @@ macro mgemm_qrun_grp(CFG, smem, ptrs, st, dims) {
         ureg u32 d0[5];
         rq_set_quad(d0, src_row_count, in_dim, out_dim, out_row_stride);
         d0[4] = out_col_off;
-        mgemm_bfrun_grp(STAGES, smem, ptrs, st, d0);
+        reg u32 bcfg[17];
+        reg u64 b_src_[4];
+        reg u32 c0_ = st[0] & 7;
+        bcfg[8] = 0;
+        unroll (q_ = 0..4) {
+            reg u32 br_ = (st[0] >> 3) + (q_ << 4);
+            reg u32 vb_ = st[11] + br_ < d0[2] ? 1 : 0;
+            reg u32 swz = 0;
+            mgemm_swz_bf(br_, c0_, swz);
+            bcfg[q_] = 8192 + swz;
+            b_src_[q_] = ptr_add(ptr_add(ptrs[3], vb_ ? st[11] + br_ : 0, d0[1] << 1), vb_ ? c0_ << 3 : 0, 2);
+            bcfg[8] |= vb_ << q_;
+        }
+        reg u32x2 a_off_;
+        reg u32x2 bg_off_;
+        reg u32 bu_off_[1];
+        qmma_init_foffs(0, 2, 2, 64, 64, st[3], st[4], st[2], a_off_, bg_off_, bu_off_);
+        fill_high(a_off_.x, a_off_.y, bg_off_.x, bg_off_.y, bcfg);
+        bcfg[9] = ((d0[1] & 7) == 0 && (ptrs[0][0] & 15) == 0 && (ptrs[3][0] & 15) == 0 ? 1 : 0) ? d0[1] >> 6 : 0;
+        bcfg[10] = smem_base(smem);
+        reg u32 k_tail_ = bcfg[9] << 6;
+        for (u32 rb_ = st[7]; rb_ < st[8]; rb_ += st[9]) {
+            reg f32x4 acc_[8];
+            std_mma_zero_acc(acc_);
+            bcfg[11] = st[5];
+            bind_top(d0[0], rb_, st[8], d0[1], bcfg);
+            bcfg[16] = st[0];
+            if (bcfg[9] > 0) {
+                mgemm_bfrun_pipe(STAGES, ptrs, b_src_, bcfg, acc_);
+            }
+            if (k_tail_ < d0[1]) {
+                reg u32 ucfg[9];
+                rq_set_quad(ucfg, st[5], d0[0], rb_, st[8]);
+                fill_high(d0[1], st[11], d0[2], k_tail_, ucfg);
+                ucfg[8] = bcfg[10];
+                for (u32 k0_ = ucfg[7]; k0_ < ucfg[4]; k0_ += 32) {
+                    barrier();
+                    mgemm_bftail_ld(ptrs, ucfg, pack_u32x2(k0_, ucfg[8]));
+                    barrier();
+                    std_mma_k32_consume_addr(ucfg[8], ucfg[8] + 4096, st[3], st[4], lane_id(), acc_);
+                }
+            }
+            std_mma_store_tile(ptrs[4], ptrs[5], ptrs[6], rb_, st[8], st[3], st[11], st[4], d0[2], d0[3], d0[4],
+                st[2], acc_);
+            if (rb_ + st[9] < st[8]) {
+                barrier();
+            }
+        }
     }
     else {
         shared u32 smem[STAGES * (CODEC <= 2 ? 3072 : 2560)];

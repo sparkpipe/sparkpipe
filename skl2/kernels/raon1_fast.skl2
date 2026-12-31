@@ -1,3 +1,4 @@
+import "stdlib/mem_tile_ops.skl2";
 import "stdlib/codecs.skl2";
 import "stdlib/math.skl2";
 import "stdlib/raon1_ops.skl2";
@@ -47,7 +48,7 @@ import "kernels/raon1.skl2";
                 silu_exact_f32(g0, sv);
                 y = sv * u0;
             }
-            stg16(ptr_add(out_bf16, orow, 2), f32_to_bf16(y));
+            cast_half(out_bf16, orow, y);
         }
     }
     preexit();
@@ -84,8 +85,7 @@ macro raon1_up_loop(desc, exp_i, col, gu) {
         if (lane_id() == 0) {
             reg f32 y;
             situ_exact_f32(gu[0], gu[1], u32_as_f32(param_u32(desc, 68)), u32_as_f32(param_u32(desc, 72)), y);
-            stg16(ptr_add(param_u64(desc, 48), mul_wide_u32(ctaid_y(), inter) + u32_to_u64(col), 2),
-                f32_to_bf16(y));
+            cast_half(param_u64(desc, 48), mul_wide_u32(ctaid_y(), inter) + u32_to_u64(col), y);
         }
     }
     preexit();
@@ -132,7 +132,7 @@ macro raon1_dn_route(desc, col, r, tot) {
             if ((sh.x | sh.y) != 0) {
                 sum += bf16_to_f32(ldg16_stream(ptr_add(sh, col, 2)));
             }
-            stg16(ptr_add(param_u64(desc, 48), col, 2), f32_to_bf16(sum));
+            cast_half(param_u64(desc, 48), col, sum);
         }
     }
     preexit();
@@ -178,7 +178,7 @@ macro raon1_rda_loop(desc, sh_buf, st, meta, a_exp) {
     for (ureg u32 i_ = 0; i_ < meta[1]; i_ += 1) {
         reg u32 r_idx_ = meta[0] + i_;
         if (meta[2]) {
-            r_idx_ = ldg32_persist(ptr_add(param_u64(desc, 80), meta[0] + i_, 4));
+            pull_word(param_u64(desc, 80), meta[0] + i_, r_idx_);
         }
         ureg u32 row_ = shfl_idx(r_idx_, 0);
         if (i_) {
@@ -253,11 +253,11 @@ macro r1m_mma_step(st_off, acc_g, acc_u) {
             reg u32 br_ = ((warp_id() & 1) << 5) + (lane_ >> 4 << 3) + (lane_ & 7) + (jp_ << 4);
             reg u32 bo_ = br_ << 7 | ((kh_ << 1) + (lane_ >> 3 & 1) ^ br_ & 7) << 4;
             reg u32x4 bg_ = ldsm_x4(st_off + 8192 + bo_);
-            acc_g[jp_ << 1] = hmma16816_bf16(af_, lo_u32x2(bg_), acc_g[jp_ << 1]);
-            acc_g[(jp_ << 1) + 1] = hmma16816_bf16(af_, hi_u32x2(bg_), acc_g[(jp_ << 1) + 1]);
+            mma_acc(af_, lo_u32x2(bg_), acc_g[jp_ << 1]);
+            mma_hi(af_, bg_, acc_g[(jp_ << 1) + 1]);
             reg u32x4 bu_ = ldsm_x4(st_off + 16384 + bo_);
-            acc_u[jp_ << 1] = hmma16816_bf16(af_, lo_u32x2(bu_), acc_u[jp_ << 1]);
-            acc_u[(jp_ << 1) + 1] = hmma16816_bf16(af_, hi_u32x2(bu_), acc_u[(jp_ << 1) + 1]);
+            mma_acc(af_, lo_u32x2(bu_), acc_u[jp_ << 1]);
+            mma_hi(af_, bu_, acc_u[(jp_ << 1) + 1]);
         }
     }
 }
@@ -350,7 +350,7 @@ macro r1m_epilogue(IS_SITU, desc, bases, acc_g, acc_u) {
 instantiate raon1_glu_mma_tpl<0> as raon1_silu_mma;
 instantiate raon1_glu_mma_tpl<1> as raon1_situ_mma;
 macro r1f_mla_bounds(IS_SPLIT, desc, out_seq, out_tb, out_te) {
-    out_seq = shfl_idx(ldg32_persist(ptr_add(param_u64(desc, 8), ctaid_x(), 4)), 0);
+    bcast_word(param_u64(desc, 8), ctaid_x(), out_seq);
     ureg u32 pos_ = shfl_idx(ldg32_persist(ptr_add(param_u64(desc, 24), ctaid_x(), 4)), 0);
     ureg u32 cln_ = shfl_idx(ldg32_persist(ptr_add(param_u64(desc, 16), out_seq, 4)), 0);
     ureg u32 bnd_ = pos_ + 1 < cln_ ? pos_ + 1 : cln_;
@@ -395,8 +395,8 @@ macro r1f_mla_store(IS_SPLIT, desc, out_v) {
         if (tid_ == 0) {
             stg64(po_, pack_u32x2(f32_as_u32(out_v[0]), f32_as_u32(out_v[1])));
         }
-        stg32(ptr_add(po_, 2 + tid_, 4), f32_as_u32(out_v[2]));
-        stg32(ptr_add(po_, 258 + tid_, 4), f32_as_u32(out_v[3]));
+        emit_real(po_, 2 + tid_, out_v[2]);
+        emit_real(po_, 258 + tid_, out_v[3]);
     }
     else {
         reg f32 inv_l_ = 0.0f;
@@ -404,8 +404,8 @@ macro r1f_mla_store(IS_SPLIT, desc, out_v) {
             rcp_nr2_f32(out_v[1], inv_l_);
         }
         reg u64 oo_ = ptr_add(param_u64(desc, 32), mul_wide_u32(row_ * heads_ + h_, 512), 2);
-        stg16(ptr_add(oo_, tid_, 2), f32_to_bf16(out_v[2] * inv_l_));
-        stg16(ptr_add(oo_, 256 + tid_, 2), f32_to_bf16(out_v[3] * inv_l_));
+        cast_half(oo_, tid_, out_v[2] * inv_l_);
+        cast_half(oo_, 256 + tid_, out_v[3] * inv_l_);
     }
 }
 @pdl @concept(attention) template kernel[256, REGS] raon1_mla_fast_tpl<IS_SPLIT, REGS>(blob[56, 8] kv_view,

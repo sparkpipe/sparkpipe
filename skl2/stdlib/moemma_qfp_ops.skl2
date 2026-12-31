@@ -1,14 +1,5 @@
 import "stdlib/mem_tile_ops.skl2";
 import "stdlib/moemma_util_ops.skl2";
-@export macro moemma_fp_dec(w, d_out) {
-    reg u32x4 sw_ = w;
-    put_quad(cvt_e4m3x4_f32x4(sw_.x), cvt_e4m3x4_f32x4(sw_.y), cvt_e4m3x4_f32x4(sw_.z), cvt_e4m3x4_f32x4(sw_.w),
-        d_out);
-}
-@export macro moemma_fp_dot_dec(d_in, alo, ahi, out_dot) {
-    out_dot = 0.0f;
-    fp8_e4m3_dot16_dec_acc(out_dot, 1.0f, d_in[0], d_in[1], d_in[2], d_in[3], alo, ahi);
-}
 @export macro moemma_ling_clamp(g_in, u_in, lw, flags, out_v) {
     reg f32 sg_ = 0.0f;
     silu_exact_f32(bf16_lo(f32_to_bf16(g_in)), sg_);
@@ -50,7 +41,7 @@ macro moemma_fp_b_mma(CFG, w01, sc, a_reg, part) {
             bf_ = pack_u32x2(hmul2_bf16(bf_.x, sp_), hmul2_bf16(bf_.y, sp_));
         }
         unroll (i_ = 0..CFG >> 4 & 15) {
-            part[i_ * (CFG & 15) + j_] = hmma16816_bf16(a_reg[i_], bf_, part[i_ * (CFG & 15) + j_]);
+            mma_acc(a_reg[i_], bf_, part[i_ * (CFG & 15) + j_]);
         }
     }
 }
@@ -98,15 +89,6 @@ macro moemma_fp_ks_dual(CFG, crd, sc01, acc0, acc1) {
         moemma_fp_b_mma(CFG >> 17 & 256 | (CFG >> 20 & 15) << 4 | CFG >> 16 & 15, w01_, sc01, a_reg_, acc0);
     }
 }
-macro moemma_fp_load_s01(sc_p, crd, j_off, s01) {
-    seed_pair(0.0f, 0.0f, s01);
-    if (crd[5] + j_off < crd[6]) {
-        read_real(sc_p, j_off * crd[7] + crd[8], s01.x);
-    }
-    if (crd[5] + j_off + 1 < crd[6]) {
-        read_real(sc_p, (j_off + 1) * crd[7] + crd[8], s01.y);
-    }
-}
 macro moemma_fp_scale_chunk(CFG, sc_p, crd, acc) {
     reg f32x4 pa_[(CFG >> 20 & 15) * (CFG >> 12 & 15)];
     moemma_zero_vec((CFG >> 20 & 15) * (CFG >> 12 & 15), pa_);
@@ -120,13 +102,19 @@ macro moemma_fp_scale_chunk(CFG, sc_p, crd, acc) {
         moemma_fp_ks_step((CFG >> 20 & 15) << 20 | (CFG >> 12 & 15) << 16 | (CFG & 255) << 8, kc_, dmy_, pa_, pa_);
     }
     unroll (j_ = 0..CFG >> 12 & 15) {
-        reg f32x2 s01_;
-        moemma_fp_load_s01(sc_p, crd, j_ << 3, s01_);
+        reg f32 s01_0 = 0.0f;
+        reg f32 s01_1 = 0.0f;
+        if (crd[5] + (j_ << 3) < crd[6]) {
+            read_real(sc_p, (j_ << 3) * crd[7] + crd[8], s01_0);
+        }
+        if (crd[5] + (j_ << 3) + 1 < crd[6]) {
+            read_real(sc_p, ((j_ << 3) + 1) * crd[7] + crd[8], s01_1);
+        }
         unroll (i_ = 0..CFG >> 20 & 15) {
             reg f32x4 pv_ = pa_[i_ * (CFG >> 12 & 15) + j_];
             reg f32x4 av_ = acc[((CFG >> 16 & 15) + i_) * (CFG >> 12 & 15) + j_];
-            acc[((CFG >> 16 & 15) + i_) * (CFG >> 12 & 15) + j_] = pack_f32x4(fma(pv_.x, s01_.x, av_.x),
-                fma(pv_.y, s01_.y, av_.y), fma(pv_.z, s01_.x, av_.z), fma(pv_.w, s01_.y, av_.w));
+            acc[((CFG >> 16 & 15) + i_) * (CFG >> 12 & 15) + j_] = pack_f32x4(fma(pv_.x, s01_0, av_.x),
+                fma(pv_.y, s01_1, av_.y), fma(pv_.z, s01_0, av_.z), fma(pv_.w, s01_1, av_.w));
         }
     }
 }
@@ -298,7 +286,7 @@ macro moemma_fp_up_tile(CFG, ptrs, crd, acc_a, acc_b) {
             reg u32 pr = tv[1] + (tid >> 4) + (q << 4);
             crd[15 + q] = 0;
             if (pr < tv[2]) {
-                crd[15 + q] = ldg32_persist(ptr_add(route_src, pr, 4));
+                pull_word(route_src, pr, crd[15 + q]);
                 crd[14] |= 1 << q;
             }
         }

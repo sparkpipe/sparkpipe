@@ -394,7 +394,7 @@ macro moemma_cell_skinny_loop(BATCH, ptrs, srow, crd, acc) {
         unroll (r = 0..BATCH) {
             reg u32 sr_ = 0;
             if (r < cnt) {
-                sr_ = ldg32_persist(ptr_add(route_source_token, first + r, 4));
+                pull_word(route_source_token, first + r, sr_);
             }
             srow[r] = shfl_idx(sr_, 0);
         }
@@ -420,8 +420,7 @@ macro moemma_cell_skinny_loop(BATCH, ptrs, srow, crd, acc) {
                     if (half == 0) {
                         reg f32 ov = 0.0f;
                         situ_exact_f32(bf16_lo(bf), bf16_lo(other), beta, lin_beta, ov);
-                        stg16(ptr_add(ptr_add(output_bf16, first + r, out_dim << 1), (nb << 4) + sub, 2),
-                            f32_to_bf16(ov));
+                        write_tile(output_bf16, first + r, out_dim << 1, (nb << 4) + sub, ov);
                     }
                 }
             }

@@ -139,7 +139,7 @@ macro moemma_mimo_multi_pair(IS_W13, ptrs, srow, crd) {
                 if constexpr (IS_W13 >= 1) {
                     sr_r = 0;
                     if (r < cnt && rows > 1) {
-                        sr_r = ldg32_persist(ptr_add(route_source_token, r0 + r, 4));
+                        pull_word(route_source_token, r0 + r, sr_r);
                     }
                 }
                 srow[r] = shfl_idx(sr_r, 0);
@@ -294,8 +294,8 @@ macro moemma_mimo_dec_sg(CFG, sc13, crd, b0_lh, b1_lh) {
 }
 macro moemma_mimo_mma_row(NF, i_off, a01, b_lh, acc) {
     unroll (j = 0..NF) {
-        acc[i_off + j] = hmma16816_bf16(a01[0], b_lh[j * 2], acc[i_off + j]);
-        acc[i_off + j] = hmma16816_bf16(a01[1], b_lh[j * 2 + 1], acc[i_off + j]);
+        mma_acc(a01[0], b_lh[j * 2], acc[i_off + j]);
+        mma_acc(a01[1], b_lh[j * 2 + 1], acc[i_off + j]);
     }
 }
 macro moemma_mimo_k_body(CFG, sc13, crd, acc0, acc1) {

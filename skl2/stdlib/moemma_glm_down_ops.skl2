@@ -62,25 +62,6 @@ macro moemma_glm_nvfp_tile(CFG, ptrs, crd, ka) {
     moemma_store_tile(3 << 16 | (CFG & 15) << 8 | 1, ptrs[4], pack_u32x4(crd[1] + (lane_id() >> 2), crd[2],
         crd[3] + (warp_id() << 3) + ((lane_id() & 3) << 1), 128), acc1, acc0);
 }
-macro moemma_glm_nvfp_wide(CFG, ptrs, dim_0, dim_1) {
-    acqbulk();
-    ureg u32 total_tiles = ldg32_persist(ptr_add(ptrs[6], dim_1, 4));
-    reg u32 ka[24];
-    moemma_glm_nvfp_smem(0, 4, pack_u32x4(tid_x(), warp_id(), lane_id(), 0), ka);
-    ptrs[5] = ptr_add(ptrs[1], dim_1, 4);
-    for (ureg u32 tile = ctaid_x(); tile < total_tiles; tile += grid_x()) {
-        reg u32 tv[4];
-        moemma_tile_lookup(CFG & 31, ptrs[7], ptrs[6], pack_u32x4(dim_1, tile, 2, 0), tv);
-        ureg u32 crd[5];
-        put_quad(shfl_idx(tv[0], 0), shfl_idx(tv[1], 0), shfl_idx(tv[2], 0), shfl_idx(tv[3], 0) << 6, crd);
-        crd[4] = dim_0;
-        moemma_glm_nvfp_tile((CFG >> 8 & 15) << 4 | 4, ptrs, crd, ka);
-        if (tile + grid_x() < total_tiles) {
-            barrier();
-        }
-    }
-    preexit();
-}
 @pdl @concept(moe) @export template kernel[MMOE_BLK256, REGS] moemma_glm_nvfp_up_tpl<MAX_M_TILES, STAGES,
     M_SHIFT, REGS>(global u8* w1, global f32* s1, global u32* act, global u32* group_row_offset,
         global u32* tile_prefix, global u32* route_src, global u32* out_ptr, u32 hidden_in, u32 experts_in) {
@@ -90,7 +71,25 @@ macro moemma_glm_nvfp_wide(CFG, ptrs, dim_0, dim_1) {
     ptrs[6] = tile_prefix;
     ptrs[7] = group_row_offset;
     if constexpr (MAX_M_TILES == 4) {
-        moemma_glm_nvfp_wide(STAGES << 8 | M_SHIFT, ptrs, hidden_in, experts_in);
+        acqbulk();
+        ureg u32 total_tiles_a = ldg32_persist(ptr_add(ptrs[6], experts_in, 4));
+        reg u32 ka_a[24];
+        moemma_glm_nvfp_smem(0, 4, pack_u32x4(tid_x(), warp_id(), lane_id(), 0), ka_a);
+        ptrs[5] = ptr_add(ptrs[1], experts_in, 4);
+        for (ureg u32 tile_a = ctaid_x(); tile_a < total_tiles_a; tile_a += grid_x()) {
+            reg u32 tv_a[4];
+            moemma_tile_lookup((STAGES << 8 | M_SHIFT) & 31, ptrs[7], ptrs[6], pack_u32x4(experts_in, tile_a, 2,
+                0), tv_a);
+            ureg u32 crd_a[5];
+            put_quad(shfl_idx(tv_a[0], 0), shfl_idx(tv_a[1], 0), shfl_idx(tv_a[2], 0), shfl_idx(tv_a[3], 0) << 6,
+                crd_a);
+            crd_a[4] = hidden_in;
+            moemma_glm_nvfp_tile(((STAGES << 8 | M_SHIFT) >> 8 & 15) << 4 | 4, ptrs, crd_a, ka_a);
+            if (tile_a + grid_x() < total_tiles_a) {
+                barrier();
+            }
+        }
+        preexit();
         return;
     }
     acqbulk();
@@ -132,12 +131,6 @@ macro moemma_glm_nvfp_store(M, out_bf16, crd, acc0, acc1) {
         }
     }
 }
-macro moemma_glm_load_sc(sc_base, r0, r1, sc_out) {
-    reg u64 b0 = ptr_add(sc_base, r0 << 3, 1);
-    reg u64 b1 = ptr_add(sc_base, r1 << 3, 1);
-    put_quad(ldg32_persist(b0), ldg32_persist(ptr_add(b0, 1, 4)), ldg32_persist(b1), ldg32_persist(ptr_add(b1, 1,
-        4)), sc_out);
-}
 @pdl @concept(moe) @export template kernel[MMOE_BLK256, REGS] moemma_glm_nvfp_down_tpl<MAX_M_TILES, M_SHIFT,
     REGS>(global u8* exp_w2, global f32* exp_s2, global u32* inter_in, global u32* group_row_offset,
         global u32* tile_prefix, global u32* out_bf16, u32 col_offset, u32 n_tiles_slice, u32 stream_store,
@@ -148,9 +141,8 @@ macro moemma_glm_load_sc(sc_base, r0, r1, sc_out) {
         preexit();
         return;
     }
-    reg u32 tid = tid_x();
     reg u32 ka[2 * MAX_M_TILES + 16];
-    moemma_glm_nvfp_smem(1, MAX_M_TILES, pack_u32x4(tid, warp_id(), lane_id(), 0), ka);
+    moemma_glm_nvfp_smem(1, MAX_M_TILES, pack_u32x4(tid_x(), warp_id(), lane_id(), 0), ka);
     reg u32 st_bytes = MAX_M_TILES * 4096 + 8192;
     reg u64 sc_base = ptr_add(exp_s2, experts_in, 4);
     reg u32 ctv[4];
@@ -160,7 +152,7 @@ macro moemma_glm_load_sc(sc_base, r0, r1, sc_out) {
     ip[0] = exp_w2;
     ip[1] = inter_in;
     reg u32 ic[7];
-    moemma_pack_down_ic(ctv, pack_u32x2(hidden_in, col_offset), pack_u32x2(0, tid), ic);
+    moemma_pack_down_ic(ctv, pack_u32x2(hidden_in, col_offset), pack_u32x2(0, tid_x()), ic);
     moemma_glm_nvfp_issue(MAX_M_TILES, ip, ic, ka);
     reg u32 ntv[4];
     unroll (k_ = 0..4) {
@@ -187,8 +179,12 @@ macro moemma_glm_load_sc(sc_base, r0, r1, sc_out) {
     for (u32 tile = ctaid_x(); tile < total_tiles; tile += grid_x()) {
         reg f32 g0 = u32_as_f32(ldg32_persist(ptr_add(exp_s2, ctv[0], 4)));
         reg u32 cb = ctv[0] * hidden_in + col_offset + (ctv[3] << 7);
-        reg u32 sc_w[4];
-        moemma_glm_load_sc(sc_base, cb + ka[2 * MAX_M_TILES + 14], cb + ka[2 * MAX_M_TILES + 15], sc_w);
+        reg u64 b0 = ptr_add(sc_base, cb + ka[2 * MAX_M_TILES + 14] << 3, 1);
+        reg u64 b1 = ptr_add(sc_base, cb + ka[2 * MAX_M_TILES + 15] << 3, 1);
+        reg u32 sc_w_0 = ldg32_persist(b0);
+        reg u32 sc_w_1 = ldg32_persist(ptr_add(b0, 1, 4));
+        reg u32 sc_w_2 = ldg32_persist(b1);
+        reg u32 sc_w_3 = ldg32_persist(ptr_add(b1, 1, 4));
         if (tile + grid_x() < total_tiles) {
             depbar_le(1);
         }
@@ -201,11 +197,11 @@ macro moemma_glm_load_sc(sc_base, r0, r1, sc_out) {
         moemma_zero_vec(MAX_M_TILES, acc0);
         moemma_zero_vec(MAX_M_TILES, acc1);
         ia[MAX_M_TILES] = cur_off;
-        ia[MAX_M_TILES + 5] = sc_w[0];
-        ia[MAX_M_TILES + 6] = sc_w[2];
+        ia[MAX_M_TILES + 5] = sc_w_0;
+        ia[MAX_M_TILES + 6] = sc_w_2;
         moemma_nvfp_half(MAX_M_TILES << 4 | 0, ia, pack_f32x4(g0, g0, 0.0f, 0.0f), acc0, acc1);
-        ia[MAX_M_TILES + 5] = sc_w[1];
-        ia[MAX_M_TILES + 6] = sc_w[3];
+        ia[MAX_M_TILES + 5] = sc_w_1;
+        ia[MAX_M_TILES + 6] = sc_w_3;
         moemma_nvfp_half(MAX_M_TILES << 4 | 2, ia, pack_f32x4(g0, g0, 0.0f, 0.0f), acc0, acc1);
         moemma_glm_nvfp_store(MAX_M_TILES, out_bf16, pack_u32x4(ctv[1], ctv[2], ctv[3], n_tiles_slice << 2
             | stream_store & 3), acc0, acc1);

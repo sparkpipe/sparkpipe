@@ -360,37 +360,6 @@ macro moemma_bf_run_tile(CFG, ptrs, dim) {
             CFG, ptrs, dim);
     }
 }
-macro moemma_qwen_prefix_init(CFG, prefix, group_row_offset, n_tiles, groups) {
-    reg u32 td = tid_x();
-    if (td < 32) {
-        reg u32 per_l = groups + 31 >> 5;
-        reg u32 own = 0;
-        for (u32 gi = 0; gi < per_l; gi += 1) {
-            reg u32 g0 = td * per_l + gi;
-            reg u32 c0 = 0;
-            if (g0 < groups) {
-                moemma_qwen_tiles(CFG, group_row_offset, n_tiles, g0, c0);
-            }
-            own += c0;
-        }
-        reg u32 run = own;
-        warp_prefix_u32(run, td);
-        reg u32 off = run - own;
-        for (u32 gi = 0; gi < per_l; gi += 1) {
-            reg u32 g = td * per_l + gi;
-            reg u32 c0 = 0;
-            if (g < groups) {
-                sts32(prefix, g, off);
-                moemma_qwen_tiles(CFG, group_row_offset, n_tiles, g, c0);
-                off += c0;
-            }
-        }
-        if (td == 31) {
-            sts32(prefix, groups, run);
-        }
-    }
-    barrier();
-}
 @pdl @concept(moe) @export template kernel[THREADS, REGS] moemma_qwen_bf_tpl<FUSED, TILE_M, TILE_N, THREADS,
     WARPS_M, STAGES, USE_PREFIX, M_SHIFT, REGS>(global u32* w_gate, if (FUSED == 1) global u32* w_up,
         global u32* act, if (FUSED == 1) global f32* packed_weight, global u32* group_row_offset,
@@ -400,15 +369,38 @@ macro moemma_qwen_prefix_init(CFG, prefix, group_row_offset, n_tiles, groups) {
         shared u32 prefix[257];
     }
     acqbulk();
-    reg u32 tid = tid_x();
-    reg u32 wid = warp_id();
-    reg u32 lane = lane_id();
-    reg u32 wm_r0 = (wid >> 2) * (TILE_M >> (WARPS_M >> 1));
-    reg u32 wn_n0 = (wid & 3) * (TILE_N >> 2);
     reg u32 n_tiles = n_dim + TILE_N - 1 >> 6 + (TILE_N >> 7);
     reg u32 total_tiles = 0;
     if constexpr (USE_PREFIX == 1) {
-        moemma_qwen_prefix_init(TILE_M << 8 | M_SHIFT, prefix, group_row_offset, n_tiles, groups);
+        reg u32 td = tid_x();
+        if (td < 32) {
+            reg u32 per_l = groups + 31 >> 5;
+            reg u32 own = 0;
+            for (u32 gi = 0; gi < per_l; gi += 1) {
+                reg u32 g0 = td * per_l + gi;
+                reg u32 c0_a = 0;
+                if (g0 < groups) {
+                    moemma_qwen_tiles(TILE_M << 8 | M_SHIFT, group_row_offset, n_tiles, g0, c0_a);
+                }
+                own += c0_a;
+            }
+            reg u32 run = own;
+            warp_prefix_u32(run, td);
+            reg u32 off_a = run - own;
+            for (u32 gi = 0; gi < per_l; gi += 1) {
+                reg u32 g_a = td * per_l + gi;
+                reg u32 c0_a = 0;
+                if (g_a < groups) {
+                    sts32(prefix, g_a, off_a);
+                    moemma_qwen_tiles(TILE_M << 8 | M_SHIFT, group_row_offset, n_tiles, g_a, c0_a);
+                    off_a += c0_a;
+                }
+            }
+            if (td == 31) {
+                sts32(prefix, groups, run);
+            }
+        }
+        barrier();
         total_tiles = lds32(prefix, groups);
     }
     else {
@@ -430,9 +422,9 @@ macro moemma_qwen_prefix_init(CFG, prefix, group_row_offset, n_tiles, groups) {
     reg u32 dim[12];
     dim[4] = k_dim;
     dim[5] = n_dim;
-    dim[6] = tid;
-    dim[9] = lane;
-    dim[10] = wm_r0 << 16 | wn_n0;
+    dim[6] = tid_x();
+    dim[9] = lane_id();
+    dim[10] = (warp_id() >> 2) * (TILE_M >> (WARPS_M >> 1)) << 16 | (warp_id() & 3) * (TILE_N >> 2);
     dim[11] = smem_base(smem);
     for (u32 tile = ctaid_x(); tile < total_tiles; tile += grid_x()) {
         reg u32 tv[4];

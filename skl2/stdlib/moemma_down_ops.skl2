@@ -57,8 +57,8 @@ macro moemma_bf_ping_ks(MF, NF, off_ab, acc) {
                 bn_ = ldsm_x4(off_ab.x + (off_ab.z + (jh_ + 1 << 11) ^ off_ab.w << 5));
             }
             unroll (i_ = 0..MF) {
-                acc[i_ * NF + jh_ * 2] = hmma16816_bf16(a_reg_[i_], lo_u32x2(bc_), acc[i_ * NF + jh_ * 2]);
-                acc[i_ * NF + jh_ * 2 + 1] = hmma16816_bf16(a_reg_[i_], hi_u32x2(bc_), acc[i_ * NF + jh_ * 2 + 1]);
+                mma_acc(a_reg_[i_], lo_u32x2(bc_), acc[i_ * NF + jh_ * 2]);
+                mma_hi(a_reg_[i_], bc_, acc[i_ * NF + jh_ * 2 + 1]);
             }
         }
         else {
@@ -66,30 +66,9 @@ macro moemma_bf_ping_ks(MF, NF, off_ab, acc) {
                 bc_ = ldsm_x4(off_ab.x + (off_ab.z + (jh_ + 1 << 11) ^ off_ab.w << 5));
             }
             unroll (i_ = 0..MF) {
-                acc[i_ * NF + jh_ * 2] = hmma16816_bf16(a_reg_[i_], lo_u32x2(bn_), acc[i_ * NF + jh_ * 2]);
-                acc[i_ * NF + jh_ * 2 + 1] = hmma16816_bf16(a_reg_[i_], hi_u32x2(bn_), acc[i_ * NF + jh_ * 2 + 1]);
+                mma_acc(a_reg_[i_], lo_u32x2(bn_), acc[i_ * NF + jh_ * 2]);
+                mma_hi(a_reg_[i_], bn_, acc[i_ * NF + jh_ * 2 + 1]);
             }
-        }
-    }
-}
-macro moemma_bf_seq_ks(MF, NF, off_ab, acc) {
-    reg u32x4 a_reg_[MF];
-    unroll (i_ = 0..MF) {
-        a_reg_[i_] = ldsm_x4(off_ab.x + (off_ab.y + (i_ << 11) ^ off_ab.w << 5));
-    }
-    reg u32x4 bc_ = ldsm_x4(off_ab.x + (off_ab.z ^ off_ab.w << 5));
-    unroll (jh_ = 0..NF / 2) {
-        reg u32x4 bn_;
-        zero_uvec(bn_);
-        if constexpr (jh_ + 1 < NF / 2) {
-            bn_ = ldsm_x4(off_ab.x + (off_ab.z + (jh_ + 1 << 11) ^ off_ab.w << 5));
-        }
-        unroll (i_ = 0..MF) {
-            acc[i_ * NF + jh_ * 2] = hmma16816_bf16(a_reg_[i_], lo_u32x2(bc_), acc[i_ * NF + jh_ * 2]);
-            acc[i_ * NF + jh_ * 2 + 1] = hmma16816_bf16(a_reg_[i_], hi_u32x2(bc_), acc[i_ * NF + jh_ * 2 + 1]);
-        }
-        if constexpr (jh_ + 1 < NF / 2) {
-            bc_ = bn_;
         }
     }
 }
@@ -104,7 +83,7 @@ macro moemma_bf_seq_ks(MF, NF, off_ab, acc) {
             moemma_bf_ping_ks(CFG >> 12 & 15, CFG >> 8 & 15, pack_u32x4(crd.w, a_off0_, b_off0_, ks_), acc);
         }
         else {
-            moemma_bf_seq_ks(CFG >> 12 & 15, CFG >> 8 & 15, pack_u32x4(crd.w, a_off0_, b_off0_, ks_), acc);
+            moemma_bf_ping_ks(CFG >> 12 & 15, CFG >> 8 & 15, pack_u32x4(crd.w, a_off0_, b_off0_, ks_), acc);
         }
     }
 }
@@ -125,8 +104,7 @@ macro moemma_fp_wide_ks(CFG, off_w, acc) {
             reg u32x2 bf_ = cvt_e4m3x4_bf16x4(off_w[4] == 0 ? prmt_i(w0_[j_], w1_[j_], 0x5410) : prmt_i(w0_[j_],
                 w1_[j_], 0x7632));
             unroll (i_ = 0..CFG >> 4 & 15) {
-                acc[i_ * (CFG & 15) + blk_ * 4 + j_] = hmma16816_bf16(a_reg_[i_], bf_, acc[i_ * (CFG & 15)
-                    + blk_ * 4 + j_]);
+                mma_acc(a_reg_[i_], bf_, acc[i_ * (CFG & 15) + blk_ * 4 + j_]);
             }
         }
     }

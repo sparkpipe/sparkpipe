@@ -3,63 +3,6 @@ import "stdlib/mma.skl2";
 import "stdlib/rq_quant_ops.skl2";
 import "stdlib/mem_tile_ops.skl2";
 import "stdlib/idx_radix_ops.skl2";
-macro idx_q_rope_smem(s_q, qcfg_0, qcfg_2, fcfg, out_v) {
-    reg u32 lane = lane_id();
-    reg u32 rbase = warp_id() << 6;
-    if (lane < qcfg_0 && lane < qcfg_2 >> 3) {
-        unroll (k = 0..4) {
-            sts32(s_q, rbase + (lane << 3) + k * 2, out_v[k] & 0xFFFF);
-            sts32(s_q, rbase + (lane << 3) + k * 2 + 1, out_v[k] >> 16);
-        }
-    }
-    rbase = shfl_idx(rbase, 0);
-    reg u32 half = qcfg_2 >> 1;
-    if (lane < half) {
-        reg f32 angle = fcfg[0] * exp2_ftz(u32_to_f32(lane) * fcfg[1]);
-        reg f32 sv = 0.0f;
-        reg f32 cv = 0.0f;
-        sincos_pos_f32(angle, sv, cv);
-        reg f32 a = bf16_lo(lds32(s_q, rbase + lane));
-        reg f32 b = bf16_lo(lds32(s_q, rbase + half + lane));
-        sts32(s_q, rbase + lane, f32_to_bf16(a * cv - b * sv));
-        sts32(s_q, rbase + half + lane, f32_to_bf16(a * sv + b * cv));
-    }
-    rbase = shfl_idx(rbase, 0);
-    if (lane < qcfg_2 >> 3) {
-        unroll (k = 0..4) {
-            out_v[k] = pack_u16x2(lds32(s_q, rbase + (lane << 3) + k * 2), lds32(s_q, rbase + (lane << 3) + k
-                * 2 + 1));
-        }
-    }
-}
-macro idx_q_prep_head(qptrs, s_q, qcfg, fcfg, out_v) {
-    reg f32 sq = 0.0f;
-    reg u32x4 v;
-    zero_uvec(v);
-    if (lane_id() < qcfg.x) {
-        stream_vec(qptrs[0], warp_id() * qcfg.x + lane_id(), v);
-        unroll (k = 0..4) {
-            reg f32 x0 = bf16_lo(v[k]);
-            reg f32 x1 = bf16_hi(v[k]);
-            sq = fma(x0, x0, sq);
-            sq = fma(x1, x1, sq);
-        }
-    }
-    warp_sum_down(sq);
-    reg f32 scale = 0.0f;
-    rsqrt_exact_div(shfl_idx(sq, 0), u32_to_f32(qcfg.y), fcfg.z, scale);
-    zero_uvec(out_v);
-    if (lane_id() < qcfg.x) {
-        reg u32x4 wlo = ldg128_persist(ptr_add(qptrs[1], lane_id() << 3, 4));
-        reg u32x4 whi = ldg128_persist(ptr_add(qptrs[1], (lane_id() << 3) + 4, 4));
-        rq_set_quad(out_v, pack_bf16x2(bf16_lo(v.x) * scale * u32_as_f32(wlo.x), bf16_hi(v.x) * scale
-            * u32_as_f32(wlo.y)), pack_bf16x2(bf16_lo(v.y) * scale * u32_as_f32(wlo.z), bf16_hi(v.y) * scale
-                * u32_as_f32(wlo.w)), pack_bf16x2(bf16_lo(v.z) * scale * u32_as_f32(whi.x), bf16_hi(v.z)
-                    * scale * u32_as_f32(whi.y)), pack_bf16x2(bf16_lo(v.w) * scale * u32_as_f32(whi.z),
-                        bf16_hi(v.w) * scale * u32_as_f32(whi.w)));
-    }
-    idx_q_rope_smem(s_q, qcfg.x, qcfg.z, fcfg, out_v);
-}
 @pdl @concept(norm_rope) template kernel[THREADS, REGS] index_q_prep_tpl<THREADS, Q_ONLY,
     REGS>(global u32* index_qk, global f32* q_norm, global u32* positions, global u32* seq_of_row,
         global u32* ctx_len, global u32* index_query, global u32* index_key, u32 rows, u32 h_dim, u32 d_dim,
@@ -87,15 +30,65 @@ macro idx_q_prep_head(qptrs, s_q, qcfg, fcfg, out_v) {
                 return;
             }
         }
-        reg u64 qptrs[2];
-        seed_pair(src_row, q_norm, qptrs);
+        reg u64 qptrs_0 = src_row;
         reg u32x4 qcfg;
         skinny_set_cr3(qcfg, d_v, d_dim, rope_dim);
-        reg f32x4 fcfg;
-        seed_trio(u32_to_f32(ldg32_persist(ptr_add(positions, row, 4))), inv_log2_step, eps, fcfg);
+        reg f32 fcfg_0 = u32_to_f32(ldg32_persist(ptr_add(positions, row, 4)));
+        reg f32 fcfg_2 = eps;
         reg u32x4 normed;
         zero_uvec(normed);
-        idx_q_prep_head(qptrs, s_q, qcfg, fcfg, normed);
+        reg f32 sq = 0.0f;
+        reg u32x4 v;
+        zero_uvec(v);
+        if (lane_id() < qcfg.x) {
+            stream_vec(qptrs_0, warp_id() * qcfg.x + lane_id(), v);
+            unroll (k = 0..4) {
+                reg f32 x0 = bf16_lo(v[k]);
+                reg f32 x1 = bf16_hi(v[k]);
+                sq = fma(x0, x0, sq);
+                sq = fma(x1, x1, sq);
+            }
+        }
+        warp_sum_down(sq);
+        reg f32 scale = 0.0f;
+        rsqrt_exact_div(shfl_idx(sq, 0), u32_to_f32(qcfg.y), fcfg_2, scale);
+        zero_uvec(normed);
+        if (lane_id() < qcfg.x) {
+            reg u32x4 wlo = ldg128_persist(ptr_add(q_norm, lane_id() << 3, 4));
+            reg u32x4 whi = ldg128_persist(ptr_add(q_norm, (lane_id() << 3) + 4, 4));
+            rq_set_quad(normed, pack_bf16x2(bf16_lo(v.x) * scale * u32_as_f32(wlo.x), bf16_hi(v.x) * scale
+                * u32_as_f32(wlo.y)), pack_bf16x2(bf16_lo(v.y) * scale * u32_as_f32(wlo.z), bf16_hi(v.y)
+                    * scale * u32_as_f32(wlo.w)), pack_bf16x2(bf16_lo(v.z) * scale * u32_as_f32(whi.x),
+                        bf16_hi(v.z) * scale * u32_as_f32(whi.y)), pack_bf16x2(bf16_lo(v.w) * scale
+                            * u32_as_f32(whi.z), bf16_hi(v.w) * scale * u32_as_f32(whi.w)));
+        }
+        reg u32 lane_a = lane_id();
+        reg u32 rbase = warp_id() << 6;
+        if (lane_a < qcfg.x && lane_a < qcfg.z >> 3) {
+            unroll (k_a = 0..4) {
+                sts32(s_q, rbase + (lane_a << 3) + k_a * 2, normed[k_a] & 0xFFFF);
+                sts32(s_q, rbase + (lane_a << 3) + k_a * 2 + 1, normed[k_a] >> 16);
+            }
+        }
+        rbase = shfl_idx(rbase, 0);
+        reg u32 half = qcfg.z >> 1;
+        if (lane_a < half) {
+            reg f32 angle = fcfg_0 * exp2_ftz(u32_to_f32(lane_a) * inv_log2_step);
+            reg f32 sv = 0.0f;
+            reg f32 cv = 0.0f;
+            sincos_pos_f32(angle, sv, cv);
+            reg f32 a = bf16_lo(lds32(s_q, rbase + lane_a));
+            reg f32 b = bf16_lo(lds32(s_q, rbase + half + lane_a));
+            sts32(s_q, rbase + lane_a, f32_to_bf16(a * cv - b * sv));
+            sts32(s_q, rbase + half + lane_a, f32_to_bf16(a * sv + b * cv));
+        }
+        rbase = shfl_idx(rbase, 0);
+        if (lane_a < qcfg.z >> 3) {
+            unroll (k_a = 0..4) {
+                normed[k_a] = pack_u16x2(lds32(s_q, rbase + (lane_a << 3) + k_a * 2), lds32(s_q, rbase
+                    + (lane_a << 3) + k_a * 2 + 1));
+            }
+        }
         if (lane < d_v) {
             emit_vec(index_query, (row * h_dim + warp_id()) * d_v + lane, normed);
         }
@@ -192,7 +185,7 @@ macro idx_q_prep_head(qptrs, s_q, qcfg, fcfg, out_v) {
         reg f32 pv = lds32(s_normed, d < half ? d + half : d - half);
         out_v = fma(nv, cv, (d < half ? 0.0f - pv : pv) * sv);
     }
-    stg16(ptr_add(slot, d, 2), f32_to_bf16(out_v));
+    cast_half(slot, d, out_v);
     preexit();
 }
 @pdl @concept(stage_mem) template kernel[IDX_BLK128, 64] idx_tail_tpl<M>(global u32* raw, global u32* tail,

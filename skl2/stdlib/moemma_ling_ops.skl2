@@ -1,19 +1,6 @@
 import "stdlib/mem_tile_ops.skl2";
 import "stdlib/moemma_qfp_ops.skl2";
 import "stdlib/moemma_cell_ops.skl2";
-macro moemma_ling_store_pair(out_buf, crd, gu, lw) {
-    reg f32 v0 = 0.0f;
-    moemma_ling_clamp(gu.x, gu.y, lw, crd[4], v0);
-    reg u64 dst = ptr_add(out_buf, crd[0] * crd[1] + crd[2], 2);
-    if (crd[3]) {
-        reg f32 v1 = 0.0f;
-        moemma_ling_clamp(gu.z, gu.w, lw, crd[4], v1);
-        stg32(dst, pack_bf16x2(v0, v1));
-    }
-    else {
-        stg16(dst, f32_to_bf16(v0));
-    }
-}
 @pdl @concept(moe) @export template kernel[MMOE_BLK256, 40] moemma_ling_packed_tpl<TAG>(global u32* w1,
     global u32* w3, global u32* act, global f32* packed_weight, global u32* packed_expert, global u32* route_src,
         global u32* group_row_offset, global u16* output, u32 k_dim, u32 n_dim, u32 local_experts, u32 flags,
@@ -27,7 +14,6 @@ macro moemma_ling_store_pair(out_buf, crd, gu, lw) {
     ureg u32 exp = ldg32_persist(ptr_add(packed_expert, pr, 4));
     ureg u32 sr = ldg32_persist(ptr_add(route_src, pr, 4));
     ureg u32 chunks = k_dim >> 3;
-    reg u32 sub = lane_id();
     ureg u32 col0 = (ctaid_x() << 3) + warp_id() << 1;
     if (col0 < n_dim) {
         ureg u32 has1 = col0 + 1 < n_dim ? 1 : 0;
@@ -40,7 +26,7 @@ macro moemma_ling_store_pair(out_buf, crd, gu, lw) {
         reg f32 u0 = 0.0f;
         reg f32 g1 = 0.0f;
         reg f32 u1 = 0.0f;
-        for (u32 c = sub; c < chunks; c += 32) {
+        for (u32 c = lane_id(); c < chunks; c += 32) {
             reg u32x4 va = ldg128_persist(ptr_add(ar, c, 16));
             reg u32x4 vw = ldg128_stream(ptr_add(w10, c, 16));
             bf16_dot8_regs(g0, vw, va);
@@ -55,13 +41,21 @@ macro moemma_ling_store_pair(out_buf, crd, gu, lw) {
         u0 = warp_sum(u0);
         g1 = warp_sum(g1);
         u1 = warp_sum(u1);
-        if (sub == 0) {
+        if (lane_id() == 0) {
             reg f32 wt = 1.0f;
             moemma_ling_row_wt(packed_weight, pr, flags, wt);
-            reg u32 sc[5];
-            put_quad(pr, n_dim, col0, has1, sc);
-            sc[4] = flags;
-            moemma_ling_store_pair(output, sc, pack_f32x4(g0, u0, g1, u1), pack_f32x4(limit, wt, 0.0f, 0.0f));
+            reg u32 sc_4 = flags;
+            reg f32 v0 = 0.0f;
+            moemma_ling_clamp(g0, u0, pack_f32x4(limit, wt, 0.0f, 0.0f), sc_4, v0);
+            reg u64 dst = ptr_add(output, pr * n_dim + col0, 2);
+            if (has1) {
+                reg f32 v1 = 0.0f;
+                moemma_ling_clamp(g1, u1, pack_f32x4(limit, wt, 0.0f, 0.0f), sc_4, v1);
+                stg32(dst, pack_bf16x2(v0, v1));
+            }
+            else {
+                stg16(dst, f32_to_bf16(v0));
+            }
         }
     }
     preexit();
@@ -284,8 +278,8 @@ macro moemma_ling_load_tile(CFG, act, s_src, s_act, crd) {
         reg u32 rr_ = 0;
         reg u32 vv_ = 0;
         u32_divmod(idx_, rem_v_, rr_, vv_);
-        sts128(s_act, rr_ * ((CFG >> 10 & 1) == 1 ? 256 : 128) + (vv_ << 2), ldg128_persist(ptr_add(ptr_add(act,
-            lds32(s_src, rr_), crd[0] << 1), ((CFG >> 10 & 1) == 1 ? crd[2] << 1 : crd[2]) + vv_, 16)));
+        stage_pvec(s_act, rr_ * ((CFG >> 10 & 1) == 1 ? 256 : 128) + (vv_ << 2), ptr_add(act, lds32(s_src, rr_),
+            crd[0] << 1), ((CFG >> 10 & 1) == 1 ? crd[2] << 1 : crd[2]) + vv_);
     }
     barrier();
 }
@@ -364,11 +358,18 @@ macro moemma_ling_load_tile(CFG, act, s_src, s_act, crd) {
                 if (sub == 0 && vc) {
                     reg f32 wt_ = 1.0f;
                     moemma_ling_row_wt(packed_weight, r0 + r_, flags, wt_);
-                    reg u32 sc[5];
-                    put_quad(r0 + r_, n_dim, col0, has1, sc);
-                    sc[4] = flags;
-                    moemma_ling_store_pair(output, sc, pack_f32x4(g0[r_], u0[r_], g1[r_], u1[r_]),
-                        pack_f32x4(limit, wt_, 0.0f, 0.0f));
+                    reg u32 sc_4 = flags;
+                    reg f32 v0 = 0.0f;
+                    moemma_ling_clamp(g0[r_], u0[r_], pack_f32x4(limit, wt_, 0.0f, 0.0f), sc_4, v0);
+                    reg u64 dst = ptr_add(output, (r0 + r_) * n_dim + col0, 2);
+                    if (has1) {
+                        reg f32 v1 = 0.0f;
+                        moemma_ling_clamp(g1[r_], u1[r_], pack_f32x4(limit, wt_, 0.0f, 0.0f), sc_4, v1);
+                        stg32(dst, pack_bf16x2(v0, v1));
+                    }
+                    else {
+                        stg16(dst, f32_to_bf16(v0));
+                    }
                 }
             }
         }
@@ -400,7 +401,7 @@ macro moemma_ling_load_tile(CFG, act, s_src, s_act, crd) {
     for (ureg u32 r0 = eb[1]; r0 < eb[2]; r0 += 4) {
         ureg u32 cnt = eb[2] - r0 < 4 ? eb[2] - r0 : 4;
         for (u32 idx = tid; idx < cnt * act_v; idx += 256) {
-            sts128(s_act, idx << 2, ldg128_persist(ptr_add(expert_act, r0 * act_v + idx, 16)));
+            stage_pvec(s_act, idx << 2, expert_act, r0 * act_v + idx);
         }
         barrier();
         reg f32 a0[4];

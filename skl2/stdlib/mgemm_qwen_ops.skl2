@@ -87,8 +87,8 @@ macro mgemm_base_load(sb, a_ptr, b_ptr, tid, kt_kv) {
 }
 macro mgemm_base_step(sb, lds_v, d0, d1) {
     reg u32x4 fa = ldsm_x4(sb.x + lds_v.x);
-    d0 = hmma16816_bf16(fa, ldsm_x2(sb.y + lds_v.y), d0);
-    d1 = hmma16816_bf16(fa, ldsm_x2(sb.y + lds_v.z), d1);
+    mma_acc(fa, ldsm_x2(sb.y + lds_v.y), d0);
+    mma_acc(fa, ldsm_x2(sb.y + lds_v.z), d1);
 }
 macro mgemm_base_store(OUT_BF, c_ptr, rcn, dv) {
     if constexpr (OUT_BF == 1) {
@@ -159,19 +159,6 @@ macro mgemm_exact_ldg(WM, ptr_e, out_v) {
     else {
         reg u32x4 out_v = ldg128_persist(ptr_e);
     }
-}
-macro mgemm_exact_part(args, bx, out_p, out_df) {
-    reg u32 ps_ = 0;
-    out_df[1] = param_u32(args, 20);
-    unroll (p_ = 1..3) {
-        reg u32 fb_ = param_u32(args, p_ * 24 + 20);
-        if (param_u32(args, 72) > p_ && bx >= fb_) {
-            ps_ = p_;
-            out_df[1] = fb_;
-        }
-    }
-    seed_pair(param_u64(args, ps_ * 24), param_u64(args, ps_ * 24 + 8), out_p);
-    out_df[0] = param_u32(args, ps_ * 24 + 16);
 }
 macro mgemm_exact_dot(acc, wv, ar_ptr, ci) {
     unroll (h_ = 0..2) {
@@ -256,7 +243,17 @@ macro mgemm_exact_kloop(CFG, ch_fch, aw_row, acc_g, acc_u) {
     ud[0] = 0;
     ud[1] = 0;
     if constexpr (IS_SWIGLU == 0) {
-        mgemm_exact_part(args, bx, up, ud);
+        reg u32 ps_ = 0;
+        ud[1] = param_u32(args, 20);
+        unroll (p_ = 1..3) {
+            reg u32 fb_ = param_u32(args, p_ * 24 + 20);
+            if (param_u32(args, 72) > p_ && bx >= fb_) {
+                ps_ = p_;
+                ud[1] = fb_;
+            }
+        }
+        seed_pair(param_u64(args, ps_ * 24), param_u64(args, ps_ * 24 + 8), up);
+        ud[0] = param_u32(args, ps_ * 24 + 16);
         ud[2] = param_u32(args, 88);
         ud[3] = param_u32(args, 92) >> 3;
     }
@@ -507,11 +504,11 @@ macro mgemm_smn_kstep(CFG, st, foffs, acc_g, acc_u) {
         }
         unroll (ii = 0..CFG & 255) {
             reg u32x4 af = ldsm_x4(st + (foffs[ii] ^ ks << 5));
-            acc_g[ii * 2] = hmma16816_bf16(af, lo_u32x2(bg), acc_g[ii * 2]);
-            acc_g[ii * 2 + 1] = hmma16816_bf16(af, hi_u32x2(bg), acc_g[ii * 2 + 1]);
+            mma_acc(af, lo_u32x2(bg), acc_g[ii * 2]);
+            mma_hi(af, bg, acc_g[ii * 2 + 1]);
             if constexpr (CFG >> 8 == 1) {
-                acc_u[ii * 2] = hmma16816_bf16(af, lo_u32x2(bu), acc_u[ii * 2]);
-                acc_u[ii * 2 + 1] = hmma16816_bf16(af, hi_u32x2(bu), acc_u[ii * 2 + 1]);
+                mma_acc(af, lo_u32x2(bu), acc_u[ii * 2]);
+                mma_hi(af, bu, acc_u[ii * 2 + 1]);
             }
         }
     }

@@ -232,12 +232,6 @@ macro idx_radix_select(IS_GATH, src, scfg, w_hist, hs_sm) {
 macro idx_radix_read_rs(hs_sm, out_rs) {
     put_quad(lds32(hs_sm, 261), lds32(hs_sm, 260), lds32(hs_sm, 256), lds32(hs_sm, 262), out_rs);
 }
-macro idx_radix_local(src, n_cnt, k_cnt, w_hist, hs_sm) {
-    reg u32x8 scfg;
-    rq_set_quad(scfg, 0, 0, n_cnt, n_cnt);
-    scfg[4] = k_cnt;
-    idx_radix_select(0, src, scfg, w_hist, hs_sm);
-}
 macro idx_sel_pred(key, pos, rs, out_sel) {
     out_sel = 0;
     if (key > rs[2]) {
@@ -355,7 +349,7 @@ macro idx_dot_relu_score(H_CONST, shared_q, key_ptr, dims, out_sc) {
             reg f32 score = 0.0f;
             idx_dot_relu_score(H_CONST, shared_query, ptr_add(gathered_keys, (rk * max_local + loc) * d_dim, 2),
                 dims, score);
-            stg32(ptr_add(scores, local_row * total_blocks + b, 4), f32_as_u32(score * scale));
+            emit_real(scores, local_row * total_blocks + b, score * scale);
         }
     }
     else {
@@ -403,7 +397,7 @@ macro idx_dot_relu_score(H_CONST, shared_q, key_ptr, dims, out_sc) {
                 stg64(ptr_add(candidates, row * index_blocks + local, 8), pack_u32x2(f32_as_u32(score), gpos));
             }
             else {
-                stg32(ptr_add(scores, mul_wide_u32(row, stride) + local, 4), f32_as_u32(score));
+                emit_real(scores, mul_wide_u32(row, stride) + local, score);
             }
         }
     }
@@ -428,14 +422,16 @@ macro idx_dot_relu_score(H_CONST, shared_q, key_ptr, dims, out_sc) {
         preexit();
         return;
     }
-    reg u32 wid = warp_id();
     reg u32 lane = lane_id();
     reg u64 row_scores = ptr_add(scores, mul_wide_u32(row, stride), 4);
     reg u32x4 rs;
-    idx_radix_local(row_scores, local_cnt, index_blocks, rdx_sm, s_state);
+    reg u32x8 scfg;
+    rq_set_quad(scfg, 0, 0, local_cnt, local_cnt);
+    scfg[4] = index_blocks;
+    idx_radix_select(0, row_scores, scfg, rdx_sm, s_state);
     idx_radix_read_rs(s_state, rs);
     reg u32 slice = local_cnt + 7 >> 3;
-    reg u32 w_beg = wid * slice;
+    reg u32 w_beg = warp_id() * slice;
     reg u32 w_end = w_beg + slice < local_cnt ? w_beg + slice : local_cnt;
     reg u32 wc = 0;
     for (u32 base = w_beg; base < w_end; base += 32) {
@@ -449,11 +445,11 @@ macro idx_dot_relu_score(H_CONST, shared_q, key_ptr, dims, out_sc) {
         wc += popc(ballot(sel != 0));
     }
     if (lane == 0) {
-        sts32(s_wcnt, wid, wc);
+        sts32(s_wcnt, warp_id(), wc);
     }
     barrier();
     reg u32 out_i = 0;
-    for (u32 w = 0; w < wid; w += 1) {
+    for (u32 w = 0; w < warp_id(); w += 1) {
         out_i += lds32(s_wcnt, w);
     }
     for (u32 base = w_beg; base < w_end; base += 32) {
@@ -473,7 +469,7 @@ macro idx_dot_relu_score(H_CONST, shared_q, key_ptr, dims, out_sc) {
             if (sv > u32_as_f32(0xFF800000)) {
                 kv_shard_local_pos(degree, rank, grain, b, gpos);
             }
-            stg32(ptr_add(local_selected, row * index_blocks + out_i + lo_c, 4), b);
+            emit_word(local_selected, row * index_blocks + out_i + lo_c, b);
             stg64(ptr_add(candidates, row * index_blocks + out_i + lo_c, 8), pack_u32x2(f32_as_u32(sv), gpos));
         }
         out_i += popc(m_);
@@ -521,7 +517,6 @@ macro idx_gath_item(gathered, fcfg, rs, idx, out_vlb) {
 }
 macro idx_gath_chunk_fill(gathered, fcfg, rs, rdx_sm) {
     reg u32 tid = tid_x();
-    reg u32 lane = lane_id();
     unroll (w_ = 0..2) {
         sts128(rdx_sm, (w_ << 8) + tid << 2, pack_u32x4(0, 0, 0, 0));
     }
@@ -536,7 +531,7 @@ macro idx_gath_chunk_fill(gathered, fcfg, rs, rdx_sm) {
     icfg.w = we_;
     for (u32 base = wb_; base < we_; base += 32) {
         reg u32x4 vlb;
-        idx_gath_item(gathered, icfg, rs, base + lane, vlb);
+        idx_gath_item(gathered, icfg, rs, base + lane_id(), vlb);
         idx_gath_warp_or(vlb.x, vlb.y, vlb.z, rdx_sm);
     }
     barrier();
@@ -548,15 +543,14 @@ macro idx_gath_chunk_fill(gathered, fcfg, rs, rdx_sm) {
         sts32(rdx_sm, tid, m_);
     }
     barrier();
-    reg u32x4 bnds;
-    rq_set_quad(bnds, fcfg[5], fcfg[6], fcfg[4], fcfg.z);
-    if (tid_x() == 0 && rs.x && rs.y < bnds.w) {
-        reg u32 p_end = bnds.x + bnds.y << 5 < bnds.z ? bnds.x + bnds.y << 5 : bnds.z;
-        for (u32 p = bnds.x << 5; p < p_end; p += 1) {
-            reg u32 lw = (p >> 5) - bnds.x;
+    reg u32 bnds_0 = fcfg[5];
+    if (tid_x() == 0 && rs.x && rs.y < fcfg.z) {
+        reg u32 p_end = bnds_0 + fcfg[6] << 5 < fcfg[4] ? bnds_0 + fcfg[6] << 5 : fcfg[4];
+        for (u32 p = bnds_0 << 5; p < p_end; p += 1) {
+            reg u32 lw = (p >> 5) - bnds_0;
             reg u32 bit = 1 << (p & 31);
             reg u32 cur = lds32(rdx_sm, lw);
-            if (rs.y < bnds.w && (cur & bit) == 0) {
+            if (rs.y < fcfg.z && (cur & bit) == 0) {
                 sts32(rdx_sm, lw, cur | bit);
                 rs.y += 1;
             }
@@ -592,7 +586,10 @@ macro idx_gath_chunk_fill(gathered, fcfg, rs, rdx_sm) {
         }
         reg u64 row_scores = ptr_add(scores, local_row * total_blocks, 4);
         reg u32x4 rs;
-        idx_radix_local(row_scores, blocks, index_blocks, rdx_sm, s_state);
+        reg u32x8 scfg_a;
+        rq_set_quad(scfg_a, 0, 0, blocks, blocks);
+        scfg_a[4] = index_blocks;
+        idx_radix_select(0, row_scores, scfg_a, rdx_sm, s_state);
         idx_radix_read_rs(s_state, rs);
         for (u32 w = tid; w < mask_words; w += IDX_BLK256) {
             reg u32 bits = 0;
@@ -610,7 +607,7 @@ macro idx_gath_chunk_fill(gathered, fcfg, rs, rdx_sm) {
                     }
                 }
             }
-            stg32(ptr_add(row_mask, w, 4), bits);
+            emit_word(row_mask, w, bits);
         }
     }
     else {
@@ -644,7 +641,7 @@ macro idx_gath_chunk_fill(gathered, fcfg, rs, rdx_sm) {
             fcfg[6] = chunk;
             idx_gath_chunk_fill(gathered, fcfg, rs, rdx_sm);
             if (tid < chunk) {
-                stg32(ptr_add(row_mask, w_base + tid, 4), lds32(rdx_sm, tid));
+                emit_word(row_mask, w_base + tid, lds32(rdx_sm, tid));
             }
             barrier();
         }

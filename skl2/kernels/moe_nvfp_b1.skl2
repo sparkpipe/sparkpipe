@@ -109,7 +109,7 @@ macro moe_up_nvfp_loop(desc, exp_i, col0, chunks, gu) {
         gu.y = gu.y * gs3;
         reg f32 y = 0.0f;
         moe_nvfp_act(mode, gu, wt, u32_as_f32(param_u32(desc, 96)), y);
-        stg16(ptr_add(param_u64(desc, 72), route * n_dim + col0, 2), f32_to_bf16(y));
+        cast_half(param_u64(desc, 72), route * n_dim + col0, y);
     }
     preexit();
 }
@@ -178,7 +178,7 @@ macro moe_nvfp_dn_route(desc, exp_i, wt, r, tot) {
         if ((flags & 1) != 0) {
             sum += bf16_lo(ldg16_persist(ptr_add(param_u64(desc, 48), ctaid_x(), 2)));
         }
-        stg16(ptr_add(param_u64(desc, 56), ctaid_x(), 2), f32_to_bf16(sum));
+        cast_half(param_u64(desc, 56), ctaid_x(), sum);
     }
     preexit();
 }
@@ -207,7 +207,7 @@ macro mgu_sub_b(desc, sc_grp, sh_kh, a0, acc) {
         reg u32 ad_ = sh_kh.x + (j_ << 8);
         reg u32x2 b_ = pack_u32x2(0, 0);
         nvfp_w_sub(lds32_addr(ad_), lds32_addr(ad_ + 4), sh_, sr_, b_);
-        acc[j_] = hmma16816_bf16(a0, b_, acc[j_]);
+        mma_acc(a0, b_, acc[j_]);
     }
 }
 macro mgu_mma_stage(IS_DENSE, desc, st_kt, acc_g, acc_u) {
@@ -344,7 +344,7 @@ macro mgu_run_tile(IS_DENSE, desc, r_bnd, b_info) {
                 sr_ = pr_;
             }
             else {
-                sr_ = ldg32_persist(ptr_add(rsrc_, pr_, 4));
+                pull_word(rsrc_, pr_, sr_);
             }
         }
         a_src_[q_] = ptr_add(ptr_add(act_, sr_, k_d_ << 1), (tid_x() & 7) << 3, 2);

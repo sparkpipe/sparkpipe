@@ -376,17 +376,6 @@ macro mgemm_resolve_rows(group_row_offset, rows, out_be) {
         pull_word(group_row_offset, 1, out_be[1]);
     }
 }
-macro mgemm_init_swz_act(CFG, act, rri, a_sm, a_src) {
-    reg u32 c0 = tid_x() & 7;
-    a_sm[CFG >> 8] = 0;
-    unroll (q_ = 0..CFG >> 8) {
-        reg u32 ar_ = (tid_x() >> 3) + (q_ << (CFG & 255));
-        reg u32 va_ = rri.x + ar_ < rri.y ? 1 : 0;
-        mgemm_swz_bf(ar_, c0, a_sm[q_]);
-        a_src[q_] = ptr_add(ptr_add(act, va_ ? rri.x + ar_ : 0, rri.z << 1), va_ ? c0 << 3 : 0, 2);
-        a_sm[CFG >> 8] |= va_ << q_;
-    }
-}
 @pdl @concept(linear) template kernel[256, REGS] mgemm_qwide_tpl<CODEC, STAGES, REGS>(global u8* weight,
     global u16* act, global u16* out_bf16, global f32* out_f32, global u16* accum_bf16, global u8* scale_data,
         global f32* scale_global, global u32* group_row_offset, u32 sc_row_stride, u32 sc_row_grp, u32 rows,
@@ -496,38 +485,6 @@ macro mgemm_qskin_loop(CFG, scale_data, ab_src, lcfg, acc) {
     }
     mgemm_qskin_drain(CFG, scale_data, lcfg, kt_sc, acc);
 }
-macro mgemm_qskin_run(CFG, ptrs, dims, a_src, acc) {
-    reg u32x4 b_smr;
-    reg u64 b_src[2];
-    seed_pair(ptrs[0], ptrs[0], b_src);
-    mgemm_qinit_wgt(CFG >> 8 << 24 | 4096 << 4 | 5, ptrs[0], pack_u32x4(dims[3], dims[6], dims[4], dims[5]),
-        b_smr, b_src);
-    reg u32 a_off0 = 0;
-    mgemm_swz_bf(dims[7] + (lane_id() & 15), lane_id() >> 4 & 1, a_off0);
-    reg u32 sc_rv0[6];
-    reg u32 sc_rv1[5];
-    mgemm_qinit_sc(CFG >> 8 << 8 | 4, ptrs[1], pack_u32x4(dims[3] + dims[6], dims[5], dims[0], dims[1]), sc_rv0,
-        sc_rv1);
-    reg u32 lcfg[19];
-    rq_set_quad(lcfg, dims[8], dims[9], dims[10], b_smr.x);
-    fill_high(0, 0, 0, b_smr.z, lcfg);
-    lcfg[8] = dims[4] >> 6;
-    lcfg[9] = dims[2];
-    unroll (z_ = 0..6) {
-        lcfg[10 + z_] = sc_rv0[z_];
-    }
-    lcfg[16] = dims[0];
-    lcfg[17] = a_off0;
-    lcfg[18] = b_smr.w;
-    reg u64 ab_src[3];
-    skinny_set_cr3(ab_src, a_src[0], a_src[1], b_src[0]);
-    mgemm_qskin_loop(CFG, ptrs[1], ab_src, lcfg, acc);
-    if constexpr (CFG >> 8 == 4) {
-        reg f32 gsc_ = u32_as_f32(ldg32_persist(ptrs[2]));
-        nvfp_scale_acc(4, acc, gsc_);
-    }
-    depbar_le(0);
-}
 macro mgemm_qskin_bf(STAGES, weight, a_src, cfg, acc) {
     reg u32 c0 = tid_x() & 7;
     reg u32x4 b_sm;
@@ -573,12 +530,19 @@ macro mgemm_qskin_bf(STAGES, weight, a_src, cfg, acc) {
         preexit();
         return;
     }
-    reg u32 wid = warp_id();
-    reg u32 wm_r0 = wid >> 1 << 4;
-    reg u32 wn_n0 = (wid & 1) << 5;
+    reg u32 wm_r0 = warp_id() >> 1 << 4;
+    reg u32 wn_n0 = (warp_id() & 1) << 5;
     reg u32 a_sm[3];
     reg u64 a_src[2];
-    mgemm_init_swz_act(2 << 8 | 4, act, pack_u32x4(be[0], be[1], in_dim, 0), a_sm, a_src);
+    reg u32 c0 = tid_x() & 7;
+    a_sm[(2 << 8 | 4) >> 8] = 0;
+    unroll (q_ = 0..(2 << 8 | 4) >> 8) {
+        reg u32 ar_ = (tid_x() >> 3) + (q_ << ((2 << 8 | 4) & 255));
+        reg u32 va_ = be[0] + ar_ < be[1] ? 1 : 0;
+        mgemm_swz_bf(ar_, c0, a_sm[q_]);
+        a_src[q_] = ptr_add(ptr_add(act, va_ ? be[0] + ar_ : 0, in_dim << 1), va_ ? c0 << 3 : 0, 2);
+        a_sm[(2 << 8 | 4) >> 8] |= va_ << q_;
+    }
     reg f32x4 acc[4];
     mgemm_zero_vec(4, acc);
     if constexpr (CODEC == 0) {
@@ -594,16 +558,39 @@ macro mgemm_qskin_bf(STAGES, weight, a_src, cfg, acc) {
     else {
         ureg u64 ptrs[3];
         skinny_set_cr3(ptrs, weight, scale_data, scale_global);
-        reg u32 dims[11];
-        rq_set_quad(dims, sc_row_stride, sc_row_grp, smem_base(smem), nbase);
-        dims[4] = in_dim;
-        dims[5] = out_dim;
-        dims[6] = wn_n0;
-        dims[7] = wm_r0;
-        dims[8] = a_sm[0];
-        dims[9] = a_sm[1];
-        dims[10] = a_sm[2];
-        mgemm_qskin_run(CODEC << 8 | STAGES, ptrs, dims, a_src, acc);
+        reg u32 dims_8 = a_sm[0];
+        reg u32 dims_9 = a_sm[1];
+        reg u32 dims_10 = a_sm[2];
+        reg u32x4 b_smr;
+        reg u64 b_src[2];
+        seed_pair(ptrs[0], ptrs[0], b_src);
+        mgemm_qinit_wgt((CODEC << 8 | STAGES) >> 8 << 24 | 4096 << 4 | 5, ptrs[0], pack_u32x4(nbase, wn_n0,
+            in_dim, out_dim), b_smr, b_src);
+        reg u32 a_off0 = 0;
+        mgemm_swz_bf(wm_r0 + (lane_id() & 15), lane_id() >> 4 & 1, a_off0);
+        reg u32 sc_rv0[6];
+        reg u32 sc_rv1[5];
+        mgemm_qinit_sc((CODEC << 8 | STAGES) >> 8 << 8 | 4, ptrs[1], pack_u32x4(nbase + wn_n0, out_dim,
+            sc_row_stride, sc_row_grp), sc_rv0, sc_rv1);
+        reg u32 lcfg[19];
+        rq_set_quad(lcfg, dims_8, dims_9, dims_10, b_smr.x);
+        fill_high(0, 0, 0, b_smr.z, lcfg);
+        lcfg[8] = in_dim >> 6;
+        lcfg[9] = smem_base(smem);
+        unroll (z_ = 0..6) {
+            lcfg[10 + z_] = sc_rv0[z_];
+        }
+        lcfg[16] = sc_row_stride;
+        lcfg[17] = a_off0;
+        lcfg[18] = b_smr.w;
+        reg u64 ab_src[3];
+        skinny_set_cr3(ab_src, a_src[0], a_src[1], b_src[0]);
+        mgemm_qskin_loop(CODEC << 8 | STAGES, ptrs[1], ab_src, lcfg, acc);
+        if constexpr ((CODEC << 8 | STAGES) >> 8 == 4) {
+            reg f32 gsc_ = u32_as_f32(ldg32_persist(ptrs[2]));
+            nvfp_scale_acc(4, acc, gsc_);
+        }
+        depbar_le(0);
     }
     reg u32 ln_ = lane_id();
     std_mma_store_mn(1, 4, out_bf16, out_f32, accum_bf16, be[0], be[1], wm_r0, nbase, wn_n0, out_dim,

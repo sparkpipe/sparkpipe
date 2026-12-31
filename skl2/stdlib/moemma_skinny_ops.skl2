@@ -67,7 +67,7 @@ macro moemma_bf_skinny_quad(CFG, u_ptrs, u_dim, r_crd) {
     unroll (r = 0..4) {
         ureg u32 rr = r_crd[1] + (r < r_crd[4] ? r : 0);
         if constexpr ((CFG >> 8 & 1) == 1) {
-            rr = shfl_idx(ldg32_persist(ptr_add(u_ptrs[5], rr, 4)), 0);
+            bcast_word(u_ptrs[5], rr, rr);
             a3[r] = 0.0f;
         }
         pa[r] = ptr_add(u_ptrs[2], rr * u_dim[0], 16);
@@ -114,7 +114,7 @@ macro moemma_skinny_entry(CFG, group_row_offset, rm_in, u_dim, r_ns) {
             preexit();
             return;
         }
-        u_dim[3] = shfl_idx(ldg32_persist(ptr_add(rm_in, by_, 4)), 0);
+        bcast_word(rm_in, by_, u_dim[3]);
         u_dim[4] = by_;
         u_dim[5] = by_ + 1;
     }
@@ -124,17 +124,12 @@ macro moemma_skinny_entry(CFG, group_row_offset, rm_in, u_dim, r_ns) {
             preexit();
             return;
         }
-        u_dim[5] = shfl_idx(ldg32_persist(ptr_add(group_row_offset, u_dim[3] + 1, 4)), 0);
-        u_dim[4] = shfl_idx(ldg32_persist(ptr_add(group_row_offset, u_dim[3], 4)), 0);
+        bcast_word(group_row_offset, u_dim[3] + 1, u_dim[5]);
+        bcast_word(group_row_offset, u_dim[3], u_dim[4]);
         if (u_dim[4] >= u_dim[5]) {
             preexit();
             return;
         }
-    }
-}
-macro moemma_skinny_set_dim(d0, d1, d2, u_dim) {
-    unroll (z_ = 0..3) {
-        u_dim[z_] = z_ == 0 ? d0 : z_ == 1 ? d1 : d2;
     }
 }
 @pdl @concept(moe) @export template kernel[MMOE_BLK128, REGS] moemma_bf_skinny_tpl<IS_W1, IS_BATCHED, LANES,
@@ -154,12 +149,13 @@ macro moemma_skinny_set_dim(d0, d1, d2, u_dim) {
         u_ptrs[5] = row_map;
     }
     ureg u32 u_dim[6];
-    moemma_skinny_set_dim(k_dim >> 3, n_dim, local_experts, u_dim);
+    unroll (z_ = 0..3) {
+        u_dim[z_] = z_ == 0 ? k_dim >> 3 : z_ == 1 ? n_dim : local_experts;
+    }
     reg u32 r_ns[2];
     moemma_skinny_entry(IS_BATCHED << 18 | MMOE_BLK128 << 8 | LANES << 2, group_row_offset, u_ptrs[5], u_dim, r_ns);
-    reg u32 roff = (u_dim[3] * u_dim[1] + (r_ns[0] < u_dim[1] ? r_ns[0] : 0)) * u_dim[0];
     reg u32 r_crd[6];
-    r_crd[0] = roff;
+    r_crd[0] = (u_dim[3] * u_dim[1] + (r_ns[0] < u_dim[1] ? r_ns[0] : 0)) * u_dim[0];
     r_crd[2] = r_ns[0];
     r_crd[3] = r_ns[1];
     if constexpr (IS_BATCHED == 0) {
@@ -178,7 +174,7 @@ macro moemma_skinny_set_dim(d0, d1, d2, u_dim) {
             if (cnt == 1) {
                 ureg u32 sr = p0;
                 if constexpr (IS_W1 == 1) {
-                    sr = shfl_idx(ldg32_persist(ptr_add(u_ptrs[5], p0, 4)), 0);
+                    bcast_word(u_ptrs[5], p0, sr);
                 }
                 u_ptrs[2] = ptr_add(act_base, sr * u_dim[0], 16);
                 moemma_bf_skinny_one(IS_W1 << 8 | LANES, u_ptrs, u_dim, r_crd);
@@ -338,26 +334,6 @@ macro moemma_nvfp_down_col(LANES, ws1, pa, crd, glob) {
         }
     }
 }
-macro moemma_nvfp_down_batch(LANES, u_ptrs, u_dim, crd) {
-    ureg u64 ws1[4];
-    put_quad(u_ptrs[0], u_ptrs[1], u_dim[6], u_ptrs[6], ws1);
-    reg f32 glob = u32_as_f32(u_dim[6]);
-    crd[11] = u_dim[1];
-    for (ureg u32 first = u_dim[4]; first < u_dim[5]; first += 4) {
-        ureg u32 cnt = u_dim[5] - first < 4 ? u_dim[5] - first : 4;
-        ureg u64 pa[4];
-        unroll (r = 0..4) {
-            pa[r] = ptr_add(u_ptrs[4], (first + (r < cnt ? r : 0)) * (u_dim[0] << 2), 16);
-        }
-        crd[7] = cnt;
-        crd[10] = first;
-        for (ureg u32 k = 0; k < 4; k += 1) {
-            crd[8] = crd[0] + (k < crd[6] ? k * u_dim[0] : 0);
-            crd[9] = k;
-            moemma_nvfp_down_col(LANES, ws1, pa, crd, glob);
-        }
-    }
-}
 @pdl @concept(moe) @export template kernel[MMOE_BLK256, REGS] moemma_nvfp_skinny_tpl<IS_W1, IS_BATCHED, LANES,
     REGS>(global u32* w1, global u8* w1_scale_blob, if (IS_W1 == 1) global u32* w3,
         if (IS_W1 == 1) global u8* w3_scale_blob, global u32* act, if (IS_W1 == 1) global f32* packed_weight,
@@ -379,11 +355,13 @@ macro moemma_nvfp_down_batch(LANES, u_ptrs, u_dim, crd) {
         u_ptrs[7] = row_map;
     }
     ureg u32 u_dim[10];
-    moemma_skinny_set_dim(k_dim >> 5, n_dim, groups, u_dim);
+    unroll (z_ = 0..3) {
+        u_dim[z_] = z_ == 0 ? k_dim >> 5 : z_ == 1 ? n_dim : groups;
+    }
     reg u32 r_ns[2];
     moemma_skinny_entry(IS_BATCHED << 18 | MMOE_BLK256 << 8 | LANES << 2 | (IS_W1 == 1 ? 0 : 2),
         group_row_offset, u_ptrs[7], u_dim, r_ns);
-    u_dim[6] = shfl_idx(ldg32_persist(ptr_add(w1_scale_blob, u_dim[3], 4)), 0);
+    bcast_word(w1_scale_blob, u_dim[3], u_dim[6]);
     u_dim[7] = u_dim[6];
     reg u32 crd[12];
     crd[0] = (u_dim[3] * u_dim[1] + (r_ns[0] < u_dim[1] ? r_ns[0] : 0)) * u_dim[0];
@@ -391,7 +369,7 @@ macro moemma_nvfp_down_batch(LANES, u_ptrs, u_dim, crd) {
     crd[2] = u_dim[0];
     crd[5] = r_ns[0];
     if constexpr (IS_W1 == 1) {
-        u_dim[7] = shfl_idx(ldg32_persist(ptr_add(w3_scale_blob, u_dim[3], 4)), 0);
+        bcast_word(w3_scale_blob, u_dim[3], u_dim[7]);
         if constexpr (IS_BATCHED == 0) {
             reg f32 a13[3];
             a13[0] = 0.0f;
@@ -418,7 +396,24 @@ macro moemma_nvfp_down_batch(LANES, u_ptrs, u_dim, crd) {
             moemma_nvfp_down_single(LANES, u_ptrs, u_dim, crd);
         }
         else {
-            moemma_nvfp_down_batch(LANES, u_ptrs, u_dim, crd);
+            ureg u64 ws1[4];
+            put_quad(u_ptrs[0], u_ptrs[1], u_dim[6], u_ptrs[6], ws1);
+            reg f32 glob = u32_as_f32(u_dim[6]);
+            crd[11] = u_dim[1];
+            for (ureg u32 first = u_dim[4]; first < u_dim[5]; first += 4) {
+                ureg u32 cnt = u_dim[5] - first < 4 ? u_dim[5] - first : 4;
+                ureg u64 pa[4];
+                unroll (r = 0..4) {
+                    pa[r] = ptr_add(u_ptrs[4], (first + (r < cnt ? r : 0)) * (u_dim[0] << 2), 16);
+                }
+                crd[7] = cnt;
+                crd[10] = first;
+                for (ureg u32 k = 0; k < 4; k += 1) {
+                    crd[8] = crd[0] + (k < crd[6] ? k * u_dim[0] : 0);
+                    crd[9] = k;
+                    moemma_nvfp_down_col(LANES, ws1, pa, crd, glob);
+                }
+            }
         }
     }
     preexit();
@@ -486,8 +481,7 @@ macro moemma_nvfp_down_batch(LANES, u_ptrs, u_dim, crd) {
             }
             reg f32 gate = 0.0f;
             sigmoid_exact_f32(bf16_lo(ldg16_persist(ptr_add(shared_logit, row, 2))), gate);
-            stg16(ptr_add(output, row * hidden + col, 2), f32_to_bf16(total
-                + bf16_lo(f32_to_bf16(bf16_lo(f32_to_bf16(acc)) * gate))));
+            cast_half(output, row * hidden + col, total + bf16_lo(f32_to_bf16(bf16_lo(f32_to_bf16(acc)) * gate)));
         }
     }
     preexit();
