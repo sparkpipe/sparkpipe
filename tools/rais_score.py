@@ -1,17 +1,10 @@
 #!/usr/bin/env python3
-from __future__ import annotations
-
-import argparse
-import json
-import math
-import re
+import argparse, json, math, re
 from dataclasses import asdict, dataclass
 from pathlib import Path
-from typing import Any
 
 ALPHA_REF = 4.0
 SLA_MIN_RATIO = 0.25
-GIB_BYTES = float(1 << 30)
 PILLAR_ORDER = ("P1", "P2", "P3", "P4", "P5")
 
 SUBMETRIC_SPECS = (
@@ -109,12 +102,8 @@ class ModelSpec:
 
     @property
     def total_weight_bytes(self):
-        spine = self.non_expert_params_b * 1e9 * self.non_expert_bytes_per_param
-        if self.expert_count > 0 and self.experts_per_token > 0 and self.active_expert_params_b > 0.0:
-            pool = self.active_expert_params_b * 1e9 * (self.expert_count / float(self.experts_per_token)) * self.expert_bytes_per_param
-        else:
-            pool = 0.0
-        return spine + pool
+        pool = self.active_expert_params_b * 1e9 * (self.expert_count / float(self.experts_per_token)) * self.expert_bytes_per_param if (self.expert_count > 0 and self.experts_per_token > 0 and self.active_expert_params_b > 0.0) else 0.0
+        return self.non_expert_params_b * 1e9 * self.non_expert_bytes_per_param + pool
 
     @property
     def allreduce_ops_per_step(self):
@@ -138,15 +127,15 @@ class RooflineBreakdown:
 
 
 def _find_catalog_path():
-    here = Path(__file__).resolve().parent
-    for candidate in (here.parent / "site" / "models-catalog.json", here / "models-catalog.json"):
-        if candidate.is_file():
-            return candidate
-    raise FileNotFoundError("models-catalog.json not found in ../site/ or alongside rais_score.py")
+    h = Path(__file__).resolve().parent
+    for c in (h.parent / "site/models-catalog.json", h / "models-catalog.json"):
+        if c.is_file():
+            return c
+    raise FileNotFoundError("models-catalog.json")
 
 
 def _load_catalog(path=None):
-    raw = json.loads((path or _find_catalog_path()).read_text(encoding="utf-8"))
+    raw = json.loads((path or _find_catalog_path()).read_text())
     rais_ver = str(raw.get("rais_version") or "1.2")
     default_basket = str(raw.get("default_basket") or "v1.2-all-weights")
     dtype_defs = raw["dtype_defaults"]
@@ -234,26 +223,22 @@ RAIS_VERSION, DEFAULT_BASKET_ID, DEFAULT_DIVISOR, HARDWARE_PROFILES, MODEL_SPECS
 
 
 def resolve_model_name(name):
-    key = name.strip().lower()
-    if key in MODEL_SPECS:
-        return key
-    if key in MODEL_ALIASES:
-        return MODEL_ALIASES[key]
-    raise KeyError(f"unknown model {name!r}; known: {sorted(MODEL_SPECS)}")
+    k = name.strip().lower()
+    if k in MODEL_SPECS or k in MODEL_ALIASES:
+        return k if k in MODEL_SPECS else MODEL_ALIASES[k]
+    raise KeyError(name)
 
 
 def resolve_hardware(name):
-    key = name.strip().lower()
-    if key in HARDWARE_PROFILES:
-        return HARDWARE_PROFILES[key]
-    raise KeyError(f"unknown hardware profile {name!r}; known: {sorted(HARDWARE_PROFILES)}")
+    k = name.strip().lower()
+    if k in HARDWARE_PROFILES:
+        return HARDWARE_PROFILES[k]
+    raise KeyError(name)
 
 
 def basket_weights(basket_id=None):
-    bid = basket_id or DEFAULT_BASKET_ID
-    if bid not in BASKETS:
-        raise KeyError(f"unknown basket_id {bid!r}; known: {sorted(BASKETS)}")
-    return dict(BASKETS[bid]["weights"]), bid, float(BASKETS[bid]["divisor"])
+    b = basket_id or DEFAULT_BASKET_ID
+    return dict(BASKETS[b]["weights"]), b, float(BASKETS[b]["divisor"])
 
 
 def default_fleet_weights():
@@ -265,9 +250,7 @@ def _tflops_for_precision(hw, precision):
 
 
 def touched_expert_fraction(rows, expert_count, experts_per_token):
-    if expert_count <= 0 or experts_per_token <= 0 or rows <= 0:
-        return 0.0
-    return 1.0 - (1.0 - min(1.0, experts_per_token / float(expert_count))) ** rows
+    return 0.0 if (expert_count <= 0 or experts_per_token <= 0 or rows <= 0) else 1.0 - (1.0 - min(1.0, experts_per_token / float(expert_count))) ** rows
 
 
 def compute_roofline(model, hw, batch, ctx, rows_per_seq=1, is_prefill=False, prefix_ctx=0):
@@ -338,16 +321,12 @@ def _clamp(v):
 
 
 def _eff_tok(actual, floor):
-    if actual is None or actual <= 0.0 or floor <= 0.0:
-        return 0.0, 0.0
-    raw = 100.0 * actual / floor
+    raw = (100.0 * actual / floor) if (actual and actual > 0.0 and floor > 0.0) else 0.0
     return _clamp(raw), round(raw, 2)
 
 
 def _eff_ms(actual_ms, floor_ms):
-    if actual_ms is None or actual_ms <= 0.0 or floor_ms <= 0.0:
-        return 0.0, 0.0
-    raw = 100.0 * floor_ms / actual_ms
+    raw = (100.0 * floor_ms / actual_ms) if (actual_ms and actual_ms > 0.0 and floor_ms > 0.0) else 0.0
     return _clamp(raw), round(raw, 2)
 
 
@@ -487,14 +466,8 @@ def score_model(record, hardware_name, weights_map=None):
 
     spec = metrics.get("speculation") if isinstance(metrics.get("speculation"), dict) else {}
     adoms = [float(spec[f"alpha_{d}"]) for d in ("prose", "code", "edit") if isinstance(spec.get(f"alpha_{d}"), (int, float)) and spec[f"alpha_{d}"] >= 1.0]
-    if adoms:
-        alpha_mean = sum(adoms) / len(adoms)
-    elif isinstance(spec.get("alpha"), (int, float)) and spec["alpha"] >= 1.0:
-        alpha_mean = float(spec["alpha"])
-    elif isinstance(metrics.get("spec_alpha"), (int, float)) and metrics["spec_alpha"] >= 1.0:
-        alpha_mean = float(metrics["spec_alpha"])
-    else:
-        alpha_mean = 1.0
+    sa = spec.get("alpha", metrics.get("spec_alpha"))
+    alpha_mean = (sum(adoms) / len(adoms)) if adoms else (float(sa) if isinstance(sa, (int, float)) and sa >= 1.0 else 1.0)
     s_2a = _clamp(100.0 * max(0.0, alpha_mean - 1.0) / (ALPHA_REF - 1.0))
     sub["p2a_spec_acceptance"] = {"score": round(s_2a, 2), "weight": SUBMETRIC_WEIGHTS["p2a_spec_acceptance"], "alpha_mean": round(alpha_mean, 3), "alpha_ref": ALPHA_REF, "alpha_prose": spec.get("alpha_prose"), "alpha_code": spec.get("alpha_code"), "alpha_edit": spec.get("alpha_edit"), "bottleneck": "speculation"}
 
@@ -641,11 +614,11 @@ def score_model(record, hardware_name, weights_map=None):
     raw_5a = (100.0 * t_boot_floor / float(cboot)) if (isinstance(cboot, (int, float)) and cboot > 0.0) else 0.0
     sub["p5a_cold_boot"] = {"score": round(_clamp(raw_5a), 2), "raw_efficiency_pct": round(raw_5a, 2), "weight": SUBMETRIC_WEIGHTS["p5a_cold_boot"], "cold_boot_s": round(float(cboot), 3) if isinstance(cboot, (int, float)) else None, "t_boot_floor_s": round(t_boot_floor, 3), "weight_gb_per_rank": round(wb_rank / 1e9, 2), "nvme_bw_gb_s_per_rank": hw.nvme_bw_gb_s_per_rank, "bottleneck": "storage"}
 
-    wgib = wb_rank / GIB_BYTES
+    wgib = wb_rank / 1073741824.0
     m_free = max(1.0, hw.ram_gib_per_rank - wgib - hw.os_reserve_gib_per_rank)
     ukv = metrics.get("usable_kv_gib_per_rank", metrics.get("usable_kv_gib"))
     if ukv is None and isinstance(metrics.get("kv_cache_bytes_per_rank"), (int, float)):
-        ukv = float(metrics["kv_cache_bytes_per_rank"]) / GIB_BYTES
+        ukv = float(metrics["kv_cache_bytes_per_rank"]) / 1073741824.0
     if ukv is None:
         ukv = record.get("usable_kv_gib_per_rank")
     raw_5b = (100.0 * float(ukv) / m_free) if (isinstance(ukv, (int, float)) and ukv > 0.0) else 0.0
@@ -688,7 +661,7 @@ def score_model(record, hardware_name, weights_map=None):
 
 
 def load_weights_file(path):
-    raw = json.loads(path.read_text(encoding="utf-8"))
+    raw = json.loads(path.read_text())
     if isinstance(raw, dict) and "weights" in raw:
         wraw, bid, div = raw["weights"], str(raw.get("basket_id") or path.stem), (float(raw["divisor"]) if raw.get("divisor") is not None else None)
     elif isinstance(raw, dict):
@@ -876,7 +849,7 @@ def compare_reports(report_a, report_b, label_a, label_b, weights_override=None)
 
 
 def load_jsonl(path):
-    return [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines() if line.strip()]
+    return [json.loads(line) for line in path.read_text().splitlines() if line.strip()]
 
 
 def sanitize_receipt_label(raw, hardware=None, release=None):
@@ -920,7 +893,7 @@ def render_markdown(report):
 
 def render_html_data(report, receipt_label=None):
     clean_rec = sanitize_receipt_label(receipt_label, hardware=report["hardware"]["name"]) if receipt_label is not None else None
-    fleet_obj: dict[str, Any] = {
+    fleet_obj = {
         "status": report["fleet_status"], "coverage_pct": report["fleet_coverage_pct"],
         "valid_models": report["valid_models"], "total_models": report["total_models"],
         "rais_covered": report["fleet_rais_covered"], "rais_strict": report["fleet_rais_strict"],
@@ -1007,7 +980,7 @@ def main(argv=None):
         )
         txt = json.dumps(rep, indent=2) if args.format == "json" else (render_html_data(rep, args.results) if args.format == "html-data" else render_markdown(rep))
         if args.output:
-            Path(args.output).write_text(txt + "\n", encoding="utf-8")
+            Path(args.output).write_text(txt + "\n")
         else:
             print(txt)
         return 0
@@ -1017,7 +990,7 @@ def main(argv=None):
     cmp = compare_reports(rep_a, rep_b, args.label_a, args.label_b)
     txt = json.dumps(cmp, indent=2) if args.format == "json" else f"Strict RAIS: {args.label_a}={cmp['strict_rais_a']} -> {args.label_b}={cmp['strict_rais_b']} | Shared ({cmp['shared_lanes']}): {cmp['fleet_rais_a']:.2f} -> {cmp['fleet_rais_b']:.2f} ({cmp['delta_fleet_rais']:+.2f})"
     if args.output:
-        Path(args.output).write_text(txt + "\n", encoding="utf-8")
+        Path(args.output).write_text(txt + "\n")
     else:
         print(txt)
     return 0

@@ -1,5 +1,4 @@
 #!/usr/bin/env python3
-from __future__ import annotations
 from dataclasses import dataclass, field
 import http.client
 import json
@@ -7,7 +6,6 @@ import os
 from pathlib import Path
 import threading
 import time
-from typing import Any, Callable, Dict, Iterable, List, Optional, Sequence, Tuple
 import urllib.parse
 GOVERNANCE_BANNER = 'ULTIMATE_PHYSICAL_GOALS_GOVERN_PROMOTION__METRICS_ARE_ADVISORY_TELEMETRY_ONLY'
 GOVERNING_SPEC = 'CENTAUR-KLLM-SPEC-6.0'
@@ -43,8 +41,8 @@ MISSING_RECEIPT_BUCKET_PENALTY = 0.88
 REQUIRED_ACCEPTANCE_BUCKETS = ('novel_prose', 'code', 'rewrite')
 PINNED_ROLES = ('pinned_dsv41_assistant', 'pinned_bughunter', 'protected_kllm_trainer')
 NON_MODEL_CONTRACT_FILES = ('must_work_targets.json', 'spark_hardware_assumption_bindings.json', 'spark_hardware_questions.json')
-KLLM6_COUNCIL_SPECS = ({'track': 'Track 1 Voice 1 + Track 2 Seed', 'ecosystem': 'CN Systems/Math', 'canonical_id': 'deepseek-ai/DeepSeek-V4.1-Flash-1214', 'short_id': 'deepseek-v4.1-flash', 'contract_file': 'dsv41_flash_authoritative.json', 'active_params': '8B prefill / 16B decode (748B total: 552B MoE + 196B Engram)', 'pod_kv_footprint_gb': 14.9, 'zoom_kv_spliceable': True, 'watch_next': 'DeepSeek-V4.1-Pro'}, {'track': 'Track 1 Voice 2', 'ecosystem': 'CN Long-Horizon Agentic RL', 'canonical_id': 'moonshotai/Kimi-K3.1-Pro', 'short_id': 'kimi-k3.1-pro', 'contract_file': 'k31_pro_authoritative.json', 'active_params': '104.2B active (2.78T total)', 'pod_kv_footprint_gb': 596.0, 'zoom_kv_spliceable': False, 'watch_next': 'Kimi-K3.2'}, {'track': 'Track 1 Voice 3', 'ecosystem': 'CN Pure-MLA Reasoning', 'canonical_id': 'zai-org/GLM-5.3', 'short_id': 'glm-5.3', 'contract_file': 'glm53_full_authoritative.json', 'active_params': '36B active (~1.0T total, 78 layers)', 'pod_kv_footprint_gb': 805.0, 'zoom_kv_spliceable': True, 'watch_next': 'GLM-5.4'}, {'track': 'Track 1 Voice 4', 'ecosystem': 'EU/Western Formal & Code', 'canonical_id': 'mistralai/Mistral-Large-4-1T-A52B', 'short_id': 'mistral-large-4', 'contract_file': 'mistral4_1t_authoritative.json', 'active_params': '52B active (1.0T total, 72 layers)', 'pod_kv_footprint_gb': 713.0, 'zoom_kv_spliceable': True, 'watch_next': 'Mistral-Large-4.1'}, {'track': 'Track 1 Voice 5', 'ecosystem': 'RU ICPC/Olympiad Algorithms', 'canonical_id': 'ai-sage/GigaChat4-708B-A41B', 'short_id': 'gigachat4-708b-a41b', 'contract_file': 'gigachat4_708b_authoritative.json', 'active_params': '41B active (708B total, 16 MLA + 48 GatedDeltaNet)', 'pod_kv_footprint_gb': 395.0, 'zoom_kv_spliceable': False, 'watch_next': 'GigaChat4-Pro'})
-SPINE_AUX_OFFLOAD_SPECS = ({'short_id': 'hy4.1-flash-int4', 'contract_file': 'hy4_flash_authoritative.json', 'hosts': ['quad5090-1', 'quad5090-2'], 'host_pool': 'quad5090-1/quad5090-2 (4x RTX 5090, 256 GB RAM, 32 TB NVMe)', 'primary_dev_affinity': 'native_memcore', 'affinity_scope': 'small-model extraction & evaluation (native memcore primary)', 'mcp_exposed': True, 'mcp_endpoint': 'quad5090-hy41', 'role': 'Zero-KV speculative drafter & Rung 0/1 Spine offload exposed via MCP'}, {'short_id': 'qwen4-35b-nvfp4', 'contract_file': 'qwen4_35b_authoritative.json', 'hosts': ['quad5090-1', 'quad5090-2'], 'host_pool': 'Pod 4 Rung 0/1 & Quad-RTX-5090 Spine', 'primary_dev_affinity': 'native_memcore', 'affinity_scope': 'small-model extraction & Rung 1 code triage', 'mcp_exposed': True, 'mcp_endpoint': 'quad5090-rung1', 'role': 'Fast code/triage assistant & Rung 1 offload'}, {'short_id': 'gemma-4-26b-a4b', 'contract_file': 'gemma4_26b_a4b_authoritative.json', 'hosts': ['fleet2-tp1', 'proart-spare-pool'], 'host_pool': 'Fleet 2 TP1 Pool & Spare RTX 5080/5090 ProArt Pool', 'primary_dev_affinity': 'shared_mcp', 'affinity_scope': '100+ tok/s first-pass judge & triage', 'mcp_exposed': True, 'mcp_endpoint': 'fleet2', 'role': 'High-throughput 100+ tok/s first-pass judge & triage'})
+KLLM6_COUNCIL_SPECS = tuple(dict(zip(('track', 'ecosystem', 'canonical_id', 'short_id', 'contract_file', 'active_params', 'pod_kv_footprint_gb', 'zoom_kv_spliceable', 'watch_next'), r)) for r in (('Track 1 Voice 1 + Track 2 Seed', 'CN Systems/Math', 'deepseek-ai/DeepSeek-V4.1-Flash-1214', 'deepseek-v4.1-flash', 'dsv41_flash_authoritative.json', '8B prefill / 16B decode (748B total: 552B MoE + 196B Engram)', 14.9, True, 'DeepSeek-V4.1-Pro'), ('Track 1 Voice 2', 'CN Long-Horizon Agentic RL', 'moonshotai/Kimi-K3.1-Pro', 'kimi-k3.1-pro', 'k31_pro_authoritative.json', '104.2B active (2.78T total)', 596.0, False, 'Kimi-K3.2'), ('Track 1 Voice 3', 'CN Pure-MLA Reasoning', 'zai-org/GLM-5.3', 'glm-5.3', 'glm53_full_authoritative.json', '36B active (~1.0T total, 78 layers)', 805.0, True, 'GLM-5.4'), ('Track 1 Voice 4', 'EU/Western Formal & Code', 'mistralai/Mistral-Large-4-1T-A52B', 'mistral-large-4', 'mistral4_1t_authoritative.json', '52B active (1.0T total, 72 layers)', 713.0, True, 'Mistral-Large-4.1'), ('Track 1 Voice 5', 'RU ICPC/Olympiad Algorithms', 'ai-sage/GigaChat4-708B-A41B', 'gigachat4-708b-a41b', 'gigachat4_708b_authoritative.json', '41B active (708B total, 16 MLA + 48 GatedDeltaNet)', 395.0, False, 'GigaChat4-Pro')))
+SPINE_AUX_OFFLOAD_SPECS = tuple(dict(zip(('short_id', 'contract_file', 'hosts', 'host_pool', 'primary_dev_affinity', 'affinity_scope', 'mcp_exposed', 'mcp_endpoint', 'role'), r)) for r in (('hy4.1-flash-int4', 'hy4_flash_authoritative.json', ['quad5090-1', 'quad5090-2'], 'quad5090-1/quad5090-2 (4x RTX 5090, 256 GB RAM, 32 TB NVMe)', 'native_memcore', 'small-model extraction & evaluation (native memcore primary)', True, 'quad5090-hy41', 'Zero-KV speculative drafter & Rung 0/1 Spine offload exposed via MCP'), ('qwen4-35b-nvfp4', 'qwen4_35b_authoritative.json', ['quad5090-1', 'quad5090-2'], 'Pod 4 Rung 0/1 & Quad-RTX-5090 Spine', 'native_memcore', 'small-model extraction & Rung 1 code triage', True, 'quad5090-rung1', 'Fast code/triage assistant & Rung 1 offload'), ('gemma-4-26b-a4b', 'gemma4_26b_a4b_authoritative.json', ['fleet2-tp1', 'proart-spare-pool'], 'Fleet 2 TP1 Pool & Spare RTX 5080/5090 ProArt Pool', 'shared_mcp', '100+ tok/s first-pass judge & triage', True, 'fleet2', 'High-throughput 100+ tok/s first-pass judge & triage')))
 
 class RaidStorageViolationError(RuntimeError):
 
@@ -61,23 +59,23 @@ class FleetSlot:
     fleet_id: str
     role: str
     sparks: int = SPARKS_PER_FLEET
-    resident_model: Optional[str] = None
+    resident_model: object = None
     endpoint_name: str = 'all'
     healthy: bool = True
     has_lenovo_bridge: bool = False
-    bridge_host: Optional[str] = None
-    primary_dev_affinity: Optional[str] = None
-    nodes: Tuple[str, ...] = ()
+    bridge_host: object = None
+    primary_dev_affinity: object = None
+    nodes: tuple = ()
     max_temp_c: float = 36.0
     power_watts: float = SPARKS_PER_FLEET * NOMINAL_WATTS_PER_SPARK
     storage_root: str = '/sparkdata/packs'
-    lease_id: Optional[str] = None
-    lease_owner: Optional[str] = None
-    lease_job_kind: Optional[str] = None
+    lease_id: object = None
+    lease_owner: object = None
+    lease_job_kind: object = None
     preemptible: bool = True
-    lease_expires_at: Optional[float] = None
-    certified_rais: Optional[float] = None
-    verified_buckets: Tuple[str, ...] = REQUIRED_ACCEPTANCE_BUCKETS
+    lease_expires_at: object = None
+    certified_rais: object = None
+    verified_buckets: tuple = REQUIRED_ACCEPTANCE_BUCKETS
 
     def is_pinned(self):
         return self.role in PINNED_ROLES
@@ -100,11 +98,11 @@ class FleetSlot:
 class LinkFlapRecord:
     node_id: str
     fleet_id: str
-    flap_timestamps: List[float] = field(default_factory=list)
+    flap_timestamps: list = field(default_factory=list)
     drained: bool = False
     last_drain_duration_s: float = 0.0
     last_flap_at: float = 0.0
-    rejoined_at: Optional[float] = None
+    rejoined_at: object = None
 
 def _is_models_dev_owner(owner):
     norm = (owner or '').strip().lower()
@@ -192,7 +190,7 @@ class LinkFlapMonitor:
             return [{'node_id': r.node_id, 'fleet_id': r.fleet_id, 'drained': r.drained, 'flaps_last_hour': len(r.flap_timestamps), 'last_drain_duration_s': round(r.last_drain_duration_s, 4)} for r in sorted(self._records.values(), key=lambda x: x.node_id)]
 
 def default_cluster_fleets():
-    return [FleetSlot(fleet_id=FLEET0_ID, role='dedicated_models_dev_a', resident_model='models-onboarding-bench', endpoint_name='fleet0', primary_dev_affinity='dev-a', nodes=FLEET0_NODES, preemptible=True), FleetSlot(fleet_id='fleet_dsv41_assist', role='pinned_dsv41_assistant', resident_model='deepseek-v4.1-flash', endpoint_name='all', primary_dev_affinity='mcp_assistants_24x7', preemptible=False), FleetSlot(fleet_id='fleet_bughunter_1', role='pinned_bughunter', resident_model='kimi-k3.1-pro', endpoint_name='bughunter', primary_dev_affinity='native_bughunter', preemptible=False), FleetSlot(fleet_id='fleet_bughunter_2', role='pinned_bughunter', resident_model='glm-5.3', endpoint_name='bughunter', primary_dev_affinity='native_bughunter', preemptible=False), FleetSlot(fleet_id='fleet_bughunter_3', role='pinned_bughunter', resident_model='qwen3.8-27b-fp8', endpoint_name='bughunter', primary_dev_affinity='native_bughunter', preemptible=False), FleetSlot(fleet_id='fleet_bughunter_4', role='pinned_bughunter', resident_model='gemma-4-26b-a4b', endpoint_name='bughunter', primary_dev_affinity='native_bughunter', preemptible=False), FleetSlot(fleet_id='fleet1', role='dynamic_serving_or_kllm6', resident_model='kimi-k3.1-pro', endpoint_name='fleet1', certified_rais=39.18), FleetSlot(fleet_id='fleet2', role='dynamic_serving_or_kllm6', resident_model='qwen3.8-27b-fp8', endpoint_name='fleet2', certified_rais=26.06), FleetSlot(fleet_id='fleet3', role='dynamic_serving_or_kllm6', resident_model='glm-5.3', endpoint_name='all', certified_rais=32.59), FleetSlot(fleet_id='fleet4', role='dynamic_serving_or_kllm6', resident_model='qwen3.8-max', endpoint_name='all', certified_rais=29.72), FleetSlot(fleet_id='fleet5', role='protected_kllm_trainer', resident_model=None, endpoint_name='excluded', lease_id='kllm-5.4-fleet5', lease_owner='kllm-trainer', lease_job_kind='kllm54_protected', preemptible=False), FleetSlot(fleet_id=FLEET_B_ID, role='dynamic_serving_or_kllm6', resident_model='qwen3.8-27b-fp8', endpoint_name='fleet2', has_lenovo_bridge=True, bridge_host='lenovo9', certified_rais=28.4), FleetSlot(fleet_id='fleet6', role='dynamic_serving_or_kllm6', resident_model='mistral-large-4', endpoint_name='all'), FleetSlot(fleet_id='fleet7', role='dynamic_serving_or_kllm6', resident_model='gigachat4-708b-a41b', endpoint_name='all')]
+    return [FleetSlot(FLEET0_ID, 'dedicated_models_dev_a', resident_model='models-onboarding-bench', endpoint_name='fleet0', primary_dev_affinity='dev-a', nodes=FLEET0_NODES, preemptible=True), FleetSlot('fleet_dsv41_assist', 'pinned_dsv41_assistant', resident_model='deepseek-v4.1-flash', endpoint_name='all', primary_dev_affinity='mcp_assistants_24x7', preemptible=False), FleetSlot('fleet_bughunter_1', 'pinned_bughunter', resident_model='kimi-k3.1-pro', endpoint_name='bughunter', primary_dev_affinity='native_bughunter', preemptible=False), FleetSlot('fleet_bughunter_2', 'pinned_bughunter', resident_model='glm-5.3', endpoint_name='bughunter', primary_dev_affinity='native_bughunter', preemptible=False), FleetSlot('fleet_bughunter_3', 'pinned_bughunter', resident_model='qwen3.8-27b-fp8', endpoint_name='bughunter', primary_dev_affinity='native_bughunter', preemptible=False), FleetSlot('fleet_bughunter_4', 'pinned_bughunter', resident_model='gemma-4-26b-a4b', endpoint_name='bughunter', primary_dev_affinity='native_bughunter', preemptible=False), FleetSlot('fleet1', 'dynamic_serving_or_kllm6', resident_model='kimi-k3.1-pro', endpoint_name='fleet1', certified_rais=39.18), FleetSlot('fleet2', 'dynamic_serving_or_kllm6', resident_model='qwen3.8-27b-fp8', endpoint_name='fleet2', certified_rais=26.06), FleetSlot('fleet3', 'dynamic_serving_or_kllm6', resident_model='glm-5.3', endpoint_name='all', certified_rais=32.59), FleetSlot('fleet4', 'dynamic_serving_or_kllm6', resident_model='qwen3.8-max', endpoint_name='all', certified_rais=29.72), FleetSlot('fleet5', 'protected_kllm_trainer', resident_model=None, endpoint_name='excluded', lease_id='kllm-5.4-fleet5', lease_owner='kllm-trainer', lease_job_kind='kllm54_protected', preemptible=False), FleetSlot(FLEET_B_ID, 'dynamic_serving_or_kllm6', resident_model='qwen3.8-27b-fp8', endpoint_name='fleet2', has_lenovo_bridge=True, bridge_host='lenovo9', certified_rais=28.4), FleetSlot('fleet6', 'dynamic_serving_or_kllm6', resident_model='mistral-large-4', endpoint_name='all'), FleetSlot('fleet7', 'dynamic_serving_or_kllm6', resident_model='gigachat4-708b-a41b', endpoint_name='all')]
 
 def build_dual_plane_collective_profile(fabric_cfg):
     plane_a = fabric_cfg.get('first_port') or {'interface': 'enp1s0f1np1', 'prefix': '10.10.100', 'address_base': 10}
@@ -257,7 +255,7 @@ class DynamicMcpRegistry:
     @staticmethod
     def _parse_contract_file(path):
         try:
-            raw = json.loads(path.read_text(encoding='utf-8'))
+            raw = json.loads(path.read_text())
         except (OSError, json.JSONDecodeError):
             return {'contract_file': path.name, 'model_id': path.stem, 'valid_json': False}
         model_id = str(raw.get('model_id') or raw.get('family') or path.stem)
@@ -271,7 +269,7 @@ class DynamicMcpRegistry:
         cfg = {}
         if fabric_path.is_file():
             try:
-                cfg = json.loads(fabric_path.read_text(encoding='utf-8'))
+                cfg = json.loads(fabric_path.read_text())
             except (OSError, json.JSONDecodeError):
                 cfg = {}
         return build_dual_plane_collective_profile(cfg)
@@ -281,7 +279,7 @@ class DynamicMcpRegistry:
         if not rais_path.is_file():
             return {'valid_models': 19, 'catalog_models': 47, 'rais_covered': RAIS_LEGACY_HWM, 'rais_strict': 28.78, 'missing_models': []}
         try:
-            raw = json.loads(rais_path.read_text(encoding='utf-8'))
+            raw = json.loads(rais_path.read_text())
         except (OSError, json.JSONDecodeError):
             return {'valid_models': 0, 'catalog_models': 0, 'missing_models': []}
         summary = raw.get('summary') if isinstance(raw.get('summary'), dict) else {}

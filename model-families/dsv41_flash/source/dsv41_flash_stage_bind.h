@@ -274,12 +274,33 @@ static SparkStatus D41BindEngram(D41ModelState *s, uint64_t *cur, uint64_t *res)
 	return SPARK_STATUS_OK;
 }
 
+static uint64_t DfEngramCacheRows(uint32_t table_rows)
+{
+	static const char pfx[] = "MemAvailable:";
+	FILE *f = fopen("/proc/meminfo", "r");
+	char line[128];
+	uint64_t avail_kb = 0u, rows = D41_ENGRAM_CACHE_ROWS;
+	if (f) {
+		while (fgets(line, sizeof(line), f))
+			if (!strncmp(line, pfx, sizeof(pfx) - 1u)) {
+				avail_kb = (uint64_t)strtoull(line + (sizeof(pfx) - 1u), 0, 10);
+				break;
+			}
+		fclose(f);
+	}
+	if (avail_kb >= (24ull << 20))
+		rows = 16777216ull;
+	else if (avail_kb >= (14ull << 20))
+		rows = 4194304ull;
+	return rows > table_rows ? (uint64_t)table_rows : rows;
+}
+
 static SparkStatus DfOpenEngramRows(D41ModelState *s)
 {
 	for (uint32_t w = 0u; w < 2u; ++w) {
 		const D41PackEntry *em = &s->engram_entries[w * 4u];
 		SparkRowFileOptions opt = {em->payload_offset, em->rows, D41_ENGRAM_HEAD_DIM,
-			D41_ENGRAM_CACHE_ROWS, D41_ENGRAM_READERS, 0u};
+			DfEngramCacheRows(em->rows), D41_ENGRAM_READERS, 1u};
 		SparkStatus st = SparkRowFileOpen(s->engram_path, &opt, &s->engram_file[w]);
 		if (st)
 			return DfFail(st, "engram rows layer %u in %s open failed status=%d",
@@ -297,8 +318,6 @@ static SparkStatus df_alloc_engram_bufs(D41ModelState *s)
 		SPARK_FAIL(SPARK_STATUS_CAPACITY_EXCEEDED);
 	D41_TRY(DfHostMap((void **)&s->engram_ids_host, (void **)&s->engram_ids, ids + sizeof(uint64_t)));
 	D41_TRY(DfHostMap((void **)&s->engram_rows_host, (void **)&s->engram_rows, rows));
-	if (s->base.max_rows <= SPARK_STAGE_RUNNER_GRAPH_ROWS)
-		return SPARK_STATUS_OK;
 	for (uint32_t w = 0u; w < 2u; ++w) {
 		D41_TRY(DfHostMap((void **)&s->engram_ahead_ids_host[w], (void **)&s->engram_ahead_ids[w], ids));
 		D41_TRY(DfHostMap((void **)&s->engram_ahead_rows_host[w], (void **)&s->engram_ahead_rows[w], rows));

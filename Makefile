@@ -426,7 +426,7 @@ PYTHON_TESTS := \
 	tests/test_invariant_link_audit.py \
 	tests/test_dsv41_mediator_mcp.py \
 	tests/test_dynamic_mcp_fleet_router.py \
-	tests/test_dsv41_tp4_rollout.py \
+	tests/test_dsv41_tp4_rollout.py tests/test_phase2_quant_sota_harness.py tests/test_phase2_fleet_unpin_prep.py \
 	tests/test_http_server_backlog.py \
 	tests/test_metal_all56_stages.py \
 	tests/test_metal_to_rais_jsonl.py \

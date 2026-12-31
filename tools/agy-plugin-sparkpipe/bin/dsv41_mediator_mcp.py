@@ -1,7 +1,5 @@
 #!/usr/bin/env python3
-"""Pooled dsv4.1-1214 Tool-Mediator & Spine memcore CAS MCP Router."""
 from __future__ import annotations
-
 from dataclasses import dataclass
 import hashlib
 import http.client
@@ -10,53 +8,21 @@ import os
 from pathlib import Path
 import re
 import time
-from typing import Any, Callable, Dict, List, Optional, Sequence, Tuple
 import urllib.parse
-
-from dynamic_mcp_registry import (
-    FleetPolicyError,
-    MIN_THERMAL_SOAK_MINUTES,
-    THERMAL_SOAK_CUTOFF_C,
-    validate_inference_storage_path,
-)
-
-MEMCORE_CAS_ROOT: str = "/srv/memcore-cas"
-MEMCORE_DEFAULT_TOKEN_FILE: str = "/srv/sparkpipe-memoryd/state/token"
-POOL_ROUTER_8933_URL: str = "http://100.123.97.61:8933"
-POOL_ROUTER_8633_URL: str = POOL_ROUTER_8933_URL
-
-VBIOS_MAX_OPERATING_C: float = 95.0
-VBIOS_SOAK_CUTOFF_C: float = THERMAL_SOAK_CUTOFF_C
-NVME_MAX_OPERATING_C: float = 70.0
-
-NON_100G_COLD_FRONTEND_HOSTS: Tuple[str, ...] = ("omen5090",)
-PROTECTED_SEALED_FILES: Tuple[str, ...] = (
-    "site/rais.js",
-    "site/rais-data.json",
-    "model_contracts/must_work_targets.json",
-    "tests/cmetric_lib.py",
-    "tests/mmetric_lib.py",
-    "tools/cmetric.py",
-    "tools/mmetric.py",
-    "tests/test_no_cheating.py",
-    "tools/referee_v2.py",
-)
-FROZEN_CHECKOUT_PATHS: Tuple[str, ...] = (
-    "/Users/mac/sparkpipe",
-    "/Users/mac/centaur",
-    "/srv/workspace/sparkpipe",
-    "/srv/workspace/centaur",
-)
-AUTHORIZED_CALLERS: Tuple[str, ...] = (
-    "manager", "dev-a", "dev-b", "dev-c", "dev-d", "dev-e", "dev-f",
-)
-SKIP_SEARCH_DIRS: Tuple[str, ...] = (
-    ".git", "build", "__pycache__", ".venv", "node_modules", ".claude", ".agents",
-)
-CODE_SEARCH_SUFFIXES: Tuple[str, ...] = (
-    ".c", ".h", ".cu", ".cuh", ".skl2", ".py", ".json", ".sh", ".vy", ".js", ".mjs", ".v",
-)
-
+from dynamic_mcp_registry import FleetPolicyError, MIN_THERMAL_SOAK_MINUTES, THERMAL_SOAK_CUTOFF_C, validate_inference_storage_path
+MEMCORE_CAS_ROOT = '/srv/memcore-cas'
+MEMCORE_DEFAULT_TOKEN_FILE = '/srv/sparkpipe-memoryd/state/token'
+POOL_ROUTER_8933_URL = 'http://100.123.97.61:8933'
+POOL_ROUTER_8633_URL = POOL_ROUTER_8933_URL
+VBIOS_MAX_OPERATING_C = 95.0
+VBIOS_SOAK_CUTOFF_C = THERMAL_SOAK_CUTOFF_C
+NVME_MAX_OPERATING_C = 70.0
+NON_100G_COLD_FRONTEND_HOSTS = ('omen5090',)
+PROTECTED_SEALED_FILES = ('site/rais.js', 'site/rais-data.json', 'model_contracts/must_work_targets.json', 'tests/cmetric_lib.py', 'tests/mmetric_lib.py', 'tools/cmetric.py', 'tools/mmetric.py', 'tests/test_no_cheating.py', 'tools/referee_v2.py')
+FROZEN_CHECKOUT_PATHS = ('/Users/mac/sparkpipe', '/Users/mac/centaur', '/srv/workspace/sparkpipe', '/srv/workspace/centaur')
+AUTHORIZED_CALLERS = ('manager', 'dev-a', 'dev-b', 'dev-c', 'dev-d', 'dev-e', 'dev-f')
+SKIP_SEARCH_DIRS = ('.git', 'build', '__pycache__', '.venv', 'node_modules', '.claude', '.agents')
+CODE_SEARCH_SUFFIXES = ('.c', '.h', '.cu', '.cuh', '.skl2', '.py', '.json', '.sh', '.vy', '.js', '.mjs', '.v')
 
 @dataclass(frozen=True)
 class SpineMemcoreHost:
@@ -64,111 +30,66 @@ class SpineMemcoreHost:
     spine_ip: str
     ram_gb: int = 256
     nvme_tb: int = 32
-    gpus: str = "4x RTX 5090"
+    gpus: str = '4x RTX 5090'
     spine_gbps: int = 100
     cas_root: str = MEMCORE_CAS_ROOT
     memcore_port: int = 18970
     shadow_mcp_port: int = 18971
 
-    def base_url(self) -> str:
-        return f"http://{self.spine_ip}:{self.memcore_port}"
+    def base_url(self):
+        return f'http://{self.spine_ip}:{self.memcore_port}'
 
-    def shadow_mcp_url(self) -> str:
-        return f"http://{self.spine_ip}:{self.shadow_mcp_port}"
-
-
-SPINE_MEMCORE_HOSTS: Tuple[SpineMemcoreHost, ...] = (
-    SpineMemcoreHost(host_id="quad5090-1", spine_ip="172.30.0.36"),
-    SpineMemcoreHost(host_id="quad5090-2", spine_ip="172.30.3.235"),
-)
-
+    def shadow_mcp_url(self):
+        return f'http://{self.spine_ip}:{self.shadow_mcp_port}'
+SPINE_MEMCORE_HOSTS = (SpineMemcoreHost(host_id='quad5090-1', spine_ip='172.30.0.36'), SpineMemcoreHost(host_id='quad5090-2', spine_ip='172.30.3.235'))
 
 @dataclass
 class Dsv41SliceEndpoint:
     slice_id: str
     base_url: str
     ranks: Tuple[str, ...]
-    fabric_subnet: str = "10.10.205.0/24"
-    tier: str = "pinned_fleet"
+    fabric_subnet: str = '10.10.205.0/24'
+    tier: str = 'pinned_fleet'
     healthy: bool = True
     max_temp_c: float = 42.0
     hw_thermal_slowdown: int = 0
     mgmt_via_100g_nodes: Tuple[str, ...] = ()
+DEFAULT_PINNED_DSV41_SLICES = (Dsv41SliceEndpoint('dsv41_flash_b', 'http://127.0.0.1:18919', ('spark3a', 'spark65', 'spark68', 'spark69')), Dsv41SliceEndpoint('dsv41_flash_c', 'http://127.0.0.1:18910', ('spark7c', 'spark7d', 'spark7e', 'spark7f')), Dsv41SliceEndpoint('dsv41_flash_d', 'http://127.0.0.1:18911', ('spark80', 'spark81', 'spark7a', 'spark83')), Dsv41SliceEndpoint('dsv41_flash_e', 'http://127.0.0.1:18913', ('spark74', 'spark75', 'spark76', 'spark77'), mgmt_via_100g_nodes=('spark75@10.10.205.25 via spark3a/spark74', 'spark76@10.10.205.26 via spark3a/spark74', 'spark77@10.10.205.27 via spark3a/spark74')))
 
-
-DEFAULT_PINNED_DSV41_SLICES: Tuple[Dsv41SliceEndpoint, ...] = (
-    Dsv41SliceEndpoint("dsv41_flash_b", "http://127.0.0.1:18919", ("spark3a", "spark65", "spark68", "spark69")),
-    Dsv41SliceEndpoint("dsv41_flash_c", "http://127.0.0.1:18910", ("spark7c", "spark7d", "spark7e", "spark7f")),
-    Dsv41SliceEndpoint("dsv41_flash_d", "http://127.0.0.1:18911", ("spark80", "spark81", "spark7a", "spark83")),
-    Dsv41SliceEndpoint(
-        "dsv41_flash_e",
-        "http://127.0.0.1:18913",
-        ("spark74", "spark75", "spark76", "spark77"),
-        mgmt_via_100g_nodes=(
-            "spark75@10.10.205.25 via spark3a/spark74",
-            "spark76@10.10.205.26 via spark3a/spark74",
-            "spark77@10.10.205.27 via spark3a/spark74",
-        ),
-    ),
-)
-
-
-def validate_spine_memcore_host(host_id: str, cas_path: str = MEMCORE_CAS_ROOT, hosts: Sequence[SpineMemcoreHost] = SPINE_MEMCORE_HOSTS) -> SpineMemcoreHost:
-    clean_host = (host_id or "quad5090-1").strip().lower()
+def validate_spine_memcore_host(host_id, cas_path=MEMCORE_CAS_ROOT, hosts=SPINE_MEMCORE_HOSTS):
+    clean_host = (host_id or 'quad5090-1').strip().lower()
     if clean_host in NON_100G_COLD_FRONTEND_HOSTS:
-        raise FleetPolicyError(
-            f"host {clean_host!r} has NO 100 Gbps Spine interface (cold dcraid5 front-end only); "
-            "use quad5090-1 (172.30.0.36) or quad5090-2 (172.30.3.235)"
-        )
-    raw_cas = (cas_path or "").strip()
-    norm_cas = os.path.normpath(raw_cas) if raw_cas else ""
-    if not raw_cas or ".." in Path(raw_cas).parts or not (norm_cas == MEMCORE_CAS_ROOT or norm_cas.startswith(MEMCORE_CAS_ROOT + "/")):
-        raise FleetPolicyError(f"memcore CAS path {cas_path!r} must reside under raw NVMe {MEMCORE_CAS_ROOT!r}")
+        raise FleetPolicyError(f'host {clean_host!r} has NO 100 Gbps Spine interface (cold dcraid5 front-end only); use quad5090-1 (172.30.0.36) or quad5090-2 (172.30.3.235)')
+    raw_cas = (cas_path or '').strip()
+    norm_cas = os.path.normpath(raw_cas) if raw_cas else ''
+    if not raw_cas or '..' in Path(raw_cas).parts or (not (norm_cas == MEMCORE_CAS_ROOT or norm_cas.startswith(MEMCORE_CAS_ROOT + '/'))):
+        raise FleetPolicyError(f'memcore CAS path {cas_path!r} must reside under raw NVMe {MEMCORE_CAS_ROOT!r}')
     for host in hosts:
         if host.host_id == clean_host or host.spine_ip == clean_host:
             return host
-    raise FleetPolicyError(f"unknown 100 Gbps Spine memcore host {host_id!r}")
+    raise FleetPolicyError(f'unknown 100 Gbps Spine memcore host {host_id!r}')
 
-
-def _hash_slot(key: str, modulo: int) -> int:
-    digest = hashlib.sha256(key.encode("utf-8")).digest()
-    return int.from_bytes(digest[:8], "big") % max(1, modulo)
-
+def _hash_slot(key, modulo):
+    digest = hashlib.sha256(key.encode('utf-8')).digest()
+    return int.from_bytes(digest[:8], 'big') % max(1, modulo)
 
 def _compression_stats(raw_bytes, out_bytes):
     safe_out = max(1, int(out_bytes))
     safe_raw = max(0, int(raw_bytes))
-    return {
-        "raw_bytes": safe_raw,
-        "distilled_bytes": int(out_bytes),
-        "compression_ratio": round(safe_raw / safe_out, 2) if safe_raw > 0 else 1.0,
-    }
-
+    return {'raw_bytes': safe_raw, 'distilled_bytes': int(out_bytes), 'compression_ratio': round(safe_raw / safe_out, 2) if safe_raw > 0 else 1.0}
 
 class PooledDsv41MediatorRouter:
-    def __init__(
-        self,
-        slices=None,
-        repo_root=None,
-        pool_router_url=POOL_ROUTER_8933_URL,
-        slice_cutoff_c=VBIOS_SOAK_CUTOFF_C,
-        spine_hosts=SPINE_MEMCORE_HOSTS,
-    ):
+
+    def __init__(self, slices=None, repo_root=None, pool_router_url=POOL_ROUTER_8933_URL, slice_cutoff_c=VBIOS_SOAK_CUTOFF_C, spine_hosts=SPINE_MEMCORE_HOSTS):
         base = slices if slices is not None else DEFAULT_PINNED_DSV41_SLICES
-        self._slices = [
-            Dsv41SliceEndpoint(
-                s.slice_id, s.base_url, tuple(s.ranks), s.fabric_subnet,
-                s.tier, s.healthy, s.max_temp_c, s.hw_thermal_slowdown, tuple(s.mgmt_via_100g_nodes),
-            )
-            for s in base
-        ]
+        self._slices = [Dsv41SliceEndpoint(s.slice_id, s.base_url, tuple(s.ranks), s.fabric_subnet, s.tier, s.healthy, s.max_temp_c, s.hw_thermal_slowdown, tuple(s.mgmt_via_100g_nodes)) for s in base]
         self.repo_root = (repo_root or Path(__file__).resolve().parents[3]).resolve()
         self.pool_router_url = pool_router_url
         self.slice_cutoff_c = float(slice_cutoff_c)
         self.spine_hosts = tuple(spine_hosts)
 
     def register_burst_slice(self, slice_id, base_url, ranks):
-        ep = Dsv41SliceEndpoint(slice_id=slice_id, base_url=base_url, ranks=tuple(ranks), tier="dynamic_mcp_burst")
+        ep = Dsv41SliceEndpoint(slice_id=slice_id, base_url=base_url, ranks=tuple(ranks), tier='dynamic_mcp_burst')
         self._slices = [s for s in self._slices if s.slice_id != slice_id] + [ep]
         return ep
 
@@ -180,385 +101,246 @@ class PooledDsv41MediatorRouter:
                     s.max_temp_c = float(max_temp_c)
                 s.hw_thermal_slowdown = int(hw_thermal_slowdown)
                 return
-        raise FleetPolicyError(f"unknown dsv4.1 slice {slice_id!r}")
+        raise FleetPolicyError(f'unknown dsv4.1 slice {slice_id!r}')
 
-    def route_session(
-        self,
-        session_key: str,
-        caller: str = "dev-a",
-        memcore_host: str = "quad5090-1",
-        allow_burst: bool = True,
-        use_pool_router: bool = False,
-    ) -> Dict[str, Any]:
+    def route_session(self, session_key, caller='dev-a', memcore_host='quad5090-1', allow_burst=True, use_pool_router=False):
         spine = validate_spine_memcore_host(memcore_host)
-        pinned = [s for s in self._slices if s.tier == "pinned_fleet"]
+        pinned = [s for s in self._slices if s.tier == 'pinned_fleet']
         if not pinned:
-            raise FleetPolicyError("no pinned dsv4.1-1214 slices configured")
-        norm_key = (session_key or f"{caller}:default").strip()
+            raise FleetPolicyError('no pinned dsv4.1-1214 slices configured')
+        norm_key = (session_key or f'{caller}:default').strip()
         primary_idx = _hash_slot(norm_key, len(pinned))
         primary = pinned[primary_idx]
         if self._slice_usable(primary):
             return self._build_route_payload(primary, primary, norm_key, caller, spine, False, use_pool_router)
-        ordered = pinned[primary_idx + 1 :] + pinned[:primary_idx]
+        ordered = pinned[primary_idx + 1:] + pinned[:primary_idx]
         if allow_burst:
-            ordered.extend(s for s in self._slices if s.tier == "dynamic_mcp_burst")
+            ordered.extend((s for s in self._slices if s.tier == 'dynamic_mcp_burst'))
         for cand in ordered:
             if self._slice_usable(cand):
                 return self._build_route_payload(cand, primary, norm_key, caller, spine, True, use_pool_router)
-        raise FleetPolicyError("all dsv4.1-1214 pinned and burst slices are unavailable")
+        raise FleetPolicyError('all dsv4.1-1214 pinned and burst slices are unavailable')
 
     def _slice_usable(self, ep):
-        return bool(ep.healthy and ep.hw_thermal_slowdown == 0 and ep.max_temp_c < self.slice_cutoff_c)
+        return bool(ep.healthy and ep.hw_thermal_slowdown == 0 and (ep.max_temp_c < self.slice_cutoff_c))
 
-    def _build_route_payload(
-        self,
-        chosen: Dsv41SliceEndpoint,
-        primary: Dsv41SliceEndpoint,
-        session_key: str,
-        caller: str,
-        spine: SpineMemcoreHost,
-        failover: bool,
-        use_pool_router: bool = False,
-    ) -> Dict[str, Any]:
-        cas_digest = hashlib.sha256(session_key.encode("utf-8")).hexdigest()[:24]
-        return {
-            "model": "deepseek-v4.1-flash",
-            "caller": (caller or "dev-a").strip().lower(),
-            "session_key": session_key,
-            "selected_slice": chosen.slice_id,
-            "selected_url": self.pool_router_url if use_pool_router else chosen.base_url,
-            "pool_router_url": self.pool_router_url,
-            "selected_tier": chosen.tier,
-            "ranks": list(chosen.ranks),
-            "mgmt_via_100g_nodes": list(chosen.mgmt_via_100g_nodes),
-            "affinity_hit": not failover,
-            "failover_from": primary.slice_id if failover else None,
-            "memcore_hydration": {
-                "enabled": True,
-                "hydrated_on_failover": failover,
-                "spine_host": spine.host_id,
-                "spine_ip": spine.spine_ip,
-                "spine_gbps": spine.spine_gbps,
-                "memcore_url": spine.base_url(),
-                "shadow_mcp_url": spine.shadow_mcp_url(),
-                "cas_uri": f"cas://{spine.spine_ip}{spine.cas_root}/prefix/{cas_digest}",
-                "omen5090_excluded": True,
-            },
-        }
+    def _build_route_payload(self, chosen, primary, session_key, caller, spine, failover, use_pool_router=False):
+        cas_digest = hashlib.sha256(session_key.encode('utf-8')).hexdigest()[:24]
+        return {'model': 'deepseek-v4.1-flash', 'caller': (caller or 'dev-a').strip().lower(), 'session_key': session_key, 'selected_slice': chosen.slice_id, 'selected_url': self.pool_router_url if use_pool_router else chosen.base_url, 'pool_router_url': self.pool_router_url, 'selected_tier': chosen.tier, 'ranks': list(chosen.ranks), 'mgmt_via_100g_nodes': list(chosen.mgmt_via_100g_nodes), 'affinity_hit': not failover, 'failover_from': primary.slice_id if failover else None, 'memcore_hydration': {'enabled': True, 'hydrated_on_failover': failover, 'spine_host': spine.host_id, 'spine_ip': spine.spine_ip, 'spine_gbps': spine.spine_gbps, 'memcore_url': spine.base_url(), 'shadow_mcp_url': spine.shadow_mcp_url(), 'cas_uri': f'cas://{spine.spine_ip}{spine.cas_root}/prefix/{cas_digest}', 'omen5090_excluded': True}}
 
     def _route_args(self, args, tag):
-        return self.route_session(
-            session_key=str(args.get("session_key") or f"{args.get('caller', 'dev-a')}:{tag}"),
-            caller=str(args.get("caller") or "dev-a"),
-            memcore_host=str(args.get("memcore_host") or "quad5090-1"),
-            use_pool_router=bool(args.get("use_pool_router", False)),
-        )
+        return self.route_session(session_key=str(args.get('session_key') or f'{args.get('caller', 'dev-a')}:{tag}'), caller=str(args.get('caller') or 'dev-a'), memcore_host=str(args.get('memcore_host') or 'quad5090-1'), use_pool_router=bool(args.get('use_pool_router', False)))
 
     def _resolve_workdir(self, args):
-        wd = str(args.get("workdir") or "").strip()
+        wd = str(args.get('workdir') or '').strip()
         if not wd:
             return self.repo_root.resolve()
-        if ".." in Path(wd).parts:
-            raise FleetPolicyError(f"traversal forbidden in workdir: {wd!r}")
+        if '..' in Path(wd).parts:
+            raise FleetPolicyError(f'traversal forbidden in workdir: {wd!r}')
         p = Path(os.path.expanduser(wd)).resolve()
         if not p.is_dir():
-            raise FleetPolicyError(f"workdir {wd!r} does not exist")
+            raise FleetPolicyError(f'workdir {wd!r} does not exist')
         return p
 
-    def mediate_git_ops(self, args: Dict[str, Any], ask_runner: Optional[Callable[[Dict[str, Any]], str]] = None) -> Dict[str, Any]:
+    def mediate_git_ops(self, args, ask_runner=None):
         t0 = time.monotonic()
-        worktree = str(args.get("worktree") or "/tmp/neon-wt-dev-a").strip()
-        op = str(args.get("operation") or "pr_ratchet_check").strip()
-        touched = [str(p).strip() for p in (args.get("touched_files") or []) if str(p).strip()]
-        diff_text = str(args.get("diff_summary") or "")
+        worktree = str(args.get('worktree') or '/tmp/neon-wt-dev-a').strip()
+        op = str(args.get('operation') or 'pr_ratchet_check').strip()
+        touched = [str(p).strip() for p in args.get('touched_files') or [] if str(p).strip()]
+        diff_text = str(args.get('diff_summary') or '')
         norm_wt = os.path.normpath(worktree)
         for frozen in FROZEN_CHECKOUT_PATHS:
-            if norm_wt == frozen or norm_wt.startswith(frozen + "/"):
-                raise FleetPolicyError(f"refactor_freeze violation: worktree {worktree!r} mutates frozen checkout {frozen!r}")
+            if norm_wt == frozen or norm_wt.startswith(frozen + '/'):
+                raise FleetPolicyError(f'refactor_freeze violation: worktree {worktree!r} mutates frozen checkout {frozen!r}')
         root_norm = os.path.normpath(str(self.repo_root))
-        wt_prefix = norm_wt + "/"
+        wt_prefix = norm_wt + '/'
         for rel in touched:
             cand = rel.strip()
             if os.path.isabs(cand):
                 n_abs = os.path.normpath(cand)
-                clean_rel = n_abs[len(wt_prefix):] if n_abs.startswith(wt_prefix) else (n_abs[len(root_norm) + 1:] if n_abs.startswith(root_norm + "/") else n_abs.lstrip("/"))
+                clean_rel = n_abs[len(wt_prefix):] if n_abs.startswith(wt_prefix) else n_abs[len(root_norm) + 1:] if n_abs.startswith(root_norm + '/') else n_abs.lstrip('/')
             else:
                 clean_rel = os.path.normpath(cand)
-            if clean_rel == ".." or clean_rel.startswith("../"):
-                raise FleetPolicyError(f"traversal forbidden in touched_files: {rel!r}")
-            if clean_rel in PROTECTED_SEALED_FILES or any(clean_rel.endswith("/" + sf) for sf in PROTECTED_SEALED_FILES):
-                raise FleetPolicyError(f"sealed scorer/target violation: {clean_rel!r} is SHA-256 protected")
-        route = self._route_args(args, f"git:{norm_wt}")
-        prompt_text = f"op={op} worktree={norm_wt} branch={args.get('branch', '')} files={touched} diff_summary={diff_text[:2400]}"
-        summary = self._invoke_or_plan(
-            route,
-            ask_runner if not args.get("dry_run") else None,
-            "You are the SparkPipe dsv4.1-1214 Git/PR/Token-Ratchet Mediator. Output <=4 concise actionable bullets.",
-            prompt_text,
-            int(args.get("max_tokens") or 192),
-        )
-        stats = _compression_stats(max(len(diff_text.encode("utf-8")), len(prompt_text.encode("utf-8"))), len(summary.encode("utf-8")))
-        return {
-            "tool": "dsv41_mediator_git_ops",
-            "operation": op,
-            "worktree": norm_wt,
-            "refactor_freeze_ok": True,
-            "sealed_files_untouched": True,
-            "elapsed_ms": round((time.monotonic() - t0) * 1000.0, 2),
-            **stats,
-            "route": route,
-            "mediation": summary,
-        }
+            if clean_rel == '..' or clean_rel.startswith('../'):
+                raise FleetPolicyError(f'traversal forbidden in touched_files: {rel!r}')
+            if clean_rel in PROTECTED_SEALED_FILES or any((clean_rel.endswith('/' + sf) for sf in PROTECTED_SEALED_FILES)):
+                raise FleetPolicyError(f'sealed scorer/target violation: {clean_rel!r} is SHA-256 protected')
+        route = self._route_args(args, f'git:{norm_wt}')
+        prompt_text = f'op={op} worktree={norm_wt} branch={args.get('branch', '')} files={touched} diff_summary={diff_text[:2400]}'
+        summary = self._invoke_or_plan(route, ask_runner if not args.get('dry_run') else None, 'You are the SparkPipe dsv4.1-1214 Git/PR/Token-Ratchet Mediator. Output <=4 concise actionable bullets.', prompt_text, int(args.get('max_tokens') or 192))
+        stats = _compression_stats(max(len(diff_text.encode('utf-8')), len(prompt_text.encode('utf-8'))), len(summary.encode('utf-8')))
+        return {'tool': 'dsv41_mediator_git_ops', 'operation': op, 'worktree': norm_wt, 'refactor_freeze_ok': True, 'sealed_files_untouched': True, 'elapsed_ms': round((time.monotonic() - t0) * 1000.0, 2), **stats, 'route': route, 'mediation': summary}
 
-    def mediate_build_distill(self, args: Dict[str, Any], ask_runner: Optional[Callable[[Dict[str, Any]], str]] = None) -> Dict[str, Any]:
+    def mediate_build_distill(self, args, ask_runner=None):
         t0 = time.monotonic()
-        raw_log = str(args.get("log_text") or "")
-        target = str(args.get("target") or "host-tests").strip()
-        error_lines = [
-            ln.strip()
-            for ln in raw_log.splitlines()
-            if re.search(r"(error:|failed|FAIL|AssertionError|ERRSITE|undefined reference)", ln, re.I)
-        ][:20]
-        route = self._route_args(args, f"build:{target}")
-        compact_excerpt = "\n".join(error_lines) if error_lines else raw_log[-1500:]
-        distilled = self._invoke_or_plan(
-            route,
-            ask_runner if not args.get("dry_run") else None,
-            "Distill build/test logs into <=5 root-cause bullets with exact file:line citations.",
-            f"target={target}\n{compact_excerpt}",
-            int(args.get("max_tokens") or 192),
-        )
-        stats = _compression_stats(len(raw_log.encode("utf-8")), len(distilled.encode("utf-8")))
-        return {
-            "tool": "dsv41_mediator_build_distill",
-            "target": target,
-            "elapsed_ms": round((time.monotonic() - t0) * 1000.0, 2),
-            **stats,
-            "matched_error_lines": error_lines,
-            "route": route,
-            "distillation": distilled,
-        }
+        raw_log = str(args.get('log_text') or '')
+        target = str(args.get('target') or 'host-tests').strip()
+        error_lines = [ln.strip() for ln in raw_log.splitlines() if re.search('(error:|failed|FAIL|AssertionError|ERRSITE|undefined reference)', ln, re.I)][:20]
+        route = self._route_args(args, f'build:{target}')
+        compact_excerpt = '\n'.join(error_lines) if error_lines else raw_log[-1500:]
+        distilled = self._invoke_or_plan(route, ask_runner if not args.get('dry_run') else None, 'Distill build/test logs into <=5 root-cause bullets with exact file:line citations.', f'target={target}\n{compact_excerpt}', int(args.get('max_tokens') or 192))
+        stats = _compression_stats(len(raw_log.encode('utf-8')), len(distilled.encode('utf-8')))
+        return {'tool': 'dsv41_mediator_build_distill', 'target': target, 'elapsed_ms': round((time.monotonic() - t0) * 1000.0, 2), **stats, 'matched_error_lines': error_lines, 'route': route, 'distillation': distilled}
 
-    def mediate_code_slice(self, args: Dict[str, Any]) -> Dict[str, Any]:
+    def mediate_code_slice(self, args):
         t0 = time.monotonic()
         base_root = self._resolve_workdir(args)
-        query = str(args.get("query") or args.get("symbol_or_pattern") or "").strip()
-        rel_path = str(args.get("path") or "").strip()
-        start_line = max(1, int(args.get("start_line") or args.get("line_start") or 1))
-        end_line = max(start_line, min(start_line + 160, int(args.get("end_line") or args.get("line_end") or (start_line + 60))))
-        route = self._route_args(args, f"code:{rel_path or query}")
+        query = str(args.get('query') or args.get('symbol_or_pattern') or '').strip()
+        rel_path = str(args.get('path') or '').strip()
+        start_line = max(1, int(args.get('start_line') or args.get('line_start') or 1))
+        end_line = max(start_line, min(start_line + 160, int(args.get('end_line') or args.get('line_end') or start_line + 60)))
+        route = self._route_args(args, f'code:{rel_path or query}')
         slice_out, raw_file_bytes = self._extract_file_slice(base_root, rel_path, start_line, end_line) if rel_path else (None, 0)
-        matches, scanned_bytes = self._search_repo_matches(base_root, query, int(args.get("max_matches") or 12)) if query else ([], 0)
-        out_payload = json.dumps({"slice": slice_out, "matches": matches}, separators=(",", ":")).encode("utf-8")
+        matches, scanned_bytes = self._search_repo_matches(base_root, query, int(args.get('max_matches') or 12)) if query else ([], 0)
+        out_payload = json.dumps({'slice': slice_out, 'matches': matches}, separators=(',', ':')).encode('utf-8')
         stats = _compression_stats(max(raw_file_bytes + scanned_bytes, len(out_payload)), len(out_payload))
-        return {
-            "tool": "dsv41_mediator_code_slice",
-            "workdir": str(base_root),
-            "elapsed_ms": round((time.monotonic() - t0) * 1000.0, 2),
-            **stats,
-            "route": route,
-            "slice": slice_out,
-            "matches": matches,
-        }
+        return {'tool': 'dsv41_mediator_code_slice', 'workdir': str(base_root), 'elapsed_ms': round((time.monotonic() - t0) * 1000.0, 2), **stats, 'route': route, 'slice': slice_out, 'matches': matches}
 
     @staticmethod
-    def _extract_file_slice(root_res: Path, rel_path: str, start_line: int, end_line: int) -> Tuple[Dict[str, Any], int]:
-        cleaned = (rel_path or "").strip()
-        if not cleaned or os.path.isabs(cleaned) or ".." in Path(cleaned).parts:
-            raise FleetPolicyError(f"path {rel_path!r} is outside repo_root or missing")
+    def _extract_file_slice(root_res, rel_path, start_line, end_line):
+        cleaned = (rel_path or '').strip()
+        if not cleaned or os.path.isabs(cleaned) or '..' in Path(cleaned).parts:
+            raise FleetPolicyError(f'path {rel_path!r} is outside repo_root or missing')
         target = (root_res / os.path.normpath(cleaned)).resolve()
         try:
             rel_norm = str(target.relative_to(root_res))
         except ValueError as exc:
-            raise FleetPolicyError(f"path {rel_path!r} is outside repo_root or missing") from exc
+            raise FleetPolicyError(f'path {rel_path!r} is outside repo_root or missing') from exc
         if not target.is_file():
-            raise FleetPolicyError(f"path {rel_path!r} is outside repo_root or missing")
+            raise FleetPolicyError(f'path {rel_path!r} is outside repo_root or missing')
         raw_bytes = target.stat().st_size
-        lines = target.read_text(encoding="utf-8", errors="replace").splitlines()
-        chunk = [f"{idx}: {lines[idx - 1]}" for idx in range(start_line, min(len(lines), end_line) + 1)]
-        return ({"path": rel_norm, "start_line": start_line, "end_line": min(len(lines), end_line), "text": "\n".join(chunk)}, raw_bytes)
+        lines = target.read_text(encoding='utf-8', errors='replace').splitlines()
+        chunk = [f'{idx}: {lines[idx - 1]}' for idx in range(start_line, min(len(lines), end_line) + 1)]
+        return ({'path': rel_norm, 'start_line': start_line, 'end_line': min(len(lines), end_line), 'text': '\n'.join(chunk)}, raw_bytes)
 
     @staticmethod
-    def _search_repo_matches(root_res: Path, query: str, limit: int) -> Tuple[List[Dict[str, Any]], int]:
+    def _search_repo_matches(root_res, query, limit):
         pat = re.compile(re.escape(query), re.I)
-        hits: List[Dict[str, Any]] = []
+        hits = []
         scanned = 0
-        default_subs = ("inference", "node", "ring", "runtime", "tools", "model_contracts")
-        has_sparkpipe_layout = any((root_res / s).is_dir() for s in ("inference", "model_contracts"))
+        default_subs = ('inference', 'node', 'ring', 'runtime', 'tools', 'model_contracts')
+        has_sparkpipe_layout = any(((root_res / s).is_dir() for s in ('inference', 'model_contracts')))
         roots = [root_res / s for s in default_subs if (root_res / s).is_dir()] if has_sparkpipe_layout else [root_res]
         for base in roots:
             for dirpath, dirnames, filenames in os.walk(base):
-                dirnames[:] = sorted(d for d in dirnames if d not in SKIP_SEARCH_DIRS and not d.startswith("out."))
+                dirnames[:] = sorted((d for d in dirnames if d not in SKIP_SEARCH_DIRS and (not d.startswith('out.'))))
                 for fn in sorted(filenames):
                     if not fn.endswith(CODE_SEARCH_SUFFIXES):
                         continue
                     fp = Path(dirpath) / fn
                     try:
-                        txt = fp.read_text(encoding="utf-8", errors="replace")
+                        txt = fp.read_text(encoding='utf-8', errors='replace')
                     except OSError:
                         continue
                     scanned += len(txt)
                     for idx, ln in enumerate(txt.splitlines(), 1):
                         if pat.search(ln):
-                            hits.append({"path": str(fp.relative_to(root_res)), "line": idx, "snippet": ln.strip()[:160]})
+                            hits.append({'path': str(fp.relative_to(root_res)), 'line': idx, 'snippet': ln.strip()[:160]})
                             if len(hits) >= limit:
-                                return hits, scanned
-        return hits, scanned
+                                return (hits, scanned)
+        return (hits, scanned)
 
-    def mediate_soak_audit(self, args: Dict[str, Any]) -> Dict[str, Any]:
-        storage_path = str(args.get("storage_path") or "/sparkdata/packs").strip()
+    def mediate_soak_audit(self, args):
+        storage_path = str(args.get('storage_path') or '/sparkdata/packs').strip()
         validate_inference_storage_path(storage_path, require_sparkdata=True)
-        soak_minutes = float(args.get("soak_minutes") or MIN_THERMAL_SOAK_MINUTES)
-        temps = [float(x) for x in (args.get("node_temps_c") or [42.0])]
-        nvme_temps = [float(x) for x in (args.get("nvme_temps_c") or [55.0])]
-        cutoff_c = float(args.get("thermal_cutoff_c") or VBIOS_SOAK_CUTOFF_C)
-        hw_slowdown = int(args.get("hw_thermal_slowdown_count") or 0)
-        rj45_down = [str(x).strip() for x in (args.get("rj45_down_nodes") or []) if str(x).strip()]
+        soak_minutes = float(args.get('soak_minutes') or MIN_THERMAL_SOAK_MINUTES)
+        temps = [float(x) for x in args.get('node_temps_c') or [42.0]]
+        nvme_temps = [float(x) for x in args.get('nvme_temps_c') or [55.0]]
+        cutoff_c = float(args.get('thermal_cutoff_c') or VBIOS_SOAK_CUTOFF_C)
+        hw_slowdown = int(args.get('hw_thermal_slowdown_count') or 0)
+        rj45_down = [str(x).strip() for x in args.get('rj45_down_nodes') or [] if str(x).strip()]
         peak_c = max(temps) if temps else 0.0
         peak_nvme_c = max(nvme_temps) if nvme_temps else 0.0
-        thermal_ok = peak_c < cutoff_c and hw_slowdown == 0 and peak_nvme_c < NVME_MAX_OPERATING_C
+        thermal_ok = peak_c < cutoff_c and hw_slowdown == 0 and (peak_nvme_c < NVME_MAX_OPERATING_C)
         duration_ok = soak_minutes >= MIN_THERMAL_SOAK_MINUTES
-        return {
-            "tool": "dsv41_mediator_soak_audit",
-            "certified": bool(thermal_ok and duration_ok),
-            "peak_temp_c": round(peak_c, 2),
-            "peak_nvme_c": round(peak_nvme_c, 2),
-            "vbios_max_operating_c": VBIOS_MAX_OPERATING_C,
-            "thermal_cutoff_c": cutoff_c,
-            "hw_thermal_slowdown_count": hw_slowdown,
-            "within_thermal_cutoff": thermal_ok,
-            "soak_minutes": soak_minutes,
-            "min_soak_minutes": MIN_THERMAL_SOAK_MINUTES,
-            "duration_valid": duration_ok,
-            "storage_path": storage_path,
-            "zero_raid_verified": True,
-            "mgmt_100g_proxyjump_plan": [{"node": n, "transport": "100GbE_10.10.205.0/24_ProxyJump_pod_head"} for n in rj45_down],
-            "route": self._route_args(args, "soak"),
-        }
+        return {'tool': 'dsv41_mediator_soak_audit', 'certified': bool(thermal_ok and duration_ok), 'peak_temp_c': round(peak_c, 2), 'peak_nvme_c': round(peak_nvme_c, 2), 'vbios_max_operating_c': VBIOS_MAX_OPERATING_C, 'thermal_cutoff_c': cutoff_c, 'hw_thermal_slowdown_count': hw_slowdown, 'within_thermal_cutoff': thermal_ok, 'soak_minutes': soak_minutes, 'min_soak_minutes': MIN_THERMAL_SOAK_MINUTES, 'duration_valid': duration_ok, 'storage_path': storage_path, 'zero_raid_verified': True, 'mgmt_100g_proxyjump_plan': [{'node': n, 'transport': '100GbE_10.10.205.0/24_ProxyJump_pod_head'} for n in rj45_down], 'route': self._route_args(args, 'soak')}
 
     def retrieve_memcore_cas(self, args):
-        for k in ("token_file", "memcore_url_override", "shadow_mcp_url_override"):
-            if args.get(k) not in (None, ""):
-                raise FleetPolicyError(f"caller {k!r} override is forbidden")
+        for k in ('token_file', 'memcore_url_override', 'shadow_mcp_url_override'):
+            if args.get(k) not in (None, ''):
+                raise FleetPolicyError(f'caller {k!r} override is forbidden')
         t0 = time.monotonic()
-        host = validate_spine_memcore_host(str(args.get("memcore_host") or "quad5090-1"), str(args.get("cas_root") or MEMCORE_CAS_ROOT), self.spine_hosts)
-        lens = str(args.get("lens") or "dev-a").strip()
-        key_or_query = str(args.get("query") or args.get("cas_sha256") or "").strip()
+        host = validate_spine_memcore_host(str(args.get('memcore_host') or 'quad5090-1'), str(args.get('cas_root') or MEMCORE_CAS_ROOT), self.spine_hosts)
+        lens = str(args.get('lens') or 'dev-a').strip()
+        key_or_query = str(args.get('query') or args.get('cas_sha256') or '').strip()
         if not key_or_query:
             raise ValueError("'query' or 'cas_sha256' is required for memcore_cas_retrieve")
-        cas_key = hashlib.sha256(f"{lens}:{key_or_query}".encode("utf-8")).hexdigest()
+        cas_key = hashlib.sha256(f'{lens}:{key_or_query}'.encode('utf-8')).hexdigest()
         live_resp = None
-        raw_graph_bytes = int(args.get("corpus_bytes_estimate") or 262_144)
+        raw_graph_bytes = int(args.get('corpus_bytes_estimate') or 262144)
         out_bytes = 256
-        if args.get("probe_live"):
+        if args.get('probe_live'):
             live_resp = _probe_spine_memcore(host, lens, key_or_query, _load_memcore_token())
-            out_bytes = max(1, int(live_resp.get("response_bytes") or len(json.dumps(live_resp))))
-            if live_resp.get("raw_corpus_bytes"):
-                raw_graph_bytes = int(live_resp["raw_corpus_bytes"])
+            out_bytes = max(1, int(live_resp.get('response_bytes') or len(json.dumps(live_resp))))
+            if live_resp.get('raw_corpus_bytes'):
+                raw_graph_bytes = int(live_resp['raw_corpus_bytes'])
         stats = _compression_stats(raw_graph_bytes, out_bytes)
-        return {
-            "tool": "memcore_cas_retrieve",
-            "spine_host": host.host_id,
-            "spine_ip": host.spine_ip,
-            "spine_gbps": host.spine_gbps,
-            "memcore_port": host.memcore_port,
-            "shadow_mcp_port": host.shadow_mcp_port,
-            "hardware_profile": f"{host.gpus}, {host.ram_gb} GB RAM, {host.nvme_tb} TB NVMe",
-            "cas_root": host.cas_root,
-            "lens": lens,
-            "cas_object_uri": f"cas://{host.spine_ip}{host.cas_root}/{cas_key[:2]}/{cas_key}",
-            "omen5090_excluded": True,
-            "elapsed_ms": round((time.monotonic() - t0) * 1000.0, 2),
-            **stats,
-            "live_response": live_resp,
-        }
+        return {'tool': 'memcore_cas_retrieve', 'spine_host': host.host_id, 'spine_ip': host.spine_ip, 'spine_gbps': host.spine_gbps, 'memcore_port': host.memcore_port, 'shadow_mcp_port': host.shadow_mcp_port, 'hardware_profile': f'{host.gpus}, {host.ram_gb} GB RAM, {host.nvme_tb} TB NVMe', 'cas_root': host.cas_root, 'lens': lens, 'cas_object_uri': f'cas://{host.spine_ip}{host.cas_root}/{cas_key[:2]}/{cas_key}', 'omen5090_excluded': True, 'elapsed_ms': round((time.monotonic() - t0) * 1000.0, 2), **stats, 'live_response': live_resp}
 
     @staticmethod
-    def _invoke_or_plan(
-        route: Dict[str, Any],
-        ask_runner: Optional[Callable[[Dict[str, Any]], str]],
-        system_role: str,
-        user_prompt: str,
-        max_tokens: int = 256,
-    ) -> str:
+    def _invoke_or_plan(route, ask_runner, system_role, user_prompt, max_tokens=256):
         if ask_runner is None:
-            return (
-                f"[DRY-RUN mediated by {route['selected_slice']} ({route['selected_url']}) "
-                f"hydrated via {route['memcore_hydration']['spine_host']} {route['memcore_hydration']['spine_ip']}] "
-                f"{user_prompt[:240]}"
-            )
-        base_req = {
-            "prompt": user_prompt,
-            "system": system_role,
-            "model": "deepseek-v4.1-flash",
-            "session_id": re.sub(r"[^A-Za-z0-9_.-]", "_", str(route.get("session_key") or "")),
-            "tenant_id": str(route.get("caller") or "default"),
-            "max_tokens": max_tokens,
-            "temperature": 0.1,
-        }
-        for url_cand in (route.get("selected_url"), route.get("pool_router_url"), ""):
+            return f'[DRY-RUN mediated by {route['selected_slice']} ({route['selected_url']}) hydrated via {route['memcore_hydration']['spine_host']} {route['memcore_hydration']['spine_ip']}] {user_prompt[:240]}'
+        base_req = {'prompt': user_prompt, 'system': system_role, 'model': 'deepseek-v4.1-flash', 'session_id': re.sub('[^A-Za-z0-9_.-]', '_', str(route.get('session_key') or '')), 'tenant_id': str(route.get('caller') or 'default'), 'max_tokens': max_tokens, 'temperature': 0.1}
+        for url_cand in (route.get('selected_url'), route.get('pool_router_url'), ''):
             if url_cand is None:
                 continue
             call_args = dict(base_req, base_url_override=url_cand) if url_cand else dict(base_req)
             try:
                 out = ask_runner(call_args)
-                if not out.startswith("SparkPipe connection interrupted") and not out.startswith("SparkPipe error"):
+                if not out.startswith('SparkPipe connection interrupted') and (not out.startswith('SparkPipe error')):
                     return out
             except Exception:
                 if not url_cand:
                     raise
         return ask_runner(base_req)
 
-
 def _load_memcore_token():
-    env_tok = os.environ.get("SPARKPIPE_MEMORYD_TOKEN", "").strip()
+    env_tok = os.environ.get('SPARKPIPE_MEMORYD_TOKEN', '').strip()
     if env_tok:
         return env_tok
     p = Path(MEMCORE_DEFAULT_TOKEN_FILE)
-    return p.read_text(encoding="utf-8", errors="ignore").strip() if not p.is_symlink() and p.is_file() else ""
+    return p.read_text(encoding='utf-8', errors='ignore').strip() if not p.is_symlink() and p.is_file() else ''
 
-
-def _http_call(url, method="GET", payload=None, bearer="", timeout=3.0):
+def _http_call(url, method='GET', payload=None, bearer='', timeout=3.0):
     parsed = urllib.parse.urlsplit(url)
-    conn = http.client.HTTPConnection(parsed.hostname or "172.30.0.36", parsed.port or 18970, timeout=timeout)
+    conn = http.client.HTTPConnection(parsed.hostname or '172.30.0.36', parsed.port or 18970, timeout=timeout)
     try:
-        headers = {"Accept": "application/json"}
+        headers = {'Accept': 'application/json'}
         if bearer:
-            headers["Authorization"] = f"Bearer {bearer}"
+            headers['Authorization'] = f'Bearer {bearer}'
         raw = None
         if payload is not None:
-            raw = json.dumps(payload).encode("utf-8")
-            headers["Content-Type"] = "application/json"
-        path = (parsed.path or "/") + (f"?{parsed.query}" if parsed.query else "")
+            raw = json.dumps(payload).encode('utf-8')
+            headers['Content-Type'] = 'application/json'
+        path = (parsed.path or '/') + (f'?{parsed.query}' if parsed.query else '')
         conn.request(method, path, body=raw, headers=headers)
         resp = conn.getresponse()
-        return resp.status, resp.read(65536).decode("utf-8", errors="replace")
+        return (resp.status, resp.read(65536).decode('utf-8', errors='replace'))
     finally:
         conn.close()
 
-
-def _probe_spine_memcore(host, lens, query, bearer_token=""):
-    mem_base, mcp_base = host.base_url().rstrip("/"), host.shadow_mcp_url().rstrip("/")
-    out = {"memcore_url": mem_base, "shadow_mcp_url": mcp_base}
+def _probe_spine_memcore(host, lens, query, bearer_token=''):
+    mem_base, mcp_base = (host.base_url().rstrip('/'), host.shadow_mcp_url().rstrip('/'))
+    out = {'memcore_url': mem_base, 'shadow_mcp_url': mcp_base}
     try:
-        st_l, body_l = _http_call(f"{mem_base}/v1/client.lens", "POST", {"client_id": lens, "query": query, "max_bytes": 16384}, bearer_token)
+        st_l, body_l = _http_call(f'{mem_base}/v1/client.lens', 'POST', {'client_id': lens, 'query': query, 'max_bytes': 16384}, bearer_token)
         if st_l == 404:
-            st_l, body_l = _http_call(f"{mem_base}/health", "GET", bearer=bearer_token)
-        out["memcore_http_status"] = st_l
-        out["response_bytes"] = len(body_l.encode("utf-8"))
-        out["excerpt"] = body_l[:600]
+            st_l, body_l = _http_call(f'{mem_base}/health', 'GET', bearer=bearer_token)
+        out['memcore_http_status'] = st_l
+        out['response_bytes'] = len(body_l.encode('utf-8'))
+        out['excerpt'] = body_l[:600]
     except OSError as exc:
-        out["memcore_http_status"] = 0
-        out["memcore_error"] = str(exc)
+        out['memcore_http_status'] = 0
+        out['memcore_error'] = str(exc)
     try:
-        st_m, body_m = _http_call(f"{mcp_base}/health", "GET", bearer=bearer_token)
-        out["shadow_mcp_http_status"] = st_m
-        out["shadow_mcp_health"] = body_m[:300]
+        st_m, body_m = _http_call(f'{mcp_base}/health', 'GET', bearer=bearer_token)
+        out['shadow_mcp_http_status'] = st_m
+        out['shadow_mcp_health'] = body_m[:300]
     except OSError as exc:
-        out["shadow_mcp_http_status"] = 0
-        out["shadow_mcp_error"] = str(exc)
+        out['shadow_mcp_http_status'] = 0
+        out['shadow_mcp_error'] = str(exc)
     return out
-
 
 class Tp4MediatorCandidate:
 

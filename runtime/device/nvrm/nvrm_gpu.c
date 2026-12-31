@@ -490,8 +490,11 @@ static SparkStatus gpu_os_desc(SparkNvrmGpu *gpu, SparkNvrmMemory *mem,
 	memset(&made, 0, sizeof(made));
 	made.fd = -1;
 	made.params.hRoot = gpu->rm.client;
+	uint32_t handle = __atomic_fetch_add(&gpu->host_handle_next, 1u, __ATOMIC_RELAXED);
+	if (!handle || handle >= 0x80000000u)
+		GPU_REFUSE(SPARK_STATUS_CAPACITY_EXCEEDED, "allocate", owner, "exhausted host memory handles");
 	made.params.hObjectParent = gpu->device;
-	made.params.hObjectNew = 0u;
+	made.params.hObjectNew = handle;
 	made.params.hClass = NV01_MEMORY_SYSTEM_OS_DESCRIPTOR;
 	made.params.flags = (NvV32)(
 		SPARK_NVRM_VALUE(NVOS02_FLAGS_PHYSICALITY,

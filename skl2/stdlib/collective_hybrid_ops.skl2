@@ -89,10 +89,11 @@ macro mesh_hybrid_inline_hdr(wctx, hp_p, pcfg_in, sq_vec_o, icfg_o) {
 
 macro mesh_hybrid_wqe_shift(sq_vec, icfg, vi_v, cur_v, carry_io) {
     reg u32 prev_ = shfl_up(cur_v.w, 1);
+    reg u32 c0_ = carry_io;
     carry_io = shfl_idx(cur_v.w, 31);
     if (vi_v < icfg[3]) {
         stg_str_k(0, sq_vec, mul_wide_u32((icfg[0] + vi_v) & icfg[1], 16), 1, pack_u32x4((lane_id() == 0
-            ? carry_io : prev_), cur_v.x, cur_v.y, cur_v.z));
+            ? c0_ : prev_), cur_v.x, cur_v.y, cur_v.z));
     }
 }
 
