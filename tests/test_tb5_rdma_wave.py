@@ -71,6 +71,7 @@ int tb5_shim_bind(int fd, const struct sockaddr *addr, socklen_t len)
         if (g_ports[i].listen_fd == fd) g_ports[i].listen_fd = -1;
     PortSlot *ps = FindPort(port, 1);
     if (!ps) { pthread_mutex_unlock(&g_sp_mu); errno = ENOMEM; return -1; }
+    if (ps->listen_fd > 0) { pthread_mutex_unlock(&g_sp_mu); errno = EADDRINUSE; return -1; }
     ps->listen_fd = fd;
     ps->head = ps->tail = ps->count = 0;
     pthread_cond_broadcast(&g_sp_cv);
@@ -120,7 +121,13 @@ int tb5_shim_connect(int fd, const struct sockaddr *addr, socklen_t len)
 
 int tb5_shim_accept(int listen_fd, struct sockaddr *addr, socklen_t *len)
 {
-    (void)addr; (void)len;
+    if (addr && len && *len >= sizeof(struct sockaddr_in)) {
+        struct sockaddr_in *sin = (struct sockaddr_in *)addr;
+        memset(sin, 0, sizeof(*sin));
+        sin->sin_family = AF_INET;
+        sin->sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+        *len = sizeof(*sin);
+    }
     pthread_mutex_lock(&g_sp_mu);
     PortSlot *ps = 0;
     for (int i = 0; i < 256; i++)
@@ -141,7 +148,7 @@ int tb5_shim_getaddrinfo(const char *host, const char *serv, const struct addrin
     struct addrinfo *ai = (struct addrinfo *)calloc(1, sizeof(struct addrinfo) + sizeof(struct sockaddr_in));
     struct sockaddr_in *sin = (struct sockaddr_in *)(ai + 1);
     sin->sin_family = AF_INET;
-    sin->sin_port = htons((uint16_t)atoi(serv));
+    sin->sin_port = htons((uint16_t)(serv ? atoi(serv) : 0));
     sin->sin_addr.s_addr = htonl(INADDR_LOOPBACK);
     ai->ai_family = AF_INET;
     ai->ai_socktype = SOCK_STREAM;
@@ -154,6 +161,15 @@ int tb5_shim_getaddrinfo(const char *host, const char *serv, const struct addrin
 void tb5_shim_freeaddrinfo(struct addrinfo *res)
 {
     free(res);
+}
+
+int tb5_shim_close(int fd)
+{
+    pthread_mutex_lock(&g_sp_mu);
+    for (int i = 0; i < 256; i++)
+        if (g_ports[i].listen_fd == fd) g_ports[i].listen_fd = -1;
+    pthread_mutex_unlock(&g_sp_mu);
+    return close(fd);
 }
 """
 
@@ -389,7 +405,7 @@ def main() -> int:
         with open(verbs_path, "w", encoding="utf-8") as fh:
             fh.write(MOCK_VERBS_C)
         subprocess.run(
-            ["cc", "-std=c11", "-Wall", "-Wextra", "-Werror", "-O2", "-dynamiclib", verbs_path, "-lpthread", "-o", dylib_path],
+            ["cc", "-std=c11", "-Wall", "-Wextra", "-Werror", "-O2", *(["-dynamiclib"] if sys.platform == "darwin" else ["-shared", "-fPIC"]), verbs_path, "-lpthread", "-o", dylib_path],
             check=True,
         )
         shim_defs = [
@@ -401,6 +417,7 @@ def main() -> int:
             "-Daccept=tb5_shim_accept",
             "-Dgetaddrinfo=tb5_shim_getaddrinfo",
             "-Dfreeaddrinfo=tb5_shim_freeaddrinfo",
+            "-Dclose=tb5_shim_close",
         ]
         subprocess.run(
             [
@@ -420,6 +437,7 @@ def main() -> int:
                 shim_path,
                 tb5_obj,
                 str(ROOT / "inference/runner/device_collective.c"),
+                str(ROOT / "src/spark_sha256.c"),
                 str(ROOT / "runtime/device/device.c"),
                 str(ROOT / "runtime/device/program.c"),
                 str(ROOT / "runtime/device/host/device_host.c"),

@@ -4,18 +4,6 @@
     "hot_heap_allocs": 0
   },
   "files": {
-    "inference/runner/device_collective_tb5.c": {
-      "bare_int_types": 94,
-      "hot_heap_allocs": 13
-    },
-    "inference/runner/device_collective_tcp.c": {
-      "bare_int_types": 14,
-      "hot_heap_allocs": 2
-    },
-    "node/weightd_mesh.c": {
-      "bare_int_types": 137,
-      "hot_heap_allocs": 0
-    },
     "skl2/compiler_c/skl2_lex.c": {
       "bare_int_types": 38,
       "hot_heap_allocs": 4

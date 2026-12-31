@@ -411,7 +411,7 @@ ifneq ($(UNAME_S),Darwin)
 TEST_NAMES += test_stage_kv_shared_prefix
 TEST_NAMES += test_device_contract test_device_instance test_device_shared_memory
 endif
-TEST_NAMES += test_device_serving_runner test_device_collective_tb5
+TEST_NAMES += test_device_serving_runner test_device_collective_tb5 test_waveb_collectives
 TEST_NAMES += test_skl2_bundle test_skl2_train_bridge test_device_nvrm test_nvrm_cubin test_nvrm_qmd test_nvrm_submit test_nvrm_open_order test_nvrm_register test_nvrm_gpu_front test_nvrm_wait test_nvrm_fault
 
 TEST_BINARIES := $(addprefix build/,$(TEST_NAMES))
@@ -1422,7 +1422,7 @@ build/test_metal_kernels: tests/test_metal_kernels.c $(DEVICE_OPS_SOURCES) $(DEV
 
 DEVICE_RUNNER_SOURCES := inference/runner/device_stage_runner.c inference/runner/device_stage_model.c inference/runner/device_layers.c inference/runner/device_collective.c inference/runner/device_collective_tcp.c inference/runner/device_collective_tb5.c $(DEVICE_OPS_SOURCES) runtime/named_pack.c runtime/json.c runtime/filesystem.c src/spark_sha256.c
 DEVICE_RUNNER_INCLUDE_FLAGS := -Imodel-families/common/include
-DEVICE_RUNNER_HEADERS := inference/runner/device_stage_runner.h inference/runner/device_stage_model.h inference/runner/device_stage_c.h inference/runner/device_layers.h inference/runner/device_collective.h $(DEVICE_OPS_HEADERS) include/sparkpipe/spark_stage_runner_model.h model-families/common/include/sparkpipe/spark_rope_plan.h model-families/common/include/sparkpipe/spark_device_stage_common.h model-families/common/include/sparkpipe/spark_device_stage_ext.h $(wildcard runtime/stage_kv_*.h)
+DEVICE_RUNNER_HEADERS := inference/runner/device_stage_runner.h inference/runner/device_stage_model.h inference/runner/device_stage_c.h inference/runner/device_layers.h inference/runner/device_collective.h $(wildcard inference/runner/device_collective_*.h) include/sparkpipe/spark_dry.h $(DEVICE_OPS_HEADERS) include/sparkpipe/spark_stage_runner_model.h model-families/common/include/sparkpipe/spark_rope_plan.h model-families/common/include/sparkpipe/spark_device_stage_common.h model-families/common/include/sparkpipe/spark_device_stage_ext.h $(wildcard runtime/stage_kv_*.h)
 DEVICE_SERVING_SOURCES := inference/runner/stage_serving_adapter.c inference/runner/device_serving_runner.c runtime/stage_kv_binding.c runtime/kv_device_copy.c \
 	runtime/stage_module_claims.c runtime/model_serving_adapter.c runtime/spark_weightd_memory.c runtime/spark_weightd_absent.c \
 	ring/transport/tp_device_collective_absent.c cache/kv_ledger.c cache/kv_snapshot_purge.c $(SPARKPIPE_CACHE_SOURCES)
@@ -1609,11 +1609,15 @@ build/test_device_shared_memory: tests/test_device_shared_memory.c $(DEVICE_HOST
 build/test_device_serving_runner: tests/test_device_serving_runner.c inference/runner/device_serving_runner.c inference/runner/device_collective_tb5.c inference/runner/device_collective.c $(DEVICE_RUNNER_HEADERS) $(DEVICE_HOST_SOURCES) $(DEVICE_HEADERS) $(CORE_LIBRARY) | build
 	$(CC) $(CORE_INCLUDE_FLAGS) $(DEVICE_RUNNER_INCLUDE_FLAGS) $(CFLAGS) tests/test_device_serving_runner.c inference/runner/device_serving_runner.c inference/runner/device_collective_tb5.c inference/runner/device_collective.c $(DEVICE_HOST_SOURCES) $(CORE_LIBRARY) $(LDFLAGS) $(LDLIBS) -lm -o $@
 
-build/test_device_collective_tb5: tests/test_device_collective_tb5.c inference/runner/device_collective_tb5.c inference/runner/device_collective.c inference/runner/device_collective.h $(DEVICE_HOST_SOURCES) $(DEVICE_HEADERS) | build
-	$(CC) $(CORE_INCLUDE_FLAGS) $(CFLAGS) tests/test_device_collective_tb5.c inference/runner/device_collective_tb5.c inference/runner/device_collective.c $(DEVICE_HOST_SOURCES) $(LDFLAGS) $(LDLIBS) -o $@
 
-build/tb5_allreduce_bench: tools/tb5_allreduce_bench.c inference/runner/device_collective_tb5.c inference/runner/device_collective.c inference/runner/device_collective.h $(if $(filter Darwin,$(UNAME_S)),$(DEVICE_METAL_LIBRARY),$(DEVICE_HOST_SOURCES)) $(DEVICE_HEADERS) | build
-	@if [ "$(UNAME_S)" = Darwin ] && [ -f "$(DEVICE_METAL_LIBRARY)" ]; then $(CC) $(CORE_INCLUDE_FLAGS) $(CFLAGS) tools/tb5_allreduce_bench.c inference/runner/device_collective_tb5.c inference/runner/device_collective.c -L$(DEVICE_RUNTIME_DIR) -lsparkpipe_device_metal $(DEVICE_RPATH_FLAGS) $(LDFLAGS) $(LDLIBS) -o $@; else $(CC) $(CORE_INCLUDE_FLAGS) $(CFLAGS) tools/tb5_allreduce_bench.c inference/runner/device_collective_tb5.c inference/runner/device_collective.c $(DEVICE_HOST_SOURCES) $(LDFLAGS) $(LDLIBS) -o $@; fi
+build/test_waveb_collectives: tests/test_waveb_collectives.c inference/runner/device_collective_tb5.c inference/runner/device_collective_tcp.c inference/runner/device_collective.c inference/runner/device_collective.h $(wildcard inference/runner/device_collective_*.h) include/sparkpipe/spark_dry.h $(DEVICE_HOST_SOURCES) $(DEVICE_HEADERS) $(CORE_LIBRARY) | build
+	$(CC) $(CORE_INCLUDE_FLAGS) $(CFLAGS) tests/test_waveb_collectives.c inference/runner/device_collective_tb5.c inference/runner/device_collective_tcp.c inference/runner/device_collective.c $(DEVICE_HOST_SOURCES) $(CORE_LIBRARY) $(LDFLAGS) $(LDLIBS) -o $@
+
+build/test_device_collective_tb5: tests/test_device_collective_tb5.c inference/runner/device_collective_tb5.c inference/runner/device_collective.c inference/runner/device_collective.h $(wildcard inference/runner/device_collective_*.h) include/sparkpipe/spark_dry.h include/sparkpipe/spark_sha256.h $(DEVICE_HOST_SOURCES) $(DEVICE_HEADERS) $(CORE_LIBRARY) | build
+	$(CC) $(CORE_INCLUDE_FLAGS) $(CFLAGS) tests/test_device_collective_tb5.c inference/runner/device_collective_tb5.c inference/runner/device_collective.c $(DEVICE_HOST_SOURCES) $(CORE_LIBRARY) $(LDFLAGS) $(LDLIBS) -o $@
+
+build/tb5_allreduce_bench: tools/tb5_allreduce_bench.c inference/runner/device_collective_tb5.c inference/runner/device_collective.c inference/runner/device_collective.h $(wildcard inference/runner/device_collective_*.h) include/sparkpipe/spark_dry.h include/sparkpipe/spark_sha256.h $(if $(filter Darwin,$(UNAME_S)),$(DEVICE_METAL_LIBRARY),$(DEVICE_HOST_SOURCES)) $(DEVICE_HEADERS) $(CORE_LIBRARY) | build
+	@if [ "$(UNAME_S)" = Darwin ] && [ -f "$(DEVICE_METAL_LIBRARY)" ]; then $(CC) $(CORE_INCLUDE_FLAGS) $(CFLAGS) tools/tb5_allreduce_bench.c inference/runner/device_collective_tb5.c inference/runner/device_collective.c $(CORE_LIBRARY) -L$(DEVICE_RUNTIME_DIR) -lsparkpipe_device_metal $(DEVICE_RPATH_FLAGS) $(LDFLAGS) $(LDLIBS) -o $@; else $(CC) $(CORE_INCLUDE_FLAGS) $(CFLAGS) tools/tb5_allreduce_bench.c inference/runner/device_collective_tb5.c inference/runner/device_collective.c $(DEVICE_HOST_SOURCES) $(CORE_LIBRARY) $(LDFLAGS) $(LDLIBS) -o $@; fi
 
 build/test_device_instance_a.$(SHARED_LIBRARY_EXT) build/test_device_instance_b.$(SHARED_LIBRARY_EXT): tests/device_instance_module.c $(DEVICE_HOST_LIBRARY) | build
 	$(CC) $(CORE_INCLUDE_FLAGS) $(CFLAGS) -fPIC $(SHARED_LIBRARY_FLAGS) $< -L$(DEVICE_RUNTIME_DIR) -lsparkpipe_device_host $(DEVICE_RPATH_FLAGS) $(LDLIBS) -o $@
@@ -2187,13 +2191,13 @@ STAGE_KV_BINDING_COMMON_SRCS := runtime/stage_kv_binding.c runtime/kv_device_cop
 build/test_stage_kv_binding build/test_stage_kv_shared_prefix build/test_stage_kv_pool_resize build/test_stage_serving_publish_reset: build/%: tests/%.c $(STAGE_KV_BINDING_COMMON_SRCS) tests/test_weightd_kv_server.h tests/test_stderr_capture.h $(MODEL_COMMON_LIBRARY) $(CORE_LIBRARY) tests/cuda_stub/cuda_runtime_stub.c $(wildcard runtime/stage_kv_*.h) | build
 	$(CC) $(CORE_INCLUDE_FLAGS) $(CUDA_STUB_INCLUDE_FLAGS) -Imodel-families/common/include $(CFLAGS) $< $(STAGE_KV_BINDING_COMMON_SRCS) $(SPARKPIPE_TEST_CUDA_STUB_SOURCE) $(MODEL_COMMON_LIBRARY) $(CORE_LIBRARY) $(LDFLAGS) $(LDLIBS) -o $@
 
-build/sparkpipe_weightd: node/weightd.c node/weightd_mesh.c $(DEVICE_NVRM_INPUTS) $(RUNTIME_LIBRARY) $(CORE_LIBRARY) | build
+build/sparkpipe_weightd: node/weightd.c node/weightd_mesh.c $(wildcard node/weightd_mesh_*.h) include/sparkpipe/spark_dry.h $(DEVICE_NVRM_INPUTS) $(RUNTIME_LIBRARY) $(CORE_LIBRARY) | build
 	$(CC) $(MODEL_COMMON_INCLUDE_FLAGS) $(NVRM_COMPILE_FLAGS) $(CFLAGS) $(filter %.c %.a,$^) $(LDFLAGS) $(LDLIBS) -libverbs -lmlx5 -o $@
 
-build/test_sparkpipe_weightd: node/weightd.c node/weightd_mesh.c tests/ibv_stub/verbs.c $(DEVICE_CUDA_STUB_TEST_SOURCES) $(SPARKPIPE_TEST_CUDA_STUB_SOURCE) $(RUNTIME_LIBRARY) $(CORE_LIBRARY) | build
+build/test_sparkpipe_weightd: node/weightd.c node/weightd_mesh.c $(wildcard node/weightd_mesh_*.h) include/sparkpipe/spark_dry.h tests/ibv_stub/verbs.c $(DEVICE_CUDA_STUB_TEST_SOURCES) $(SPARKPIPE_TEST_CUDA_STUB_SOURCE) $(RUNTIME_LIBRARY) $(CORE_LIBRARY) | build
 	$(CC) $(MODEL_COMMON_INCLUDE_FLAGS) $(CUDA_STUB_INCLUDE_FLAGS) -Itests/ibv_stub $(CFLAGS) $(filter %.c %.a,$^) $(LDFLAGS) $(LDLIBS) -o $@
 
-build/sparkpipe_weightsd: node/weightd.c node/weightd_mesh.c $(DEVICE_NVRM_INPUTS) $(RUNTIME_LIBRARY) $(CORE_LIBRARY) | build
+build/sparkpipe_weightsd: node/weightd.c node/weightd_mesh.c $(wildcard node/weightd_mesh_*.h) include/sparkpipe/spark_dry.h $(DEVICE_NVRM_INPUTS) $(RUNTIME_LIBRARY) $(CORE_LIBRARY) | build
 	$(CC) $(MODEL_COMMON_INCLUDE_FLAGS) $(NVRM_COMPILE_FLAGS) $(CFLAGS) $(filter %.c %.a,$^) $(LDFLAGS) $(LDLIBS) -libverbs -lmlx5 -o $@
 
 DSV41_FLASH_PACK_TOOL_FLAGS := $(CORE_INCLUDE_FLAGS) -Imodel-families/common/include -Imodel-families/dsv41_flash/include -D_FILE_OFFSET_BITS=64
@@ -2393,7 +2397,7 @@ build/test_weightd_map: tests/test_weightd_map.c $(DEVICE_CUDA_STUB_TEST_SOURCES
 build/test_weightd_spine_lazy: tests/test_weightd_spine_lazy.c $(DEVICE_CUDA_STUB_TEST_SOURCES) $(RUNTIME_LIBRARY) $(CORE_LIBRARY) tests/cuda_stub/cuda_runtime_stub.c | build
 	$(CC) $(CORE_INCLUDE_FLAGS) $(CUDA_STUB_INCLUDE_FLAGS) $(CFLAGS) $^ $(LDFLAGS) -o $@
 
-build/test_weightd_mesh_mock: tests/test_weightd_mesh_mock.c node/weightd_mesh.c tests/ibv_stub/verbs.c tests/cuda_stub/cuda_runtime_stub.c tests/ibv_stub/infiniband/verbs.h tests/ibv_stub/sys/mman.h $(DEVICE_CUDA_STUB_TEST_SOURCES) $(RUNTIME_LIBRARY) $(CORE_LIBRARY) | build
+build/test_weightd_mesh_mock: tests/test_weightd_mesh_mock.c node/weightd_mesh.c $(wildcard node/weightd_mesh_*.h) include/sparkpipe/spark_dry.h tests/ibv_stub/verbs.c tests/cuda_stub/cuda_runtime_stub.c tests/ibv_stub/infiniband/verbs.h tests/ibv_stub/sys/mman.h $(DEVICE_CUDA_STUB_TEST_SOURCES) $(RUNTIME_LIBRARY) $(CORE_LIBRARY) | build
 	$(CC) $(CORE_INCLUDE_FLAGS) $(CUDA_STUB_INCLUDE_FLAGS) -Itests/ibv_stub -DSPARK_WEIGHTD_MESH_DIR=\"/tmp/spark-weightd-mesh-mock\" $(CFLAGS) tests/test_weightd_mesh_mock.c tests/ibv_stub/verbs.c tests/cuda_stub/cuda_runtime_stub.c $(DEVICE_CUDA_STUB_TEST_SOURCES) $(RUNTIME_LIBRARY) $(CORE_LIBRARY) $(LDFLAGS) $(LDLIBS) -o $@
 
 build/test_weight_stream_links: tests/test_weight_stream_links.c ring/transport/weight_stream.c tests/ibv_stub/verbs.c tests/ibv_stub/infiniband/verbs.h $(RUNTIME_LIBRARY) $(CORE_LIBRARY) | build

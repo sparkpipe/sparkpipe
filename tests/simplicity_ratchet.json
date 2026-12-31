@@ -9,33 +9,6 @@
     "goto_count": 0
   },
   "files": {
-    "inference/runner/device_collective_tb5.c": {
-      "max_nesting": 3,
-      "max_cognitive": 44,
-      "max_params": 7,
-      "max_bool_ops": 5,
-      "max_ternary_depth": 1,
-      "assign_in_cond": 15,
-      "goto_count": 0
-    },
-    "inference/runner/device_collective_tcp.c": {
-      "max_nesting": 4,
-      "max_cognitive": 86,
-      "max_params": 7,
-      "max_bool_ops": 6,
-      "max_ternary_depth": 1,
-      "assign_in_cond": 0,
-      "goto_count": 0
-    },
-    "node/weightd_mesh.c": {
-      "max_nesting": 4,
-      "max_cognitive": 59,
-      "max_params": 11,
-      "max_bool_ops": 17,
-      "max_ternary_depth": 2,
-      "assign_in_cond": 4,
-      "goto_count": 3
-    },
     "skl2/compiler_c/skl2_lex.c": {
       "max_nesting": 3,
       "max_cognitive": 38,

@@ -146,6 +146,7 @@ int main(void)
 	char topo_path[256];
 	const char *mock_verbs = getenv("SPARK_TB5_VERBS_LIB");
 	if ( SparkDeviceInitialize(0) != SPARK_STATUS_OK ) return(1);
+	(void)setenv("SPARK_COLLECTIVE_AUTH_KEY", "tb5-test-shared-secret-key", 0);
 	(void)setenv("SPARK_TB5_FORCE_TCP", "1", 1);
 	const int k8_default_ok = RunMeshCase(0, test_hosts, 41700u, TEST_SMALL_WORDS);
 	const int k8_none_ok = k8_default_ok != 0 ? RunMeshCase("none", test_hosts, 41720u, TEST_SMALL_WORDS) : 0;

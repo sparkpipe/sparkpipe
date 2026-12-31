@@ -732,7 +732,10 @@ int spark_stub_ibv_complete(uint64_t work_id, int status)
     for ( index = spark_stub_ibv_posted_work_count; index-- > 0u; )
         if ( spark_stub_ibv_posted_work[index].wr_id == work_id )
         {
-            SparkStubIbvQp *qp = spark_stub_ibv_qp_find(spark_stub_ibv_posted_work[index].qp_number);
+            uint32_t qpn = spark_stub_ibv_posted_work[index].qp_number;
+            SparkStubIbvQp *qp = spark_stub_ibv_qp_find(qpn);
+            if ( qp == 0 && qpn >= 1u && qpn <= spark_stub_ibv_qp_count && spark_stub_ibv_qps[qpn - 1u].live == 0 )
+                return 0;
             if ( qp != 0 && spark_stub_mlx5_cq_live != 0 && spark_stub_mlx5_cq_live(qp->send_cq) == 0 )
                 return 0;
             return qp != 0 ? spark_stub_mlx5_produce((SparkStubIbvCq *)qp->send_cq,qp->pub.qp_num,spark_stub_ibv_posted_work[index].wqe_index,status) : -1;
