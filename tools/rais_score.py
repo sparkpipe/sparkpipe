@@ -91,16 +91,24 @@ class ModelSpec:
     has_weights: bool = True
 
     @property
-    def active_params_b(self) -> float:
+    def active_params_b(self):
         return self.non_expert_params_b + self.active_expert_params_b
 
     @property
-    def active_weight_bytes_b1(self) -> float:
+    def active_weight_bytes_b1(self):
         return (self.non_expert_params_b * 1e9 * self.non_expert_bytes_per_param
                 + self.active_expert_params_b * 1e9 * self.expert_bytes_per_param)
 
     @property
-    def total_weight_bytes(self) -> float:
+    def active_bits_per_param(self):
+        return (8.0 * self.active_weight_bytes_b1 / (self.active_params_b * 1e9)) if self.active_params_b > 0.0 else 16.0
+
+    @property
+    def bf16_bw_compression_x(self):
+        return ((2.0 * self.active_params_b * 1e9) / self.active_weight_bytes_b1) if self.active_weight_bytes_b1 > 0.0 else 1.0
+
+    @property
+    def total_weight_bytes(self):
         spine = self.non_expert_params_b * 1e9 * self.non_expert_bytes_per_param
         if self.expert_count > 0 and self.experts_per_token > 0 and self.active_expert_params_b > 0.0:
             pool = self.active_expert_params_b * 1e9 * (self.expert_count / float(self.experts_per_token)) * self.expert_bytes_per_param
@@ -109,7 +117,7 @@ class ModelSpec:
         return spine + pool
 
     @property
-    def allreduce_ops_per_step(self) -> int:
+    def allreduce_ops_per_step(self):
         return 2 * self.layers
 
 
@@ -129,7 +137,7 @@ class RooflineBreakdown:
     net_bytes_per_rank: float
 
 
-def _find_catalog_path() -> Path:
+def _find_catalog_path():
     here = Path(__file__).resolve().parent
     for candidate in (here.parent / "site" / "models-catalog.json", here / "models-catalog.json"):
         if candidate.is_file():
@@ -137,7 +145,7 @@ def _find_catalog_path() -> Path:
     raise FileNotFoundError("models-catalog.json not found in ../site/ or alongside rais_score.py")
 
 
-def _load_catalog(path: Path | None = None) -> tuple[str, str, float, dict[str, HardwareProfile], dict[str, ModelSpec], dict[str, str], dict[str, dict[str, Any]]]:
+def _load_catalog(path=None):
     raw = json.loads((path or _find_catalog_path()).read_text(encoding="utf-8"))
     rais_ver = str(raw.get("rais_version") or "1.2")
     default_basket = str(raw.get("default_basket") or "v1.2-all-weights")
@@ -145,9 +153,7 @@ def _load_catalog(path: Path | None = None) -> tuple[str, str, float, dict[str, 
     tier_units = {int(k): float(v) for k, v in raw["tier_weight_units"].items()}
     hw_profiles = {name: HardwareProfile(name=name, **cfg) for name, cfg in raw["hardware_profiles"].items()}
 
-    raw_entries: dict[str, dict[str, Any]] = {}
-    has_weights_map: dict[str, bool] = {}
-    in_basket_map: dict[str, bool] = {}
+    raw_entries, has_weights_map, in_basket_map = {}, {}, {}
     for group in ("fleet_models", "staging_models", "variants"):
         for item in raw.get(group, []):
             mid = item["id"]
@@ -155,9 +161,9 @@ def _load_catalog(path: Path | None = None) -> tuple[str, str, float, dict[str, 
             has_weights_map[mid] = bool(item.get("has_weights", group != "variants"))
             in_basket_map[mid] = bool(item.get("in_basket", group != "variants"))
 
-    resolved_cfg: dict[str, dict[str, Any]] = {}
+    resolved_cfg = {}
 
-    def resolve_entry(mid: str) -> dict[str, Any]:
+    def resolve_entry(mid):
         if mid in resolved_cfg:
             return resolved_cfg[mid]
         cur = dict(raw_entries[mid])
@@ -184,15 +190,14 @@ def _load_catalog(path: Path | None = None) -> tuple[str, str, float, dict[str, 
     total_units = sum(canon_units.values())
     auto_weights = {mid: u / total_units for mid, u in canon_units.items()} if total_units > 0 else {}
 
-    baskets: dict[str, dict[str, Any]] = {}
+    baskets = {}
     for bname, bcfg in raw.get("baskets", {}).items():
         w = auto_weights if bcfg.get("mode") == "tier_auto" else {k: float(v) for k, v in bcfg["weights"].items()}
         baskets[bname] = {"divisor": float(bcfg.get("divisor", 1.0)), "weights": w}
 
     active_weights = baskets[default_basket]["weights"]
     default_div = baskets[default_basket]["divisor"]
-    specs: dict[str, ModelSpec] = {}
-    aliases: dict[str, str] = {}
+    specs, aliases = {}, {}
     for mid, cfg in resolved_cfg.items():
         dt = cfg["dtype"]
         ddef = dtype_defs[dt]
@@ -228,7 +233,7 @@ def _load_catalog(path: Path | None = None) -> tuple[str, str, float, dict[str, 
 RAIS_VERSION, DEFAULT_BASKET_ID, DEFAULT_DIVISOR, HARDWARE_PROFILES, MODEL_SPECS, MODEL_ALIASES, BASKETS = _load_catalog()
 
 
-def resolve_model_name(name: str) -> str:
+def resolve_model_name(name):
     key = name.strip().lower()
     if key in MODEL_SPECS:
         return key
@@ -237,38 +242,35 @@ def resolve_model_name(name: str) -> str:
     raise KeyError(f"unknown model {name!r}; known: {sorted(MODEL_SPECS)}")
 
 
-def resolve_hardware(name: str) -> HardwareProfile:
+def resolve_hardware(name):
     key = name.strip().lower()
     if key in HARDWARE_PROFILES:
         return HARDWARE_PROFILES[key]
     raise KeyError(f"unknown hardware profile {name!r}; known: {sorted(HARDWARE_PROFILES)}")
 
 
-def basket_weights(basket_id: str | None = None) -> tuple[dict[str, float], str, float]:
+def basket_weights(basket_id=None):
     bid = basket_id or DEFAULT_BASKET_ID
     if bid not in BASKETS:
         raise KeyError(f"unknown basket_id {bid!r}; known: {sorted(BASKETS)}")
     return dict(BASKETS[bid]["weights"]), bid, float(BASKETS[bid]["divisor"])
 
 
-def default_fleet_weights() -> dict[str, float]:
+def default_fleet_weights():
     return {name: spec.fleet_weight for name, spec in MODEL_SPECS.items() if spec.fleet_weight > 0.0}
 
 
-def _tflops_for_precision(hw: HardwareProfile, precision: str) -> float:
+def _tflops_for_precision(hw, precision):
     return hw.fp4_tflops_per_rank if precision == "fp4" else (hw.fp8_tflops_per_rank if precision == "fp8" else hw.bf16_tflops_per_rank)
 
 
-def touched_expert_fraction(rows: int, expert_count: int, experts_per_token: int) -> float:
+def touched_expert_fraction(rows, expert_count, experts_per_token):
     if expert_count <= 0 or experts_per_token <= 0 or rows <= 0:
         return 0.0
     return 1.0 - (1.0 - min(1.0, experts_per_token / float(expert_count))) ** rows
 
 
-def compute_roofline(
-    model: ModelSpec, hw: HardwareProfile, batch: int, ctx: int,
-    rows_per_seq: int = 1, is_prefill: bool = False, prefix_ctx: int = 0,
-) -> RooflineBreakdown:
+def compute_roofline(model, hw, batch, ctx, rows_per_seq=1, is_prefill=False, prefix_ctx=0):
     total_rows = max(1, batch * rows_per_seq)
     ranks = max(1, hw.ranks)
     non_expert_flops = 2.0 * model.non_expert_params_b * 1e9 * total_rows
@@ -331,32 +333,32 @@ def compute_roofline(
     )
 
 
-def _clamp(v: float) -> float:
+def _clamp(v):
     return 0.0 if (not math.isfinite(v) or v <= 0.0) else min(100.0, v)
 
 
-def _eff_tok(actual: float | None, floor: float) -> tuple[float, float]:
+def _eff_tok(actual, floor):
     if actual is None or actual <= 0.0 or floor <= 0.0:
         return 0.0, 0.0
     raw = 100.0 * actual / floor
     return _clamp(raw), round(raw, 2)
 
 
-def _eff_ms(actual_ms: float | None, floor_ms: float) -> tuple[float, float]:
+def _eff_ms(actual_ms, floor_ms):
     if actual_ms is None or actual_ms <= 0.0 or floor_ms <= 0.0:
         return 0.0, 0.0
     raw = 100.0 * floor_ms / actual_ms
     return _clamp(raw), round(raw, 2)
 
 
-def extract_record_commit(record: dict[str, Any]) -> str | None:
+def extract_record_commit(record):
     raw = record.get("commit")
     if not (isinstance(raw, str) and raw.strip()) and isinstance(record.get("build"), dict):
         raw = record["build"].get("commit")
     return raw.strip().lower() if isinstance(raw, str) and raw.strip() else None
 
 
-def infer_expected_commit(path: str | Path | None) -> str | None:
+def infer_expected_commit(path):
     if path is None:
         return None
     parts = list(Path(str(path)).parts)
@@ -371,19 +373,16 @@ def infer_expected_commit(path: str | Path | None) -> str | None:
     return None
 
 
-def _commits_match(a: str, b: str) -> bool:
+def _commits_match(a, b):
     al, bl = a.lower(), b.lower()
     return al == bl or (min(len(al), len(bl)) >= 7 and (al.startswith(bl) or bl.startswith(al)))
 
 
-def evaluate_provenance(
-    records: list[dict[str, Any]], expected_commit: str | None = None,
-    strict_provenance: bool = False, require_commit: bool = False,
-) -> dict[str, Any]:
+def evaluate_provenance(records, expected_commit=None, strict_provenance=False, require_commit=False):
     commits = list(dict.fromkeys(c for r in records if (c := extract_record_commit(r))))
     missing_rows = sum(1 for r in records if not extract_record_commit(r))
     exp = expected_commit.strip().lower() if isinstance(expected_commit, str) and expected_commit.strip() else None
-    errors: list[str] = []
+    errors = []
     if len(commits) > 1:
         errors.append("mixed_commits=" + ",".join(commits))
     if exp:
@@ -397,12 +396,12 @@ def evaluate_provenance(
     return {"valid": not errors, "commits": commits, "expected_commit": exp, "missing_commit_rows": missing_rows, "errors": errors}
 
 
-def evaluate_gates(record: dict[str, Any]) -> dict[str, Any]:
+def evaluate_gates(record):
     gates = record.get("gates")
     gdict = gates if isinstance(gates, dict) else {}
     timeout = bool(record.get("timeout") or gdict.get("timeout"))
     row_status = str(record.get("status") or "").strip().upper()
-    failed: list[str] = []
+    failed = []
     if timeout:
         failed.append("timeout")
     if row_status in ("INVALID", "FAILED", "TIMEOUT", "ERROR") and (not timeout or row_status != "TIMEOUT"):
@@ -428,7 +427,7 @@ def evaluate_gates(record: dict[str, Any]) -> dict[str, Any]:
     return {"status": status, "valid": valid, "failed_gates": failed, "prose_exact": prose_exact, "code_exact": code_exact, "prefix_exact": prefix_exact, "errors": errors}
 
 
-def _extract_batch_map(metrics: dict[str, Any]) -> dict[int, dict[str, Any]]:
+def _extract_batch_map(metrics):
     raw, out = metrics.get("batch"), {}
     if isinstance(raw, dict):
         for key, entry in raw.items():
@@ -446,7 +445,7 @@ def _extract_batch_map(metrics: dict[str, Any]) -> dict[int, dict[str, Any]]:
     return out
 
 
-def _best_working_aggregate(batch_map: dict[int, dict[str, Any]], b1_tok_s: float | None, target_b: int) -> tuple[float, int | None, bool]:
+def _best_working_aggregate(batch_map, b1_tok_s, target_b):
     entry = batch_map.get(target_b)
     if entry and not entry.get("unsupported") and not entry.get("failed"):
         agg = entry.get("aggregate_tok_s")
@@ -462,12 +461,12 @@ def _best_working_aggregate(batch_map: dict[int, dict[str, Any]], b1_tok_s: floa
     return best_agg, best_b, True
 
 
-def score_model(record: dict[str, Any], hardware_name: str, weights_map: dict[str, float] | None = None) -> dict[str, Any]:
+def score_model(record, hardware_name, weights_map=None):
     model_name = resolve_model_name(record["model"])
     model = MODEL_SPECS[model_name]
     hw = resolve_hardware(hardware_name)
     metrics = record.get("metrics") if isinstance(record.get("metrics"), dict) else record
-    sub: dict[str, dict[str, Any]] = {}
+    sub = {}
 
     b1_short = metrics.get("b1_short_tok_s") if metrics.get("b1_short_tok_s") is not None else metrics.get("b1_nospec_tok_s")
     short_ctx = int(metrics.get("b1_short_ctx") or 256)
@@ -504,54 +503,94 @@ def score_model(record: dict[str, Any], hardware_name: str, weights_map: dict[st
         b1_sp = spec.get("b1_spec_tok_s", metrics.get("b1_spec_tok_s"))
         if isinstance(b1_sp, (int, float)) and isinstance(b1_short, (int, float)) and b1_sp > 0.0 and b1_short > 0.0 and alpha_mean > 1.0:
             vv1 = alpha_mean / (b1_sp / b1_short)
-    inv_v1 = (1.0 / float(vv1)) if ((alpha_mean > 1.001 or bool(spec.get("verify_b1_enabled"))) and isinstance(vv1, (int, float)) and vv1 > 0.0) else 0.0
-    s_2b1 = _clamp(100.0 * inv_v1)
     vk = int(spec.get("verify_k") or 8)
     rf_2b1 = compute_roofline(model, hw, batch=1, ctx=short_ctx, rows_per_seq=vk + 1)
-    sub["p2b_verify_b1"] = {"score": round(s_2b1, 2), "weight": SUBMETRIC_WEIGHTS["p2b_verify_b1"], "verify_v": round(float(vv1), 4) if isinstance(vv1, (int, float)) else None, "inv_v": round(inv_v1, 4), "verify_k": vk, "roofline": asdict(rf_2b1), "bottleneck": "speculation" if s_2b1 == 0.0 else rf_2b1.binding_bottleneck}
+    vf1 = max(1.0, rf_2b1.t_floor_ms / rf_1a.t_floor_ms) if rf_1a.t_floor_ms > 0.0 else 1.0
+    inv_v1 = (1.0 / float(vv1)) if ((alpha_mean > 1.001 or bool(spec.get("verify_b1_enabled"))) and isinstance(vv1, (int, float)) and vv1 > 0.0) else 0.0
+    n_iv1 = inv_v1 * vf1
+    s_2b1 = _clamp(100.0 * n_iv1)
+    sub["p2b_verify_b1"] = {"score": round(s_2b1, 2), "weight": SUBMETRIC_WEIGHTS["p2b_verify_b1"], "verify_v": round(float(vv1), 4) if isinstance(vv1, (int, float)) else None, "inv_v": round(inv_v1, 4), "v_floor": round(vf1, 4), "norm_inv_v": round(n_iv1, 4), "verify_k": vk, "roofline": asdict(rf_2b1), "bottleneck": "speculation" if s_2b1 == 0.0 else rf_2b1.binding_bottleneck}
 
     vv8 = spec.get("verify_v_b8")
     ab8 = spec.get("alpha_b8", alpha_mean if spec.get("verify_b8_enabled") else 1.0)
-    inv_v8 = (1.0 / float(vv8)) if ((bool(spec.get("verify_b8_enabled")) or (isinstance(vv8, (int, float)) and vv8 > 0.0)) and isinstance(vv8, (int, float)) and vv8 > 0.0) else 0.0
-    s_2b8 = _clamp(100.0 * inv_v8)
+    rf_b8_1 = compute_roofline(model, hw, batch=8, ctx=short_ctx, rows_per_seq=1)
     rf_2b8 = compute_roofline(model, hw, batch=8, ctx=short_ctx, rows_per_seq=vk + 1)
-    sub["p2b_verify_b8"] = {"score": round(s_2b8, 2), "weight": SUBMETRIC_WEIGHTS["p2b_verify_b8"], "verify_v": round(float(vv8), 4) if isinstance(vv8, (int, float)) else None, "inv_v": round(inv_v8, 4), "alpha_b8": round(float(ab8), 3) if isinstance(ab8, (int, float)) else None, "roofline": asdict(rf_2b8), "bottleneck": "speculation" if s_2b8 == 0.0 else rf_2b8.binding_bottleneck}
+    vf8 = max(1.0, rf_2b8.t_floor_ms / rf_b8_1.t_floor_ms) if rf_b8_1.t_floor_ms > 0.0 else 1.0
+    inv_v8 = (1.0 / float(vv8)) if ((bool(spec.get("verify_b8_enabled")) or (isinstance(vv8, (int, float)) and vv8 > 0.0)) and isinstance(vv8, (int, float)) and vv8 > 0.0) else 0.0
+    n_iv8 = inv_v8 * vf8
+    s_2b8 = _clamp(100.0 * n_iv8)
+    sub["p2b_verify_b8"] = {"score": round(s_2b8, 2), "weight": SUBMETRIC_WEIGHTS["p2b_verify_b8"], "verify_v": round(float(vv8), 4) if isinstance(vv8, (int, float)) else None, "inv_v": round(inv_v8, 4), "v_floor": round(vf8, 4), "norm_inv_v": round(n_iv8, 4), "alpha_b8": round(float(ab8), 3) if isinstance(ab8, (int, float)) else None, "roofline": asdict(rf_2b8), "bottleneck": "speculation" if s_2b8 == 0.0 else rf_2b8.binding_bottleneck}
 
     bmap = _extract_batch_map(metrics)
+    rmode = str(metrics.get("p3_spec_mode") or record.get("p3_spec_mode") or "").strip().lower()
+    bspec = metrics.get("batch_speculation", record.get("batch_speculation"))
+    eng = str(record.get("engine") or "").strip().lower()
+    is_ext = bool(eng) and not eng.startswith("sparkpipe")
+    if rmode in ("spec_on", "spec") or bspec is True:
+        p3_mode, p3_disc = "spec_on", True
+    elif rmode in ("nospec", "spec_off", "off") or bspec is False:
+        p3_mode, p3_disc = "nospec", True
+    elif any(
+        not e.get("unsupported") and not e.get("failed") and isinstance(e.get("aggregate_tok_s"), (int, float))
+        and float(e["aggregate_tok_s"]) > (1.25 if model.expert_count > 0 else 1.05) * compute_roofline(model, hw, batch=kb, ctx=short_ctx).floor_tok_s
+        for kb, e in bmap.items() if kb >= 1
+    ):
+        p3_mode, p3_disc = "undisclosed_spec_on", False
+    elif is_ext and bmap:
+        p3_mode, p3_disc = "undisclosed", False
+    else:
+        p3_mode, p3_disc = "nospec", bool(rmode or bspec is not None)
+
+    def _p3_rf(b, c_len):
+        ent = bmap.get(b) or {}
+        rf_no = compute_roofline(model, hw, batch=b, ctx=c_len)
+        on = ent.get("speculation_enabled") is True or (p3_mode in ("spec_on", "undisclosed_spec_on") and ent.get("speculation_enabled") is not False)
+        if not on:
+            return rf_no, rf_no.floor_tok_s
+        rf_sp = compute_roofline(model, hw, batch=b, ctx=c_len, rows_per_seq=vk + 1)
+        if p3_mode == "undisclosed_spec_on" and ent.get("speculation_enabled") is not True:
+            return rf_sp, max(rf_no.floor_tok_s, rf_sp.floor_tok_s)
+        ab = float(ent.get("alpha") or (ab8 if (b >= 8 and isinstance(ab8, (int, float)) and ab8 > 1.0) else alpha_mean) or 1.0)
+        return rf_sp, round(max(rf_no.floor_tok_s, rf_sp.floor_tok_s * min(1.0, max(1.0, ab) / float(vk + 1))), 3)
+
     p3a_pts, p3a_sc, p3a_bn = {}, [], "memory"
     for b in (4, 8, 16):
-        rf_b = compute_roofline(model, hw, batch=b, ctx=short_ctx)
+        rf_b, fl_b = _p3_rf(b, short_ctx)
         agg, src_b, capped = _best_working_aggregate(bmap, b1_short, b)
-        esc, reff = _eff_tok(agg if agg > 0.0 else None, rf_b.floor_tok_s)
+        if capped and p3_mode == "undisclosed_spec_on":
+            agg = 0.0
+        esc, reff = _eff_tok(agg if agg > 0.0 else None, fl_b)
         ps = agg / float(b) if agg > 0.0 else 0.0
         sla_t = (SLA_MIN_RATIO * float(b1_short)) if (b1_short and b1_short > 0.0) else 0.0
         sla_ok = (ps >= sla_t) if sla_t > 0.0 else True
         bsc = esc * (min(1.0, ps / sla_t) if (sla_t > 0.0 and not sla_ok) else 1.0)
         p3a_sc.append(bsc)
-        p3a_pts[f"B{b}"] = {"score": round(bsc, 2), "raw_efficiency_pct": reff, "aggregate_tok_s": round(agg, 2), "per_stream_tok_s": round(ps, 2), "sla_target_tok_s": round(sla_t, 2), "sla_met": sla_ok, "flat_capped_from_b": src_b if capped else None, "roofline": asdict(rf_b)}
+        p3a_pts[f"B{b}"] = {"score": round(bsc, 2), "raw_efficiency_pct": reff, "effective_floor_tok_s": fl_b, "aggregate_tok_s": round(agg, 2), "per_stream_tok_s": round(ps, 2), "sla_target_tok_s": round(sla_t, 2), "sla_met": sla_ok, "flat_capped_from_b": src_b if capped else None, "roofline": asdict(rf_b)}
         if capped:
             p3a_bn = "capacity_cap"
         elif b == 8:
             p3a_bn = rf_b.binding_bottleneck
-    sub["p3a_interactive_batch"] = {"score": round(sum(p3a_sc) / len(p3a_sc), 2), "weight": SUBMETRIC_WEIGHTS["p3a_interactive_batch"], "points": p3a_pts, "bottleneck": p3a_bn}
+    sub["p3a_interactive_batch"] = {"score": round(sum(p3a_sc) / len(p3a_sc), 2), "weight": SUBMETRIC_WEIGHTS["p3a_interactive_batch"], "p3_spec_mode": p3_mode, "points": p3a_pts, "bottleneck": p3a_bn}
 
     p3b_pts, p3b_sc, p3b_cap, p3b_bn = {}, [], False, "memory"
     for b in (32, 64):
-        rf_b = compute_roofline(model, hw, batch=b, ctx=short_ctx)
+        rf_b, fl_b = _p3_rf(b, short_ctx)
         agg, src_b, capped = _best_working_aggregate(bmap, b1_short, b)
-        bsc, reff = _eff_tok(agg if agg > 0.0 else None, rf_b.floor_tok_s)
+        if capped and p3_mode == "undisclosed_spec_on":
+            agg = 0.0
+        bsc, reff = _eff_tok(agg if agg > 0.0 else None, fl_b)
         p3b_sc.append(bsc)
         p3b_cap = p3b_cap or capped
         p3b_bn = rf_b.binding_bottleneck
-        p3b_pts[f"B{b}"] = {"score": round(bsc, 2), "raw_efficiency_pct": reff, "aggregate_tok_s": round(agg, 2), "flat_capped_from_b": src_b if capped else None, "roofline": asdict(rf_b)}
-    sub["p3b_high_concurrency"] = {"score": round(sum(p3b_sc) / len(p3b_sc), 2), "weight": SUBMETRIC_WEIGHTS["p3b_high_concurrency"], "points": p3b_pts, "bottleneck": "capacity_cap" if p3b_cap else p3b_bn}
+        p3b_pts[f"B{b}"] = {"score": round(bsc, 2), "raw_efficiency_pct": reff, "effective_floor_tok_s": fl_b, "aggregate_tok_s": round(agg, 2), "flat_capped_from_b": src_b if capped else None, "roofline": asdict(rf_b)}
+    sub["p3b_high_concurrency"] = {"score": round(sum(p3b_sc) / len(p3b_sc), 2), "weight": SUBMETRIC_WEIGHTS["p3b_high_concurrency"], "p3_spec_mode": p3_mode, "points": p3b_pts, "bottleneck": "capacity_cap" if p3b_cap else p3b_bn}
 
     def_blctx = min(model.context_tokens - 512, 32768) if model.context_tokens >= 32768 else max(1024, model.context_tokens - 512)
     b8_ctx = int(metrics.get("b8_long_ctx") or def_blctx)
     b8_tok = metrics.get("b8_long_tok_s")
-    rf_3c = compute_roofline(model, hw, batch=8, ctx=b8_ctx)
-    s_3c, raw_3c = _eff_tok(b8_tok, rf_3c.floor_tok_s)
-    sub["p3c_long_ctx_batch"] = {"score": round(s_3c, 2), "raw_efficiency_pct": raw_3c, "weight": SUBMETRIC_WEIGHTS["p3c_long_ctx_batch"], "measured_tok_s": b8_tok, "ctx": b8_ctx, "roofline": asdict(rf_3c), "bottleneck": rf_3c.binding_bottleneck}
+    rf_3c, fl_3c = _p3_rf(8, b8_ctx) if metrics.get("b8_long_speculation") or p3_mode == "spec_on" else (compute_roofline(model, hw, batch=8, ctx=b8_ctx), compute_roofline(model, hw, batch=8, ctx=b8_ctx).floor_tok_s)
+    s_3c, raw_3c = _eff_tok(b8_tok, fl_3c)
+    sub["p3c_long_ctx_batch"] = {"score": round(s_3c, 2), "raw_efficiency_pct": raw_3c, "effective_floor_tok_s": fl_3c, "weight": SUBMETRIC_WEIGHTS["p3c_long_ctx_batch"], "measured_tok_s": b8_tok, "ctx": b8_ctx, "roofline": asdict(rf_3c), "bottleneck": rf_3c.binding_bottleneck}
 
     pf8_toks = int(metrics.get("prefill_8k_tokens") or 8192)
     pf8_rate = metrics.get("prefill_8k_tok_s")
@@ -561,7 +600,7 @@ def score_model(record: dict[str, Any], hardware_name: str, weights_map: dict[st
     s_4a, raw_4a = _eff_tok(pf8_rate, rf_4a.floor_tok_s)
     sub["p4a_cold_prefill_8k"] = {"score": round(s_4a, 2), "raw_efficiency_pct": raw_4a, "weight": SUBMETRIC_WEIGHTS["p4a_cold_prefill_8k"], "measured_tok_s": pf8_rate, "tokens": pf8_toks, "roofline": asdict(rf_4a), "bottleneck": rf_4a.binding_bottleneck}
 
-    p4b_parts: list[tuple[str, float, float, dict[str, Any]]] = []
+    p4b_parts = []
     for lbl, wt, tk_k, rt_k, ms_k, cap_t in (("32K", 0.4, "prefill_32k_tokens", "prefill_32k_tok_s", "prefill_32k_ms", 32768), ("128K", 0.6, "prefill_128k_tokens", "prefill_128k_tok_s", "prefill_128k_ms", 131072)):
         ptoks = int(metrics.get(tk_k) or min(cap_t, model.context_tokens - 256))
         prate = metrics.get(rt_k)
@@ -579,7 +618,7 @@ def score_model(record: dict[str, Any], hardware_name: str, weights_map: dict[st
     rf_4b_m = (rf_4b_128 if has_128 else rf_4b_32) if p4b_parts else rf_4b_32
     sub["p4b_long_cold_prefill"] = {"score": round(s_4b, 2), "weight": SUBMETRIC_WEIGHTS["p4b_long_cold_prefill"], "points": {l: d for l, _, _, d in p4b_parts}, "roofline": asdict(rf_4b_m), "bottleneck": rf_4b_m.binding_bottleneck}
 
-    p4c_parts: list[tuple[str, float, float, dict[str, Any]]] = []
+    p4c_parts = []
     for lbl, wt, pk_k, nk_k, ms_k, def_p in (("8K+128", 0.4, "warm_8k_prefix_tokens", "warm_8k_new_tokens", "warm_8k_ttft_ms", 8192), ("100K+128", 0.6, "warm_100k_prefix_tokens", "warm_100k_new_tokens", "warm_100k_ttft_ms", min(100000, model.context_tokens - 512))):
         wp = int(metrics.get(pk_k) or def_p)
         wn = int(metrics.get(nk_k) or 128)
@@ -637,16 +676,18 @@ def score_model(record: dict[str, Any], hardware_name: str, weights_map: dict[st
         "rais_version": RAIS_VERSION, "model": model_name, "engine": record.get("engine", "unknown"),
         "stack_badge": stack_badge, "tier_run": record.get("tier", "custom"), "hardware": hw.name,
         "model_tier": model.tier, "fleet_weight": eff_wt, "canonical_model": canon_name, "dtype": model.dtype,
-        "active_params_b": round(model.active_params_b, 2), "commit": extract_record_commit(record),
+        "active_params_b": round(model.active_params_b, 2), "active_bits_per_param": round(model.active_bits_per_param, 3),
+        "bf16_bw_compression_x": round(model.bf16_bw_compression_x, 3), "p3_spec_mode": p3_mode, "p3_spec_disclosed": p3_disc,
+        "commit": extract_record_commit(record),
         "backend": record.get("backend") or ((record.get("build") or {}).get("backend") if isinstance(record.get("build"), dict) else None),
         "kernel_provider": record.get("kernel_provider") or ((record.get("build") or {}).get("kernel_provider") if isinstance(record.get("build"), dict) else None),
         "gates": gates, "status": gates["status"], "certified_rais": cert_rais, "raw_rais": raw_rais, "base_roofline_r": base_r,
-        "speculation_summary": {"alpha": round(alpha_mean, 3), "inv_v_b1": round(inv_v1, 4), "inv_v_b8": round(inv_v8, 4), "p2_score": pillars["P2"]},
+        "speculation_summary": {"alpha": round(alpha_mean, 3), "inv_v_b1": round(inv_v1, 4), "inv_v_b8": round(inv_v8, 4), "norm_inv_v_b1": round(n_iv1, 4), "norm_inv_v_b8": round(n_iv8, 4), "p2_score": pillars["P2"]},
         "pillars": pillars, "submetrics": sub, "roi_table": roi,
     }
 
 
-def load_weights_file(path: Path) -> tuple[dict[str, float], str, float | None]:
+def load_weights_file(path):
     raw = json.loads(path.read_text(encoding="utf-8"))
     if isinstance(raw, dict) and "weights" in raw:
         wraw, bid, div = raw["weights"], str(raw.get("basket_id") or path.stem), (float(raw["divisor"]) if raw.get("divisor") is not None else None)
@@ -660,12 +701,7 @@ def load_weights_file(path: Path) -> tuple[dict[str, float], str, float | None]:
     return weights, bid, div
 
 
-def score_fleet(
-    records: list[dict[str, Any]], hardware_name: str, weights_override: dict[str, float] | None = None,
-    divisor: float | None = None, basket_id: str | None = None, stack_badge_override: str | None = None,
-    expected_commit: str | None = None, strict_provenance: bool = False, require_commit: bool = False,
-    require_full_basket: bool = False,
-) -> dict[str, Any]:
+def score_fleet(records, hardware_name, weights_override=None, divisor=None, basket_id=None, stack_badge_override=None, expected_commit=None, strict_provenance=False, require_commit=False, require_full_basket=False):
     hw = resolve_hardware(hardware_name)
     if weights_override is not None:
         weights, bid, def_div = weights_override, (basket_id or "custom"), DEFAULT_DIVISOR
@@ -682,7 +718,7 @@ def score_fleet(
         if badge_ov is not None:
             sc["stack_badge"] = badge_ov
         per_model.append(sc)
-    by_canonical: dict[str, dict[str, Any]] = {}
+    by_canonical = {}
     for item in per_model:
         canon = item["canonical_model"]
         if canon not in by_canonical or item["model"] == canon:
@@ -690,10 +726,10 @@ def score_fleet(
 
     expected_models = sorted(k for k, v in weights.items() if float(v) > 0.0)
     missing_models = [k for k in expected_models if k not in by_canonical]
-    failed_models: dict[str, list[str]] = {}
+    failed_models = {}
     covered_weight = weighted_sum = strict_sum = 0.0
     any_invalid = any(m["status"] == "INVALID" for m in per_model)
-    fleet_roi: list[dict[str, Any]] = []
+    fleet_roi = []
 
     for canon, item in sorted(by_canonical.items()):
         if item["status"] != "VALID":
@@ -758,17 +794,13 @@ def score_fleet(
     }
 
 
-def reconstitute_basket(
-    overlap_records: list[dict[str, Any]], hardware_name: str, new_weights: dict[str, float],
-    prev_weights: dict[str, float] | None = None, prev_divisor: float = 1.0,
-    prev_basket_id: str = "v1.0-initial", new_basket_id: str = "reconstituted", allow_unverified: bool = False,
-) -> dict[str, Any]:
+def reconstitute_basket(overlap_records, hardware_name, new_weights, prev_weights=None, prev_divisor=1.0, prev_basket_id="v1.0-initial", new_basket_id="reconstituted", allow_unverified=False):
     old_w = prev_weights if prev_weights is not None else BASKETS[prev_basket_id]["weights"]
     for lbl, wmap in (("prev_weights", old_w), ("new_weights", new_weights)):
         if not math.isclose(sum(wmap.values()), 1.0, rel_tol=0.0, abs_tol=1e-4):
             raise ValueError(f"{lbl} must sum to 1.0")
     hw = resolve_hardware(hardware_name)
-    by_canon: dict[str, dict[str, Any]] = {}
+    by_canon = {}
     for item in (score_model(r, hw.name) for r in overlap_records):
         c = item["canonical_model"]
         if c not in by_canon or item["model"] == c:
@@ -795,18 +827,35 @@ def reconstitute_basket(
     }
 
 
-def compare_reports(report_a: dict[str, Any], report_b: dict[str, Any], label_a: str, label_b: str, weights_override: dict[str, float] | None = None) -> dict[str, Any]:
+def compare_reports(report_a, report_b, label_a, label_b, weights_override=None):
     map_a, map_b = {m["model"]: m for m in report_a["models"]}, {m["model"]: m for m in report_b["models"]}
     common = sorted(set(map_a) & set(map_b))
     weights = weights_override if weights_override is not None else default_fleet_weights()
+    hwa, hwb = report_a["hardware"], report_b["hardware"]
+    warnings = []
+    if hwa.get("name") != hwb.get("name") or hwa.get("ranks") != hwb.get("ranks"):
+        warnings.append(f"topology_mismatch:{hwa.get('name')}!={hwb.get('name')}")
     rows, by_canon = [], {}
     for mn in common:
         ma, mb = map_a[mn], map_b[mn]
         c = ma["canonical_model"]
         if c not in by_canon or mn == c:
             by_canon[c] = (ma, mb)
+        rflags = []
+        if ma.get("p3_spec_mode") != mb.get("p3_spec_mode"):
+            rflags.append(f"p3_spec_regime_mismatch:{ma.get('p3_spec_mode')}!={mb.get('p3_spec_mode')}")
+        if "undisclosed_spec_on" in (ma.get("p3_spec_mode"), mb.get("p3_spec_mode")):
+            rflags.append("undisclosed_p3_speculation")
+        if "undisclosed" in (ma.get("p3_spec_mode"), mb.get("p3_spec_mode")):
+            rflags.append("missing_p3_spec_mode")
+        if ma.get("dtype") != mb.get("dtype"):
+            rflags.append(f"quant_mismatch:{ma.get('dtype')}!={mb.get('dtype')}")
+        for rf in rflags:
+            warnings.append(f"{mn}:{rf}")
         rows.append({
             "model": mn, "status_a": ma["status"], "status_b": mb["status"],
+            "p3_spec_mode_a": ma.get("p3_spec_mode"), "p3_spec_mode_b": mb.get("p3_spec_mode"),
+            "regime_flags": rflags,
             "rais_a": ma["raw_rais"], "rais_b": mb["raw_rais"], "delta_rais": round(mb["raw_rais"] - ma["raw_rais"], 2),
             "r_a": ma["base_roofline_r"], "r_b": mb["base_roofline_r"], "delta_r": round(mb["base_roofline_r"] - ma["base_roofline_r"], 2),
             "pillars_delta": {p: round(mb["pillars"][p] - ma["pillars"][p], 2) for p in PILLAR_ORDER},
@@ -817,7 +866,8 @@ def compare_reports(report_a: dict[str, Any], report_b: dict[str, Any], label_a:
     sa = round(sum(w * p[0]["raw_rais"] for w, p in w_items) / w_tot, 2) if w_tot > 0.0 else 0.0
     sb = round(sum(w * p[1]["raw_rais"] for w, p in w_items) / w_tot, 2) if w_tot > 0.0 else 0.0
     return {
-        "rais_version": RAIS_VERSION, "hardware": report_a["hardware"]["name"], "label_a": label_a, "label_b": label_b,
+        "rais_version": RAIS_VERSION, "hardware": hwa["name"], "hardware_b": hwb["name"],
+        "apples_to_apples": not warnings, "warnings": warnings, "label_a": label_a, "label_b": label_b,
         "shared_lanes": len(common), "only_in_a": sorted(set(map_a) - set(map_b)), "only_in_b": sorted(set(map_b) - set(map_a)),
         "fleet_rais_a": sa, "fleet_rais_b": sb, "delta_fleet_rais": round(sb - sa, 2),
         "strict_rais_a": report_a.get("fleet_rais_strict"), "strict_rais_b": report_b.get("fleet_rais_strict"),
@@ -825,11 +875,11 @@ def compare_reports(report_a: dict[str, Any], report_b: dict[str, Any], label_a:
     }
 
 
-def load_jsonl(path: Path) -> list[dict[str, Any]]:
+def load_jsonl(path):
     return [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines() if line.strip()]
 
 
-def sanitize_receipt_label(raw: str | Path | None, hardware: str | None = None, release: str | None = None) -> str:
+def sanitize_receipt_label(raw, hardware=None, release=None):
     hw_s = f" ({hardware})" if hardware else ""
     if release:
         return f"release {release}{hw_s}"
@@ -845,7 +895,7 @@ def sanitize_receipt_label(raw: str | Path | None, hardware: str | None = None, 
     return text
 
 
-def render_markdown(report: dict[str, Any]) -> str:
+def render_markdown(report):
     hw = report["hardware"]
     stack_line = f" | **Stack:** `{report['stack_badge']}`" if report.get("stack_badge") else ""
     lines = [
@@ -868,7 +918,7 @@ def render_markdown(report: dict[str, Any]) -> str:
     return "\n".join(lines)
 
 
-def render_html_data(report: dict[str, Any], receipt_label: str | Path | None = None) -> str:
+def render_html_data(report, receipt_label=None):
     clean_rec = sanitize_receipt_label(receipt_label, hardware=report["hardware"]["name"]) if receipt_label is not None else None
     fleet_obj: dict[str, Any] = {
         "status": report["fleet_status"], "coverage_pct": report["fleet_coverage_pct"],
@@ -900,7 +950,7 @@ def render_html_data(report: dict[str, Any], receipt_label: str | Path | None = 
     }, indent=2)
 
 
-def main(argv: list[str] | None = None) -> int:
+def main(argv=None):
     parser = argparse.ArgumentParser(prog="rais_score", description="DRY RAIS v1.2 3-roofline + Pillar 5 scorer.")
     sub = parser.add_subparsers(dest="command", required=True)
     p_sc = sub.add_parser("score")

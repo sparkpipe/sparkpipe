@@ -48,9 +48,11 @@ class Tp4ReplicaSpec:
     ranks: Tuple[Tp4RankHost, ...]
     pack_dir_name: str = 'dsv41flash-1214.mxfp4.tp4'
     runtime_dir_name: str = 'sparkpipe-runtime-1214'
-    draft_host: str = '172.30.3.235'
+    draft_host: str = '172.30.0.36'
+    tap_host: str = '10.10.201.201'
     draft_port: int = 7712
     tap_port: int = 7711
+    tap_entries: str = 'o36,o37,o38'
     draft_depth: int = 15
     draft_wait_ms: int = 12
     draft_min_confidence: float = 0.01
@@ -133,11 +135,14 @@ def render_api_systemd_unit(user, lane_name, api_port, runtime_dir_name='sparkpi
     lr = f'/home/{user}/tp4-lanes/{lane_name}/root'
     return _fmt_unit(f'Description=SparkPipe TP4 {lane_name} API (:{api_port})\nAfter=sparkpipe-tp4-{lane_name}-residentd.service\nWants=sparkpipe-tp4-{lane_name}-residentd.service', user, f'{lr}/lib:{lr}/lib/runtime_libs', f'WorkingDirectory={lr}\nExecStart={lr}/bin/sparkpipe_model_api --deployment deployment.json --runtime-root . --port {api_port}\n')
 
-def render_rank_adapter_config(user, rank_index, pack_dir_name='dsv41flash-1214.mxfp4.tp4', pack_base_dir=''):
+def render_rank_adapter_config(user, rank_index, pack_dir_name='dsv41flash-1214.mxfp4.tp4', pack_base_dir='', tap_stream='', tap_entries='o36,o37,o38', tap_rank=0):
     base = pack_base_dir or f'/home/{user}/sparkdata/{pack_dir_name}'
     pack_path = f'{base}/packs/rank{rank_index}.spstage'
     validate_local_nvme_pack_path(pack_path)
-    return {'stage_pack_path': pack_path, 'tp_degree': 4, 'tp_rank': rank_index, 'world_size': 4, 'max_sequences': 8, 'max_rows': 16384, 'resident_capacity': 8, 'kv_pages': 1024, 'state_budget_bytes': 17179869184, 'hidden': DSV41_HIDDEN_SIZE, 'device_collective': {'wait_mode': 'hardware', 'connect_timeout_milli': 300000, 'operation_timeout_milli': 30000, 'mesh_lane': 0, 'mesh_ranks': [0, 1, 2, 3]}, 'state_memory_bytes': 189195264}
+    cfg = {'stage_pack_path': pack_path, 'tp_degree': 4, 'tp_rank': rank_index, 'world_size': 4, 'max_sequences': 8, 'max_rows': 16384, 'resident_capacity': 8, 'kv_pages': 1024, 'state_budget_bytes': 17179869184, 'hidden': DSV41_HIDDEN_SIZE, 'device_collective': {'wait_mode': 'hardware', 'connect_timeout_milli': 300000, 'operation_timeout_milli': 30000, 'mesh_lane': 0, 'mesh_ranks': [0, 1, 2, 3]}, 'state_memory_bytes': 189195264}
+    if tap_stream and tap_entries:
+        cfg['taps'] = {'entries': tap_entries, 'stream': tap_stream, 'rank': tap_rank}
+    return cfg
 
 def _dsv41_chat_template():
     bos = '<｜begin▁of▁sentence｜>'
@@ -268,7 +273,8 @@ def materialize_lane_root(user_home, spec, rank_index, expected_commit=''):
         _preserve_state_subdirs(lane_root, stage_root)
         r_user = next((r.user for r in spec.ranks if r.rank_index == rank_index))
         _atomic_write_json(stage_root / 'deployment.json', render_tp4_deployment(spec))
-        _atomic_write_json(stage_root / 'config/adapter.json', render_rank_adapter_config(r_user, rank_index, spec.pack_dir_name, str(pack_base)))
+        tap_ep = f'{spec.tap_host or spec.draft_host}:{spec.tap_port}' if spec.tap_port > 0 and (spec.tap_host or spec.draft_host) else ''
+        _atomic_write_json(stage_root / 'config/adapter.json', render_rank_adapter_config(r_user, rank_index, spec.pack_dir_name, str(pack_base), tap_ep, spec.tap_entries))
         _atomic_swap_dir(stage_root, lane_root)
     finally:
         shutil.rmtree(stage_root, ignore_errors=True)

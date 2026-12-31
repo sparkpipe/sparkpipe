@@ -259,6 +259,14 @@ static void TestSocket(void)
 		bytes += TestFrame(buffer + bytes, &hello, 5u, 0u, 1u, SPARK_TAP_STREAM_FLAG_DECODE, 0u);
 		CHECK(fd >= 0 && send(fd, buffer, bytes, 0) == (ssize_t)bytes && TestCollect(reader, frames, copies, 1u) == 1u &&
 			frames[0].header.sequence_id == 5u, "valid tap writer promotes cleanly after zero-byte probe eviction");
+			{
+				const struct timespec late = {0, 260000000};
+				bytes = TestFrame(buffer, &hello, 5u, 1u, 1u, SPARK_TAP_STREAM_FLAG_DECODE, 1u);
+				CHECK(send(fd, buffer, bytes, 0) == (ssize_t)bytes, "tap rank enqueues complete frame before busy reader wake");
+				nanosleep(&late, 0);
+				CHECK(TestCollect(reader, frames, copies, 1u) == 1u && frames[0].header.first_position == 1u,
+					"complete buffered frame drains cleanly without spurious stall refusal after io_timeout_ms");
+			}
 		if ( fd >= 0 ) (void)close(fd);
 	}
 	SparkTapStreamReaderDestroy(reader);
