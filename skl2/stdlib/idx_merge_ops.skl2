@@ -93,8 +93,7 @@ macro idx_merge_nibble(ncfg, mrg_sm, s_st, io_st) {
     if (st4_.w) {
         io_st[4] = 1;
         io_st.w = 1;
-    }
-    else {
+    } else {
         io_st.x |= st4_.x << ncfg.w;
         io_st.y |= 15 << ncfg.w;
         io_st.z = io_st.z - st4_.y;
@@ -182,8 +181,7 @@ macro idx_merge_collect(ptrs, tcfg, mrg_sm, s_wc, out_cnt) {
 macro idx_merge_fill_step(cnt, v_val, io_cn, mrg_sm) {
     if (io_cn.x < cnt && lds32(mrg_sm, io_cn.x) == v_val) {
         io_cn.x += 1;
-    }
-    else {
+    } else {
         sts32(mrg_sm, io_cn.y, v_val);
         io_cn.y += 1;
     }
@@ -222,33 +220,11 @@ macro idx_merge_radix_step(pass_i, ptrs, rcfg, mrg_sm, s_st) {
             sts32(s_st, 4, io_n.x);
             sts32(s_st, 5, io_n.y);
             sts32(s_st, 6, io_n.w);
-        }
-        else {
+        } else {
             sts32(s_st, 7, io_n.x);
             sts32(s_st, 8, io_n.y);
             sts32(s_st, 11, io_n.w);
         }
-    }
-    barrier();
-}
-macro idx_merge_radix(ptrs, rcfg, mrg_sm, s_st, out_st) {
-    if (tid_x() == 0) {
-        sts128(s_st, 0, pack_u32x4(0, 0, 0, 0));
-        unroll (z_ = 0..7) {
-            sts32(s_st, 4 + z_, 0);
-        }
-        sts32(s_st, 10, rcfg[3]);
-        sts32(s_st, 11, 0);
-    }
-    barrier();
-    for (ureg u32 pass_ = 0; pass_ < 16; pass_ += 1) {
-        ureg u32 is_tie_ = pass_ >> 3;
-        if (lds32(s_st, 6) == 0 && (is_tie_ == 0 || lds32(s_st, 11) == 0)) {
-            idx_merge_radix_step(pass_, ptrs, rcfg, mrg_sm, s_st);
-        }
-    }
-    unroll (z_ = 0..6) {
-        out_st[z_] = lds32(s_st, 4 + z_);
     }
     barrier();
 }
@@ -268,13 +244,9 @@ macro idx_merge_radix(ptrs, rcfg, mrg_sm, s_st, out_st) {
     if constexpr (IS_SELECT == 0) {
         bound = positions;
         do_fill = fill;
-    }
-    else {
+    } else {
         row_active_keys(row, seq_of_row, ctx_len, row_pos, bound);
-        if (bound <= dense_limit) {
-            preexit();
-            return;
-        }
+        guard_cta(bound <= dense_limit);
         if (bound + 31 >> 5 > row_words) {
             if (tid_x() == 0) {
                 frame_err_report(error, 8, 0, row, ldg32_persist(ptr_add(seq_of_row, row, 4)), bound,
@@ -293,7 +265,25 @@ macro idx_merge_radix(ptrs, rcfg, mrg_sm, s_st, out_st) {
     rq_set_quad(bcfg, degree, span, bound, k);
     bcfg[4] = do_fill;
     reg u32x8 st_;
-    idx_merge_radix(ptrs, bcfg, mrg_sm, s_st, st_);
+    if (tid_x() == 0) {
+        sts128(s_st, 0, pack_u32x4(0, 0, 0, 0));
+        unroll (z_ = 0..7) {
+            sts32(s_st, 4 + z_, 0);
+        }
+        sts32(s_st, 10, bcfg[3]);
+        sts32(s_st, 11, 0);
+    }
+    barrier();
+    for (ureg u32 pass_ = 0; pass_ < 16; pass_ += 1) {
+        ureg u32 is_tie_ = pass_ >> 3;
+        if (lds32(s_st, 6) == 0 && (is_tie_ == 0 || lds32(s_st, 11) == 0)) {
+            idx_merge_radix_step(pass_, ptrs, bcfg, mrg_sm, s_st);
+        }
+    }
+    unroll (z_ = 0..6) {
+        st_[z_] = lds32(s_st, 4 + z_);
+    }
+    barrier();
     reg u32 tcfg[10];
     rq_set_quad(tcfg, bcfg.x, bcfg.y, bcfg.z, st_[5]);
     fill_high(st_.y, st_.x, st_.z, st_[4], tcfg);
@@ -317,8 +307,7 @@ macro idx_merge_radix(ptrs, rcfg, mrg_sm, s_st, out_st) {
             }
             idx_bitonic_sort(mrg_sm, pad_);
         }
-    }
-    else {
+    } else {
         idx_bitonic_sort(mrg_sm, pad_);
     }
     for (u32 i_ = tid_x(); i_ < bcfg.w; i_ += IDX_BLK256) {
@@ -332,10 +321,7 @@ macro idx_merge_radix(ptrs, rcfg, mrg_sm, s_st, out_st) {
     acqbulk();
     reg u32 item = (ctaid_x() << 3) + warp_id();
     reg u32 lane = lane_id();
-    if (item >= count) {
-        preexit();
-        return;
-    }
+    guard_cta(item >= count);
     reg u32 per_lane = index_dim >> 5;
     reg u64 sp = ptr_add(src_bf16, item * index_dim + lane * per_lane, 2);
     reg f32 amax = 0.0f;
@@ -368,8 +354,7 @@ macro idx_merge_radix(ptrs, rcfg, mrg_sm, s_st, out_st) {
         if constexpr (IS_QUERY == 1) {
             emit_real(dst_scales, item, bf16_lo(ldg16_persist(ptr_add(head_weight_bf16, item, 2))) * sc
                 * weight_scale);
-        }
-        else {
+        } else {
             emit_real(dst_scales, item, sc);
         }
     }

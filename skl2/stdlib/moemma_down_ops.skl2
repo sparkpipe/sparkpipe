@@ -28,8 +28,7 @@ macro moemma_down_fp_issue(TILE_M, ptrs, crd) {
             ldgsts128_z(crd[6] + (r0 << 7) + ((c0 ^ ((r0 & 1) << 2 | r0 >> 1 & 3)) << 4), ok
                 ? ptr_add(ptr_add(ptrs_1, crd_2 + r0, 256), crd[5] + (c0 << 3), 2) : ptrs_1, ok);
         }
-    }
-    else {
+    } else {
         unroll (q = 0..TILE_M * 8 / 256) {
             reg u32 r = r0 + (q << 5);
             reg u32 ok = crd_2 + r < crd[3] ? 1 : 0;
@@ -57,17 +56,14 @@ macro moemma_bf_ping_ks(MF, NF, off_ab, acc) {
                 bn_ = ldsm_x4(off_ab.x + (off_ab.z + (jh_ + 1 << 11) ^ off_ab.w << 5));
             }
             unroll (i_ = 0..MF) {
-                mma_acc(a_reg_[i_], lo_u32x2(bc_), acc[i_ * NF + jh_ * 2]);
-                mma_hi(a_reg_[i_], bc_, acc[i_ * NF + jh_ * 2 + 1]);
+                mma_pair(a_reg_[i_], bc_, acc[i_ * NF + jh_ * 2], acc[i_ * NF + jh_ * 2 + 1]);
             }
-        }
-        else {
+        } else {
             if constexpr (jh_ + 1 < NF / 2) {
                 bc_ = ldsm_x4(off_ab.x + (off_ab.z + (jh_ + 1 << 11) ^ off_ab.w << 5));
             }
             unroll (i_ = 0..MF) {
-                mma_acc(a_reg_[i_], lo_u32x2(bn_), acc[i_ * NF + jh_ * 2]);
-                mma_hi(a_reg_[i_], bn_, acc[i_ * NF + jh_ * 2 + 1]);
+                mma_pair(a_reg_[i_], bn_, acc[i_ * NF + jh_ * 2], acc[i_ * NF + jh_ * 2 + 1]);
             }
         }
     }
@@ -81,8 +77,7 @@ macro moemma_bf_ping_ks(MF, NF, off_ab, acc) {
     unroll (ks_ = 0..4) {
         if constexpr ((CFG >> 16 & 1) == 1) {
             moemma_bf_ping_ks(CFG >> 12 & 15, CFG >> 8 & 15, pack_u32x4(crd.w, a_off0_, b_off0_, ks_), acc);
-        }
-        else {
+        } else {
             moemma_bf_ping_ks(CFG >> 12 & 15, CFG >> 8 & 15, pack_u32x4(crd.w, a_off0_, b_off0_, ks_), acc);
         }
     }
@@ -126,8 +121,7 @@ macro moemma_fp_single_mma(CFG, crd, acc) {
             kc_[4] = ks_;
             moemma_fp_ks_step((CFG >> 12 & 15) << 20 | (CFG >> 8 & 15) << 16 | (CFG & 255) << 8, kc_, dmy_, acc,
                 acc);
-        }
-        else {
+        } else {
             reg u32x8 ow_;
             put_quad(crd.x, a_foff0_, crd.x + ((CFG & 255) << 8) + b_row0_ + ((ks_ ^ b_swz_) << 4), ks_, ow_);
             ow_[4] = sh_;
@@ -163,8 +157,7 @@ macro moemma_gfn_next_fp(CFG, ptrs, st, t_st) {
         put_quad(st[4], st[9], st[5], st[6], bc_);
         fill_high(st[11] + (st[7] << 7), 0, 0, tid_x(), bc_);
         moemma_down_bf_issue((CFG >> 12 & 15) << 4, ip_, bc_);
-    }
-    else {
+    } else {
         reg u32x8 ic_;
         put_quad(st[4], st[9], st[5], st[6], ic_);
         ic_[4] = st[11] + (st[7] << 7);
@@ -202,15 +195,12 @@ macro moemma_gfn_down_fp_step(CFG, ptrs, st, acc) {
     if constexpr ((CFG >> 16 & 1) == 1) {
         if (st[14]) {
             depbar_le(1);
-        }
-        else {
+        } else {
             depbar_le(0);
         }
         barrier();
-    }
-    else {
-        depbar_le(0);
-        barrier();
+    } else {
+        wait_zero();
         if (st[14]) {
             moemma_gfn_next_fp(CFG, ptrs, st, pack_u32x2(st[12] + grid_x(), st[15] ^ ((CFG >> 12 & 15) << 4)
                 * 256 + 16384));
@@ -234,8 +224,7 @@ macro moemma_gfn_down_bf_pre(CFG, ptrs, st, acc) {
     seed_pair(ptrs[2], ptrs[4], ip);
     if (st[12] == ctaid_x()) {
         depbar_le(1);
-    }
-    else {
+    } else {
         depbar_le(0);
     }
     barrier();
@@ -249,8 +238,7 @@ macro moemma_gfn_down_bf_pre(CFG, ptrs, st, acc) {
     moemma_bf_half_mma(((CFG >> 12 & 15) << 4 >= 32 ? 1 : 0) << 16 | ((CFG >> 12 & 15) << 4) / (CFG >> 8 & 15)
         / 16 << 12 | (CFG >> 8 & 15) << 1 << 8 | (CFG >> 12 & 15) << 4, pack_u32x4(st[17], st[18], lane_id(), 0),
             acc);
-    depbar_le(0);
-    barrier();
+    wait_zero();
 }
 macro moemma_gfn_down_bf_step(CFG, ptrs, st, acc) {
     moemma_gfn_down_bf_pre(CFG, ptrs, st, acc);
@@ -282,10 +270,7 @@ macro moemma_gfn_down_bf_step(CFG, ptrs, st, acc) {
         exps = experts_in;
     }
     ureg u32 total_tiles = ldg32_persist(ptr_add(tile_prefix, exps, 4));
-    if (ctaid_x() >= total_tiles) {
-        preexit();
-        return;
-    }
+    guard_cta(ctaid_x() >= total_tiles);
     reg u32 tid = tid_x();
     ureg u32 wid = warp_id();
     ureg u32 wm_r0 = (wid >> 3 - (WARPS_M >> 1)) * (TILE_M >> (WARPS_M >> 1));
@@ -325,8 +310,7 @@ macro moemma_gfn_down_bf_step(CFG, ptrs, st, acc) {
                     st_bytes));
             }
         }
-    }
-    else {
+    } else {
         reg u32 bc0[8];
         moemma_pack_down_ic(tv, pack_u32x2(hid, col_offset), pack_u32x2(0, 0), bc0);
         bc0[7] = tid;
@@ -342,8 +326,7 @@ macro moemma_gfn_down_bf_step(CFG, ptrs, st, acc) {
         if constexpr (C.code == 1) {
             moemma_gfn_down_fp_step((TILE_M == 16 || TILE_M == 64 ? 1 : 0) << 16 | TILE_M >> 4 << 12 | WARPS_M
                 << 8 | M_SHIFT, ptrs, st, acc);
-        }
-        else {
+        } else {
             moemma_gfn_down_bf_step(TILE_M >> 4 << 12 | WARPS_M << 8 | M_SHIFT, ptrs, st, acc);
         }
     }

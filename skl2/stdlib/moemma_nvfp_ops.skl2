@@ -114,8 +114,7 @@ macro moemma_nvfp_kloop_two(M, ab_ptrs, ka, acc0, acc1) {
     }
     if (kt_ < kt_lim_) {
         moemma_nvfp_load_sc(M, ab_ptrs, pack_u32x4(ka[2 * M + 10], ka[2 * M + 11], kt_, 0), sc_w_);
-        depbar_le(0);
-        barrier();
+        wait_zero();
         ia_[M] = sc_;
         moemma_nvfp_consume_kt(M, ia_, sc_w_, acc0, acc1);
     }
@@ -138,8 +137,7 @@ macro moemma_nvfp_kloop_three(M, ab_ptrs, ka, acc0, acc1) {
     moemma_nvfp_prep_ia(M, ka, ia_);
     while (kt_ + 2 < kt_lim_) {
         moemma_nvfp_load_sc(M, ab_ptrs, pack_u32x4(ka[2 * M + 10], ka[2 * M + 11], kt_, 0), sc_w_);
-        depbar_le(1);
-        barrier();
+        wait_one();
         moemma_nvfp_issue(M, ka, ab_ptrs, pack_u32x4(ka[2 * M + 4], ka[2 * M + 5], sp_, kt_ + 2));
         qmma_adv_stage(3, M * 4096 + 8192, sp_);
         ldgdepbar();
@@ -166,36 +164,9 @@ macro moemma_nvfp_kloop_three(M, ab_ptrs, ka, acc0, acc1) {
     moemma_zero_vec(CFG & 15, acc1);
     if constexpr ((CFG >> 4 & 15) == 2) {
         moemma_nvfp_kloop_two(CFG & 15, ab_ptrs, ka, acc0, acc1);
-    }
-    else {
+    } else {
         moemma_nvfp_kloop_three(CFG & 15, ab_ptrs, ka, acc0, acc1);
     }
-}
-macro moemma_nvfp_exp_smem(CFG, w13, crd, ab_ptrs, ka) {
-    reg u32 b_valid = 0;
-    unroll (u_ = 0..2) {
-        reg u32 idx_ = crd[4] + (u_ << 8);
-        reg u32 wr_ = idx_ >> 2;
-        reg u32 bv_ = idx_ & 3;
-        reg u32 mat_ = (CFG >> 4 & 1) == 1 ? wr_ >> 6 : 0;
-        reg u32 nr_ = crd[1] + ((CFG >> 4 & 1) == 1 ? wr_ & 63 : wr_);
-        reg u32 ok_ = nr_ < crd[3] ? 1 : 0;
-        reg u64 wb_ = mat_ == 0 ? w13[0] : w13[1];
-        ka[(CFG & 15) + u_] = ((CFG & 15) << 12) + (wr_ << 6) + ((bv_ ^ wr_ >> 1 & 3) << 4);
-        ab_ptrs[(CFG & 15) + u_] = ok_ ? ptr_add(ptr_add(wb_, crd[0] * crd[3] + nr_, crd[2] >> 1), bv_ << 4, 1)
-            : wb_;
-        b_valid |= ok_ << u_;
-    }
-    reg u32 ar0_ = crd[4] >> 4;
-    reg u32 av_ = crd[4] & 15;
-    reg u32 ac0_ = crd[5] >> 4 & 1;
-    unroll (i_ = 0..CFG & 15) {
-        reg u32 lr_ = ar0_ + (i_ << 4);
-        ka[i_] = (lr_ << 8) + ((av_ & 8 | av_ & 7 ^ ((lr_ & 1) << 2 | lr_ >> 1 & 3)) << 4);
-        reg u32 ar_ = (i_ << 4) + (crd[5] & 15);
-        ka[(CFG & 15) + 2 + i_] = (ar_ << 8) + ((ac0_ ^ ((ar_ & 1) << 2 | ar_ >> 1 & 3)) << 4);
-    }
-    ka[2 * (CFG & 15) + 5] = b_valid;
 }
 macro moemma_nvfp_pack_ka(M, c_uni, c_thr, ka) {
     ka[2 * M + 2] = c_uni.x;
@@ -219,16 +190,10 @@ macro moemma_nvfp_pack_ka(M, c_uni, c_thr, ka) {
     reg u32 grp = 0;
     reg u32 n_blk = 0;
     u32_divmod(ctaid_x(), output_dim + tile_n - 1 >> 7 - FUSED, grp, n_blk);
-    if (grp >= groups) {
-        preexit();
-        return;
-    }
+    guard_cta(grp >= groups);
     reg u32 row_begin = ldg32_persist(ptr_add(group_row_offset, grp, 4));
     reg u32 row_end = ldg32_persist(ptr_add(group_row_offset, grp + 1, 4));
-    if (row_begin >= row_end) {
-        preexit();
-        return;
-    }
+    guard_cta(row_begin >= row_end);
     reg u32 tid = tid_x();
     reg u32 wid = warp_id();
     reg u32 lane = lane_id();
@@ -254,19 +219,32 @@ macro moemma_nvfp_pack_ka(M, c_uni, c_thr, ka) {
     }
     reg u32 ok0 = nr0 < output_dim ? 1 : 0;
     reg u32 ok1 = nr1 < output_dim ? 1 : 0;
-    reg u32 sc_grp_off = grp * output_dim * scale_pitch;
     reg u64 ab_ptrs[MAX_M_TILES + 4];
-    ab_ptrs[MAX_M_TILES + 2] = ptr_add(w1_sc, sc_grp_off + (ok0 ? nr0 : 0) * scale_pitch, 1);
-    ab_ptrs[MAX_M_TILES + 3] = ptr_add(FUSED == 1 ? w3_sc : w1_sc, sc_grp_off + (ok1 ? nr1 : 0) * scale_pitch, 1);
-    reg u64 w13[2];
-    w13[0] = w1;
-    w13[1] = w3;
-    reg u32 scrd[6];
-    put_quad(grp, n_base, input_dim, output_dim, scrd);
-    scrd[4] = tid;
-    scrd[5] = lane;
+    ab_ptrs[MAX_M_TILES + 2] = ptr_add(w1_sc, grp * output_dim * scale_pitch + (ok0 ? nr0 : 0) * scale_pitch, 1);
+    ab_ptrs[MAX_M_TILES + 3] = ptr_add(FUSED == 1 ? w3_sc : w1_sc, grp * output_dim * scale_pitch + (ok1 ? nr1
+        : 0) * scale_pitch, 1);
     reg u32 ka[2 * MAX_M_TILES + 14];
-    moemma_nvfp_exp_smem(FUSED << 4 | MAX_M_TILES, w13, scrd, ab_ptrs, ka);
+    reg u32 b_valid = 0;
+    unroll (u_ = 0..2) {
+        reg u32 idx_ = tid + (u_ << 8);
+        reg u32 wr_ = idx_ >> 2;
+        reg u32 nr_ = n_base + (((FUSED << 4 | MAX_M_TILES) >> 4 & 1) == 1 ? wr_ & 63 : wr_);
+        reg u32 ok_ = nr_ < output_dim ? 1 : 0;
+        reg u64 wb_ = (((FUSED << 4 | MAX_M_TILES) >> 4 & 1) == 1 ? wr_ >> 6 : 0) == 0 ? w1 : w3;
+        ka[((FUSED << 4 | MAX_M_TILES) & 15) + u_] = (((FUSED << 4 | MAX_M_TILES) & 15) << 12) + (wr_ << 6)
+            + ((idx_ & 3 ^ wr_ >> 1 & 3) << 4);
+        ab_ptrs[((FUSED << 4 | MAX_M_TILES) & 15) + u_] = ok_ ? ptr_add(ptr_add(wb_, grp * output_dim + nr_,
+            input_dim >> 1), (idx_ & 3) << 4, 1) : wb_;
+        b_valid |= ok_ << u_;
+    }
+    unroll (i_ = 0..(FUSED << 4 | MAX_M_TILES) & 15) {
+        reg u32 lr_ = (tid >> 4) + (i_ << 4);
+        ka[i_] = (lr_ << 8) + ((tid & 15 & 8 | tid & 15 & 7 ^ ((lr_ & 1) << 2 | lr_ >> 1 & 3)) << 4);
+        reg u32 ar_ = (i_ << 4) + (lane & 15);
+        ka[((FUSED << 4 | MAX_M_TILES) & 15) + 2 + i_] = (ar_ << 8) + ((lane >> 4 & 1 ^ ((ar_ & 1) << 2 | ar_
+            >> 1 & 3)) << 4);
+    }
+    ka[2 * ((FUSED << 4 | MAX_M_TILES) & 15) + 5] = b_valid;
     moemma_nvfp_pack_ka(MAX_M_TILES, pack_u32x4(smem_base(smem), 0, g0_u, g1_u), pack_u32x4(b_row0, b_row1, lane,
         ok1 << 1 | ok0), ka);
     ka[2 * MAX_M_TILES + 3] = input_dim >> 7;
@@ -286,16 +264,13 @@ macro moemma_nvfp_pack_ka(M, c_uni, c_thr, ka) {
             sp_[1] = packed_weight;
             moemma_store_up_tile(1 << 16 | MAX_M_TILES << 8 | 1, sp_, pack_u32x4(r_b_, row_end, c_b_,
                 output_dim), acc0, acc1);
-        }
-        else {
+        } else {
             moemma_store_tile(MAX_M_TILES << 8 | 1, output, pack_u32x4(r_b_, row_end, c_b_, output_dim), acc0,
                 acc1);
             moemma_store_tile(MAX_M_TILES << 8 | 1, output, pack_u32x4(r_b_, row_end, c_b_ + 8, output_dim),
                 acc1, acc0);
         }
-        if (first + (MAX_M_TILES << 4) < row_end) {
-            barrier();
-        }
+        sync_when(first + (MAX_M_TILES << 4) < row_end);
     }
     preexit();
 }

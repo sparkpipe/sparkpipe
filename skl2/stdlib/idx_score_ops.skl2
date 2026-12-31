@@ -34,25 +34,13 @@ macro idx_wscore_kstep(USE_SMEM_Q, s_q, q_kslot, hk_cfg, acc) {
         unroll (ht = 0..2) {
             if constexpr (USE_SMEM_Q == 1) {
                 mma_acc(lds128(s_q, ((hk_cfg.x + ht << 3) + st << 5) + lane_id() << 2), bv, acc[ht]);
-            }
-            else {
+            } else {
                 reg u64 top = ptr_add(q_kslot[0], ((hk_cfg.x + ht << 4) + grp) * 128 + (st << 4) + (pr << 1), 2);
                 reg u64 bot = ptr_add(top, 1024, 2);
                 mma_acc(pack_u32x4(ldg32_persist(top), ldg32_persist(bot), ldg32_persist(ptr_add(top, 8, 2)),
                     ldg32_persist(ptr_add(bot, 8, 2))), bv, acc[ht]);
             }
         }
-    }
-}
-macro idx_wscore_acc_pair(hw_ptr, w_base, acc, out_lh) {
-    unroll (ht = 0..2) {
-        reg u32 wi_ = (w_base + ht << 4) + (lane_id() >> 2);
-        reg f32 w0;
-        read_real(hw_ptr, wi_, w0);
-        reg f32 w1;
-        read_real(hw_ptr, wi_ + 8, w1);
-        out_lh.x = fma(w1, maxf(acc[ht][2], 0.0f), fma(w0, maxf(acc[ht][0], 0.0f), out_lh.x));
-        out_lh.y = fma(w1, maxf(acc[ht][3], 0.0f), fma(w0, maxf(acc[ht][1], 0.0f), out_lh.y));
     }
 }
 macro idx_wscore_emit(scores, ucfg, written, lh) {
@@ -82,7 +70,15 @@ macro idx_wscore_tile(HT_MODE, s_q, index_view, uptrs, ucfg) {
             clear_fvec(acc[ht]);
         }
         idx_wscore_kstep(HT_MODE & 1, s_q, q_kslot, pack_u32x2(hb, kok), acc);
-        idx_wscore_acc_pair(uptrs[1], ucfg[9] * (HT_MODE & 6) + hb, acc, lh);
+        unroll (ht_a = 0..2) {
+            reg u32 wi_ = (ucfg[9] * (HT_MODE & 6) + hb + ht_a << 4) + (lane_id() >> 2);
+            reg f32 w0;
+            read_real(uptrs[1], wi_, w0);
+            reg f32 w1;
+            read_real(uptrs[1], wi_ + 8, w1);
+            lh.x = fma(w1, maxf(acc[ht_a][2], 0.0f), fma(w0, maxf(acc[ht_a][0], 0.0f), lh.x));
+            lh.y = fma(w1, maxf(acc[ht_a][3], 0.0f), fma(w0, maxf(acc[ht_a][1], 0.0f), lh.y));
+        }
     }
     unroll (sh = 0..3) {
         lh.x += shfl_xor(lh.x, 4 << sh);
@@ -90,24 +86,6 @@ macro idx_wscore_tile(HT_MODE, s_q, index_view, uptrs, ucfg) {
     }
     if (grp == 0) {
         idx_wscore_emit(uptrs[2], ucfg, ucfg[6] + ((lane_id() & 3) << 1), lh);
-    }
-}
-macro idx_wscore_prep(index_view, fptrs, row_ss, bound, out_u) {
-    seed_trio(param_u32(index_view, 40), param_u32(index_view, 44), param_u32(index_view, 48), out_u);
-    reg u32 b_r = bound;
-    kv_shard_local_keys(out_u[0], out_u[1], out_u[2], b_r, b_r);
-    bound = shfl_idx(b_r, 0);
-    out_u[3] = bound < row_ss[1] ? bound : row_ss[1];
-    out_u[4] = out_u[3] + 7 >> 3;
-    out_u[5] = 0xFFFFFFFF;
-    reg u64 fp0 = fptrs[0];
-    reg u64 fp1 = fptrs[1];
-    if ((fp0.x | fp0.y) != 0) {
-        bcast_word(fp0, row_ss[0], out_u[5]);
-    }
-    out_u[6] = 0;
-    if ((fp1.x | fp1.y) != 0) {
-        bcast_word(fp1, row_ss[0], out_u[6]);
     }
 }
 @pdl @concept(attention) template kernel[IDX_BLK256, REGS] glm52_index_score_skip_tpl<HEAD_TILES, ROWS_PER_BLK,
@@ -118,10 +96,7 @@ macro idx_wscore_prep(index_view, fptrs, row_ss, bound, out_u) {
     ureg u32 wid = warp_id();
     ureg u32 row = ROWS_PER_BLK == 1 ? ctaid_y() : (ctaid_y() << 3) + wid;
     acqbulk();
-    if ((scores[0] | scores[1]) == 0 || row >= rows) {
-        preexit();
-        return;
-    }
+    guard_cta((scores[0] | scores[1]) == 0 || row >= rows);
     ureg u32 seq = 0xFFFFFFFF;
     ureg u32 vstat = 0;
     ureg u64 vptrs[4];
@@ -141,10 +116,7 @@ macro idx_wscore_prep(index_view, fptrs, row_ss, bound, out_u) {
     reg u32 b_r = 0;
     row_active_keys(row, seq_of_row, ctx_len, row_pos, b_r);
     bound = shfl_idx(b_r, 0);
-    if (dense_limit && bound <= dense_limit) {
-        preexit();
-        return;
-    }
+    guard_cta(dense_limit && bound <= dense_limit);
     ureg u64 fptrs[2];
     fptrs[0] = fork_pos;
     fptrs[1] = slot_off_p;
@@ -152,7 +124,22 @@ macro idx_wscore_prep(index_view, fptrs, row_ss, bound, out_u) {
     row_ss[0] = row;
     row_ss[1] = score_stride;
     ureg u32 pu[7];
-    idx_wscore_prep(index_view, fptrs, row_ss, bound, pu);
+    seed_trio(param_u32(index_view, 40), param_u32(index_view, 44), param_u32(index_view, 48), pu);
+    reg u32 b_r_a = bound;
+    kv_shard_local_keys(pu[0], pu[1], pu[2], b_r_a, b_r_a);
+    bound = shfl_idx(b_r_a, 0);
+    pu[3] = bound < row_ss[1] ? bound : row_ss[1];
+    pu[4] = pu[3] + 7 >> 3;
+    pu[5] = 0xFFFFFFFF;
+    reg u64 fp0 = fptrs[0];
+    reg u64 fp1 = fptrs[1];
+    if ((fp0.x | fp0.y) != 0) {
+        bcast_word(fp0, row_ss[0], pu[5]);
+    }
+    pu[6] = 0;
+    if ((fp1.x | fp1.y) != 0) {
+        bcast_word(fp1, row_ss[0], pu[6]);
+    }
     ureg u64 qbase = ptr_add(index_query, row * (HEAD_TILES << 4), 256);
     if constexpr (ROWS_PER_BLK == 1) {
         for (ureg u32 qv = tid_x(); qv < HEAD_TILES << 8; qv += 256) {
@@ -181,8 +168,7 @@ macro idx_wscore_prep(index_view, fptrs, row_ss, bound, out_u) {
             ucfg[6] = tile << 3;
             idx_wscore_tile(HEAD_TILES | 1, s_q, index_view, uptrs, ucfg);
         }
-    }
-    else {
+    } else {
         for (ureg u32 tile = ctaid_x(); tile < pu[4]; tile += grid_x()) {
             ucfg[6] = tile << 3;
             idx_wscore_tile(HEAD_TILES, s_q, index_view, uptrs, ucfg);
@@ -196,8 +182,7 @@ macro idx_score_head_acc(RW_MODE, acc, head_weight, hidx, out_lh) {
     if constexpr ((RW_MODE & 1) == 1) {
         read_real(head_weight, hidx, w0_);
         read_real(head_weight, hidx + 8, w1_);
-    }
-    else {
+    } else {
         w0_ = bf16_lo(ldg16_persist(ptr_add(head_weight, hidx, 2)));
         w1_ = bf16_lo(ldg16_persist(ptr_add(head_weight, hidx + 8, 2)));
     }
@@ -206,8 +191,7 @@ macro idx_score_head_acc(RW_MODE, acc, head_weight, hidx, out_lh) {
             + bf16_lo(f32_to_bf16(w1_ * maxf(bf16_lo(f32_to_bf16(acc.z)), 0.0f)));
         out_lh[1] = out_lh[1] + bf16_lo(f32_to_bf16(w0_ * maxf(bf16_lo(f32_to_bf16(acc.y)), 0.0f)))
             + bf16_lo(f32_to_bf16(w1_ * maxf(bf16_lo(f32_to_bf16(acc.w)), 0.0f)));
-    }
-    else {
+    } else {
         out_lh[0] = fma(w1_, maxf(acc.z, 0.0f), fma(w0_, maxf(acc.x, 0.0f), out_lh[0]));
         out_lh[1] = fma(w1_, maxf(acc.w, 0.0f), fma(w0_, maxf(acc.y, 0.0f), out_lh[1]));
     }
@@ -223,8 +207,7 @@ macro idx_score_step(FP_OK, q_ks, kok, kc, acc) {
         if constexpr ((FP_OK & 1) == 1) {
             b0_ = cvt_e4m3x2_bf16x2(ldg16_persist(ptr_add(q_ks_0, kc, 1)), 0x1404);
             b1_ = cvt_e4m3x2_bf16x2(ldg16_persist(ptr_add(q_ks_0, kc + 8, 1)), 0x1404);
-        }
-        else if (kok) {
+        } else if (kok) {
             b0_ = cvt_e4m3x2_bf16x2(ldg16_persist(ptr_add(q_ks_0, kc, 1)), 0x1404);
             b1_ = cvt_e4m3x2_bf16x2(ldg16_persist(ptr_add(q_ks_0, kc + 8, 1)), 0x1404);
         }
@@ -232,13 +215,11 @@ macro idx_score_step(FP_OK, q_ks, kok, kc, acc) {
             cvt_e4m3x2_bf16x2(ldg16_persist(ptr_add(q_ks_2, kc, 1)), 0x1404),
                 cvt_e4m3x2_bf16x2(ldg16_persist(ptr_add(q_ks_1, kc + 8, 1)), 0x1404),
                     cvt_e4m3x2_bf16x2(ldg16_persist(ptr_add(q_ks_2, kc + 8, 1)), 0x1404));
-    }
-    else {
+    } else {
         if constexpr ((FP_OK & 1) == 1) {
             b0_ = ldg32_persist(ptr_add(q_ks_0, kc, 2));
             b1_ = ldg32_persist(ptr_add(q_ks_0, kc + 8, 2));
-        }
-        else if (kok) {
+        } else if (kok) {
             b0_ = ldg32_persist(ptr_add(q_ks_0, kc, 2));
             b1_ = ldg32_persist(ptr_add(q_ks_0, kc + 8, 2));
         }
@@ -294,8 +275,7 @@ macro idx_score_resolve_k(IS_PACKED, index_view, pk_ptr, ucfg, out_kslot) {
         }
         else if constexpr (IS_PACKED == 1) {
             out_kslot = ptr_add(pk_ptr, key_ * ucfg[9], 1);
-        }
-        else {
+        } else {
             reg u32 sem_ = 0;
             reg u32 kok_ = 0;
             kv_shard_local_pos(param_u32(index_view, 40), param_u32(index_view, 44), param_u32(index_view, 48),
@@ -320,8 +300,7 @@ macro idx_score_pack_pair(PK_RW, ks_ptr, ucfg, lh, out_s) {
         if (written + 1 < ucfg_4) {
             out_s.y = f32_as_u32(lh.y * u32_as_f32(ldg32_persist(ptr_add(ks_ptr, written + 1, 4))));
         }
-    }
-    else {
+    } else {
         reg f32 qks_ = u32_as_f32(ucfg[12]);
         reg f32 v0_ = lh.x * qks_;
         reg f32 v1_ = lh.y * qks_;
@@ -356,40 +335,6 @@ macro idx_score_tile(PK_RW, index_view, ptrs, ucfg) {
         idx_d41_store(ptrs[4], rcfg, sp_.x, sp_.y);
     }
 }
-macro idx_score_setup(index_view, vptrs, fptrs, in_cfg, out_u) {
-    reg u32x2 sv_;
-    idx_view_check(index_view, vptrs, in_cfg[0], sv_);
-    if (in_cfg[2] == 0) {
-        sv_.y = 0;
-    }
-    reg u32 bnd_ = 0;
-    reg u32 fk_ = 0xFFFFFFFF;
-    reg u32 so_ = 0;
-    reg u32 rep_ = sv_.y != 1 && (lane_id() | warp_id() | ctaid_x()) == 0 ? 1 : 0;
-    if (rep_) {
-        frame_err_report(param_u64(index_view, 32), sv_.y == 0 ? 1 : 2, 1, in_cfg[0], sv_.x, 0, 0xFFFFFFFF);
-    }
-    if (sv_.y == 1) {
-        row_active_keys(in_cfg[0], vptrs[2], vptrs[3], fptrs[0], bnd_);
-        if (in_cfg[1] && bnd_ <= in_cfg[1]) {
-            preexit();
-            return;
-        }
-        kv_shard_local_keys(param_u32(index_view, 40), param_u32(index_view, 44), param_u32(index_view, 48),
-            bnd_, bnd_);
-        reg u64 fp1 = fptrs[1];
-        reg u64 fp2 = fptrs[2];
-        if ((fp1.x | fp1.y) != 0) {
-            pull_word(fp1, in_cfg[0], fk_);
-        }
-        if ((fp2.x | fp2.y) != 0) {
-            pull_word(fp2, in_cfg[0], so_);
-        }
-    }
-    seed_trio(shfl_idx(sv_.x, 0), shfl_idx(fk_, 0), shfl_idx(so_, 0), out_u);
-    out_u[4] = shfl_idx(bnd_, 0);
-    out_u[5] = shfl_idx(sv_.y == 1 ? 1 : 0, 0);
-}
 @pdl @concept(route_topk) template kernel[IDX_BLK256, 40] idx_score_bf16_tpl<IS_PACKED, ROUND_BF16,
     WEIGHT_F32>(global u32* index_query, global u32* head_weight, blob[56, 8] index_view,
         if (IS_PACKED != 0) global u8* packed_keys, if (IS_PACKED == 2) global f32* keys_sc,
@@ -401,10 +346,7 @@ macro idx_score_setup(index_view, vptrs, fptrs, in_cfg, out_u) {
     acqbulk();
     ureg u32 row = ctaid_y();
     ureg u32 wid = warp_id();
-    if ((scores[0] | scores[1]) == 0 || row >= rows) {
-        preexit();
-        return;
-    }
+    guard_cta((scores[0] | scores[1]) == 0 || row >= rows);
     ureg u32 ucfg[13];
     ucfg[0] = 0xFFFFFFFF;
     ucfg[1] = 0xFFFFFFFF;
@@ -433,7 +375,31 @@ macro idx_score_setup(index_view, vptrs, fptrs, in_cfg, out_u) {
         fptrs[2] = slot_off_p;
         in_cfg[1] = dense_limit;
     }
-    idx_score_setup(index_view, vptrs, fptrs, in_cfg, ucfg);
+    reg u32x2 sv_;
+    idx_view_check(index_view, vptrs, in_cfg[0], sv_);
+    if (in_cfg[2] == 0) {
+        sv_.y = 0;
+    }
+    reg u32 bnd_ = 0;
+    reg u32 fk_ = 0xFFFFFFFF;
+    reg u32 so_ = 0;
+    reg u32 rep_ = sv_.y != 1 && (lane_id() | warp_id() | ctaid_x()) == 0 ? 1 : 0;
+    if (rep_) {
+        frame_err_report(param_u64(index_view, 32), sv_.y == 0 ? 1 : 2, 1, in_cfg[0], sv_.x, 0, 0xFFFFFFFF);
+    }
+    if (sv_.y == 1) {
+        row_active_keys(in_cfg[0], vptrs[2], vptrs[3], fptrs[0], bnd_);
+        guard_cta(in_cfg[1] && bnd_ <= in_cfg[1]);
+        kv_shard_local_keys(param_u32(index_view, 40), param_u32(index_view, 44), param_u32(index_view, 48),
+            bnd_, bnd_);
+        reg u64 fp1 = fptrs[1];
+        reg u64 fp2 = fptrs[2];
+        pull_when((fp1.x | fp1.y) != 0, fp1, in_cfg[0], fk_);
+        pull_when((fp2.x | fp2.y) != 0, fp2, in_cfg[0], so_);
+    }
+    seed_trio(shfl_idx(sv_.x, 0), shfl_idx(fk_, 0), shfl_idx(so_, 0), ucfg);
+    ucfg[4] = shfl_idx(bnd_, 0);
+    ucfg[5] = shfl_idx(sv_.y == 1 ? 1 : 0, 0);
     ucfg[6] = index_heads;
     ucfg[7] = index_dim;
     ucfg[8] = 0;
@@ -449,8 +415,7 @@ macro idx_score_setup(index_view, vptrs, fptrs, in_cfg, out_u) {
     }
     if constexpr (IS_PACKED == 2) {
         ptrs[1] = keys_sc;
-    }
-    else {
+    } else {
         ucfg[8] = page_slots;
         ucfg[9] = slot_bytes;
         ucfg[12] = shfl_idx(f32_as_u32(qk_scale), 0);
@@ -468,10 +433,7 @@ macro idx_score_setup(index_view, vptrs, fptrs, in_cfg, out_u) {
     global u32* selected, u32 rows, u32 window) {
     acqbulk();
     reg u32 row = ctaid_x();
-    if (row >= rows) {
-        preexit();
-        return;
-    }
+    guard_cta(row >= rows);
     reg u32 pos;
     pull_word(positions, row, pos);
     reg u32 start = pos + 1 > window ? pos + 1 - window : 0;
@@ -489,29 +451,19 @@ macro idx_score_setup(index_view, vptrs, fptrs, in_cfg, out_u) {
     reg u32 row = ctaid_y();
     reg u32 wid = warp_id();
     reg u32 lane = lane_id();
-    if (row >= rows) {
-        preexit();
-        return;
-    }
+    guard_cta(row >= rows);
     reg u32 bound = 0;
     row_active_keys(row, seq_of_row, ctx_len, row_pos, bound);
-    if (dense_limit && bound <= dense_limit) {
-        preexit();
-        return;
-    }
+    guard_cta(dense_limit && bound <= dense_limit);
     reg u32 seq = ldg32_persist(ptr_add(seq_of_row, row, 4));
     reg u32 rp0 = ldg32_persist(ptr_add(row_pos, row, 4));
     reg u32 own_g = rp0 == 0xFFFFFFFF ? 0 : rp0 >> 2;
     reg u32 deg = param_u32(grp_view, 40);
     reg u32 rk = param_u32(grp_view, 44);
     reg u32 fk = 0xFFFFFFFF;
-    if ((fork_pos[0] | fork_pos[1]) != 0) {
-        pull_word(fork_pos, row, fk);
-    }
+    pull_when((fork_pos[0] | fork_pos[1]) != 0, fork_pos, row, fk);
     reg u32 soff = 0;
-    if ((slot_off_p[0] | slot_off_p[1]) != 0) {
-        pull_word(slot_off_p, row, soff);
-    }
+    pull_when((slot_off_p[0] | slot_off_p[1]) != 0, slot_off_p, row, soff);
     reg u64 srow = ptr_add(scores, mul_wide_u32(row, score_stride), 4);
     for (u32 lg = (ctaid_x() << 3) + wid; lg < local_groups; lg += grid_x() << 3) {
         reg u32 g = lg * deg + rk;
@@ -519,8 +471,7 @@ macro idx_score_setup(index_view, vptrs, fptrs, in_cfg, out_u) {
             if (lane == 0) {
                 emit_word(srow, lg, 0xFF800000);
             }
-        }
-        else {
+        } else {
             reg u32 pos = g << 2;
             reg u32 spos = pos >= fk ? pos + soff : pos;
             reg u64 kslot = 0;
@@ -576,10 +527,7 @@ macro idx_score_setup(index_view, vptrs, fptrs, in_cfg, out_u) {
         u32 group_recall, u32 index_topk) {
     acqbulk();
     reg u32 row = ctaid_x();
-    if (row >= rows) {
-        preexit();
-        return;
-    }
+    guard_cta(row >= rows);
     reg u32 bound = 0;
     row_active_keys(row, seq_of_row, ctx_len, row_pos, bound);
     reg u32 pos;
@@ -601,8 +549,7 @@ macro idx_score_setup(index_view, vptrs, fptrs, in_cfg, out_u) {
             if (g != 0xFFFFFFFF) {
                 val = (g << 2) + sub;
             }
-        }
-        else if (gi == group_recall) {
+        } else if (gi == group_recall) {
             reg u32 t = (pos >> 2 << 2) + sub;
             if (t <= pos && t < bound) {
                 val = t;

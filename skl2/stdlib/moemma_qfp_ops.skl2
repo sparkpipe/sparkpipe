@@ -67,8 +67,7 @@ macro moemma_fp_ks_dual(CFG, crd, sc01, acc0, acc1) {
         moemma_fp_b_mma(CFG >> 17 & 256 | (CFG >> 20 & 15) << 4 | CFG >> 16 & 15, w01_, sc01, a_reg_, acc0);
         moemma_fp_b_mma(512 | (CFG >> 17 & 256 | (CFG >> 20 & 15) << 4 | CFG >> 16 & 15), wb01_, sc01, a_reg_,
             acc1);
-    }
-    else {
+    } else {
         moemma_fp_b_mma(CFG >> 17 & 256 | (CFG >> 20 & 15) << 4 | CFG >> 16 & 15, w01_, sc01, a_reg_, acc0);
         moemma_fp_lds_pair(CFG >> 16 & 15, bo_ + ((CFG & 255) << 7), crd[5], w01_);
         moemma_fp_b_mma(512 | (CFG >> 17 & 256 | (CFG >> 20 & 15) << 4 | CFG >> 16 & 15), w01_, sc01, a_reg_, acc1);
@@ -77,8 +76,7 @@ macro moemma_fp_ks_dual(CFG, crd, sc01, acc0, acc1) {
 @export macro moemma_fp_ks_step(CFG, crd, sc01, acc0, acc1) {
     if constexpr ((CFG >> 26 & 1) == 1) {
         moemma_fp_ks_dual(CFG, crd, sc01, acc0, acc1);
-    }
-    else {
+    } else {
         reg u32x4 a_reg_[CFG >> 20 & 15];
         unroll (i_ = 0..CFG >> 20 & 15) {
             a_reg_[i_] = ldsm_x4(crd.x + (crd.y + (i_ << 12) ^ crd[4] << 5));
@@ -143,8 +141,7 @@ macro moemma_fp_up_init(CFG, ptrs, crd, a_src, b_src) {
     crd[12] = ((CFG & 15) << 12) + (br0_ << 7) + ((bc0_ ^ ((br0_ & 1) << 2 | br0_ >> 1 & 3)) << 4);
     if constexpr ((CFG >> 8 & 3) < 2) {
         b_src[0] = ptr_add(ptr_add(ptrs[1], crd[0] * 256 + crd[1] + br0_, crd[2]), bc0_ << 4, 1);
-    }
-    else {
+    } else {
         unroll (q_ = 0..2) {
             reg u32 br_ = br0_ + (q_ << 5);
             reg u32 bok_ = crd[1] + br_ < crd[3] ? 1 : 0;
@@ -164,8 +161,7 @@ macro moemma_fp_up_issue(CFG, a_src, b_src, crd, kt_st) {
         unroll (q_ = 0..4) {
             ldgsts128_z(kt_st.y + crd[12] + (q_ << 12), ptr_add(bp_, (q_ >> 1 << 7) + ((q_ & 1) << 5), crd[2]), 1);
         }
-    }
-    else {
+    } else {
         unroll (q_ = 0..2) {
             reg u32 bp_ = crd[13] >> q_ & 1;
             ldgsts128_z(kt_st.y + crd[12] + (q_ << 12), ptr_add(b_src[q_], kt_st.x, 128), bp_);
@@ -214,8 +210,7 @@ macro moemma_fp_up_tile(CFG, ptrs, crd, acc_a, acc_b) {
     crd[10] = save_ln_;
     ureg u32 kt_ = 0;
     while (kt_ + 2 < sc_crd_[7]) {
-        depbar_le(1);
-        barrier();
+        wait_one();
         moemma_fp_up_issue((CFG >> 12 & 3) << 8 | CFG & 15, a_src_, b_src_, crd, pack_u32x2(kt_ + 2, sp_off_));
         qmma_adv_stage(3, ((CFG & 15) << 12) + 16384, sp_off_);
         ldgdepbar();
@@ -300,8 +295,7 @@ macro moemma_fp_up_tile(CFG, ptrs, crd, acc_a, acc_b) {
             moemma_store_tile((MODE == 0 ? 2 : 3) << 16 | TILE_M / WARPS_M / 16 << 8 | 64 / (8 / WARPS_M) / 8,
                 out_ptr, pack_u32x4(tv[1] + wm_r0 + g, tv[2], crd[1] + wn_n0 + ((lane & 3) << 1), 128), acc_b,
                     acc_a);
-        }
-        else {
+        } else {
             ptrs[2] = w3;
             ptrs[4] = s3;
             moemma_fp_up_tile(2 << 12 | WARPS_M << 8 | TILE_M / 16, ptrs, crd, acc_a, acc_b);
@@ -321,9 +315,7 @@ macro moemma_fp_up_tile(CFG, ptrs, crd, acc_a, acc_b) {
                 }
             }
         }
-        if (tile + gdim < total_tiles) {
-            barrier();
-        }
+        sync_when(tile + gdim < total_tiles);
     }
     preexit();
 }

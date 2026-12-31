@@ -7,10 +7,7 @@ import "stdlib/moemma_cell_ops.skl2";
             f32 limit) {
     acqbulk();
     ureg u32 pr = ctaid_y();
-    if (pr >= ldg32_persist(ptr_add(group_row_offset, local_experts, 4))) {
-        preexit();
-        return;
-    }
+    guard_cta(pr >= ldg32_persist(ptr_add(group_row_offset, local_experts, 4)));
     ureg u32 exp = ldg32_persist(ptr_add(packed_expert, pr, 4));
     ureg u32 sr = ldg32_persist(ptr_add(route_src, pr, 4));
     ureg u32 chunks = k_dim >> 3;
@@ -52,8 +49,7 @@ import "stdlib/moemma_cell_ops.skl2";
                 reg f32 v1 = 0.0f;
                 moemma_ling_clamp(g1, u1, pack_f32x4(limit, wt, 0.0f, 0.0f), sc_4, v1);
                 stg32(dst, pack_bf16x2(v0, v1));
-            }
-            else {
+            } else {
                 stg16(dst, f32_to_bf16(v0));
             }
         }
@@ -92,8 +88,7 @@ macro moemma_ling_exp_dot(CFG, ptrs, crd, a_out) {
             fp8_dot_regs(a_out[1], u32_as_f32(ldg32_persist(ptr_add(ptrs[1], (srb_ + crd[1]) * crd[3] + sg_,
                 4))), vw_, ptrs[2], c_);
         }
-    }
-    else {
+    } else {
         for (u32 c_ = crd[4]; c_ < crd_2; c_ += CFG & 63) {
             reg u32x4 va_;
             cache_vec(ptrs[2], c_, va_);
@@ -110,8 +105,7 @@ macro moemma_ling_exp_dot(CFG, ptrs, crd, a_out) {
 @export macro moemma_store_quad_col(dp, h123, v) {
     if (h123.z) {
         stg64(dp, pack_u32x2(pack_bf16x2(v[0], v[1]), pack_bf16x2(v[2], v[3])));
-    }
-    else {
+    } else {
         stg16(dp, f32_to_bf16(v[0]));
         if (h123.x) {
             cast_half(dp, 1, v[1]);
@@ -214,8 +208,7 @@ macro moemma_ling_exp_dot(CFG, ptrs, crd, a_out) {
                 reg f32 wt = lds32(s_wt, kk);
                 tot0 = fma(r0, wt, tot0);
                 tot1 = fma(r1, wt, tot1);
-            }
-            else {
+            } else {
                 tot0 += r0;
                 tot1 += r1;
             }
@@ -226,8 +219,7 @@ macro moemma_ling_exp_dot(CFG, ptrs, crd, a_out) {
         reg f32 f0 = count == 0 ? sh[0] : tot0 + bf16_lo(f32_to_bf16(sh[0]));
         if (has1) {
             stg32(dst, pack_bf16x2(f0, count == 0 ? sh[1] : tot1 + bf16_lo(f32_to_bf16(sh[1]))));
-        }
-        else {
+        } else {
             stg16(dst, f32_to_bf16(f0));
         }
     }
@@ -252,10 +244,7 @@ macro moemma_ling_bf_rows(s_act, crd, vw, acc_arr) {
     }
 }
 macro moemma_ling_act_bounds(active_experts, group_row_offset, u_out) {
-    if (ctaid_y() >= ldg32_persist(active_experts)) {
-        preexit();
-        return;
-    }
+    guard_cta(ctaid_y() >= ldg32_persist(active_experts));
     pull_word(active_experts, 1 + ctaid_y(), u_out[0]);
     pull_word(group_row_offset, u_out[0], u_out[1]);
     pull_word(group_row_offset, u_out[0] + 1, u_out[2]);
@@ -265,8 +254,7 @@ macro moemma_ling_up_col_dot(IS_FP8, s_act, ws_p, crd, acc_arr) {
         moemma_ling_fp_rows(s_act, pack_u32x4(256, crd[1] << 3, crd[2], 0),
             u32_as_f32(ldg32_persist(ptr_add(ws_p[1], crd[3] + (crd[0] >> 3), 4))),
                 ldg128_stream(ptr_add(ws_p[0], crd[0], 16)), acc_arr);
-    }
-    else {
+    } else {
         moemma_ling_bf_rows(s_act, pack_u32x4(128, crd[1] << 2, crd[2], 0), ldg128_stream(ptr_add(ws_p[0],
             crd[0], 16)), acc_arr);
     }
@@ -343,9 +331,7 @@ macro moemma_ling_load_tile(CFG, act, s_src, s_act, crd) {
                     moemma_ling_up_col_dot(IS_FP8, s_act, ws_u1, dc, u1);
                 }
             }
-            if (cb + 32 < chunks) {
-                barrier();
-            }
+            sync_when(cb + 32 < chunks);
         }
         unroll (r_ = 0..4) {
             if (r_ < cnt) {
@@ -366,16 +352,13 @@ macro moemma_ling_load_tile(CFG, act, s_src, s_act, crd) {
                         reg f32 v1 = 0.0f;
                         moemma_ling_clamp(g1[r_], u1[r_], pack_f32x4(limit, wt_, 0.0f, 0.0f), sc_4, v1);
                         stg32(dst, pack_bf16x2(v0, v1));
-                    }
-                    else {
+                    } else {
                         stg16(dst, f32_to_bf16(v0));
                     }
                 }
             }
         }
-        if (r0 + 4 < eb[2]) {
-            barrier();
-        }
+        sync_when(r0 + 4 < eb[2]);
     }
     preexit();
 }
@@ -419,8 +402,7 @@ macro moemma_ling_load_tile(CFG, act, s_src, s_act, crd) {
                         u32_as_f32(ldg32_persist(ptr_add(s2, (rb + has1) * sc_str + sg_, 4))),
                             ldg128_stream(ptr_add(w0, wo1 + c_, 16)), a1);
                 }
-            }
-            else {
+            } else {
                 moemma_ling_bf_rows(s_act, pack_u32x4(act_v << 2, c_ << 2, cnt, 0), ldg128_stream(ptr_add(w0, c_,
                     16)), a0);
                 if constexpr (CPG == 2) {
@@ -430,9 +412,7 @@ macro moemma_ling_load_tile(CFG, act, s_src, s_act, crd) {
             }
         }
         reduce_store_bf16_rows(4, LANES, CPG, output, r0, cnt, n_dim, col0, vc, has1, sub, a0, a1);
-        if (r0 + 4 < eb[2]) {
-            barrier();
-        }
+        sync_when(r0 + 4 < eb[2]);
     }
     preexit();
 }

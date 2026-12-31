@@ -1,20 +1,5 @@
 import "stdlib/mem_tile_ops.skl2";
 import "stdlib/moemma_util_ops.skl2";
-macro moemma_draft_load_act(IS_DOWN, input, s_act, ch_rp, a_out) {
-    if constexpr (IS_DOWN == 1) {
-        reg u32 soff_ = ch_rp.y * 1152 + (ch_rp.x << 4);
-        put_quad(lds128(s_act, soff_), lds128(s_act, soff_ + 4), lds128(s_act, soff_ + 8), lds128(s_act, soff_
-            + 12), a_out);
-    }
-    else {
-        reg u32 ridx_ = 0;
-        reg u32 rem_ = 0;
-        u32_divmod(ch_rp.z, 3, ridx_, rem_);
-        reg u64 ap_ = ptr_add(input, ridx_ * 5120 + (ch_rp.x << 5), 2);
-        put_quad(ldg128_persist(ap_), ldg128_persist(ptr_add(ap_, 1, 16)), ldg128_persist(ptr_add(ap_, 2, 16)),
-            ldg128_persist(ptr_add(ap_, 3, 16)), a_out);
-    }
-}
 @concept(moe_mma) @pdl @export template kernel[MMOE_BLK256, 96] moemma_draft_rows_tpl<IS_DOWN>(global u32* input,
     global u64* table, global u32* plan_expert, global u32* plan_count, global u32* plan_pairs, global u32* out0,
         global u32* out1) {
@@ -23,10 +8,7 @@ macro moemma_draft_load_act(IS_DOWN, input, s_act, ch_rp, a_out) {
     acqbulk();
     reg u32 tid = tid_x();
     reg u32 cnt = ldg32_persist(ptr_add(plan_count, ctaid_x(), 4));
-    if (cnt == 0) {
-        preexit();
-        return;
-    }
+    guard_cta(cnt == 0);
     if (cnt > 5) {
         cnt = 5;
     }
@@ -52,7 +34,6 @@ macro moemma_draft_load_act(IS_DOWN, input, s_act, ch_rp, a_out) {
         reg u32 part = IS_DOWN == 1 ? 2 : item >> 6 == 0 ? 0 : 4;
         reg u64 sc_base = ldg64_u64(ptr_add(table, expert * 6 + part, 8));
         reg u64 wt_base = ldg64_u64(ptr_add(table, expert * 6 + part + 1, 8));
-        reg u64 ptrs_0 = input;
         reg u64 ptrs_1 = ptr_add(wt_base, neuron * (chunks << 4), 1);
         reg u64 ptrs_2 = ptr_add(sc_base, neuron * chunks, 1);
         reg u64 ptrs_3 = item >> 6 == 0 ? out0 : out1;
@@ -67,7 +48,18 @@ macro moemma_draft_load_act(IS_DOWN, input, s_act, ch_rp, a_out) {
                 if (r_a < cnt) {
                     reg u32x4 av_[4];
                     reg u32 pv_ = lds32(s_pairs, r_a);
-                    moemma_draft_load_act(IS_DOWN, ptrs_0, s_act, pack_u32x4(ch_, r_a, pv_, 0), av_);
+                    if constexpr (IS_DOWN == 1) {
+                        reg u32 soff_ = r_a * 1152 + (ch_ << 4);
+                        put_quad(lds128(s_act, soff_), lds128(s_act, soff_ + 4), lds128(s_act, soff_ + 8),
+                            lds128(s_act, soff_ + 12), av_);
+                    } else {
+                        reg u32 ridx_ = 0;
+                        reg u32 rem_ = 0;
+                        u32_divmod(pv_, 3, ridx_, rem_);
+                        reg u64 ap_ = ptr_add(input, ridx_ * 5120 + (ch_ << 5), 2);
+                        put_quad(ldg128_persist(ap_), ldg128_persist(ptr_add(ap_, 1, 16)),
+                            ldg128_persist(ptr_add(ap_, 2, 16)), ldg128_persist(ptr_add(ap_, 3, 16)), av_);
+                    }
                     mxfp4_dot32_acc(dot_[r_a], fac_, wv_, av_[0], av_[1], av_[2], av_[3]);
                 }
             }
@@ -100,9 +92,7 @@ macro moemma_std_init_a(ptrs, crd, a_rp, st_out) {
         ok_m_ |= ok_ << p_;
         if (ok_ && (tid_x() & 3) << 3 < in_d_) {
             reg u32 sr_ = pr_;
-            if (has_s_) {
-                pull_word(ptrs[1], pr_, sr_);
-            }
+            pull_when(has_s_, ptrs[1], pr_, sr_);
             if (has_s_ && sr_ >= crd.z) {
                 std_mma_report_route_err(ptrs[2], pr_, sr_, crd.x, crd.z);
                 sr_ = 0;
@@ -133,8 +123,7 @@ macro moemma_std_commit_ab(s_a, s_b, a_rp, crd, wv) {
             reg u64 ap_ = ptr_add(p_ == 0 ? a_rp[0] : a_rp[1], ke_, 2);
             if (crd[3] == 0) {
                 av_ = ldg128_persist(ap_);
-            }
-            else {
+            } else {
                 moemma_std_gather_row(ap_, av_);
             }
         }
@@ -143,16 +132,6 @@ macro moemma_std_commit_ab(s_a, s_b, a_rp, crd, wv) {
     reg f32 sc_ = u32_as_f32(crd[8]);
     if (crd_7 < 64 && crd[5] + crd_7 < crd[6]) {
         std_mma_pack_e2m1_row32(wv, sc_, sc_, s_b, (crd[0] << 6) + crd_7);
-    }
-}
-macro moemma_std_zsb(s_b) {
-    if (tid_x() < 64) {
-        reg u32x4 zv;
-        zero_uvec(zv);
-        unroll (q = 0..4) {
-            sts128(s_b, (tid_x() << 4) + (q << 2), zv);
-            sts128(s_b, 1024 + (tid_x() << 4) + (q << 2), zv);
-        }
     }
 }
 macro moemma_std_lc(s_a, s_b, sg_p, a_rp, st) {
@@ -168,8 +147,7 @@ macro moemma_std_lc(s_a, s_b, sg_p, a_rp, st) {
             reg u64 ct_ = ptr_add(ptr_add(ptr_add(sg_p[0], sg_p[1], 1), st[9], st[1] * 272), lc_, 272);
             stream_vec(ct_, r16_, wv);
             sc = ue8m0_to_f32(ldg8_stream(ptr_add(ct_, 256 + r16_, 1)));
-        }
-        else {
+        } else {
             reg u32 ks_ = (r16_ << 2) + (st[8] & 3);
             reg u64 ct_ = ptr_add(ptr_add(ptr_add(sg_p[0], sg_p[1], 1), st[8] >> 2, st[1] * 1088), lc_, 1088);
             stream_vec(ct_, ks_, wv);
@@ -229,21 +207,24 @@ macro moemma_std_setup(group_row_offset, src_map, ic, u_out) {
     put_quad(mode_flags, groups_or_rows, out_dim, seg_cells, ic);
     ureg u32 su[8];
     moemma_std_setup(group_row_offset, src_map, ic, su);
-    if (su[5] == 0) {
-        preexit();
-        return;
-    }
+    guard_cta(su[5] == 0);
     ureg u32 unaln = (act[0] | in_dim << 1) & 15;
     ureg u32 seg_lim = cell_k == 32 ? seg_tiles : 0;
     ureg u32 has_src = (src_map[0] | src_map[1]) != 0 ? 1 : 0;
     ureg u32 wm_r0 = warp_id() >> 1 << 5;
     ureg u32 wn_n0 = (warp_id() & 1) << 5;
-    moemma_std_zsb(s_b);
+    if (tid_x() < 64) {
+        reg u32x4 zv;
+        zero_uvec(zv);
+        unroll (q = 0..4) {
+            sts128(s_b, (tid_x() << 4) + (q << 2), zv);
+            sts128(s_b, 1024 + (tid_x() << 4) + (q << 2), zv);
+        }
+    }
     ureg u64 grp_off = 0;
     if (split_grp && su[1] >= split_grp) {
         grp_off = ptr_add(upper_offset, su[1] - split_grp << 4, grp_chunks);
-    }
-    else {
+    } else {
         grp_off = ptr_add(grp_off, su[1] << 4, grp_chunks);
     }
     ureg u64 seg_init = seg0;
@@ -305,9 +286,7 @@ macro moemma_std_setup(group_row_offset, src_map, ic, u_out) {
         std_mma_store_tile(out_bf16, out_f32, accum_bf16, rb, su[3], wm_r0, su[0], wn_n0, out_dim,
             out_row_stride, out_col_off, lane_id(), acc);
         rb += su[4];
-        if (rb < su[3]) {
-            barrier();
-        }
+        sync_when(rb < su[3]);
     }
     preexit();
 }

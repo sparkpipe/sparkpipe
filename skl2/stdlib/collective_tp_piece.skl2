@@ -1,3 +1,4 @@
+import "stdlib/mem_tile_ops.skl2";
 import "stdlib/collective_tp_ring.skl2";
 import "stdlib/collective_tp_hw.skl2";
 macro tp_peer_half_commit(bnd, entry, ctrl, rinfo, rd_flag) {
@@ -22,8 +23,7 @@ macro tp_peer_stage_commit(MODE, bnd, entry, ctrl_, rinfo) {
             tp_peer_half_commit(bnd, entry, ctrl_, rinfo, fflags & 4);
         }
         mesh_st_sys(ctrl_, 152, 0);
-    }
-    else {
+    } else {
         if (fflags & 2) {
             mesh_ctrl_set_ovf(ctrl_);
         }
@@ -47,8 +47,7 @@ macro tp_peer_stage_commit(MODE, bnd, entry, ctrl_, rinfo) {
     reg u32 rank = 0;
     if constexpr (MODE == 3) {
         rank = rank3;
-    }
-    else {
+    } else {
         rank = rank0;
     }
     reg u64 bnd[3];
@@ -87,14 +86,12 @@ macro tp_peer_stage_commit(MODE, bnd, entry, ctrl_, rinfo) {
             mesh_own_slot(band, slot, slot_bytes, 1 + (u64_lo(seq) - 1 >> 2 & 1) == 2 ? MESH_HALF_BYTES : 0, own_);
             if (publish == 1) {
                 mesh_copy_halves_run(own_, local, p1, lpk_, 0);
-            }
-            else {
+            } else {
                 mesh_copy_halves_run(peer == rank ? own_ : ptr_add(staging, mul_wide_u32(peer,
                     MESH_STG_SLOT_BYTES) + ((u64_lo(seq) - 1 & 1) != 0 ? MESH_HALF_BYTES : 0), 1), ptr_add(local,
                         u32_to_u64(peer) * p0 << 1, 1), p1, lpk_, 0);
             }
-        }
-        else {
+        } else {
             reg u64 wctx[7];
             mesh_put_lo(wctx, staging, local, stg_elems, slot);
             mesh_set_triple(wctx, 4, seq, p0, p1);
@@ -125,8 +122,7 @@ macro tp_peer_stage_commit(MODE, bnd, entry, ctrl_, rinfo) {
         if constexpr (MODE == 3) {
             rt = route3;
             rd = ring_direct;
-        }
-        else {
+        } else {
             rt = route0;
         }
         mesh_put_lo(rinfo, slot, seq, 0, db_bytes);
@@ -187,10 +183,7 @@ macro tp_peer_stage_commit(MODE, bnd, entry, ctrl_, rinfo) {
         u32 ring_publish, u64 db_bytes, u64 route) {
     acqbulk();
     reg u32 ln = tid_x();
-    if (ctaid_x() || ldg64_sys(ptr_add(ctrl, 64, 1))) {
-        preexit();
-        return;
-    }
+    guard_cta(ctaid_x() || ldg64_sys(ptr_add(ctrl, 64, 1)));
     reg u64 tag = ldg64_sys(ptr_add(ctrl, 24, 1)) - u32_to_u64(arrive_lag);
     reg u64 ring = tag - 1 & slots_per_rank - 1;
     reg u64 st = shfl_idx_u64(globaltimer_u64(), 0);
@@ -209,8 +202,7 @@ macro tp_peer_stage_commit(MODE, bnd, entry, ctrl_, rinfo) {
             reg u64 s0 = ldg64_sys(ptr_add(ctrl, 48, 1));
             if (s0 > 0xFFFFFFFE) {
                 mesh_st_sys(ctrl, 64, MESH_U64_MAX);
-            }
-            else {
+            } else {
                 reg u64 sq = s0 + 1;
                 reg u64 sl;
                 mesh_ring_slot_calc(rank, slots_per_rank, sq, sl);
@@ -243,8 +235,7 @@ macro tp_peer_stage_commit(MODE, bnd, entry, ctrl_, rinfo) {
         mesh_peer_slot(bnd, ctaid_y(), ring, 0, sp);
         mesh_copy_halves_run(ptr_add(output, u32_to_u64(ctaid_y()) * output_stride + begin << 1, 1), sp, count,
             u64_pack(ln.x, lns.x), 1);
-    }
-    else {
+    } else {
         reg u64 dctx[11];
         mesh_put_lo(dctx, ring, output, 0, begin);
         mesh_set_pair(dctx, 4, count, 1);
@@ -305,8 +296,7 @@ macro tp_piece_self_poll(bnd, pcfg, ucfg) {
                 mesh_set_pair(pcfg, 3, toff, timeout_ns);
                 tp_piece_self_poll(bnd, pcfg, pack_u32x2(rank, degree));
             }
-        }
-        else {
+        } else {
             if (tid == 0) {
                 reg u64 tp;
                 mesh_peer_slot(bnd, peer, ring, toff, tp);
@@ -350,16 +340,14 @@ macro tp_piece_self_poll(bnd, pcfg, ucfg) {
         reg u64 bcfg[3];
         mesh_triple_zero(bcfg, per_rank, begin, count);
         tp_tree_seed(scratch, io_buf, bcfg, operation, p0);
-    }
-    else if (phase_op == 1) {
+    } else if (phase_op == 1) {
         reg u64 ring = ldg64_sys(ptr_add(ctrl, 48, 1)) + u32_to_u64(p1) & slots_per_rank - 1;
         reg u64 bnd[3];
         mesh_triple_zero(bnd, band, slot_bytes, slots_per_rank);
         reg u64 sp;
         mesh_peer_slot(bnd, p0, ring, 0, sp);
         tp_tree_fold(scratch, sp, count, operation, p1 < p2);
-    }
-    else {
+    } else {
         tp_tree_finish(io_buf, scratch, begin, count, operation);
     }
     barrier();

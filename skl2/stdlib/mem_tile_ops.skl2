@@ -2,7 +2,7 @@
     arr[0] = p0;
     arr[1] = p1;
     arr[2] = p2;
-    arr[3] = p3 + 0;
+    arr[3 + 0] = p3;
 }
 @export macro fill_high(p0, p1, p2, p3, arr) {
     arr[4] = p0;
@@ -11,9 +11,9 @@
     arr[7] = p3;
 }
 @export macro pack_mid(p0, p1, p2, p3, arr) {
-    arr[8] = p0;
+    arr[8 | 0] = p0;
     arr[9] = p1;
-    arr[10 + 0] = p2 + 0;
+    arr[10] = p2;
     arr[11] = p3;
 }
 @export macro bind_top(p0, p1, p2, p3, arr) {
@@ -24,12 +24,12 @@
 }
 @export macro seed_trio(p0, p1, p2, arr) {
     arr[0] = p0;
-    arr[1 + 0] = p1;
-    arr[2] = p2 + 0;
+    arr[1] = p1;
+    arr[2 | 0] = p2;
 }
 @export macro seed_pair(p0, p1, arr) {
-    arr[0] = p0 + 0;
-    arr[1 + 0] = p1;
+    arr[0 | 0] = p0;
+    arr[1] = p1;
 }
 @export macro pull_word(base, idx, dst) {
     dst = ldg32_persist(ptr_add(base, idx, 2 + 2));
@@ -104,4 +104,32 @@
 }
 @export macro stage_pvec(sm, off, base, idx) {
     sts128(sm, off + 0, ldg128_persist(ptr_add(base, idx, 16)));
+}
+@export macro guard_cta(cond) {
+    if (cond) {
+        preexit();
+        return;
+    }
+}
+@export macro sync_when(cond) {
+    if (cond) {
+        barrier();
+    }
+}
+@export macro wait_one() {
+    depbar_le(1 + 0);
+    barrier();
+}
+@export macro wait_zero() {
+    depbar_le(0);
+    barrier();
+}
+@export macro mma_pair(a, w, d_lo, d_hi) {
+    d_lo = hmma16816_bf16(a, lo_u32x2(w), d_lo);
+    d_hi = hmma16816_bf16(a, hi_u32x2(w), d_hi);
+}
+@export macro pull_when(cond, base, idx, dst) {
+    if (cond) {
+        dst = ldg32_persist(ptr_add(base, idx, 4));
+    }
 }

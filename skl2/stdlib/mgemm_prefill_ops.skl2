@@ -9,8 +9,7 @@ macro mgemm_kda_part(args, tile_idx, out_plp, out_wptr) {
     else if (tile_idx < t_qkvb + param_u32(args, 136)) {
         skinny_set_cr3(out_plp, 1, tile_idx - t_qkvb, param_u32(args, 112));
         out_wptr = param_u64(args, 8);
-    }
-    else {
+    } else {
         skinny_set_cr3(out_plp, 2, tile_idx - t_qkvb - param_u32(args, 136), param_u32(args, 116));
         out_wptr = param_u64(args, 16);
     }
@@ -20,8 +19,7 @@ macro mgemm_store_bf_pair(base, idx, rem, pair) {
     reg u32 al_ = dst_.x & 3;
     if ((al_ == 0 ? rem : 1) > 1) {
         stg32(dst_, pair);
-    }
-    else {
+    } else {
         stg16(dst_, pair);
     }
     if ((al_ ? rem : 1) > 1) {
@@ -52,14 +50,12 @@ macro mgemm_kda_store(args, part, row, col, pair) {
             mgemm_store_bf_pair(param_u64(args, 56), row * param_u32(args, 128) + (col - (rqk << 1) - rv),
                 param_u32(args, 108) - col, pair);
         }
-    }
-    else if (part == 1) {
+    } else if (part == 1) {
         reg u32 gn = param_u32(args, 112);
         if (col < gn) {
             mgemm_store_bf_pair(param_u64(args, 64), row * gn + col, gn - col, pair);
         }
-    }
-    else {
+    } else {
         reg u32 dn = param_u32(args, 116);
         if (col < dn) {
             mgemm_store_bf_pair(param_u64(args, 72), row * dn + col, dn - col, pair);
@@ -71,15 +67,13 @@ macro mgemm_row_sparse_red(CFG, s_flag, s_any) {
     for (u32 i = 0; i < (CFG & 0xFFFF); i += 1) {
         if constexpr (CFG >> 16 == 1) {
             any |= dyn_lds32(i);
-        }
-        else {
+        } else {
             any |= lds32(s_flag, i);
         }
     }
     if constexpr (CFG >> 16 == 1) {
         dyn_sts32(CFG & 0xFFFF, any);
-    }
-    else {
+    } else {
         sts32(s_any, 0, any);
     }
 }
@@ -170,19 +164,15 @@ macro mgemm_kda_guard_pipe(TILE_M, sbase, aw_ptr, dims, acc_g) {
         mgemm_kda_guard_iss(TILE_M, ab_sm_m, ab_src, pack_u32x4((kt + 1 << 6) + c0_e < dims[2] ? 1 : 0, sp_, kt
             + 1, 0));
         sp_ = sp_ ^ st_b;
-        depbar_le(1);
-        barrier();
+        wait_one();
         reg u32x2 ss_;
         seed_pair(sc_, st_b, ss_);
         mgemm_kda_guard_kstep(TILE_M / 16, ss_, a_off, bg_off, acc_g);
         sc_ = ss_.x;
-        if (kt + 2 < k_tiles) {
-            barrier();
-        }
+        sync_when(kt + 2 < k_tiles);
     }
     if (k_tiles > 0) {
-        depbar_le(0);
-        barrier();
+        wait_zero();
         reg u32x2 ss_;
         seed_pair(sc_, st_b, ss_);
         mgemm_kda_guard_kstep(TILE_M / 16, ss_, a_off, bg_off, acc_g);
@@ -196,8 +186,7 @@ macro mgemm_kda_tile_run(CFG, smem, aw_ptr, dims, acc_g) {
     else if ((dims[2] & 63) == 0) {
         dims[4] = dims[2] >> 6;
         mgemm_kda_fast_pipe(CFG >> 16 & 255, smem_base(smem), aw_ptr, dims, acc_g);
-    }
-    else {
+    } else {
         mgemm_kda_guard_pipe(CFG >> 16 & 255, smem_base(smem), aw_ptr, dims, acc_g);
     }
 }
@@ -206,8 +195,7 @@ macro mgemm_store_flt_pair(sc_b, r, tc_rem, vp) {
     reg u32 al_ = dst_.x & 7;
     if ((al_ == 0 ? tc_rem.y : 1) > 1) {
         stg64(dst_, vp);
-    }
-    else {
+    } else {
         stg32(dst_, vp.x);
     }
     if ((al_ ? tc_rem.y : 1) > 1) {
@@ -255,8 +243,7 @@ macro mgemm_kda_st_proj(CFG, args2, r0_c0, pr, acc_g) {
         rq_set_quad(dims, plp[1] * TILE_N, param_u32(args2, 104), k_dim2, plp[2]);
         dims[4] = k_dim2 >> 6;
         aw[0] = param_u64(args2, 24);
-    }
-    else {
+    } else {
         if (param_u32(args3, 80) > 1 && tile_idx >= param_u32(args3, 76)) {
             part = 1;
         }
@@ -267,10 +254,7 @@ macro mgemm_kda_st_proj(CFG, args2, r0_c0, pr, acc_g) {
         u32_divmod(param_u32(args3, 92) * ctaid_y(), param_u32(args3, 96), kb, kr);
         u32_divmod(param_u32(args3, 92) * (ctaid_y() + 1), param_u32(args3, 96), ke, kr);
         dims[4] = ke - kb;
-        if (dims[4] == 0) {
-            preexit();
-            return;
-        }
+        guard_cta(dims[4] == 0);
         rq_set_quad(dims, (tile_idx - (part == 0 ? param_u32(args3, 36) : param_u32(args3, 76))) * TILE_N,
             param_u32(args3, 100), param_u32(args3, 104), part == 0 ? param_u32(args3, 24) : param_u32(args3, 64));
         tc = param_u32(args3, 88);
@@ -303,8 +287,7 @@ macro mgemm_kda_st_proj(CFG, args2, r0_c0, pr, acc_g) {
     else if constexpr (MODE == 1) {
         mgemm_kda_st_proj(1 << 8 | TILE_N / (4 / WARPS_M) / 8, args2, pack_u32x2(r0, dims[0] + lc0),
             pack_u32x2(part, dims[1]), acc_g);
-    }
-    else {
+    } else {
         unroll (nf_a = 0..(TILE_N << 8 | TILE_N / (4 / WARPS_M) / 8) & 255) {
             reg u32 lc = lc0 + (nf_a << 3);
             reg u32 col_a = dims[0] + lc;
@@ -343,17 +326,11 @@ macro mgemm_situ_pair(out_ptr, rcc, gu, betas) {
     reg u32 col = (ctaid_x() << 8) + tid_x() << 1;
     if constexpr (IS_SITU == 0) {
         reg u32 rows = param_u32(args, 100);
-        if (row >= rows || col >= param_u32(args, 88)) {
-            preexit();
-            return;
-        }
+        guard_cta(row >= rows || col >= param_u32(args, 88));
         reg u32 pb = param_u32(args, 80) > 1 && col >> 6 >= param_u32(args, 76) ? 40 : 0;
         reg u32 tgt_n = param_u32(args, pb + 24);
         reg u32 lc = col - (param_u32(args, pb + 36) << 6);
-        if (lc >= tgt_n) {
-            preexit();
-            return;
-        }
+        guard_cta(lc >= tgt_n);
         reg u32 stride = param_u32(args, pb + 28);
         reg u32 oc = param_u32(args, pb + 32) + lc;
         reg u64 of32 = param_u64(args, pb + 16);
@@ -370,17 +347,12 @@ macro mgemm_situ_pair(out_ptr, rcc, gu, betas) {
         if ((of32.x | of32.y) != 0) {
             mgemm_store_flt_pair(ptr_add(of32, oc, 4), row, pack_u32x2(stride << 2, tgt_n - lc),
                 pack_u32x2(f32_as_u32(s0), f32_as_u32(s1)));
-        }
-        else {
+        } else {
             mgemm_store_bf_pair(ptr_add(param_u64(args, pb + 8), row, stride << 1), oc, tgt_n - lc,
                 pack_bf16x2(s0, s1));
         }
-    }
-    else {
-        if (row >= rows1 || col >= channels1) {
-            preexit();
-            return;
-        }
+    } else {
+        guard_cta(row >= rows1 || col >= channels1);
         reg u64 g_src = ptr_add(ptr_add(scratch1, row, channels1 << 3), col, 4);
         reg u64 u_src = ptr_add(g_src, channels1, 4);
         reg f32x4 gu;
@@ -410,8 +382,7 @@ macro mgemm_situ_pair(out_ptr, rcc, gu, betas) {
     reg u32 col0 = 0;
     if constexpr (USE_DYN == 0) {
         row0 = ctaid_x() << 5;
-    }
-    else {
+    } else {
         reg u32x2 mn;
         mgemm_band_tile(4, ctaid_x(), rows + TILE_M - 1 >> (TILE_M == 64 ? 6 : 7), n_dim >> 7, mn);
         row0 = mn[0] * TILE_M;
@@ -429,8 +400,7 @@ macro mgemm_situ_pair(out_ptr, rcc, gu, betas) {
         }
         if constexpr ((USE_DYN << 16 | TILE_M) >> 16 == 1) {
             dyn_sts32(tid, sp_a);
-        }
-        else {
+        } else {
             sts32(s_flag, tid, sp_a);
         }
     }
@@ -442,14 +412,10 @@ macro mgemm_situ_pair(out_ptr, rcc, gu, betas) {
     reg u32 any = 0;
     if constexpr (USE_DYN == 1) {
         any = dyn_lds32(TILE_M);
-    }
-    else {
+    } else {
         any = lds32(s_any, 0);
     }
-    if (any == 0 || row0 >= rows) {
-        preexit();
-        return;
-    }
+    guard_cta(any == 0 || row0 >= rows);
     if constexpr (USE_DYN == 1) {
         barrier();
     }
@@ -512,8 +478,7 @@ macro mgemm_pref_run(CFG, act_ptr, w_ptr, dims, acc_g) {
         reg f32x4 au_[1];
         mgemm_zero_vec(1, au_);
         mgemm_store_bf_tile(1 << 8 | 4, latent_bf16, rcl, acc_g, au_);
-    }
-    else {
+    } else {
         mgemm_store_flt_tile(1 << 8 | 4, router_f32, rcl, acc_g);
     }
     preexit();
@@ -577,8 +542,7 @@ macro mgemm_add_step(DO_PREF, sc_off, ab_off, ab_cur_nxt, acc) {
     mgemm_zero_vec(1, au_);
     qmma_mma_step(0, 2, 4, a0, b0, b0, acc, au_);
     if constexpr (DO_PREF == 1) {
-        depbar_le(1);
-        barrier();
+        wait_one();
         qmma_adv_stage(3, 16384, sc_off);
         mgemm_add_load(sc_off, 0, ab_off, a0, b0);
         seed_pair(a0[0], a0[1], ab_cur_nxt);
@@ -587,17 +551,6 @@ macro mgemm_add_step(DO_PREF, sc_off, ab_off, ab_cur_nxt, acc) {
         }
     }
     qmma_mma_step(0, 2, 4, a1, b1, b1, acc, au_);
-}
-macro mgemm_add_pair(out_add, has_add, rcn, vp) {
-    if (rcn.x < rcn.w) {
-        reg u32 out_p = vp;
-        reg u32 idx = rcn.x * rcn.z + rcn.y;
-        if (has_add) {
-            reg u32 av = ldg32_stream(ptr_add(out_add[1], idx, 2));
-            out_p = pack_bf16x2(bf16_lo(out_p) + bf16_lo(av), bf16_hi(out_p) + bf16_hi(av));
-        }
-        stg32(ptr_add(out_add[0], idx, 2), out_p);
-    }
 }
 macro mgemm_add_issue(sp_off, ab_sm, ab_src, am_bm, k_idx) {
     unroll (q = 0..2) {
@@ -655,8 +608,7 @@ macro mgemm_add_issue(sp_off, ab_sm, ab_src, am_bm, k_idx) {
         ldgdepbar();
         qmma_adv_stage(3, 16384, sp_);
     }
-    depbar_le(1);
-    barrier();
+    wait_one();
     mgemm_add_load(sc_, 0, ab_off, a0, b0);
     ab_f[0] = a0[0];
     ab_f[1] = a0[1];
@@ -677,19 +629,29 @@ macro mgemm_add_issue(sp_off, ab_sm, ab_src, am_bm, k_idx) {
         mgemm_add_step(0, sc_, ab_off, ab_f, acc);
     }
     depbar_le(0);
-    reg u64 oa[2];
-    oa[0] = output_bf16;
-    oa[1] = addend_bf16;
     unroll (mf = 0..2) {
         reg u32 r0 = row0 + (warp_id() >> 1 << 5) + (lane >> 2) + (mf << 4);
         unroll (nf = 0..8) {
             reg u32 col = col0 + (wn << 6) + ((lane & 3) << 1) + (nf << 3);
             if (col < output_dim) {
                 reg f32x4 v = acc[mf * 8 + nf];
-                mgemm_add_pair(oa, addend_bf16[0] | addend_bf16[1], pack_u32x4(r0, col, output_dim, rows),
-                    pack_bf16x2(v.x, v.y));
-                mgemm_add_pair(oa, addend_bf16[0] | addend_bf16[1], pack_u32x4(r0 + 8, col, output_dim, rows),
-                    pack_bf16x2(v.z, v.w));
+                if (r0 < rows) {
+                    reg u32 out_p = pack_bf16x2(v.x, v.y);
+                    if (addend_bf16[0] | addend_bf16[1]) {
+                        reg u32 av = ldg32_stream(ptr_add(addend_bf16, r0 * output_dim + col, 2));
+                        out_p = pack_bf16x2(bf16_lo(out_p) + bf16_lo(av), bf16_hi(out_p) + bf16_hi(av));
+                    }
+                    stg32(ptr_add(output_bf16, r0 * output_dim + col, 2), out_p);
+                }
+                if (r0 + 8 < rows) {
+                    reg u32 out_p_a = pack_bf16x2(v.z, v.w);
+                    reg u32 idx_a = (r0 + 8) * output_dim + col;
+                    if (addend_bf16[0] | addend_bf16[1]) {
+                        reg u32 av_a = ldg32_stream(ptr_add(addend_bf16, idx_a, 2));
+                        out_p_a = pack_bf16x2(bf16_lo(out_p_a) + bf16_lo(av_a), bf16_hi(out_p_a) + bf16_hi(av_a));
+                    }
+                    stg32(ptr_add(output_bf16, idx_a, 2), out_p_a);
+                }
             }
         }
     }

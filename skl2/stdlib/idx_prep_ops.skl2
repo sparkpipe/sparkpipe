@@ -10,10 +10,7 @@ import "stdlib/idx_radix_ops.skl2";
     shared u32 s_q[512];
     acqbulk();
     reg u32 row = ctaid_x();
-    if (row >= rows) {
-        preexit();
-        return;
-    }
+    guard_cta(row >= rows);
     reg u32 lane = lane_id();
     reg u32 d_v = d_dim >> 3;
     reg u64 src_row = ptr_add(index_qk, row * (Q_ONLY == 1 ? h_dim * d_v : (h_dim + 1) * d_v), 16);
@@ -25,10 +22,7 @@ import "stdlib/idx_radix_ops.skl2";
             ureg u32x2 rr_;
             seed_pair(bnds_.x, bnds_.y, rr_);
             idx_row_blocks(seq_of_row, ctx_len, positions, rr_, blks);
-            if (blks <= bnds_.z) {
-                preexit();
-                return;
-            }
+            guard_cta(blks <= bnds_.z);
         }
         reg u64 qptrs_0 = src_row;
         reg u32x4 qcfg;
@@ -116,18 +110,12 @@ import "stdlib/idx_radix_ops.skl2";
     reg u32 pos_q = 0;
     reg u32 pos_r = 0;
     u32_divmod(pos, index_ratio, pos_q, pos_r);
-    if (pos_r != index_ratio - 1) {
-        preexit();
-        return;
-    }
+    guard_cta(pos_r != index_ratio - 1);
     reg u32 seq = ldg32_persist(ptr_add(seq_of_row, row, 4));
     reg u64 slot = 0;
     reg u32 ok = 0;
     kv_shard_slot_addr_gen(kv_view, seq, pos_q, page_slots, d_dim << 1, slot, ok);
-    if (ok == 0) {
-        preexit();
-        return;
-    }
+    guard_cta(ok == 0);
     reg u32 rl = ldg32_persist(ptr_add(row_lane, row, 4));
     reg u32 ord = ldg32_persist(ptr_add(row_ordinal, row, 4));
     reg u32 beg = ldg32_persist(ptr_add(seq_row_begin, rl, 4));
@@ -145,8 +133,7 @@ import "stdlib/idx_radix_ops.skl2";
         if (at >= first) {
             val = bf16_lo(ldg16_stream(ptr_add(raw, ldg32_persist(ptr_add(seq_row_indices, beg + ord - (pos
                 - at), 4)) * d_dim + d, 2)));
-        }
-        else {
+        } else {
             val = bf16_lo(ldg16_stream(ptr_add(carried, (at - tail_base) * d_dim + d, 2)));
         }
         sum += val;
@@ -195,10 +182,7 @@ import "stdlib/idx_radix_ops.skl2";
     acqbulk();
     reg u32 rl = ctaid_x();
     reg u32 d = tid_x();
-    if (commit == 0 || d >= d_dim) {
-        preexit();
-        return;
-    }
+    guard_cta(commit == 0 || d >= d_dim);
     reg u32 beg = 0;
     reg u32 count = 0;
     seq_lane_bounds_or_exit(seq_row_begin, row_count, rl, beg, count);
@@ -219,8 +203,7 @@ import "stdlib/idx_radix_ops.skl2";
             if (eq * index_ratio + t >= first) {
                 val = ldg16_stream(ptr_add(raw, ldg32_persist(ptr_add(seq_row_indices, beg + (eq * index_ratio
                     + t - first), 4)) * d_dim + d, 2));
-            }
-            else {
+            } else {
                 val = ldg16_stream(ptr_add(slot, (eq * index_ratio + t - fq * index_ratio) * d_dim + d, 2));
             }
         }
@@ -235,10 +218,7 @@ import "stdlib/idx_radix_ops.skl2";
     global u32* seq_of_row, u32 total_blocks, u32 max_local, global u32* out_keys, u32 d_dim, u32 page_slots) {
     acqbulk();
     reg u32 local = ctaid_x();
-    if (local >= max_local) {
-        preexit();
-        return;
-    }
+    guard_cta(local >= max_local);
     reg u32 seq = ldg32_persist(seq_of_row);
     reg u32 deg = param_u32(kv_view, 40);
     reg u32 rk = param_u32(kv_view, 44);
@@ -258,8 +238,7 @@ import "stdlib/idx_radix_ops.skl2";
                 emit_vec(dst, c, ldg128_stream(ptr_add(kptr, c, 16)));
             }
         }
-    }
-    else {
+    } else {
         for (u32 c = tid_x(); c < d_v; c += IDX_BLK256) {
             emit_vec(dst, c, pack_u32x4(0, 0, 0, 0));
         }
