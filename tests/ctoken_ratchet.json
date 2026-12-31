@@ -72,24 +72,6 @@
       "max_line_chars": 566,
       "packed_lines": 449
     },
-    "skl2/kernels/mma_gemm.skl2": {
-      "tokens": 46268,
-      "lines": 1125,
-      "max_func_tokens": 1004,
-      "max_func_lines": 24,
-      "long_lines": 612,
-      "max_line_chars": 505,
-      "packed_lines": 563
-    },
-    "skl2/kernels/moe_mma.skl2": {
-      "tokens": 67442,
-      "lines": 1524,
-      "max_func_tokens": 946,
-      "max_func_lines": 19,
-      "long_lines": 882,
-      "max_line_chars": 662,
-      "packed_lines": 827
-    },
     "skl2/kernels/norm_rope.skl2": {
       "tokens": 40073,
       "lines": 969,

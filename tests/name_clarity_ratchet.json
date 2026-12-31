@@ -47,20 +47,6 @@
       "max_func_name_words": 7,
       "sibling_collisions": 0
     },
-    "skl2/kernels/mma_gemm.skl2": {
-      "long_func_names": 0,
-      "max_func_name_chars": 37,
-      "wordy_func_names": 27,
-      "max_func_name_words": 10,
-      "sibling_collisions": 0
-    },
-    "skl2/kernels/moe_mma.skl2": {
-      "long_func_names": 0,
-      "max_func_name_chars": 31,
-      "wordy_func_names": 83,
-      "max_func_name_words": 10,
-      "sibling_collisions": 0
-    },
     "skl2/kernels/norm_rope.skl2": {
       "long_func_names": 0,
       "max_func_name_chars": 34,

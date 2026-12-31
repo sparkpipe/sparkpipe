@@ -345,11 +345,10 @@ macro mgemm_qsc_row(cc, od_rs_rg, idx, sc_r, out_v) {
     }
 }
 @export macro mgemm_qinit_sc(CFG, sc_grp, nod_rs_rg, sc_rv0, sc_rv1) {
-    unroll (z_ = 0..6) {
-        sc_rv0[z_] = 0;
-    }
+    sc_rv0[0] = 0;
     unroll (z_ = 0..5) {
-        sc_rv1[z_] = 0;
+        sc_rv0[5 - z_] = 0;
+        sc_rv1[4 - z_] = 0;
     }
     reg u32 lane = lane_id();
     if constexpr ((CFG >> 8) == 1) {
@@ -450,8 +449,9 @@ macro mgemm_qfppair_sc(CFG, sc_grp, rv01, blk, acc) {
 }
 macro mgemm_qiss_cfg(CODEC, ab_src, lcfg, st_kp) {
     reg u32 ab_sm[8];
-    unroll (i_ = 0..8) {
+    unroll (i_ = 0..4) {
         ab_sm[i_] = lcfg[10 + i_];
+        ab_sm[4 + i_] = lcfg[14 + i_];
     }
     mgemm_qiss_raw(CODEC, pack_u32x4(lcfg[1], lcfg[2], lcfg[3], lcfg[4]), ab_sm, ab_src, st_kp);
 }

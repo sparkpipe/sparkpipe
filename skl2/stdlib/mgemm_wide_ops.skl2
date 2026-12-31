@@ -273,7 +273,7 @@ macro mgemm_qwide_loop_fp(scale_data, rv01, ab_src, lcfg, acc) {
 macro mgemm_qwide_loop_nv(STAGES, scale_data, ab_src, lcfg, acc) {
     reg u32 sc_out_[8];
     unroll (z_ = 0..8) {
-        sc_out_[z_] = 0;
+        sc_out_[7 - z_] = 0;
     }
     reg u32 sc_rv_[5];
     unroll (z_ = 0..5) {
@@ -455,14 +455,14 @@ macro mgemm_qskin_iss(CODEC, ab_sm, ab_src, st_kp) {
 }
 macro mgemm_qskin_drain(CFG, scale_data, lcfg, kt_sc, acc) {
     reg u32 sc_rv0[6];
+    reg u32 sc_out[8];
+    sc_out[0] = 0;
+    sc_out[1] = 0;
     unroll (z_ = 0..6) {
         sc_rv0[z_] = lcfg[10 + z_];
+        sc_out[7 - z_] = 0;
     }
     reg u32x2 bsw = pack_u32x2((lane_id() >> 4) & 1, (lane_id() & 3) << 3);
-    reg u32 sc_out[8];
-    unroll (z_ = 0..8) {
-        sc_out[z_] = 0;
-    }
     unroll (dr_ = 0..((CFG & 255) - 1)) {
         if (kt_sc[0] < lcfg[8]) {
             mgemm_qload_sc(CFG >> 8, scale_data, pack_u32x4(lcfg[16], sc_rv0[5], kt_sc[0], 0), sc_rv0, sc_out);
