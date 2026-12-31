@@ -485,6 +485,161 @@ int main(void) {
 """,
     ),
     DryBenchCase(
+        case_id="opt_kv_scalar_3x",
+        expect_clone_pairs=3,
+        header_code="""
+#include <stddef.h>
+#include <stdint.h>
+#include <string.h>
+
+typedef struct KvEntry {
+    const char *key;
+    uint64_t raw;
+    uint8_t kind;
+} KvEntry;
+
+typedef struct KvDoc {
+    KvEntry entries[8];
+    uint32_t count;
+} KvDoc;
+
+int32_t OptU16(const KvDoc *doc, const char *key, uint16_t def_val, uint16_t *out);
+int32_t OptU32(const KvDoc *doc, const char *key, uint32_t def_val, uint32_t *out);
+int32_t OptU64(const KvDoc *doc, const char *key, uint64_t def_val, uint64_t *out);
+""",
+        baseline_c="""
+int32_t OptU16(const KvDoc *doc, const char *key, uint16_t def_val, uint16_t *out) {
+    if (out == NULL) { return -2; }
+    if (doc != NULL && key != NULL) {
+        for (uint32_t i = 0u; i < doc->count; i++) {
+            if (strcmp(doc->entries[i].key, key) == 0) {
+                if (doc->entries[i].kind != 1u || doc->entries[i].raw > 0xFFFFULL) {
+                    return -3;
+                }
+                *out = (uint16_t)doc->entries[i].raw;
+                return 0;
+            }
+        }
+    }
+    *out = def_val;
+    return 0;
+}
+int32_t OptU32(const KvDoc *doc, const char *key, uint32_t def_val, uint32_t *out) {
+    if (out == NULL) { return -2; }
+    if (doc != NULL && key != NULL) {
+        for (uint32_t i = 0u; i < doc->count; i++) {
+            if (strcmp(doc->entries[i].key, key) == 0) {
+                if (doc->entries[i].kind != 2u || doc->entries[i].raw > 0xFFFFFFFFULL) {
+                    return -3;
+                }
+                *out = (uint32_t)doc->entries[i].raw;
+                return 0;
+            }
+        }
+    }
+    *out = def_val;
+    return 0;
+}
+int32_t OptU64(const KvDoc *doc, const char *key, uint64_t def_val, uint64_t *out) {
+    if (out == NULL) { return -2; }
+    if (doc != NULL && key != NULL) {
+        for (uint32_t i = 0u; i < doc->count; i++) {
+            if (strcmp(doc->entries[i].key, key) == 0) {
+                if (doc->entries[i].kind != 3u || doc->entries[i].raw > 0xFFFFFFFFFFFFULL) {
+                    return -3;
+                }
+                *out = (uint64_t)doc->entries[i].raw;
+                return 0;
+            }
+        }
+    }
+    *out = def_val;
+    return 0;
+}
+""",
+        reference_dry_c="""
+typedef struct KvSpec {
+    uint8_t kind;
+    uint64_t limit;
+    uint64_t def_val;
+} KvSpec;
+
+static int32_t OptBounded(const KvDoc *doc, const char *key, KvSpec spec, uint64_t *val_out) {
+    *val_out = spec.def_val;
+    if (doc == NULL || key == NULL) {
+        return 0;
+    }
+    for (uint32_t i = 0u; i < doc->count; i++) {
+        if (strcmp(doc->entries[i].key, key) != 0) {
+            continue;
+        }
+        if (doc->entries[i].kind != spec.kind || doc->entries[i].raw > spec.limit) {
+            return -3;
+        }
+        *val_out = doc->entries[i].raw;
+        return 0;
+    }
+    return 0;
+}
+int32_t OptU16(const KvDoc *doc, const char *key, uint16_t def_val, uint16_t *out) {
+    uint64_t v = 0ULL;
+    int32_t rc;
+    if (out == NULL) { return -2; }
+    rc = OptBounded(doc, key, (KvSpec){1u, 0xFFFFULL, def_val}, &v);
+    if (rc == 0) { *out = (uint16_t)v; }
+    return rc;
+}
+int32_t OptU32(const KvDoc *doc, const char *key, uint32_t def_val, uint32_t *out) {
+    uint64_t v = 0ULL;
+    int32_t rc;
+    if (out == NULL) { return -2; }
+    rc = OptBounded(doc, key, (KvSpec){2u, 0xFFFFFFFFULL, def_val}, &v);
+    if (rc == 0) { *out = (uint32_t)v; }
+    return rc;
+}
+int32_t OptU64(const KvDoc *doc, const char *key, uint64_t def_val, uint64_t *out) {
+    uint64_t v = 0ULL;
+    int32_t rc;
+    if (out == NULL) { return -2; }
+    rc = OptBounded(doc, key, (KvSpec){3u, 0xFFFFFFFFFFFFULL, def_val}, &v);
+    if (rc == 0) { *out = v; }
+    return rc;
+}
+""",
+        harness_main_c="""
+#include <stdio.h>
+int main(void) {
+    static const char *const k_keys[6] = {"tp", "rows", "bytes", "bad", "miss", "over"};
+    KvDoc doc = {
+        {
+            {"tp", 16ULL, 1u},
+            {"rows", 4096ULL, 2u},
+            {"bytes", 0x1000000000ULL, 3u},
+            {"bad", 0x100000ULL, 1u},
+            {"over", 0xFFFFFFFFFF0000ULL, 3u},
+        },
+        5u,
+    };
+    uint64_t acc = 2166136261ULL;
+    if (OptU32(&doc, "rows", 1u, NULL) != -2) { return 2; }
+    for (uint32_t i = 0u; i < 256u; i++) {
+        const char *k = k_keys[i % 6u];
+        uint16_t h = 0u;
+        uint32_t w = 0u;
+        uint64_t d = 0ULL;
+        int32_t r1 = OptU16(&doc, k, (uint16_t)(i + 3u), &h);
+        int32_t r2 = OptU32(&doc, k, i + 7u, &w);
+        int32_t r3 = OptU64(&doc, k, (uint64_t)i * 99ULL, &d);
+        acc = (acc ^ (uint64_t)(uint32_t)(r1 + 8) ^ h) * 16777619ULL;
+        acc = (acc ^ (uint64_t)(uint32_t)(r2 + 8) ^ w) * 16777619ULL;
+        acc = (acc ^ (uint64_t)(uint32_t)(r3 + 8) ^ d) * 16777619ULL;
+    }
+    printf("%llu\\n", (unsigned long long)acc);
+    return 0;
+}
+""",
+    ),
+    DryBenchCase(
         case_id="negative_distinct_algorithms_2x",
         expect_clone_pairs=0,
         header_code="""

@@ -206,6 +206,20 @@ static bool SaIsIdentChar(uint8_t c)
     return isalnum(c) != 0 || c == '_';
 }
 
+static size_t SaScanIdentAt(const char *line, size_t len, size_t *pos, char *out, size_t cap)
+{
+    size_t mlen = 0u;
+
+    while (*pos < len && SaIsIdentChar((uint8_t)line[*pos])) {
+        if (mlen + 1u < cap) {
+            out[mlen++] = line[*pos];
+        }
+        *pos += 1u;
+    }
+    out[mlen] = '\0';
+    return mlen;
+}
+
 static bool SaIsRawPrefix(const char *buf, size_t quote_pos)
 {
     size_t start = quote_pos;

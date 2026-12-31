@@ -70,26 +70,28 @@ static SparkStatus md_copy_req_str(const MdCtx *ctx, int32_t obj_tok,
     return SPARK_STATUS_OK;
 }
 
-static SparkStatus md_get_req_obj(const MdCtx *ctx, int32_t obj_tok,
-    const char *member, int32_t *out_tok)
+static SparkStatus md_get_req_typed(const MdCtx *ctx, int32_t obj_tok,
+    const char *member, SparkJsonTokenType expected, int32_t *out_tok)
 {
+    const char *kind = expected == SPARK_JSON_TOKEN_OBJECT ? "object" : "array";
     *out_tok = SparkJsonFindObjectMember(ctx->doc, obj_tok, member);
-    if (*out_tok < 0 || !SparkJsonTokenIsType(ctx->doc, *out_tok, SPARK_JSON_TOKEN_OBJECT)) {
-        SparkSetError(ctx->err, ctx->err_cap, "required object '%s' is missing", member);
+    if (*out_tok < 0 || !SparkJsonTokenIsType(ctx->doc, *out_tok, expected)) {
+        SparkSetError(ctx->err, ctx->err_cap, "required %s '%s' is missing", kind, member);
         SPARK_FAIL(SPARK_STATUS_SCHEMA_ERROR);
     }
     return SPARK_STATUS_OK;
 }
 
+static SparkStatus md_get_req_obj(const MdCtx *ctx, int32_t obj_tok,
+    const char *member, int32_t *out_tok)
+{
+    return md_get_req_typed(ctx, obj_tok, member, SPARK_JSON_TOKEN_OBJECT, out_tok);
+}
+
 static SparkStatus md_get_req_arr(const MdCtx *ctx, int32_t obj_tok,
     const char *member, int32_t *out_tok)
 {
-    *out_tok = SparkJsonFindObjectMember(ctx->doc, obj_tok, member);
-    if (*out_tok < 0 || !SparkJsonTokenIsType(ctx->doc, *out_tok, SPARK_JSON_TOKEN_ARRAY)) {
-        SparkSetError(ctx->err, ctx->err_cap, "required array '%s' is missing", member);
-        SPARK_FAIL(SPARK_STATUS_SCHEMA_ERROR);
-    }
-    return SPARK_STATUS_OK;
+    return md_get_req_typed(ctx, obj_tok, member, SPARK_JSON_TOKEN_ARRAY, out_tok);
 }
 
 static SparkStatus md_read_opt_uint(const MdCtx *ctx, int32_t obj_tok,
@@ -247,30 +249,45 @@ static void md_destroy_op(SparkModelOperationDescription *operation)
     memset(operation, 0, sizeof(*operation));
 }
 
+static void md_destroy_op_item(void *item)
+{
+    md_destroy_op((SparkModelOperationDescription *)item);
+}
+
+static void md_destroy_children(void *items, uint32_t count, size_t stride,
+    void (*dtor)(void *))
+{
+    uint8_t *base = (uint8_t *)items;
+    uint32_t i;
+    for (i = 0u; i < count; ++i) {
+        dtor(base + (size_t)i * stride);
+    }
+    md_free(items);
+}
+
 static void md_destroy_prog(SparkModelProgramDescription *program)
 {
-    uint32_t i;
     if (program == 0) {
         return;
     }
-    for (i = 0u; i < program->operation_count; ++i) {
-        md_destroy_op(&program->operations[i]);
-    }
-    md_free(program->operations);
+    md_destroy_children(program->operations, program->operation_count,
+        sizeof(*program->operations), md_destroy_op_item);
     md_free(program->name);
     memset(program, 0, sizeof(*program));
 }
 
+static void md_destroy_prog_item(void *item)
+{
+    md_destroy_prog((SparkModelProgramDescription *)item);
+}
+
 static void md_destroy_stage(SparkModelStageDescription *stage)
 {
-    uint32_t i;
     if (stage == 0) {
         return;
     }
-    for (i = 0u; i < stage->program_count; ++i) {
-        md_destroy_prog(&stage->programs[i]);
-    }
-    md_free(stage->programs);
+    md_destroy_children(stage->programs, stage->program_count,
+        sizeof(*stage->programs), md_destroy_prog_item);
     md_free(stage->name);
     md_free(stage->target);
     memset(stage, 0, sizeof(*stage));
@@ -706,32 +723,37 @@ SparkStatus SparkLoadModelDescription(const char *path, SparkModelDescription *d
     return status;
 }
 
-const SparkModelStageDescription *SparkFindModelStage(const SparkModelDescription *description,
-    const char *stage_name)
+static const void *md_find_named(const void *items, uint32_t count,
+    size_t stride, size_t name_off, const char *target)
 {
+    const uint8_t *base = (const uint8_t *)items;
     uint32_t i;
-    if (description == 0 || stage_name == 0) {
+    if (base == 0 || target == 0) {
         return 0;
     }
-    for (i = 0u; i < description->stage_count; ++i) {
-        if (strcmp(description->stages[i].name, stage_name) == 0) {
-            return &description->stages[i];
+    for (i = 0u; i < count; ++i) {
+        const uint8_t *elem = base + (size_t)i * stride;
+        const char *name = 0;
+        memcpy(&name, elem + name_off, sizeof(name));
+        if (name != 0 && strcmp(name, target) == 0) {
+            return elem;
         }
     }
     return 0;
 }
 
+const SparkModelStageDescription *SparkFindModelStage(const SparkModelDescription *description,
+    const char *stage_name)
+{
+    return description == 0 ? 0 : (const SparkModelStageDescription *)md_find_named(
+        description->stages, description->stage_count, sizeof(*description->stages),
+        offsetof(SparkModelStageDescription, name), stage_name);
+}
+
 const SparkModelProgramDescription *SparkFindModelProgram(const SparkModelStageDescription *stage,
     const char *program_name)
 {
-    uint32_t i;
-    if (stage == 0 || program_name == 0) {
-        return 0;
-    }
-    for (i = 0u; i < stage->program_count; ++i) {
-        if (strcmp(stage->programs[i].name, program_name) == 0) {
-            return &stage->programs[i];
-        }
-    }
-    return 0;
+    return stage == 0 ? 0 : (const SparkModelProgramDescription *)md_find_named(
+        stage->programs, stage->program_count, sizeof(*stage->programs),
+        offsetof(SparkModelProgramDescription, name), program_name);
 }

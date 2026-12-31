@@ -405,15 +405,6 @@ static bool er_pack_rank(const ErCtx *base, const char *out_dir, const char *pac
     return er_finish_rank(&w, base, ok);
 }
 
-static bool er_parse_cli(int32_t argc, char **argv, ErCli *cli) {
-    SpPackCliCommon c = { 0 };
-    if (!sp_pack_parse_cli(argc, argv, "pack-ernie55", "ernie55_flash", &c)) {
-        return false;
-    }
-    *cli = (ErCli){ c.source_dir, c.out_dir, c.pack_name, c.tp, c.rank };
-    return true;
-}
-
 static bool er_valid_tp(const SpE55Cfg *cfg, uint32_t tp) {
     bool og_ok = tp > cfg->o_groups ? (cfg->o_groups == tp / 2u) : (cfg->o_groups % tp) == 0u;
     if (!og_ok || (cfg->vocab % tp) != 0u || (cfg->experts % tp) != 0u) {
@@ -441,7 +432,7 @@ static bool er_run_ranks(const ErCli *cli, const SpE55Cfg *cfg, const SpCheckpoi
 
 static int32_t SpCmdPackErnie55(int32_t argc, char **argv) {
     ErCli cli = { NULL, NULL, "ernie55_flash", 16u, -1 };
-    if (!er_parse_cli(argc, argv, &cli)) {
+    if (!sp_pack_parse_cli_args(argc, argv, "pack-ernie55", "ernie55_flash", &cli)) {
         return 2;
     }
     SpE55Cfg cfg;

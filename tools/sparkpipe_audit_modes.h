@@ -10,20 +10,6 @@ static void sa_skip_ws(const char *line, size_t len, size_t *p)
     }
 }
 
-static size_t sa_scan_ident(const char *line, size_t len, size_t *p, char *out, size_t cap)
-{
-    size_t mlen = 0u;
-
-    while (*p < len && SaIsIdentChar((uint8_t)line[*p])) {
-        if (mlen + 1u < cap) {
-            out[mlen++] = line[*p];
-        }
-        *p += 1u;
-    }
-    out[mlen] = '\0';
-    return mlen;
-}
-
 static bool sa_match_if_not_def(const char *line, size_t len, size_t p, char *macro_out, size_t cap)
 {
     size_t mlen;
@@ -44,7 +30,7 @@ static bool sa_match_if_not_def(const char *line, size_t len, size_t p, char *ma
     }
     p += 1u;
     sa_skip_ws(line, len, &p);
-    mlen = sa_scan_ident(line, len, &p, macro_out, cap);
+    mlen = SaScanIdentAt(line, len, &p, macro_out, cap);
     sa_skip_ws(line, len, &p);
     if (p >= len || line[p] != ')') {
         return false;
@@ -68,7 +54,7 @@ static bool SaMatchGuardLine(const char *line, size_t len, char *macro_out, size
     if (SaPrefixAt(line + p, len - p, "ifndef") && p + 6u < len && isspace((uint8_t)line[p + 6u])) {
         p += 6u;
         sa_skip_ws(line, len, &p);
-        mlen = sa_scan_ident(line, len, &p, macro_out, cap);
+        mlen = SaScanIdentAt(line, len, &p, macro_out, cap);
         sa_skip_ws(line, len, &p);
         return mlen > 0u && p == len;
     }
@@ -97,7 +83,7 @@ static bool SaMatchDefineLine(const char *line, size_t len, char *macro_out, siz
     }
     p += 6u;
     sa_skip_ws(line, len, &p);
-    mlen = sa_scan_ident(line, len, &p, macro_out, cap);
+    mlen = SaScanIdentAt(line, len, &p, macro_out, cap);
     if (mlen == 0u || p >= len || !isspace((uint8_t)line[p])) {
         return false;
     }

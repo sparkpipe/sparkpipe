@@ -249,3 +249,14 @@ typedef struct SpPackCliArgs {
     uint32_t tp;
     int32_t only_rank;
 } SpPackCliArgs;
+
+static inline bool sp_pack_parse_cli_args(int32_t argc, char **argv,
+    const char *cmd, const char *def_name, SpPackCliArgs *out)
+{
+    SpPackCliCommon c = { 0 };
+    if (!sp_pack_parse_cli(argc, argv, cmd, def_name, &c)) {
+        return false;
+    }
+    *out = (SpPackCliArgs){ c.source_dir, c.out_dir, c.pack_name, c.tp, c.rank };
+    return true;
+}

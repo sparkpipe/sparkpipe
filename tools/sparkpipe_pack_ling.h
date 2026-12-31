@@ -211,12 +211,17 @@ static bool ling_emit_linear(const LingCtx *ctx, const char *pfx, const char *ds
                            ling_is_fp_weight(ctx->ckpt, pfx));
 }
 
+static void ling_fmt_layer_pair(uint32_t l, const char *src_sfx, const char *dst_sfx,
+                                char s[SP_NAME_CAP], char d[SPARK_NAMED_PACK_MAX_NAME_BYTES]) {
+    snprintf(s, SP_NAME_CAP, "model.layers.%u.%s", l, src_sfx);
+    snprintf(d, SPARK_NAMED_PACK_MAX_NAME_BYTES, "layers.%u.%s", l, dst_sfx);
+}
+
 static bool ling_emit_l_lin(const LingCtx *ctx, uint32_t l, const char *src_sfx, const char *dst_sfx,
                             const LingRect *r) {
     char s[SP_NAME_CAP];
     char d[SPARK_NAMED_PACK_MAX_NAME_BYTES];
-    snprintf(s, sizeof(s), "model.layers.%u.%s", l, src_sfx);
-    snprintf(d, sizeof(d), "layers.%u.%s", l, dst_sfx);
+    ling_fmt_layer_pair(l, src_sfx, dst_sfx, s, d);
     return ling_emit_linear(ctx, s, d, r);
 }
 
@@ -224,8 +229,7 @@ static bool ling_emit_l_f32(const LingCtx *ctx, uint32_t l, const char *src_sfx,
                             const LingRect *r) {
     char s[SP_NAME_CAP];
     char d[SPARK_NAMED_PACK_MAX_NAME_BYTES];
-    snprintf(s, sizeof(s), "model.layers.%u.%s", l, src_sfx);
-    snprintf(d, sizeof(d), "layers.%u.%s", l, dst_sfx);
+    ling_fmt_layer_pair(l, src_sfx, dst_sfx, s, d);
     return SpR1EmitF32(ctx->w, ctx->ckpt, s, d, r->tot_r, r->r0, r->nr, r->nc);
 }
 
@@ -233,8 +237,7 @@ static bool ling_emit_l_bf16(const LingCtx *ctx, uint32_t l, const char *src_sfx
                              const LingRect *r) {
     char s[SP_NAME_CAP];
     char d[SPARK_NAMED_PACK_MAX_NAME_BYTES];
-    snprintf(s, sizeof(s), "model.layers.%u.%s", l, src_sfx);
-    snprintf(d, sizeof(d), "layers.%u.%s", l, dst_sfx);
+    ling_fmt_layer_pair(l, src_sfx, dst_sfx, s, d);
     return SpR1EmitBf16Rows(ctx->w, ctx->ckpt, s, d, r->tot_r, r->tot_c, r->r0, r->nr, r->c0 != 0u);
 }
 

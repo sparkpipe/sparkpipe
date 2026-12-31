@@ -253,7 +253,7 @@ static void sa_dup_print_json(const SaDupCtx *ctx, uint32_t min_lines)
     for (idx = 0u; idx < ctx->hit_count; ++idx) {
         const SaDupHit *h = &ctx->hits[idx];
         const char *sep = idx == 0u ? "" : ",";
-        printf("%s{\"matched_lines\":%" PRIu32 ",\"a\":{\"file\":", sep, h->matched);
+        printf("%s{\"matched_lines\":%zu,\"a\":{\"file\":", sep, h->matched);
         SaPrintJsonString(ctx->funcs[h->fn_a].file);
         printf(",\"function\":");
         SaPrintJsonString(ctx->funcs[h->fn_a].name);
@@ -276,7 +276,7 @@ static void sa_dup_print_md(const SaDupCtx *ctx, uint32_t min_lines)
     printf("| # | matched | A | B |\n|---|---------|---|---|\n");
     for (idx = 0u; idx < ctx->hit_count; ++idx) {
         const SaDupHit *h = &ctx->hits[idx];
-        printf("| %zu | %" PRIu32 " | `%s:%s:%" PRIu32 "-%" PRIu32 "` | `%s:%s:%" PRIu32 "-%" PRIu32 "` |\n",
+        printf("| %zu | %zu | `%s:%s:%" PRIu32 "-%" PRIu32 "` | `%s:%s:%" PRIu32 "-%" PRIu32 "` |\n",
             idx + 1u, h->matched,
             ctx->funcs[h->fn_a].file, ctx->funcs[h->fn_a].name, h->a_start, h->a_end,
             ctx->funcs[h->fn_b].file, ctx->funcs[h->fn_b].name, h->b_start, h->b_end);

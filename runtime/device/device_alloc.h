@@ -405,14 +405,28 @@ SparkStatus SparkDeviceMemoryCreateHost(SparkDeviceMemoryHandle *memory, uint64_
 	return status != SPARK_STATUS_OK ? status : SparkDeviceBackendMemoryCreateHost(memory, bytes, owner);
 }
 
+static inline SparkStatus DeviceCheckSizedOut(
+	uint64_t *out, uint64_t bytes, const char *operation, const char *owner)
+{
+	if (out != 0)
+		*out = 0u;
+	if (out == 0 || bytes == 0u)
+		return SparkDeviceRecordError(
+			SPARK_STATUS_INVALID_ARGUMENT, operation, owner, 0, "needs an output and a size");
+	return DeviceSharedReady(operation, owner);
+}
+
+static inline SparkStatus DeviceCheckAddrRange(
+	SparkDeviceAddress address, uint64_t bytes, const char *operation, const char *reason)
+{
+	if (address == 0u || bytes == 0u)
+		return SparkDeviceRecordError(SPARK_STATUS_INVALID_ARGUMENT, operation, "", 0, reason);
+	return DeviceSharedReady(operation, "");
+}
+
 SparkStatus SparkDeviceMemoryCreate(SparkDeviceMemoryHandle *memory, uint64_t bytes, const char *owner)
 {
-	if (memory != 0)
-		*memory = 0u;
-	if (memory == 0 || bytes == 0u)
-		return SparkDeviceRecordError(
-			SPARK_STATUS_INVALID_ARGUMENT, "memory_create", owner, 0, "needs an output and a size");
-	const SparkStatus status = DeviceSharedReady("memory_create", owner);
+	const SparkStatus status = DeviceCheckSizedOut(memory, bytes, "memory_create", owner);
 	return status != SPARK_STATUS_OK ? status : SparkDeviceBackendMemoryCreate(memory, bytes, owner);
 }
 
@@ -449,21 +463,13 @@ SparkStatus SparkDeviceMemoryImport(SparkDeviceMemoryHandle *memory, int32_t fd,
 
 SparkStatus SparkDeviceAddressReserve(SparkDeviceAddress *address, uint64_t bytes, const char *owner)
 {
-	if (address != 0)
-		*address = 0u;
-	if (address == 0 || bytes == 0u)
-		return SparkDeviceRecordError(
-			SPARK_STATUS_INVALID_ARGUMENT, "address_reserve", owner, 0, "needs an output and a size");
-	const SparkStatus status = DeviceSharedReady("address_reserve", owner);
+	const SparkStatus status = DeviceCheckSizedOut(address, bytes, "address_reserve", owner);
 	return status != SPARK_STATUS_OK ? status : SparkDeviceBackendAddressReserve(address, bytes, owner);
 }
 
 SparkStatus SparkDeviceAddressRelease(SparkDeviceAddress address, uint64_t bytes)
 {
-	if (address == 0u || bytes == 0u)
-		return SparkDeviceRecordError(
-			SPARK_STATUS_INVALID_ARGUMENT, "address_release", "", 0, "needs a reserved range");
-	const SparkStatus status = DeviceSharedReady("address_release", "");
+	const SparkStatus status = DeviceCheckAddrRange(address, bytes, "address_release", "needs a reserved range");
 	return status != SPARK_STATUS_OK ? status : SparkDeviceBackendAddressRelease(address, bytes);
 }
 
@@ -509,10 +515,7 @@ SparkStatus SparkDeviceMemoryMap(
 
 SparkStatus SparkDeviceMemoryUnmap(SparkDeviceAddress address, uint64_t bytes)
 {
-	if (address == 0u || bytes == 0u)
-		return SparkDeviceRecordError(
-			SPARK_STATUS_INVALID_ARGUMENT, "memory_unmap", "", 0, "needs a mapped range");
-	const SparkStatus status = DeviceSharedReady("memory_unmap", "");
+	const SparkStatus status = DeviceCheckAddrRange(address, bytes, "memory_unmap", "needs a mapped range");
 	return status != SPARK_STATUS_OK ? status : SparkDeviceBackendMemoryUnmap(address, bytes);
 }
 

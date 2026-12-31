@@ -397,18 +397,22 @@ static void NvrmEnd(SparkDeviceQueue *queue, NvrmOperation operation, const Spar
 	__atomic_store_n(&nvrm->recorded,queue->submitted,__ATOMIC_RELEASE);
 }
 
-static SparkStatus NvrmHostCopy(SparkDeviceQueue *queue, uint8_t *dst, const uint8_t *src, uint64_t bytes)
+static SparkStatus NvrmSubmitHostItem(SparkDeviceQueue *queue, SparkNvrmHostItem *it)
 {
 	NvrmQueue *nvrm = (NvrmQueue *)queue->backend;
+	return SparkNvrmHostWork(&nvrm_gpu,NvrmOn(nvrm,&nvrm->channel),&nvrm->worker,it,0,queue->owner);
+}
+
+static SparkStatus NvrmHostCopy(SparkDeviceQueue *queue, uint8_t *dst, const uint8_t *src, uint64_t bytes)
+{
 	SparkNvrmHostItem it = { .kind = SPARK_NVRM_HOST_COPY, .destination = dst, .source = src, .bytes = bytes };
-	return SparkNvrmHostWork(&nvrm_gpu,NvrmOn(nvrm,&nvrm->channel),&nvrm->worker,&it,0,queue->owner);
+	return NvrmSubmitHostItem(queue,&it);
 }
 
 static SparkStatus NvrmHostFill(SparkDeviceQueue *queue, uint8_t *dst, uint64_t bytes, uint8_t byte)
 {
-	NvrmQueue *nvrm = (NvrmQueue *)queue->backend;
 	SparkNvrmHostItem it = { .kind = SPARK_NVRM_HOST_FILL, .destination = dst, .bytes = bytes, .byte = byte };
-	return SparkNvrmHostWork(&nvrm_gpu,NvrmOn(nvrm,&nvrm->channel),&nvrm->worker,&it,0,queue->owner);
+	return NvrmSubmitHostItem(queue,&it);
 }
 
 static SparkStatus NvrmBounce(NvrmQueue *nvrm, const char *owner)

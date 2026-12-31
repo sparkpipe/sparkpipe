@@ -47,7 +47,7 @@ static SparkStatus stf_attach_row(
 	if (parent >= row || stf_has_dup_sibling(req, parent, row) != 0u) {
 		SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
 	}
-	layout->row[row].depth = layout->row[parent].depth + 1u;
+	layout->row[row].depth = (uint16_t)(layout->row[parent].depth + 1u);
 	if (first_child[parent] == SPARK_SPECULATION_TREE_FRAME_NO_ROW) {
 		if (parent != row - 1u) {
 			SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
@@ -61,7 +61,7 @@ static SparkStatus stf_attach_row(
 			SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
 		}
 		layout->branches++;
-		layout->row[row].branch = layout->branches;
+		layout->row[row].branch = (uint16_t)layout->branches;
 		layout->row[row].fork_position = req->anchor_position + layout->row[row].depth;
 	}
 	if (layout->row[row].depth > layout->max_depth) {

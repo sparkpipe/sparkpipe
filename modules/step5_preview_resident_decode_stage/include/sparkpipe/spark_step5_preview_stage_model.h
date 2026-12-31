@@ -44,7 +44,7 @@ typedef struct SparkStep5MtpDraftResult {
 } SparkStep5MtpDraftResult;
 
 typedef struct SparkStep5MtpVerifyResult {
-	uint32_t accepted_count;
+	uint16_t accepted_count;
 	uint32_t bonus_token;
 	uint32_t next_position;
 } SparkStep5MtpVerifyResult;

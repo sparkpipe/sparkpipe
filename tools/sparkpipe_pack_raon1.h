@@ -738,16 +738,6 @@ static bool r1_pack_rank(const SpCheckpoint *ckpt, const SpR1Cfg *c,
 	return r1_finish_rank(&w, c, tp, rank, ok);
 }
 
-static bool r1_parse_cli(int32_t argc, char **argv, R1PackArgs *a)
-{
-	SpPackCliCommon c = { 0 };
-	if (!sp_pack_parse_cli(argc, argv, "pack-raon1", 0, &c)) {
-		return false;
-	}
-	*a = (R1PackArgs){ c.source_dir, c.out_dir, c.pack_name, c.tp, c.rank };
-	return true;
-}
-
 static bool r1_dims_divisible(const SpR1Cfg *cfg, uint32_t tp)
 {
 	if ((cfg->vocab % tp) != 0u || (cfg->dense_inter % tp) != 0u) {
@@ -762,7 +752,7 @@ static bool r1_dims_divisible(const SpR1Cfg *cfg, uint32_t tp)
 static int32_t SpCmdPackRaon1(int32_t argc, char **argv)
 {
 	R1PackArgs a;
-	if (!r1_parse_cli(argc, argv, &a)) {
+	if (!sp_pack_parse_cli_args(argc, argv, "pack-raon1", 0, &a)) {
 		return 2;
 	}
 	SpR1Cfg cfg;

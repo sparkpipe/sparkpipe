@@ -47,9 +47,9 @@ typedef struct SparkGlmFrameSpec {
 } SparkGlmFrameSpec;
 
 typedef struct SparkGlmDepthSpec {
-	uint32_t budget;
+	uint64_t budget;
 	uint32_t produced;
-	uint32_t rows_max;
+	uint64_t rows_max;
 	uint32_t position;
 	uint32_t split_threshold;
 	uint32_t max_positions;
@@ -200,14 +200,14 @@ static inline SparkStatus SparkGlmRowsAgree(
 
 static inline uint32_t SparkGlmVerifyDepth(SparkGlmDepthSpec spec)
 {
+	uint64_t rem_depth;
 	uint32_t depth;
 	uint32_t fit;
 	if (spec.rows_max < SPARK_GLM5_NEXT_VERIFY_ROWS_MIN ||
-		spec.produced >= spec.budget || spec.budget - spec.produced < 2u)
+		spec.produced >= spec.budget || spec.budget - spec.produced < 2ull)
 		return 0u;
-	depth = spec.budget - spec.produced - 1u;
-	if (depth > spec.rows_max - 1u)
-		depth = spec.rows_max - 1u;
+	rem_depth = spec.budget - spec.produced - 1ull;
+	depth = rem_depth > (spec.rows_max - 1ull) ? (uint32_t)(spec.rows_max - 1ull) : (uint32_t)rem_depth;
 	fit = SparkGlmRowsFit(spec.position, depth + 1u, spec.split_threshold, spec.max_positions);
 	return fit == 0u ? 0u : fit - 1u;
 }
