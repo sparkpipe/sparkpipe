@@ -800,7 +800,7 @@ SparkStatus SparkResidentDeployCheckAdapter(
 	return SPARK_STATUS_OK;
 }
 
-static const SparkModelResidentDeploymentNode *ResidentDeployFindByU32(
+static const SparkModelResidentDeploymentNode *DeployFindNodeField(
 	const SparkModelResidentDeployment *deployment,
 	size_t field_offset,
 	uint32_t target)
@@ -822,7 +822,7 @@ const SparkModelResidentDeploymentNode *SparkResidentDeployFindRank(
 	const SparkModelResidentDeployment *deployment,
 	uint32_t rank_index)
 {
-	return ResidentDeployFindByU32(
+	return DeployFindNodeField(
 		deployment, offsetof(SparkModelResidentDeploymentNode, rank_index), rank_index);
 }
 
@@ -830,7 +830,7 @@ const SparkModelResidentDeploymentNode *SparkResidentDeployFindStage(
 	const SparkModelResidentDeployment *deployment,
 	uint32_t stage_index)
 {
-	return ResidentDeployFindByU32(
+	return DeployFindNodeField(
 		deployment, offsetof(SparkModelResidentDeploymentNode, stage_index), stage_index);
 }
 

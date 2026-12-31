@@ -212,7 +212,7 @@ _Static_assert(offsetof(SparkDeviceLibrary, id) == 0u, "SparkDeviceLibrary.id of
 _Static_assert(offsetof(SparkDeviceKernel, id) == 0u, "SparkDeviceKernel.id offset");
 _Static_assert(offsetof(SparkDeviceProgram, id) == 0u, "SparkDeviceProgram.id offset");
 
-static inline void *DevicePoolTakeSlotId0(void *pool_base, uint32_t cap, size_t elem_bytes)
+static inline void *DevicePoolTakeSlot(void *pool_base, uint32_t cap, size_t elem_bytes)
 {
 	uint8_t *base = (uint8_t *)pool_base;
 	for (uint32_t i = 0u; i < cap; i++) {
@@ -229,31 +229,31 @@ static inline void *DevicePoolTakeSlotId0(void *pool_base, uint32_t cap, size_t 
 
 static inline SparkDeviceQueue *DevicePoolTakeQueue(void)
 {
-	return (SparkDeviceQueue *)DevicePoolTakeSlotId0(
+	return (SparkDeviceQueue *)DevicePoolTakeSlot(
 		device_queue_pool, DEVICE_MAX_QUEUES, sizeof(device_queue_pool[0]));
 }
 
 static inline SparkDeviceEvent *DevicePoolTakeEvent(void)
 {
-	return (SparkDeviceEvent *)DevicePoolTakeSlotId0(
+	return (SparkDeviceEvent *)DevicePoolTakeSlot(
 		device_event_pool, DEVICE_MAX_EVENTS, sizeof(device_event_pool[0]));
 }
 
 static inline SparkDeviceLibrary *DevicePoolTakeLib(void)
 {
-	return (SparkDeviceLibrary *)DevicePoolTakeSlotId0(
+	return (SparkDeviceLibrary *)DevicePoolTakeSlot(
 		device_lib_pool, DEVICE_MAX_LIBS, sizeof(device_lib_pool[0]));
 }
 
 static inline SparkDeviceKernel *DevicePoolTakeKernel(void)
 {
-	return (SparkDeviceKernel *)DevicePoolTakeSlotId0(
+	return (SparkDeviceKernel *)DevicePoolTakeSlot(
 		device_kernel_pool, DEVICE_MAX_KERNELS, sizeof(device_kernel_pool[0]));
 }
 
 static inline SparkDeviceProgram *DevicePoolTakeProg(void)
 {
-	return (SparkDeviceProgram *)DevicePoolTakeSlotId0(
+	return (SparkDeviceProgram *)DevicePoolTakeSlot(
 		device_prog_pool, DEVICE_MAX_PROGRAMS, sizeof(device_prog_pool[0]));
 }
 
