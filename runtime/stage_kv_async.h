@@ -22,7 +22,7 @@ static SparkStatus KvFinishWaitImpl(SparkStageKvBinding *binding, uint32_t dispa
 	memset(&waiter, 0, sizeof(waiter));
 	if ( pthread_mutex_init(&waiter.mutex, 0) )
 		SPARK_FAIL(SPARK_STATUS_INTERNAL_ERROR);
-	if ( pthread_cond_init(&waiter.condition, 0) ) {
+	if ( KvCondInit(&waiter.condition) ) {
 		pthread_mutex_destroy(&waiter.mutex);
 		SPARK_FAIL(SPARK_STATUS_INTERNAL_ERROR);
 	}
@@ -192,6 +192,7 @@ static void KvBindSaveOne(SparkStageKvBinding *binding, uint64_t *held)
 	else
 		binding->counters.save_worker_failure_count++;
 	binding->save_running = 0u;
+	pthread_cond_broadcast(&binding->save_idle);
 }
 
 static void *KvBindSaveMain(void *context)
