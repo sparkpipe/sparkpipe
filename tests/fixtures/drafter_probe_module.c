@@ -152,7 +152,13 @@ static SparkStatus ProbeClose(void *opaque)
 	ProbeState *state = (ProbeState *)opaque;
 	SparkStatus status = SparkWeightdLazyPackDestroy(state->pack);
 	free(state);
+	(void)SparkDeviceShutdown();
 	return status;
+}
+
+__attribute__((destructor)) static void ProbeUnload(void)
+{
+	(void)SparkDeviceShutdown();
 }
 
 static const SparkDrafterModuleInterface probe_interface = {

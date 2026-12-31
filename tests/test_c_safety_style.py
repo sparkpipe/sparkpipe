@@ -38,8 +38,8 @@ HEAP_CALL_RE = re.compile(
     r"\b(?:malloc|calloc|realloc|free|strdup|strndup|aligned_alloc|posix_memalign)\s*\("
 )
 INIT_FN_RE = re.compile(
-    r"(?:^|_)(?:main|init|create|open|setup|startup|alloc|arena|pool|destroy|close|teardown|shutdown|free|release|fini)(?:$|_)",
-    re.IGNORECASE,
+    r"(?i:(?:^|_)(?:main|init|initialize|create|open|setup|startup|alloc|allocate|arena|pool|destroy|close|teardown|shutdown|free|release|fini)(?:$|_))"
+    r"|(?:^|(?<=[a-z0-9]))(?:Init|Initialize|Create|Open|Setup|Startup|Alloc|Allocate|Arena|Pool|Destroy|Close|Teardown|Shutdown|Free|Release|Fini)(?:$|(?=[A-Z0-9_]))"
 )
 
 

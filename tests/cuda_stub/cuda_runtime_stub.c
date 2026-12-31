@@ -327,6 +327,19 @@ static void cuda_stub_land(void)
     pthread_mutex_unlock(&cuda_stub_pending_mutex);
 }
 
+__attribute__((destructor)) static void cuda_stub_release_pending(void)
+{
+    size_t index;
+    pthread_mutex_lock(&cuda_stub_pending_mutex);
+    for (index = 0u; index < cuda_stub_pending_count; index++)
+        free(cuda_stub_pending_ops[index].staged);
+    free(cuda_stub_pending_ops);
+    cuda_stub_pending_ops = 0;
+    cuda_stub_pending_count = 0u;
+    cuda_stub_pending_capacity = 0u;
+    pthread_mutex_unlock(&cuda_stub_pending_mutex);
+}
+
 uint32_t spark_stub_cuda_pending_ops(void)
 {
     size_t count;

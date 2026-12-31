@@ -306,7 +306,7 @@ static Ask ask_start(uint32_t port,const char *target,uint64_t sequence,const ui
 	config.host = "127.0.0.1";
 	config.port = port;
 	snprintf(config.target_model,sizeof(config.target_model),"%s",target);
-	config.max_committed_tokens = 1024u;
+	config.max_committed_tokens = committed_count > 1024u ? committed_count : 1024u;
 	config.max_nodes = 16u;
 	config.connect_timeout_ms = 3000u;
 	config.io_timeout_ms = 3000u;
@@ -460,7 +460,18 @@ int main(void)
 	assert(ask_finish(&held,&count,&seconds) == SPARK_DRAFT_BRIDGE_SERVER_STATUS_UNAVAILABLE && count == 0u && seconds < 0.5);
 	wait_for(output,"answer=no-context sequence=77 position=3 forwards=2");
 	held = ask_start(probe_port,"probe-target",79u,other,3u);
-	idle(&held,150);
+	idle(&held,100);
+	{
+		struct sockaddr_in stray_addr;
+		int stray_fd = socket(AF_INET,SOCK_STREAM | SOCK_CLOEXEC,0);
+		memset(&stray_addr,0,sizeof(stray_addr));
+		stray_addr.sin_family = AF_INET;
+		stray_addr.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+		stray_addr.sin_port = htons((uint16_t)probe_port);
+		assert(stray_fd >= 0 && connect(stray_fd,(struct sockaddr *)&stray_addr,sizeof(stray_addr)) == 0);
+		idle(&held,60);
+		assert(close(stray_fd) == 0);
+	}
 	replacement = ask_start(probe_port,"probe-target",79u,other,3u);
 	assert(ask_finish(&held,&count,&seconds) == SPARK_DRAFT_BRIDGE_SERVER_STATUS_UNAVAILABLE && count == 0u && seconds < 0.8);
 	idle(&replacement,150);
@@ -485,8 +496,38 @@ int main(void)
 	assert(control(control_socket,"activate","nowhere",reply,sizeof(reply)) == 1 && strstr(reply,"REFUSED lane=nowhere is not an engine lane") != 0);
 	assert(control(control_socket,"status",0,reply,sizeof(reply)) == 0 && strstr(reply,"lane=huge drafter=engine active=0") != 0 &&
 		strstr(reply,"lane=abi drafter=engine active=0") != 0);
-	assert(kill(draftd,SIGTERM) == 0 && waitpid(draftd,&status,0) == draftd && WIFEXITED(status) && WEXITSTATUS(status) == 0);
+	assert(control(control_socket,"activate","probe",reply,sizeof(reply)) == 0);
+	held = ask_start(probe_port,"probe-target",99u,absent,4u);
+	idle(&held,80);
+	assert(kill(draftd,SIGTERM) == 0);
+	assert(ask_finish(&held,&count,&seconds) == SPARK_DRAFT_BRIDGE_SERVER_STATUS_UNAVAILABLE && count == 0u);
+	assert(waitpid(draftd,&status,0) == draftd && WIFEXITED(status) && WEXITSTATUS(status) == 0);
 	assert(close(output) == 0);
+	{
+		char rcfg[512];
+		FILE *rf = 0;
+		int rout = -1, rst = 0;
+		uint32_t *long_toks = (uint32_t *)malloc(300004u * sizeof(uint32_t));
+		assert(long_toks != 0);
+		for ( uint32_t ti = 0u; ti < 300004u; ++ti ) long_toks[ti] = 100u + (ti % 997u);
+		snprintf(rcfg,sizeof(rcfg),"%s/replay_long.json",root);
+		rf = fopen(rcfg,"wb");
+		assert(rf != 0);
+		fprintf(rf,"{\"lanes\":[{\"name\":\"rep\",\"host\":\"127.0.0.1\",\"draft_port\":%u,"
+			"\"target_model\":\"rep-target\",\"drafter\":{\"kind\":\"replay\"}}]}",probe_port);
+		assert(fclose(rf) == 0);
+		draftd_output_used = 0u;
+		draftd_output[0] = '\0';
+		pid_t rpid = start_draftd(rcfg,&rout);
+		wait_for(rout,"DRAFTD-READY lane=rep");
+		held = ask_start(probe_port,"rep-target",501u,long_toks,300004u);
+		assert(ask_finish(&held,&count,&seconds) == SPARK_DRAFT_BRIDGE_SERVER_STATUS_OK && count == 1u);
+		held = ask_start(probe_port,"rep-target",502u,long_toks,300000u);
+		assert(ask_finish(&held,&count,&seconds) == SPARK_DRAFT_BRIDGE_SERVER_STATUS_OK && count == 5u);
+		assert(kill(rpid,SIGTERM) == 0 && waitpid(rpid,&rst,0) == rpid && WIFEXITED(rst) && WEXITSTATUS(rst) == 0);
+		assert(close(rout) == 0);
+		free(long_toks);
+	}
 	state.stop = 1;
 	assert(pthread_join(thread,0) == 0);
 	SparkWeightdServerDestroy(state.server);

@@ -76,11 +76,8 @@ struct SparkDraftServer {
 };
 
 typedef struct ReplyMeta {
-	uint32_t status;
-	uint32_t node_count;
-	uint32_t elapsed_us;
-	uint64_t sequence_id;
-	uint64_t generation;
+	uint64_t sequence_id, generation;
+	uint32_t status, node_count, elapsed_us;
 } ReplyMeta;
 
 static void write_dword_le(uint8_t *dst, uint32_t val)
@@ -328,7 +325,7 @@ static void ds_expire_probe(SparkDraftServer *srv)
 	ds_close_probe(srv);
 }
 
-static uint32_t ds_step_probe(SparkDraftServer *srv)
+static uint32_t ds_probe_ready(SparkDraftServer *srv)
 {
 	uint8_t hdr[DRAFT_SERVER_AUTH_PEEK_BYTES];
 	ds_open_probe(srv);
@@ -358,6 +355,14 @@ static uint32_t ds_step_probe(SparkDraftServer *srv)
 		if (SparkMonotonicNs() > srv->probe_deadline_ns) {
 			ds_expire_probe(srv);
 		}
+		return 0u;
+	}
+	return 1u;
+}
+
+static uint32_t ds_step_probe(SparkDraftServer *srv)
+{
+	if (ds_probe_ready(srv) == 0u) {
 		return 0u;
 	}
 	const int32_t promoted = srv->probe_fd;
@@ -474,8 +479,8 @@ static void refuse_request(SparkDraftServer *srv, uint32_t close_after_send,
 	srv->reply_counts = 0u;
 	srv->close_after_send = close_after_send;
 	const ReplyMeta meta = {
-		SPARK_DRAFT_BRIDGE_SERVER_STATUS_BAD_REQUEST, 0u, 0u,
-		read_qword_le(srv->header + 44u), read_qword_le(srv->header + 52u)
+		read_qword_le(srv->header + 44u), read_qword_le(srv->header + 52u),
+		SPARK_DRAFT_BRIDGE_SERVER_STATUS_BAD_REQUEST, 0u, 0u
 	};
 	(void)build_reply(srv, &meta, 0, 0);
 }

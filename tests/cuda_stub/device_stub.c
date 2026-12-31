@@ -346,6 +346,12 @@ SparkStatus SparkDeviceBackendShutdown(void)
 		cuda_zero_stream = 0;
 	}
 	pthread_mutex_unlock(&cuda_zero_stream_gate);
+	pthread_mutex_lock(&cuda_spans_gate);
+	free(cuda_reservations.items);
+	memset(&cuda_reservations, 0, sizeof(cuda_reservations));
+	free(cuda_mappings.items);
+	memset(&cuda_mappings, 0, sizeof(cuda_mappings));
+	pthread_mutex_unlock(&cuda_spans_gate);
 	return(SPARK_STATUS_OK);
 }
 

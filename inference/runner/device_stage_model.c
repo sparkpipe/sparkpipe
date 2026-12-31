@@ -246,7 +246,8 @@ SparkStatus SparkStageLayerWeight(
 	if ( st != SPARK_STATUS_OK ) return st;
 	if ( mxfp8 || (SparkNamedPackEntryLoad(&stage->pack,sk,&entry) == SPARK_STATUS_OK && !strcmp(entry.kind,"u8")) ) {
 		if ( req.columns % SPARK_MXFP8_GROUP )
-			return SparkDeviceStageRefuse(stage,SPARK_STATUS_SCHEMA_ERROR,"an MXFP8 weight's inputs are whole groups of 32");
+			return SparkDeviceStageRefuse(stage,SPARK_STATUS_SCHEMA_ERROR,
+				"an MXFP8 weight's inputs are whole groups of 32");
 		req.weight->scale_group = SPARK_MXFP8_GROUP;
 		return SparkStageBindTensor(stage,weights,sk,
 			(SparkDeviceTensorReq){"u8",req.rows * (req.columns / SPARK_MXFP8_GROUP),&req.weight->scale});
@@ -635,7 +636,8 @@ static SparkStatus StageRound(SparkDeviceStage *stage, SparkDeviceQueue *queue,
 	SparkDeviceAddress src = 0u, dst = 0u;
 	SparkStatus st;
 	if ( !stage->services || !stage->services->round )
-		return SparkDeviceStageRefuse(stage, SPARK_STATUS_UNSUPPORTED, "a TP stage needs the runner's collective round");
+		return SparkDeviceStageRefuse(stage, SPARK_STATUS_UNSUPPORTED,
+			"a TP stage needs the runner's collective round");
 	st = SparkDeviceAddressOf(local.range, local.bytes, &src);
 	if ( st == SPARK_STATUS_OK ) st = SparkDeviceAddressOf(full.range, full.bytes, &dst);
 	if ( st != SPARK_STATUS_OK )
@@ -731,11 +733,6 @@ SparkStatus SparkStageDumpRows(
 	return ok ? SPARK_STATUS_OK : SparkDeviceStageRefuse(stage, SPARK_STATUS_IO_ERROR, "cannot write the layer dump");
 }
 
-static void stage_model_free(void *model)
-{
-	free(model);
-}
-
 void SparkDeviceStageClose(void *model)
 {
 	SparkDeviceStage *stage = (SparkDeviceStage *)model;
@@ -752,7 +749,7 @@ void SparkDeviceStageClose(void *model)
 		if ( stage->recurrent_pools[i].buffer.handle ) SparkDeviceFree(&stage->recurrent_pools[i].buffer);
 	if ( stage->ops ) SparkDeviceOpsRelease(stage->ops);
 	if ( stage->pack_open ) SparkNamedPackClose(&stage->pack);
-	stage_model_free(model);
+	free(model);
 }
 
 SparkStatus SparkDeviceStageManifestCheck(void *model, const struct SparkWeightdManifest *manifest)

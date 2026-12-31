@@ -287,8 +287,8 @@ uint32_t SparkDraftServerPollFds(const SparkDraftServer *server, int32_t *fds,
 	} else if (server->probe_fd != DRAFT_SERVER_CLOSED) {
 		fds[count] = server->probe_fd;
 		events[count++] = SPARK_DRAFT_BRIDGE_POLL_READ;
-	} else if (ds_idle_header(server) != 0 &&
-		server->listen_fd != DRAFT_SERVER_CLOSED) {
+	} else if (server->listen_fd != DRAFT_SERVER_CLOSED &&
+		(ds_idle_header(server) != 0 || server->phase == DRAFT_SERVER_PHASE_ANSWER)) {
 		fds[count] = server->listen_fd;
 		events[count++] = SPARK_DRAFT_BRIDGE_POLL_READ;
 	}
@@ -302,6 +302,14 @@ uint32_t SparkDraftServerPollFds(const SparkDraftServer *server, int32_t *fds,
 		*deadline_ns = ds_pick_deadline(server);
 	}
 	return count;
+}
+
+uint32_t SparkDraftServerReplacementWaiting(SparkDraftServer *server)
+{
+	if (server == 0) {
+		return 0u;
+	}
+	return (can_accept(server) != 0 || ds_probe_ready(server) != 0u) ? 1u : 0u;
 }
 
 static void ds_flush_reply(SparkDraftServer *srv)
@@ -421,8 +429,7 @@ SparkStatus SparkDraftServerAdvance(SparkDraftServer *server,
 			while (ds_step_phase(server, request_out, &status) != 0u) {
 			}
 		}
-	} else if (!can_accept(server)) {
-		ds_close_probe(server);
+	} else if (!can_accept(server) && server->probe_fd == DRAFT_SERVER_CLOSED) {
 		drop_stray_accept(server);
 	}
 	return status;
@@ -465,8 +472,8 @@ SparkStatus SparkDraftServerAnswer(SparkDraftServer *server,
 			server->port, node_count, server_status, server->request.node_capacity);
 		server->reply_counts = 0u;
 		const ReplyMeta err_meta = {
-			SPARK_DRAFT_BRIDGE_SERVER_STATUS_INTERNAL, 0u, 0u,
-			server->request.sequence_id, server->request.generation
+			server->request.sequence_id, server->request.generation,
+			SPARK_DRAFT_BRIDGE_SERVER_STATUS_INTERNAL, 0u, 0u
 		};
 		(void)build_reply(server, &err_meta, 0, 0);
 		if (server->phase == DRAFT_SERVER_PHASE_SEND) {
@@ -477,9 +484,9 @@ SparkStatus SparkDraftServerAnswer(SparkDraftServer *server,
 	const uint64_t elapsed = (SparkMonotonicNs() - server->request.received_ns) / 1000u;
 	server->reply_counts = 1u;
 	const ReplyMeta meta = {
+		server->request.sequence_id, server->request.generation,
 		server_status, node_count,
-		elapsed > UINT32_MAX ? UINT32_MAX : (uint32_t)elapsed,
-		server->request.sequence_id, server->request.generation
+		elapsed > UINT32_MAX ? UINT32_MAX : (uint32_t)elapsed
 	};
 	const SparkStatus st = build_reply(server, &meta, nodes, info);
 	if (st != SPARK_STATUS_OK) {

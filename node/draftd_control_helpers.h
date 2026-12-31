@@ -205,7 +205,7 @@ static SparkStatus DraftdLanePortsOpen(DraftdLane *lane)
 	return SPARK_STATUS_OK;
 }
 
-static SparkStatus draftd_replay_slab_alloc(DraftdReplay *rep, uint32_t max_tokens)
+static SparkStatus DraftdReplaySlabAlloc(DraftdReplay *rep, uint32_t max_tokens)
 {
 	const uint32_t cap = max_tokens > DRAFTD_LANE_TOKEN_SLAB ? max_tokens : DRAFTD_LANE_TOKEN_SLAB;
 	if ( cap > UINT32_MAX - 1u ) SPARK_FAIL(SPARK_STATUS_CAPACITY_EXCEEDED);
@@ -215,7 +215,7 @@ static SparkStatus draftd_replay_slab_alloc(DraftdReplay *rep, uint32_t max_toke
 	return SPARK_STATUS_OK;
 }
 
-static void draftd_replay_slab_free(DraftdReplay *rep)
+static void DraftdReplaySlabFree(DraftdReplay *rep)
 {
 	free(rep->token_slab);
 	rep->token_slab = 0;
@@ -243,7 +243,7 @@ static void DraftdLanePortsClose(DraftdLane *lane)
 static void DraftdLaneClose(DraftdLane *lane)
 {
 	DraftdLanePortsClose(lane);
-	draftd_replay_slab_free(&lane->replay);
+	DraftdReplaySlabFree(&lane->replay);
 	if ( lane->module_state ) lane->module->close(lane->module_state);
 	lane->module_state = 0;
 	lane->active = 0u;
