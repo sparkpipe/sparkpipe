@@ -1,5 +1,7 @@
 #include "sparkpipe/spark_solar_open2_tp16_stage_model.h"
 #include "sparkpipe/spark_stage_serving_adapter.h"
+
+#ifdef SPARK_STAGE_LINK_MODEL
 #include "ling_stage.h"
 
 static const LingConfig kSolarOpen2Cfg = {
@@ -22,6 +24,7 @@ LING_DEFINE_STAGE(
 	"solar-open-2",
 	SparkSolarOpen2StageModel
 )
+#endif
 
 SPARK_STAGE_KV_FULL_FN(SolarKvLayout,
 	(uint64_t)64u * SPARK_SOLAR_OPEN2_TP16_STAGE_KV_SLOT_BYTES,

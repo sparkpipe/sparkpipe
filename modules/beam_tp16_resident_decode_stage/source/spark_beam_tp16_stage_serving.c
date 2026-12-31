@@ -1,5 +1,7 @@
 #include "sparkpipe/spark_beam_tp16_stage_model.h"
 #include "sparkpipe/spark_stage_serving_adapter.h"
+
+#ifdef SPARK_STAGE_LINK_MODEL
 #include "beam_stage.h"
 
 _Static_assert(BEAM_KV_SLOT_BYTES == SPARK_BEAM_MODEL_KV_SLOT_BYTES, "");
@@ -21,6 +23,7 @@ SPARK_GPU_STAGE_DEFINE_INTERFACE(
 	.keep_rows = BeamKeepRows,
 	.tap_plan = BeamTapPlan
 )
+#endif
 
 SPARK_STAGE_KV_SPLIT_FN(BeamKvLayout,
 	(uint64_t)SPARK_BEAM_MODEL_PAGE_SLOTS * SPARK_BEAM_MODEL_KV_SLOT_BYTES,

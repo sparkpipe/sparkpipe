@@ -1,5 +1,7 @@
 #include "sparkpipe/spark_qwen4_35b_stage_model.h"
 #include "sparkpipe/spark_stage_serving_adapter.h"
+
+#ifdef SPARK_STAGE_LINK_MODEL
 #include "qwen38_hybrid_stage.h"
 
 static const QwenHybridConfig kQwen4_35bCfg = {
@@ -23,6 +25,7 @@ QWEN_DEFINE_STAGE(
 	1u,
 	1u
 )
+#endif
 
 SPARK_STAGE_KV_SPLIT_FN(Qwen35bKvLayout,
 	(uint64_t)64u * SPARK_QWEN4_35B_STAGE_KV_SLOT_BYTES,

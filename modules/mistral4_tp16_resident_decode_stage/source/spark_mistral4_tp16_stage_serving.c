@@ -1,5 +1,7 @@
 #include "sparkpipe/spark_mistral4_tp16_stage_model.h"
 #include "sparkpipe/spark_stage_serving_adapter.h"
+
+#ifdef SPARK_STAGE_LINK_MODEL
 #include "mistral4_stage.h"
 
 _Static_assert(M4_KV_SLOT_BYTES == SPARK_MISTRAL4_MODEL_KV_SLOT_BYTES, "");
@@ -21,6 +23,7 @@ SPARK_GPU_STAGE_DEFINE_INTERFACE(
 	.keep_rows = M4KeepRows,
 	.tap_plan = M4TapPlan
 )
+#endif
 
 SPARK_STAGE_KV_COMP_IDX_FN(Mistral4KvLayout, SPARK_STAGE_KV_REGION_PAGE_MAJOR,
 	(uint64_t)SPARK_MISTRAL4_MODEL_PAGE_SLOTS * SPARK_MISTRAL4_MODEL_KV_SLOT_BYTES,

@@ -1,5 +1,7 @@
 #include "sparkpipe/spark_gemma4_26b_stage_model.h"
 #include "sparkpipe/spark_stage_serving_adapter.h"
+
+#ifdef SPARK_STAGE_LINK_MODEL
 #include "gemma4_stage.h"
 
 static const GemmaConfig kGemma4_26bCfg = {
@@ -22,6 +24,7 @@ GEMMA_DEFINE_STAGE(
 	"gemma4-26b-a4b",
 	SparkGemma4_26bStageModel
 )
+#endif
 
 
 SPARK_STAGE_KV_SPLIT_FN(Gemma26bKvLayout,

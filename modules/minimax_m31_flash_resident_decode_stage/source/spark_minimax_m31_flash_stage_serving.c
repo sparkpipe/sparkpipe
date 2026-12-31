@@ -1,5 +1,7 @@
 #include "sparkpipe/spark_minimax_m31_flash_stage_model.h"
 #include "sparkpipe/spark_stage_serving_adapter.h"
+
+#ifdef SPARK_STAGE_LINK_MODEL
 #include "minimax_m3_stage.h"
 
 _Static_assert(MM3_KV_SLOT_BYTES == SPARK_MINIMAX_M31_FLASH_STAGE_KV_SLOT_BYTES, "");
@@ -19,6 +21,7 @@ SPARK_GPU_STAGE_DEFINE_INTERFACE(
 	.tap_plan = Mm3TapPlan,
 	.keep_rows = Mm3KeepRows
 )
+#endif
 
 static void MinimaxKvLayout(uint32_t tp_rank, uint32_t tp_degree, SparkStageKvConfiguration *kv)
 {

@@ -1,5 +1,7 @@
 #include "sparkpipe/spark_ernie55_tp16_stage_model.h"
 #include "sparkpipe/spark_stage_serving_adapter.h"
+
+#ifdef SPARK_STAGE_LINK_MODEL
 #include "ernie55_stage.h"
 
 _Static_assert(E55_KV_SLOT_BYTES == SPARK_ERNIE55_MODEL_KV_SLOT_BYTES, "");
@@ -22,6 +24,7 @@ SPARK_GPU_STAGE_DEFINE_INTERFACE(
 	.tap_plan = E55TapPlan,
 	.post_logits = E55PostLogits
 )
+#endif
 
 SPARK_STAGE_COLLECTIVE_WIDTH_FN(Ernie55CollectiveSeqs, SPARK_ERNIE55_MODEL_HIDDEN * 4u,
 	SPARK_ERNIE55_MODEL_HIDDEN)

@@ -816,7 +816,7 @@ ADAPTER_DEVICE_LINK = $(NVRM_DEVICE_LINK)
 STAGE_RUNNER_OBJECT := build/obj/runner/stage_runner.o
 define c_adapter_module
 rm -rf $@.kernels $@.obj && mkdir -p $(@D) $@.kernels $@.obj && { set -e; objs=""; i=0; \
-for f in $(filter %.c,$(1)); do i=$$((i+1)); $(CC) $(CFLAGS) -fPIC -DSPARKPIPE_SKL2_HOST_LAUNCH $(NVRM_COMPILE_FLAGS) $(filter -I% -D%,$(1)) -c "$$f" -o "$@.obj/c$$i.o"; objs="$$objs $@.obj/c$$i.o"; done; \
+for f in $(filter %.c,$(1)); do i=$$((i+1)); $(CC) $(CFLAGS) -fPIC -DSPARKPIPE_SKL2_HOST_LAUNCH -DSPARK_STAGE_LINK_MODEL $(NVRM_COMPILE_FLAGS) $(filter -I% -D%,$(1)) -c "$$f" -o "$@.obj/c$$i.o"; objs="$$objs $@.obj/c$$i.o"; done; \
 $(CC) $(SHARED_LIBRARY_FLAGS) -pthread $$objs $(filter %.o %.a,$(1)) $(filter -L% -l% -Wl%,$(filter-out $(ADAPTER_DEVICE_LINK),$(1))) $(NVRM_DEVICE_LINK) -lm -ldl -o $@ && rm -rf $@.obj; } || { status=$$?; rm -rf $@ $@.kernels $@.obj; exit $$status; }
 endef
 define adapter_module

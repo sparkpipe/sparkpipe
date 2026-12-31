@@ -1,5 +1,7 @@
 #include "sparkpipe/spark_raon1_stage_model.h"
 #include "sparkpipe/spark_stage_serving_adapter.h"
+
+#ifdef SPARK_STAGE_LINK_MODEL
 #include "raon1_stage.h"
 
 _Static_assert(R1_TP == 1u || R1_TP == 2u || R1_TP == 4u || R1_TP == 8u || R1_TP == 16u, "");
@@ -12,6 +14,7 @@ const SparkStageRunnerModelInterface *SparkRaon1StageModel(void)
 		Raon1Frame, .keep_rows = Raon1KeepRows, .tap_plan = Raon1TapPlan);
 	return &kInterface;
 }
+#endif
 
 SPARK_STAGE_KV_FN(Raon1ServingKvLayout,
 	SparkStageKvInitCompressed(kv, r, d, SPARK_STAGE_KV_REGION_LAYER_MAJOR,
