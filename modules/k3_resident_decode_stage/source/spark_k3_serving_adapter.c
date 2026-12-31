@@ -5,6 +5,12 @@
 #include "sparkpipe/spark_k3_stage_model.h"
 #include "sparkpipe/spark_k3_tp_sequences.h"
 #include "sparkpipe/spark_stage_serving_adapter.h"
+#include "model-families/k3/source/k3_stage.h"
+
+const SparkStageRunnerModelInterface *SparkK3StageModel(void)
+{
+	return &spark_k3_stage_model;
+}
 
 #if SPARK_K3_SERVING_INDEXER == 1
 #define SPARK_K3_SERVING_ADAPTER_ID "k31-pro-tp16"

@@ -137,7 +137,7 @@ QWEN38_27B_TP16_SERVING_ADAPTER := build/libqwen38_27b_tp16_serving_adapter.$(SH
 DSV41_FLASH_TP16_SERVING_ADAPTER := build/libdsv41_flash_tp16_serving_adapter.$(SHARED_LIBRARY_EXT)
 DSV41_FLASH_TP16_CONTRACT := model_contracts/dsv41_flash_authoritative.json
 DSV41_FLASH_TP16_CONTRACT_SHA256 ?= $(shell if command -v sha256sum >/dev/null 2>&1; then sha256sum "$(DSV41_FLASH_TP16_CONTRACT)"; else shasum -a 256 "$(DSV41_FLASH_TP16_CONTRACT)"; fi | awk '{print $$1}')
-DSV41_FLASH_TP16_SOURCES := modules/dsv41_flash_resident_decode_stage/source/spark_dsv41_flash_stage_serving.c inference/runner/stage_serving_adapter.c modules/dsv41_flash_resident_decode_stage/source/spark_dsv41_flash_stage_model.c
+DSV41_FLASH_TP16_SOURCES := modules/dsv41_flash_resident_decode_stage/source/spark_dsv41_flash_stage_serving.c inference/runner/stage_serving_adapter.c
 QWEN38_27B_BF16_TP16_SERVING_ADAPTER := build/libqwen38_27b_bf16_tp16_serving_adapter.$(SHARED_LIBRARY_EXT)
 DAISYROSE_27B_FP8_TP16_SERVING_ADAPTER := build/libdaisyrose_27b_fp8_tp16_serving_adapter.$(SHARED_LIBRARY_EXT)
 DAISYROSE_27B_BF16_TP16_SERVING_ADAPTER := build/libdaisyrose_27b_bf16_tp16_serving_adapter.$(SHARED_LIBRARY_EXT)
@@ -172,7 +172,7 @@ QWEN4_35B_BF16_TP16_SERVING_ADAPTER := build/libqwen4_35b_bf16_tp16_serving_adap
 QWEN4_35B_TP_SERVING_ADAPTERS := build/libqwen4_35b_tp1_serving_adapter.$(SHARED_LIBRARY_EXT) build/libqwen4_35b_bf16_tp1_serving_adapter.$(SHARED_LIBRARY_EXT) build/libqwen4_35b_tp4_serving_adapter.$(SHARED_LIBRARY_EXT) build/libqwen4_35b_bf16_tp4_serving_adapter.$(SHARED_LIBRARY_EXT)
 QWEN4_35B_TP16_CONTRACT := model_contracts/qwen4_35b_authoritative.json
 QWEN4_35B_TP16_CONTRACT_SHA256 ?= $(shell if command -v sha256sum >/dev/null 2>&1; then sha256sum "$(QWEN4_35B_TP16_CONTRACT)"; else shasum -a 256 "$(QWEN4_35B_TP16_CONTRACT)"; fi | awk '{print $$1}')
-QWEN4_35B_TP16_SOURCES := modules/qwen4_35b_resident_decode_stage/source/spark_qwen4_35b_stage_serving.c inference/runner/stage_serving_adapter.c modules/qwen4_35b_resident_decode_stage/source/spark_qwen4_35b_stage_model.c
+QWEN4_35B_TP16_SOURCES := modules/qwen4_35b_resident_decode_stage/source/spark_qwen4_35b_stage_serving.c inference/runner/stage_serving_adapter.c
 GEMMA4_31B_TP16_SERVING_ADAPTER := build/libgemma4_31b_tp16_serving_adapter.$(SHARED_LIBRARY_EXT)
 GEMMA4_31B_TP16_CONTRACT := model_contracts/gemma4_31b_authoritative.json
 GEMMA4_12B_CONTRACT := model_contracts/gemma4_12b_authoritative.json
@@ -186,7 +186,7 @@ GEMMA4_31B_TP16_SOURCES := modules/gemma4_31b_resident_decode_stage/source/spark
 GEMMA4_26B_TP16_SERVING_ADAPTER := build/libgemma4_26b_tp16_serving_adapter.$(SHARED_LIBRARY_EXT)
 GEMMA4_26B_TP16_CONTRACT := model_contracts/gemma4_26b_a4b_authoritative.json
 GEMMA4_26B_TP16_CONTRACT_SHA256 ?= $(shell if command -v sha256sum >/dev/null 2>&1; then sha256sum "$(GEMMA4_26B_TP16_CONTRACT)"; else shasum -a 256 "$(GEMMA4_26B_TP16_CONTRACT)"; fi | awk '{print $$1}')
-GEMMA4_26B_TP16_SOURCES := modules/gemma4_26b_resident_decode_stage/source/spark_gemma4_26b_stage_serving.c inference/runner/stage_serving_adapter.c modules/gemma4_26b_resident_decode_stage/source/spark_gemma4_26b_stage_model.c
+GEMMA4_26B_TP16_SOURCES := modules/gemma4_26b_resident_decode_stage/source/spark_gemma4_26b_stage_serving.c inference/runner/stage_serving_adapter.c
 INKLING2_MINI_TP1_SERVING_ADAPTER := build/libinkling2_mini_tp1_serving_adapter.$(SHARED_LIBRARY_EXT)
 INKLING2_MINI_TP1_CONTRACT := model_contracts/inkling2_mini_authoritative.json
 INKLING2_MINI_TP1_CONTRACT_SHA256 ?= $(shell if command -v sha256sum >/dev/null 2>&1; then sha256sum "$(INKLING2_MINI_TP1_CONTRACT)"; else shasum -a 256 "$(INKLING2_MINI_TP1_CONTRACT)"; fi | awk '{print $$1}')
@@ -199,12 +199,12 @@ MISTRAL4_1T_NVFP4_TP16_SERVING_ADAPTER := build/libmistral4_1t_nvfp4_tp16_servin
 MISTRAL4_1T_MXFP4_TP16_SERVING_ADAPTER := build/libmistral4_1t_mxfp4_tp16_serving_adapter.$(SHARED_LIBRARY_EXT)
 MISTRAL4_1T_CONTRACT := model_contracts/mistral4_1t_authoritative.json
 MISTRAL4_1T_CONTRACT_SHA256 ?= $(shell if command -v sha256sum >/dev/null 2>&1; then sha256sum "$(MISTRAL4_1T_CONTRACT)"; else shasum -a 256 "$(MISTRAL4_1T_CONTRACT)"; fi | awk '{print $$1}')
-MISTRAL4_1T_TP16_SOURCES := modules/mistral4_tp16_resident_decode_stage/source/spark_mistral4_tp16_stage_serving.c inference/runner/stage_serving_adapter.c modules/mistral4_tp16_resident_decode_stage/source/spark_mistral4_tp16_stage_model.c
+MISTRAL4_1T_TP16_SOURCES := modules/mistral4_tp16_resident_decode_stage/source/spark_mistral4_tp16_stage_serving.c inference/runner/stage_serving_adapter.c
 ERNIE55_FLASH_MXFP4_TP16_SERVING_ADAPTER := build/libernie55_flash_mxfp4_tp16_serving_adapter.$(SHARED_LIBRARY_EXT)
 ERNIE55_FLASH_FP8_TP16_SERVING_ADAPTER := build/libernie55_flash_fp8_tp16_serving_adapter.$(SHARED_LIBRARY_EXT)
 ERNIE55_FLASH_CONTRACT := model_contracts/ernie55_flash_authoritative.json
 ERNIE55_FLASH_CONTRACT_SHA256 ?= $(shell if command -v sha256sum >/dev/null 2>&1; then sha256sum "$(ERNIE55_FLASH_CONTRACT)"; else shasum -a 256 "$(ERNIE55_FLASH_CONTRACT)"; fi | awk '{print $$1}')
-ERNIE55_FLASH_TP16_SOURCES := modules/ernie55_tp16_resident_decode_stage/source/spark_ernie55_tp16_stage_serving.c inference/runner/stage_serving_adapter.c modules/ernie55_tp16_resident_decode_stage/source/spark_ernie55_tp16_stage_model.c
+ERNIE55_FLASH_TP16_SOURCES := modules/ernie55_tp16_resident_decode_stage/source/spark_ernie55_tp16_stage_serving.c inference/runner/stage_serving_adapter.c
 GIGACHAT4_37B_FP8_TP16_SERVING_ADAPTER := build/libgigachat4_37b_fp8_tp16_serving_adapter.$(SHARED_LIBRARY_EXT)
 GIGACHAT4_37B_BF16_TP16_SERVING_ADAPTER := build/libgigachat4_37b_bf16_tp16_serving_adapter.$(SHARED_LIBRARY_EXT)
 GIGACHAT4_708B_FP8_TP16_SERVING_ADAPTER := build/libgigachat4_708b_fp8_tp16_serving_adapter.$(SHARED_LIBRARY_EXT)
@@ -217,7 +217,7 @@ BEAM_BF16_TP16_SERVING_ADAPTER := build/libbeam_bf16_tp16_serving_adapter.$(SHAR
 BEAM_FP8_TP16_SERVING_ADAPTER := build/libbeam_fp8_tp16_serving_adapter.$(SHARED_LIBRARY_EXT)
 BEAM_CONTRACT := model_contracts/beam_1_0_501b_authoritative.json
 BEAM_CONTRACT_SHA256 ?= $(shell if command -v sha256sum >/dev/null 2>&1; then sha256sum "$(BEAM_CONTRACT)"; else shasum -a 256 "$(BEAM_CONTRACT)"; fi | awk '{print $$1}')
-BEAM_TP16_SOURCES := modules/beam_tp16_resident_decode_stage/source/spark_beam_tp16_stage_serving.c inference/runner/stage_serving_adapter.c modules/beam_tp16_resident_decode_stage/source/spark_beam_tp16_stage_model.c
+BEAM_TP16_SOURCES := modules/beam_tp16_resident_decode_stage/source/spark_beam_tp16_stage_serving.c inference/runner/stage_serving_adapter.c
 KEYE_VL_TP16_SERVING_ADAPTER := build/libkeye_vl_tp16_serving_adapter.$(SHARED_LIBRARY_EXT)
 KEYE_VL_CONTRACT := model_contracts/keye_vl_671b_authoritative.json
 KEYE_VL_CONTRACT_SHA256 ?= $(shell if command -v sha256sum >/dev/null 2>&1; then sha256sum "$(KEYE_VL_CONTRACT)"; else shasum -a 256 "$(KEYE_VL_CONTRACT)"; fi | awk '{print $$1}')
@@ -227,7 +227,7 @@ MINIMAX_M31_FLASH_TP8_SERVING_ADAPTER := build/libminimax_m31_flash_tp8_serving_
 MINIMAX_M31_FLASH_TP16_SERVING_ADAPTER := build/libminimax_m31_flash_tp16_serving_adapter.$(SHARED_LIBRARY_EXT)
 MINIMAX_M31_FLASH_CONTRACT := model_contracts/minimax_m31_flash_authoritative.json
 MINIMAX_M31_FLASH_CONTRACT_SHA256 ?= $(shell if command -v sha256sum >/dev/null 2>&1; then sha256sum "$(MINIMAX_M31_FLASH_CONTRACT)"; else shasum -a 256 "$(MINIMAX_M31_FLASH_CONTRACT)"; fi | awk '{print $$1}')
-MINIMAX_M31_FLASH_SOURCES := modules/minimax_m31_flash_resident_decode_stage/source/spark_minimax_m31_flash_stage_serving.c inference/runner/stage_serving_adapter.c modules/minimax_m31_flash_resident_decode_stage/source/spark_minimax_m31_flash_stage_model.c
+MINIMAX_M31_FLASH_SOURCES := modules/minimax_m31_flash_resident_decode_stage/source/spark_minimax_m31_flash_stage_serving.c inference/runner/stage_serving_adapter.c
 STEP5_PREVIEW_TP4_SERVING_ADAPTER := build/libstep5_preview_tp4_serving_adapter.$(SHARED_LIBRARY_EXT)
 STEP5_PREVIEW_TP8_SERVING_ADAPTER := build/libstep5_preview_tp8_serving_adapter.$(SHARED_LIBRARY_EXT)
 STEP5_PREVIEW_TP16_SERVING_ADAPTER := build/libstep5_preview_tp16_serving_adapter.$(SHARED_LIBRARY_EXT)
@@ -249,7 +249,7 @@ RAON1_MINI_CONTRACT := model_contracts/raon1_mini_authoritative.json
 RAON1_MINI_CONTRACT_SHA256 ?= $(shell if command -v sha256sum >/dev/null 2>&1; then sha256sum "$(RAON1_MINI_CONTRACT)"; else shasum -a 256 "$(RAON1_MINI_CONTRACT)"; fi | awk '{print $$1}')
 RAON1_NANO_CONTRACT := model_contracts/raon1_nano_authoritative.json
 RAON1_NANO_CONTRACT_SHA256 ?= $(shell if command -v sha256sum >/dev/null 2>&1; then sha256sum "$(RAON1_NANO_CONTRACT)"; else shasum -a 256 "$(RAON1_NANO_CONTRACT)"; fi | awk '{print $$1}')
-RAON1_SOURCES := modules/raon1_resident_decode_stage/source/spark_raon1_stage_serving.c inference/runner/stage_serving_adapter.c modules/raon1_resident_decode_stage/source/spark_raon1_stage_model.c
+RAON1_SOURCES := modules/raon1_resident_decode_stage/source/spark_raon1_stage_serving.c inference/runner/stage_serving_adapter.c
 LING3_FLASH_TP16_SERVING_ADAPTER := build/libling3_flash_tp16_serving_adapter.$(SHARED_LIBRARY_EXT)
 LING3_FIN_TP16_SERVING_ADAPTER := build/libling3_fin_tp16_serving_adapter.$(SHARED_LIBRARY_EXT)
 LING31_FLASH_TP16_SERVING_ADAPTER := build/libling31_flash_tp16_serving_adapter.$(SHARED_LIBRARY_EXT)
@@ -294,7 +294,7 @@ AXK2_TP16_SOURCES := modules/axk2_tp16_resident_decode_stage/source/spark_axk2_t
 SOLAR_OPEN2_TP16_SERVING_ADAPTER := build/libsolar_open2_tp16_serving_adapter.$(SHARED_LIBRARY_EXT)
 SOLAR_OPEN2_TP16_CONTRACT := model_contracts/solar_open2_authoritative.json
 SOLAR_OPEN2_TP16_CONTRACT_SHA256 ?= $(shell if command -v sha256sum >/dev/null 2>&1; then sha256sum "$(SOLAR_OPEN2_TP16_CONTRACT)"; else shasum -a 256 "$(SOLAR_OPEN2_TP16_CONTRACT)"; fi | awk '{print $$1}')
-SOLAR_OPEN2_TP16_SOURCES := modules/solar_open2_tp16_resident_decode_stage/source/spark_solar_open2_tp16_stage_serving.c inference/runner/stage_serving_adapter.c modules/solar_open2_tp16_resident_decode_stage/source/spark_solar_open2_tp16_stage_model.c
+SOLAR_OPEN2_TP16_SOURCES := modules/solar_open2_tp16_resident_decode_stage/source/spark_solar_open2_tp16_stage_serving.c inference/runner/stage_serving_adapter.c
 MUSE_TP16_SERVING_ADAPTER := build/libmuse_glimmer_tp16_serving_adapter.$(SHARED_LIBRARY_EXT)
 MUSE_TP16_CONTRACT := model_contracts/muse_glimmer_authoritative.json
 MUSE_TP16_CONTRACT_SHA256 ?= $(shell if command -v sha256sum >/dev/null 2>&1; then sha256sum "$(MUSE_TP16_CONTRACT)"; else shasum -a 256 "$(MUSE_TP16_CONTRACT)"; fi | awk '{print $$1}')
@@ -302,13 +302,13 @@ MUSE_TP16_SOURCES := modules/muse_glimmer_tp16_resident_decode_stage/source/spar
 MUSE_SPARK_TP16_SERVING_ADAPTER := build/libmuse_spark_tp16_serving_adapter.$(SHARED_LIBRARY_EXT)
 MUSE_SPARK_TP16_CONTRACT := model_contracts/muse_spark_authoritative.json
 MUSE_SPARK_TP16_CONTRACT_SHA256 ?= $(shell if command -v sha256sum >/dev/null 2>&1; then sha256sum "$(MUSE_SPARK_TP16_CONTRACT)"; else shasum -a 256 "$(MUSE_SPARK_TP16_CONTRACT)"; fi | awk '{print $$1}')
-MUSE_SPARK_TP16_SOURCES := modules/muse_spark_tp16_resident_decode_stage/source/spark_muse_spark_tp16_stage_serving.c inference/runner/stage_serving_adapter.c modules/muse_spark_tp16_resident_decode_stage/source/spark_muse_spark_tp16_stage_model.c
+MUSE_SPARK_TP16_SOURCES := modules/muse_spark_tp16_resident_decode_stage/source/spark_muse_spark_tp16_stage_serving.c inference/runner/stage_serving_adapter.c
 GLM53_FLASH_TP16_SERVING_ADAPTER := build/libglm53_flash_tp16_serving_adapter.$(SHARED_LIBRARY_EXT)
 GLM53_FLASH_TP_SERVING_ADAPTERS := build/libglm53_flash_tp1_serving_adapter.$(SHARED_LIBRARY_EXT) build/libglm53_flash_bf16_tp1_serving_adapter.$(SHARED_LIBRARY_EXT) build/libglm53_flash_tp4_serving_adapter.$(SHARED_LIBRARY_EXT) build/libglm53_flash_bf16_tp4_serving_adapter.$(SHARED_LIBRARY_EXT)
 MOTIF3_TP16_SERVING_ADAPTER := build/libmotif3_tp16_serving_adapter.$(SHARED_LIBRARY_EXT)
 MOTIF3_TP16_CONTRACT := model_contracts/motif3_authoritative.json
 MOTIF3_TP16_CONTRACT_SHA256 ?= $(shell if command -v sha256sum >/dev/null 2>&1; then sha256sum "$(MOTIF3_TP16_CONTRACT)"; else shasum -a 256 "$(MOTIF3_TP16_CONTRACT)"; fi | awk '{print $$1}')
-MOTIF3_TP16_SOURCES := modules/motif3_tp16_resident_decode_stage/source/spark_motif3_tp16_stage_serving.c inference/runner/stage_serving_adapter.c modules/motif3_tp16_resident_decode_stage/source/spark_motif3_tp16_stage_model.c
+MOTIF3_TP16_SOURCES := modules/motif3_tp16_resident_decode_stage/source/spark_motif3_tp16_stage_serving.c inference/runner/stage_serving_adapter.c
 GLM53_FLASH_TP16_CONTRACT := model_contracts/glm53_flash_authoritative.json
 GLM53_FLASH_TP16_CONTRACT_SHA256 ?= $(shell if command -v sha256sum >/dev/null 2>&1; then sha256sum "$(GLM53_FLASH_TP16_CONTRACT)"; else shasum -a 256 "$(GLM53_FLASH_TP16_CONTRACT)"; fi | awk '{print $$1}')
 GLM53_FLASH_BF16_TP16_SERVING_ADAPTER := build/libglm53_flash_bf16_tp16_serving_adapter.$(SHARED_LIBRARY_EXT)
@@ -333,7 +333,7 @@ MIMO26_PRO_TP16_SOURCES := modules/mimo26_pro_tp16_resident_decode_stage/source/
 ERGO_TP16_SERVING_ADAPTER := build/libergo_tp16_serving_adapter.$(SHARED_LIBRARY_EXT)
 ERGO_TP16_CONTRACT := model_contracts/ergo_authoritative.json
 ERGO_TP16_CONTRACT_SHA256 ?= $(shell if command -v sha256sum >/dev/null 2>&1; then sha256sum "$(ERGO_TP16_CONTRACT)"; else shasum -a 256 "$(ERGO_TP16_CONTRACT)"; fi | awk '{print $$1}')
-ERGO_TP16_SOURCES := modules/ergo_tp16_resident_decode_stage/source/spark_ergo_tp16_stage_serving.c inference/runner/stage_serving_adapter.c modules/ergo_tp16_resident_decode_stage/source/spark_ergo_tp16_stage_model.c
+ERGO_TP16_SOURCES := modules/ergo_tp16_resident_decode_stage/source/spark_ergo_tp16_stage_serving.c inference/runner/stage_serving_adapter.c
 FLEET_TP_SERVING_ADAPTERS := \
 	build/libnemotron_3_nano_omni_tp1_serving_adapter.$(SHARED_LIBRARY_EXT) build/libnemotron_3_nano_omni_tp4_serving_adapter.$(SHARED_LIBRARY_EXT) \
 	build/libraon1_mini_tp1_serving_adapter.$(SHARED_LIBRARY_EXT) build/libraon1_mini_tp4_serving_adapter.$(SHARED_LIBRARY_EXT) \
@@ -1677,11 +1677,11 @@ SKL2_K3_EMBEDDED := $(SKL2_BUILD_DIR)/skl2_k3_embedded.h
 $(SKL2_K3_EMBEDDED): $(SKL2_COMPILER_DEPS) skl2/models/families.skl2 skl2/kernels/attention.skl2 skl2/kernels/indexer.skl2 skl2/kernels/linear.skl2 skl2/kernels/mma_gemm.skl2 skl2/kernels/moe_mma.skl2 skl2/kernels/norm_rope.skl2 skl2/kernels/stage_mem.skl2 | build
 	$(SKL2C_BIN) --arch $(CUDA_ARCH) --model kimi_k31_pro --prefix K3Skl2 --emit-header $@ --emit-deps $@.d $(filter skl2/%.skl2,$^)
 
-$(K3_TP16_SERVING_ADAPTER): modules/k3_resident_decode_stage/source/spark_k3_serving_adapter.c inference/runner/stage_serving_adapter.c modules/k3_resident_decode_stage/source/spark_k3_stage_model.c model-families/k3/source/k3_resident_decode_stage_cuda.c modules/k3_resident_decode_stage/include/sparkpipe/spark_k3_serving_adapter.h include/sparkpipe/spark_stage_runner.h include/sparkpipe/spark_stage_runner_model.h include/sparkpipe/spark_stage_serving_adapter.h ring/transport/weight_stream.c ring/transport/pack_window.c include/sparkpipe/spark_weight_stream.h include/sparkpipe/spark_pack_window.h include/sparkpipe/spark_pass_plan.h inference/runner/pass_prefill.h $(wildcard model-families/k3/source/*.c model-families/k3/source/*.h inference/kernels/*.h modules/k3_resident_decode_stage/source/*.c modules/k3_resident_decode_stage/source/*.h modules/k3_resident_decode_stage/include/sparkpipe/*.h model-families/k3/src/*.c model-families/k3/include/sparkpipe/*.h) $(SKL2_K3_EMBEDDED) $(RUNTIME_LIBRARY) $(MODEL_COMMON_LIBRARY) $(CORE_LIBRARY) $(CUDA_HEADER_DEPS) | build
-	$(call adapter_module,-DSPARK_K3_SERVING_INDEXER=0 -I. -Ibuild -Iinclude -Isrc -Imodules/k3_resident_decode_stage/include -Imodel-families/common/include -Imodel-families/k3/include $(SHARED_LIBRARY_FLAGS) modules/k3_resident_decode_stage/source/spark_k3_serving_adapter.c inference/runner/stage_serving_adapter.c $(STAGE_RUNNER_OBJECT) modules/k3_resident_decode_stage/source/spark_k3_stage_model.c model-families/k3/source/k3_resident_decode_stage_cuda.c model-families/k3/source/bind.c model-families/k3/source/unity.c model-families/k3/src/spark_k3_pack_load.c model-families/k3/src/spark_k3_bind.c model-families/k3/src/spark_k3_resident_decode_stage_module.c runtime/json.c runtime/filesystem.c src/spark_status.c ring/transport/weight_stream.c ring/transport/pack_window.c $(ADAPTER_LIBRARIES) $(CORE_LIBRARY) $(LDFLAGS) -ldl $(ADAPTER_DEVICE_LINK) -libverbs)
+$(K3_TP16_SERVING_ADAPTER): modules/k3_resident_decode_stage/source/spark_k3_serving_adapter.c inference/runner/stage_serving_adapter.c model-families/k3/source/k3_resident_decode_stage_cuda.c modules/k3_resident_decode_stage/include/sparkpipe/spark_k3_serving_adapter.h include/sparkpipe/spark_stage_runner.h include/sparkpipe/spark_stage_runner_model.h include/sparkpipe/spark_stage_serving_adapter.h ring/transport/weight_stream.c ring/transport/pack_window.c include/sparkpipe/spark_weight_stream.h include/sparkpipe/spark_pack_window.h include/sparkpipe/spark_pass_plan.h inference/runner/pass_prefill.h $(wildcard model-families/k3/source/*.c model-families/k3/source/*.h inference/kernels/*.h modules/k3_resident_decode_stage/source/*.c modules/k3_resident_decode_stage/source/*.h modules/k3_resident_decode_stage/include/sparkpipe/*.h model-families/k3/src/*.c model-families/k3/include/sparkpipe/*.h) $(SKL2_K3_EMBEDDED) $(RUNTIME_LIBRARY) $(MODEL_COMMON_LIBRARY) $(CORE_LIBRARY) $(CUDA_HEADER_DEPS) | build
+	$(call adapter_module,-DSPARK_K3_SERVING_INDEXER=0 -I. -Ibuild -Iinclude -Isrc -Imodules/k3_resident_decode_stage/include -Imodel-families/common/include -Imodel-families/k3/include $(SHARED_LIBRARY_FLAGS) modules/k3_resident_decode_stage/source/spark_k3_serving_adapter.c inference/runner/stage_serving_adapter.c $(STAGE_RUNNER_OBJECT) model-families/k3/source/k3_resident_decode_stage_cuda.c model-families/k3/source/bind.c model-families/k3/source/unity.c model-families/k3/src/spark_k3_pack_load.c model-families/k3/src/spark_k3_bind.c model-families/k3/src/spark_k3_resident_decode_stage_module.c runtime/json.c runtime/filesystem.c src/spark_status.c ring/transport/weight_stream.c ring/transport/pack_window.c $(ADAPTER_LIBRARIES) $(CORE_LIBRARY) $(LDFLAGS) -ldl $(ADAPTER_DEVICE_LINK) -libverbs)
 
-$(K31_PRO_TP16_SERVING_ADAPTER): modules/k3_resident_decode_stage/source/spark_k3_serving_adapter.c inference/runner/stage_serving_adapter.c modules/k3_resident_decode_stage/source/spark_k3_stage_model.c model-families/k3/source/k3_resident_decode_stage_cuda.c modules/k3_resident_decode_stage/include/sparkpipe/spark_k3_serving_adapter.h include/sparkpipe/spark_stage_runner.h include/sparkpipe/spark_stage_runner_model.h include/sparkpipe/spark_stage_serving_adapter.h ring/transport/weight_stream.c ring/transport/pack_window.c include/sparkpipe/spark_weight_stream.h include/sparkpipe/spark_pack_window.h include/sparkpipe/spark_pass_plan.h inference/runner/pass_prefill.h $(wildcard model-families/k3/source/*.c model-families/k3/source/*.h inference/kernels/*.h modules/k3_resident_decode_stage/source/*.c modules/k3_resident_decode_stage/source/*.h modules/k3_resident_decode_stage/include/sparkpipe/*.h model-families/k3/src/*.c model-families/k3/include/sparkpipe/*.h) $(SKL2_K3_EMBEDDED) $(K31_PRO_TP16_CONTRACT) $(RUNTIME_LIBRARY) $(MODEL_COMMON_LIBRARY) $(CORE_LIBRARY) $(CUDA_HEADER_DEPS) | build
-	$(call adapter_module,-DSPARK_K3_SERVING_INDEXER=1 -DK31_PRO_CONTRACT_SHA256=\"$(K31_PRO_TP16_CONTRACT_SHA256)\" -I. -Ibuild -Iinclude -Isrc -Imodules/k3_resident_decode_stage/include -Imodel-families/common/include -Imodel-families/k3/include $(SHARED_LIBRARY_FLAGS) modules/k3_resident_decode_stage/source/spark_k3_serving_adapter.c inference/runner/stage_serving_adapter.c $(STAGE_RUNNER_OBJECT) modules/k3_resident_decode_stage/source/spark_k3_stage_model.c model-families/k3/source/k3_resident_decode_stage_cuda.c model-families/k3/source/bind.c model-families/k3/source/unity.c model-families/k3/src/spark_k3_pack_load.c model-families/k3/src/spark_k3_bind.c model-families/k3/src/spark_k3_resident_decode_stage_module.c runtime/json.c runtime/filesystem.c src/spark_status.c ring/transport/weight_stream.c ring/transport/pack_window.c $(ADAPTER_LIBRARIES) $(CORE_LIBRARY) $(LDFLAGS) -ldl $(ADAPTER_DEVICE_LINK) -libverbs)
+$(K31_PRO_TP16_SERVING_ADAPTER): modules/k3_resident_decode_stage/source/spark_k3_serving_adapter.c inference/runner/stage_serving_adapter.c model-families/k3/source/k3_resident_decode_stage_cuda.c modules/k3_resident_decode_stage/include/sparkpipe/spark_k3_serving_adapter.h include/sparkpipe/spark_stage_runner.h include/sparkpipe/spark_stage_runner_model.h include/sparkpipe/spark_stage_serving_adapter.h ring/transport/weight_stream.c ring/transport/pack_window.c include/sparkpipe/spark_weight_stream.h include/sparkpipe/spark_pack_window.h include/sparkpipe/spark_pass_plan.h inference/runner/pass_prefill.h $(wildcard model-families/k3/source/*.c model-families/k3/source/*.h inference/kernels/*.h modules/k3_resident_decode_stage/source/*.c modules/k3_resident_decode_stage/source/*.h modules/k3_resident_decode_stage/include/sparkpipe/*.h model-families/k3/src/*.c model-families/k3/include/sparkpipe/*.h) $(SKL2_K3_EMBEDDED) $(K31_PRO_TP16_CONTRACT) $(RUNTIME_LIBRARY) $(MODEL_COMMON_LIBRARY) $(CORE_LIBRARY) $(CUDA_HEADER_DEPS) | build
+	$(call adapter_module,-DSPARK_K3_SERVING_INDEXER=1 -DK31_PRO_CONTRACT_SHA256=\"$(K31_PRO_TP16_CONTRACT_SHA256)\" -I. -Ibuild -Iinclude -Isrc -Imodules/k3_resident_decode_stage/include -Imodel-families/common/include -Imodel-families/k3/include $(SHARED_LIBRARY_FLAGS) modules/k3_resident_decode_stage/source/spark_k3_serving_adapter.c inference/runner/stage_serving_adapter.c $(STAGE_RUNNER_OBJECT) model-families/k3/source/k3_resident_decode_stage_cuda.c model-families/k3/source/bind.c model-families/k3/source/unity.c model-families/k3/src/spark_k3_pack_load.c model-families/k3/src/spark_k3_bind.c model-families/k3/src/spark_k3_resident_decode_stage_module.c runtime/json.c runtime/filesystem.c src/spark_status.c ring/transport/weight_stream.c ring/transport/pack_window.c $(ADAPTER_LIBRARIES) $(CORE_LIBRARY) $(LDFLAGS) -ldl $(ADAPTER_DEVICE_LINK) -libverbs)
 
 SKL2_QWEN38_EMBEDDED := $(SKL2_BUILD_DIR)/skl2_qwen38_embedded.h
 $(SKL2_QWEN38_EMBEDDED): $(SKL2_COMPILER_DEPS) skl2/models/families.skl2 skl2/kernels/attention.skl2 skl2/kernels/attn_tp1.skl2 skl2/kernels/hyperconn.skl2 skl2/kernels/indexer.skl2 skl2/kernels/mma_gemm.skl2 skl2/kernels/moe_mma.skl2 skl2/kernels/moe_nvfp_b1.skl2 skl2/kernels/moe_route.skl2 skl2/kernels/norm_rope.skl2 skl2/kernels/norm_fast.skl2 skl2/kernels/recurrent.skl2 skl2/kernels/stage_mem.skl2 | build
@@ -2273,9 +2273,9 @@ $(KEXAONE2_DSPARK_DRAFTER_MODULE): modules/kexaone2_dspark_draft_stage/source/sp
 	@mkdir -p $(@D)
 	$(CC) $(DRAFTER_C99_FLAGS) $< $(DRAFTER_C99_LINK) -o $@
 
-$(GLM53_FLASH_DFLASH2_DRAFTER_MODULE): modules/glm53_flash_dflash2_draft_stage/source/spark_glm53_flash_dflash2_module.c $(SKL2_DRAFTERS_EMBEDDED) $(SKL2_LINEAR_EMBEDDED) inference/kernels/dflash2_stage_common.h inference/kernels/dspark_draft_stage_common.h include/sparkpipe/spark_drafter_module.h include/sparkpipe/spark_draft_tree_pack.h model-families/glm52/include/sparkpipe/spark_glm52_model.h $(DEVICE_NVRM_LIBRARY) $(RUNTIME_LIBRARY) $(CORE_LIBRARY) | build
+$(GLM53_FLASH_DFLASH2_DRAFTER_MODULE): modules/dflash2_config_draft_stage/source/spark_dflash2_config_module.c $(SKL2_DRAFTERS_EMBEDDED) $(SKL2_LINEAR_EMBEDDED) inference/kernels/dflash2_stage_common.h inference/kernels/dspark_draft_stage_common.h include/sparkpipe/spark_drafter_module.h include/sparkpipe/spark_draft_tree_pack.h model-families/glm52/include/sparkpipe/spark_glm52_model.h $(DEVICE_NVRM_LIBRARY) $(RUNTIME_LIBRARY) $(CORE_LIBRARY) | build
 	@mkdir -p $(@D)
-	$(CC) $(DRAFTER_C99_FLAGS) -Imodel-families/glm52/include $< $(DRAFTER_C99_LINK) -o $@
+	$(CC) $(DRAFTER_C99_FLAGS) -DSPARK_DFLASH2_GLM53_FLASH -Imodel-families/glm52/include $< $(DRAFTER_C99_LINK) -o $@
 
 $(MINIMAX_M31_FLASH_DFLASH2_DRAFTER_MODULE): modules/minimax_m31_flash_dflash2_draft_stage/source/spark_minimax_m31_flash_dflash2_module.c $(SKL2_DRAFTERS_EMBEDDED) $(SKL2_LINEAR_EMBEDDED) $(SKL2_MINIMAX_M31_EMBEDDED) inference/kernels/dspark_draft_stage_common.h include/sparkpipe/spark_drafter_module.h include/sparkpipe/spark_draft_tree_pack.h $(DEVICE_NVRM_LIBRARY) $(RUNTIME_LIBRARY) $(CORE_LIBRARY) | build
 	@mkdir -p $(@D)
@@ -2289,21 +2289,21 @@ $(ERGO_DSPARK_DRAFTER_MODULE): modules/ergo_dspark_draft_stage/source/spark_ergo
 	@mkdir -p $(@D)
 	$(CC) $(DRAFTER_C99_FLAGS) $< $(DRAFTER_C99_LINK) -o $@
 
-$(MUSE_SPARK_DFLASH2_DRAFTER_MODULE): modules/muse_spark_dflash2_draft_stage/source/spark_muse_spark_dflash2_module.c $(SKL2_DRAFTERS_EMBEDDED) $(SKL2_LINEAR_EMBEDDED) inference/kernels/dflash2_stage_common.h inference/kernels/dspark_draft_stage_common.h include/sparkpipe/spark_drafter_module.h include/sparkpipe/spark_draft_tree_pack.h $(DEVICE_NVRM_LIBRARY) $(RUNTIME_LIBRARY) $(CORE_LIBRARY) | build
+$(MUSE_SPARK_DFLASH2_DRAFTER_MODULE): modules/dflash2_config_draft_stage/source/spark_dflash2_config_module.c $(SKL2_DRAFTERS_EMBEDDED) $(SKL2_LINEAR_EMBEDDED) inference/kernels/dflash2_stage_common.h inference/kernels/dspark_draft_stage_common.h include/sparkpipe/spark_drafter_module.h include/sparkpipe/spark_draft_tree_pack.h $(DEVICE_NVRM_LIBRARY) $(RUNTIME_LIBRARY) $(CORE_LIBRARY) | build
 	@mkdir -p $(@D)
-	$(CC) $(DRAFTER_C99_FLAGS) $< $(DRAFTER_C99_LINK) -o $@
+	$(CC) $(DRAFTER_C99_FLAGS) -DSPARK_DFLASH2_MUSE_SPARK $< $(DRAFTER_C99_LINK) -o $@
 
-$(QWEN4_35B_DFLASH2_DRAFTER_MODULE): modules/qwen4_35b_dflash2_draft_stage/source/spark_qwen4_35b_dflash2_module.c $(SKL2_DRAFTERS_EMBEDDED) $(SKL2_LINEAR_EMBEDDED) inference/kernels/dflash2_stage_common.h inference/kernels/dspark_draft_stage_common.h include/sparkpipe/spark_drafter_module.h include/sparkpipe/spark_draft_tree_pack.h $(DEVICE_NVRM_LIBRARY) $(RUNTIME_LIBRARY) $(CORE_LIBRARY) | build
+$(QWEN4_35B_DFLASH2_DRAFTER_MODULE): modules/dflash2_config_draft_stage/source/spark_dflash2_config_module.c $(SKL2_DRAFTERS_EMBEDDED) $(SKL2_LINEAR_EMBEDDED) inference/kernels/dflash2_stage_common.h inference/kernels/dspark_draft_stage_common.h include/sparkpipe/spark_drafter_module.h include/sparkpipe/spark_draft_tree_pack.h $(DEVICE_NVRM_LIBRARY) $(RUNTIME_LIBRARY) $(CORE_LIBRARY) | build
 	@mkdir -p $(@D)
-	$(CC) $(DRAFTER_C99_FLAGS) $< $(DRAFTER_C99_LINK) -o $@
+	$(CC) $(DRAFTER_C99_FLAGS) -DSPARK_DFLASH2_QWEN4_35B $< $(DRAFTER_C99_LINK) -o $@
 
-$(INKLING2_MINI_DFLASH2_DRAFTER_MODULE): modules/inkling2_mini_dflash2_draft_stage/source/spark_inkling2_mini_dflash2_module.c $(SKL2_DRAFTERS_EMBEDDED) $(SKL2_LINEAR_EMBEDDED) inference/kernels/dflash2_stage_common.h inference/kernels/dspark_draft_stage_common.h include/sparkpipe/spark_drafter_module.h include/sparkpipe/spark_draft_tree_pack.h $(DEVICE_NVRM_LIBRARY) $(RUNTIME_LIBRARY) $(CORE_LIBRARY) | build
+$(INKLING2_MINI_DFLASH2_DRAFTER_MODULE): modules/dflash2_config_draft_stage/source/spark_dflash2_config_module.c $(SKL2_DRAFTERS_EMBEDDED) $(SKL2_LINEAR_EMBEDDED) inference/kernels/dflash2_stage_common.h inference/kernels/dspark_draft_stage_common.h include/sparkpipe/spark_drafter_module.h include/sparkpipe/spark_draft_tree_pack.h $(DEVICE_NVRM_LIBRARY) $(RUNTIME_LIBRARY) $(CORE_LIBRARY) | build
 	@mkdir -p $(@D)
-	$(CC) $(DRAFTER_C99_FLAGS) $< $(DRAFTER_C99_LINK) -o $@
+	$(CC) $(DRAFTER_C99_FLAGS) -DSPARK_DFLASH2_INKLING2_MINI $< $(DRAFTER_C99_LINK) -o $@
 
-$(RAON1_MINI_DFLASH2_DRAFTER_MODULE): modules/raon1_mini_dflash2_draft_stage/source/spark_raon1_mini_dflash2_module.c $(SKL2_DRAFTERS_EMBEDDED) $(SKL2_LINEAR_EMBEDDED) inference/kernels/dflash2_stage_common.h inference/kernels/dspark_draft_stage_common.h include/sparkpipe/spark_drafter_module.h include/sparkpipe/spark_draft_tree_pack.h $(DEVICE_NVRM_LIBRARY) $(RUNTIME_LIBRARY) $(CORE_LIBRARY) | build
+$(RAON1_MINI_DFLASH2_DRAFTER_MODULE): modules/dflash2_config_draft_stage/source/spark_dflash2_config_module.c $(SKL2_DRAFTERS_EMBEDDED) $(SKL2_LINEAR_EMBEDDED) inference/kernels/dflash2_stage_common.h inference/kernels/dspark_draft_stage_common.h include/sparkpipe/spark_drafter_module.h include/sparkpipe/spark_draft_tree_pack.h $(DEVICE_NVRM_LIBRARY) $(RUNTIME_LIBRARY) $(CORE_LIBRARY) | build
 	@mkdir -p $(@D)
-	$(CC) $(DRAFTER_C99_FLAGS) $< $(DRAFTER_C99_LINK) -o $@
+	$(CC) $(DRAFTER_C99_FLAGS) -DSPARK_DFLASH2_RAON1_MINI $< $(DRAFTER_C99_LINK) -o $@
 
 $(MUSE_SPARK_DSPARK_DRAFTER_MODULE): modules/muse_spark_dspark_draft_stage/source/spark_muse_spark_dspark_module.c $(SKL2_DRAFTERS_EMBEDDED) $(SKL2_LINEAR_EMBEDDED) inference/kernels/dspark_draft_stage_common.h include/sparkpipe/spark_drafter_module.h include/sparkpipe/spark_draft_tree_pack.h $(DEVICE_NVRM_LIBRARY) $(RUNTIME_LIBRARY) $(CORE_LIBRARY) | build
 	@mkdir -p $(@D)
