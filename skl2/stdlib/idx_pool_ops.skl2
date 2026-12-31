@@ -42,10 +42,10 @@ macro idx_d41_skip_mode(mask_p, ucfg, blk, out_skip, ucfg_12) {
         }
     }
 }
-@pdl @concept(attention) template kernel[IDX_BLK256, 96] idx_d41_direct_tpl<M>(global u32* index_query,
-    global u32* head_weight, blob[56, 8] index_view, global u32* seq_of_row, global u32* ctx_len,
-        global u32* row_pos, global u8* block_mask, u32 block_stride, u32 rows, u32 score_stride, f32 qk_scale,
-            global f32* scores, global u32* fork_positions, global u32* slot_offsets, u32 dense_limit,
+@pdl @concept(attention) template kernel[IDX_BLK256, 96] idx_d41_direct_tpl<M>(u32* index_query,
+    u32* head_weight, blob[56, 8] index_view, u32* seq_of_row, u32* ctx_len,
+        u32* row_pos, u8* block_mask, u32 block_stride, u32 rows, u32 score_stride, f32 qk_scale,
+            f32* scores, u32* fork_positions, u32* slot_offsets, u32 dense_limit,
                 u32 page_slots, u32 slot_bytes) {
     shared u32 d41_sm[6144];
     acqbulk();
@@ -137,8 +137,8 @@ macro idx_d41_skip_mode(mask_p, ucfg, blk, out_skip, ucfg_12) {
     }
     preexit();
 }
-@pdl @concept(attention) template kernel[IDX_BLK256, 40] idx_d41_ref_tpl<M>(global u32* query_bf16,
-    global u32* keys_bf16, global u32* head_weights_bf16, global f32* scores_f32, u32 key_count, u32 head_count,
+@pdl @concept(attention) template kernel[IDX_BLK256, 40] idx_d41_ref_tpl<M>(u32* query_bf16,
+    u32* keys_bf16, u32* head_weights_bf16, f32* scores_f32, u32 key_count, u32 head_count,
         u32 head_dimension) {
     acqbulk();
     reg u32 key = ctaid_x() * 8 + warp_id();
@@ -219,8 +219,8 @@ macro gpool_head_dot(qv, kv, sc_w, out_c) {
     out_c = maxf(sc * sc_w.x, 0.0f) * sc_w.y * sc_w.z;
 }
 @pdl @concept(attention) template kernel[IDX_BLK128, 64] gpool_key_build_tpl<M>(blob[56, 8] idx_view,
-    global u32* seq_of_row, global u32* ctx_len, global f32* ape_f32, u32 pools, u32 owner_rank,
-        u32 owner_degree, u32 local_stride, global f32* keys_out, global u32* ready_out) {
+    u32* seq_of_row, u32* ctx_len, f32* ape_f32, u32 pools, u32 owner_rank,
+        u32 owner_degree, u32 local_stride, f32* keys_out, u32* ready_out) {
     shared u32 gp_sm[9];
     acqbulk();
     reg u32 loc = ctaid_x();
@@ -252,10 +252,10 @@ macro gpool_head_dot(qv, kv, sc_w, out_c) {
     }
     preexit();
 }
-@pdl @concept(attention) template kernel[IDX_BLK256, 80] gpool_score_1d_tpl<STRIDE>(global u16* query_bf16,
-    global u16* hw_bf16, blob[56, 8] idx_view, global u32* seq_of_row, global u32* ctx_len, global u32* row_pos,
-        global f32* ape_f32, u32 pools, u32 owner_rank, u32 owner_degree, u32 local_stride, f32 sm_scale,
-            f32 h_scale, global f32* scores, global u32* fork_pos, global u32* slot_off_p, u32 dense_limit) {
+@pdl @concept(attention) template kernel[IDX_BLK256, 80] gpool_score_1d_tpl<STRIDE>(u16* query_bf16,
+    u16* hw_bf16, blob[56, 8] idx_view, u32* seq_of_row, u32* ctx_len, u32* row_pos,
+        f32* ape_f32, u32 pools, u32 owner_rank, u32 owner_degree, u32 local_stride, f32 sm_scale,
+            f32 h_scale, f32* scores, u32* fork_pos, u32* slot_off_p, u32 dense_limit) {
     shared f32 pkey[128];
     shared u32 gp_st[9];
     shared f32 contrib[32];
@@ -462,11 +462,11 @@ macro gpool_mma_epilogue(scores, ucfg, sm_scale, acc) {
         }
     }
 }
-@pdl @concept(attention) template kernel[IDX_BLK256, REGS] gpool_tiled_tpl<MODE, REGS>(global u16* query_bf16,
-    global u16* hw_bf16, if (MODE == 0) blob[56, 8] idx_view, if (MODE != 0) global f32* keys_in,
-        if (MODE != 0) global u32* ready_in, global u32* seq_of_row, global u32* ctx_len, global u32* row_pos,
-            if (MODE == 0) global f32* ape_f32, u32 pools, u32 owner_rank, u32 owner_degree, u32 local_stride,
-                f32 sm_scale, f32 h_scale, global f32* scores, u32 rows) {
+@pdl @concept(attention) template kernel[IDX_BLK256, REGS] gpool_tiled_tpl<MODE, REGS>(u16* query_bf16,
+    u16* hw_bf16, if (MODE == 0) blob[56, 8] idx_view, if (MODE != 0) f32* keys_in,
+        if (MODE != 0) u32* ready_in, u32* seq_of_row, u32* ctx_len, u32* row_pos,
+            if (MODE == 0) f32* ape_f32, u32 pools, u32 owner_rank, u32 owner_degree, u32 local_stride,
+                f32 sm_scale, f32 h_scale, f32* scores, u32 rows) {
     if constexpr (MODE != 2) {
         shared f32 pkey[4096];
         shared u32 slh_rdy[MODE == 0 ? 288 : 32];

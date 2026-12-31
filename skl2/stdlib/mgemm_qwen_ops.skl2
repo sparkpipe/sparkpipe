@@ -98,8 +98,8 @@ macro mgemm_base_store(OUT_BF, c_ptr, rcn, dv) {
         stg64(ptr_add(c_ptr, rcn.y * rcn.w + rcn.z >> 1, 8), pack_u32x2(f32_as_u32(dv.z), f32_as_u32(dv.w)));
     }
 }
-@pdl @concept(linear) template kernel[MMA_BLOCK, 96] mgemm_tile_base_tpl<OUT_BF>(global u32* a_bf16,
-    global u32* b_bf16, global u32* c_out, u32 m_dim, u32 n_dim, u32 k_dim) {
+@pdl @concept(linear) template kernel[MMA_BLOCK, 96] mgemm_tile_base_tpl<OUT_BF>(u32* a_bf16,
+    u32* b_bf16, u32* c_out, u32 m_dim, u32 n_dim, u32 k_dim) {
     shared u32 sm_a[512];
     shared u32 sm_b[512];
     reg u32 tid = tid_x();
@@ -220,8 +220,8 @@ macro mgemm_exact_kloop(CFG, ch_fch, aw_row, acc_g, acc_u) {
     }
 }
 @pdl @concept(linear) template kernel[WARPS_M * WARPS_N * 32, REGS] mgemm_exact_tpl<IS_SWIGLU, WARPS_M, WARPS_N,
-    RPG, NPG, REGS>(if (IS_SWIGLU == 0) blob[96, 8] args, if (IS_SWIGLU == 1) global u32* w_gate_up,
-        if (IS_SWIGLU == 1) global u32* activation, if (IS_SWIGLU == 1) global u32* output,
+    RPG, NPG, REGS>(if (IS_SWIGLU == 0) blob[96, 8] args, if (IS_SWIGLU == 1) u32* w_gate_up,
+        if (IS_SWIGLU == 1) u32* activation, if (IS_SWIGLU == 1) u32* output,
             if (IS_SWIGLU == 1) u32 rows_in, if (IS_SWIGLU == 1) u32 input_dim_in,
                 if (IS_SWIGLU == 1) u32 ffn_rows_in) {
     acqbulk();
@@ -383,8 +383,8 @@ macro mgemm_store_flt_cell(out_f32, r0, col, lim, gv) {
     }
 }
 @pdl @concept(linear) template kernel[THREADS, REGS] mgemm_dense_tpl<IS_DUAL, TILE_M, TILE_N, THREADS, WARPS_M,
-    STAGES, FUSED, DYN_SMEM, REGS, K0>(global u32* w0, if (IS_DUAL == 1) global u32* w1, global u32* activation,
-        global u32* out0, if (IS_DUAL == 1) global u32* out1, u32 rows, u32 k_dim, u32 n0,
+    STAGES, FUSED, DYN_SMEM, REGS, K0>(u32* w0, if (IS_DUAL == 1) u32* w1, u32* activation,
+        u32* out0, if (IS_DUAL == 1) u32* out1, u32 rows, u32 k_dim, u32 n0,
             if (IS_DUAL == 1) u32 n1) {
     if constexpr (DYN_SMEM == 0) {
         shared u32 smem[STAGES * (TILE_M + (1 + (FUSED == 1 ? 1 : 0)) * TILE_N) * 32];
@@ -499,7 +499,7 @@ macro mgemm_smn_epil(CFG, smem, output, rcl) {
     }
 }
 @pdl @concept(linear) template kernel[128, REGS] mgemm_smalln_tpl<TILE_M, DYN_SMEM, FUSED, REGS, K1,
-    K2>(global u32* weight, global u32* activation, global u32* output, u32 rows, u32 k_dim, u32 n_dim) {
+    K2>(u32* weight, u32* activation, u32* output, u32 rows, u32 k_dim, u32 n_dim) {
     if constexpr (DYN_SMEM == 0) {
         shared u32 smem[4 * 2 * (TILE_M + 16) * 32];
     }

@@ -197,8 +197,8 @@ macro moemma_cell_set_tc_hi(sb, wb, ts, end_v, tc) {
     }
 }
 @pdl @concept(moe) @export template kernel[MMOE_BLK128, REGS] moemma_cell_mma_tpl<IS_W1, CHUNKS, STREAM_OUT,
-    REGS>(global u8* weight, global u16* activation, global u16* output_bf16, global u32* group_row_offset,
-        if (IS_W1 == 1) global u32* route_source_token, global u32* active_experts, u32 group_bytes, u32 k_tiles,
+    REGS>(u8* weight, u16* activation, u16* output_bf16, u32* group_row_offset,
+        if (IS_W1 == 1) u32* route_source_token, u32* active_experts, u32 group_bytes, u32 k_tiles,
             u32 cells_param, if (IS_W1 == 0) u32 cell_begin, if (IS_W1 == 0) u32 slice_cells, u32 input_dim,
                 if (IS_W1 == 1) u32 channels, if (IS_W1 == 1) f32 beta, if (IS_W1 == 1) f32 lin_beta) {
     shared u32 stage[3 * CHUNKS * 144];
@@ -338,9 +338,9 @@ macro moemma_cell_skinny_loop(BATCH, ptrs, srow, crd, acc) {
         }
     }
 }
-@pdl @concept(moe) @export template kernel[MMOE_BLK128, 40] moemma_cell_skinny_up_tpl<BATCH>(global u8* weight,
-    global u16* activation, global u16* output_bf16, global u32* group_row_offset,
-        global u32* route_source_token, global u32* active_experts, u32 group_bytes, u32 k_tiles,
+@pdl @concept(moe) @export template kernel[MMOE_BLK128, 40] moemma_cell_skinny_up_tpl<BATCH>(u8* weight,
+    u16* activation, u16* output_bf16, u32* group_row_offset,
+        u32* route_source_token, u32* active_experts, u32 group_bytes, u32 k_tiles,
             u32 cells_param, u32 input_dim, u32 out_dim, f32 beta, f32 lin_beta) {
     shared f32 partial[4 * BATCH * 32];
     acqbulk();
@@ -400,8 +400,8 @@ macro moemma_cell_skinny_loop(BATCH, ptrs, srow, crd, acc) {
     }
     preexit();
 }
-@pdl @concept(moe) @export template kernel[MMOE_BLK128, 40] moemma_cell_skinny_down_tpl<TAG>(global u8* weight,
-    global u16* activation, global u16* output_bf16, global u32* group_row_offset, global u32* active_experts,
+@pdl @concept(moe) @export template kernel[MMOE_BLK128, 40] moemma_cell_skinny_down_tpl<TAG>(u8* weight,
+    u16* activation, u16* output_bf16, u32* group_row_offset, u32* active_experts,
         u32 group_bytes, u32 k_tiles, u32 cells_param, u32 input_dim, u32 out_dim) {
     acqbulk();
     reg u32x4 ag;
@@ -435,9 +435,9 @@ macro moemma_cell_skinny_loop(BATCH, ptrs, srow, crd, acc) {
     }
     preexit();
 }
-@pdl @concept(moe) @export template kernel[MMOE_BLK128, 40] moemma_cell_skinny_fin_tpl<TAG>(global u8* weight,
-    global u16* activation, global u32* route_expert, global u32* route_packed_row, global f32* route_weight,
-        global u16* output_bf16, u32 group_bytes, u32 k_tiles, u32 total_cells, u32 input_dim) {
+@pdl @concept(moe) @export template kernel[MMOE_BLK128, 40] moemma_cell_skinny_fin_tpl<TAG>(u8* weight,
+    u16* activation, u32* route_expert, u32* route_packed_row, f32* route_weight,
+        u16* output_bf16, u32 group_bytes, u32 k_tiles, u32 total_cells, u32 input_dim) {
     shared u32 s_out[256];
     acqbulk();
     reg u32 sub = lane_id() & 15;

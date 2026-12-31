@@ -204,11 +204,11 @@ instantiate moemma_hy_small_fin_tpl<1, 32, 1, 32> as hy4_moe_small_w2_finalize_f
 instantiate moemma_hy_mma_tpl<1, 0, 16, 64, 1, 8, 2, 128, 168890432> as hy4_moe_mma_w1w3_mxfp8_m16;
 instantiate moemma_hy_mma_tpl<1, 0, 32, 64, 2, 4, 2, 128, 168960064> as hy4_moe_mma_w1w3_mxfp8_m32;
 instantiate moemma_hy_mma_tpl<1, 0, 64, 64, 2, 4, 3, 128, 237125696> as hy4_moe_mma_w1w3_mxfp8_m64;
-instantiate moemma_hy_mma_tpl<1, 0, 96, 64, 2, 4, 2, 208, 171073600> as hy4_moe_mma_w1w3_mxfp8_m96;
+instantiate moemma_hy_mma_tpl<1, 0, 96, 64, 2, 4, 2, 168, 171073600> as hy4_moe_mma_w1w3_mxfp8_m96;
 instantiate moemma_hy_mma_tpl<1, 1, 16, 64, 1, 8, 2, 128, 185667648> as hy4_moe_mma_w1w3_fp8_m16;
 instantiate moemma_hy_mma_tpl<1, 1, 32, 64, 2, 4, 2, 128, 185737280> as hy4_moe_mma_w1w3_fp8_m32;
 instantiate moemma_hy_mma_tpl<1, 1, 64, 64, 2, 4, 3, 128, 253902912> as hy4_moe_mma_w1w3_fp8_m64;
-instantiate moemma_hy_mma_tpl<1, 1, 96, 64, 2, 4, 2, 176, 187850816> as hy4_moe_mma_w1w3_fp8_m96;
+instantiate moemma_hy_mma_tpl<1, 1, 96, 64, 2, 4, 2, 128, 187850816> as hy4_moe_mma_w1w3_fp8_m96;
 instantiate moemma_hy_mma_tpl<0, 0, 16, 128, 1, 8, 2, 112, 135401600> as hy4_moe_mma_w2_mxfp8_m16;
 instantiate moemma_hy_mma_tpl<0, 0, 32, 128, 2, 4, 2, 128, 135536768> as hy4_moe_mma_w2_mxfp8_m32;
 instantiate moemma_hy_mma_tpl<0, 0, 64, 128, 2, 4, 3, 128, 203702400> as hy4_moe_mma_w2_mxfp8_m64;

@@ -79,8 +79,8 @@ macro moemma_gfn_exp_range(FIXED_G5N, group_row_offset, hidden_in, u_out) {
     }
 }
 @pdl @concept(moe) @export template kernel[MMOE_BLK128, REGS] moemma_gfn_exact_up_tpl<FIXED_G5N, C,
-    REGS>(global u8* exp_w1, global f32* exp_s1, global u32* act, global u32* group_row_offset,
-        global u32* route_src, global u32* inter_out, if (FIXED_G5N == 0) u32 hidden_in,
+    REGS>(u8* exp_w1, f32* exp_s1, u32* act, u32* group_row_offset,
+        u32* route_src, u32* inter_out, if (FIXED_G5N == 0) u32 hidden_in,
             if (C.code == 3) u32 experts_in) {
     acqbulk();
     ureg u32 er[4];
@@ -125,8 +125,8 @@ macro moemma_gfn_exp_range(FIXED_G5N, group_row_offset, hidden_in, u_out) {
     preexit();
 }
 @pdl @concept(moe) @export template kernel[MMOE_BLK256, REGS] moemma_gfn_exact_down_tpl<FIXED_G5N, C,
-    REGS>(global u8* exp_w2, global f32* exp_s2, global u32* inter_in, global u32* group_row_offset,
-        global u32* out_bf16, if (FIXED_G5N == 0) u32 hidden_in, if (C.code == 3) u32 experts_in) {
+    REGS>(u8* exp_w2, f32* exp_s2, u32* inter_in, u32* group_row_offset,
+        u32* out_bf16, if (FIXED_G5N == 0) u32 hidden_in, if (C.code == 3) u32 experts_in) {
     shared u32 s_act[512];
     acqbulk();
     ureg u32 er[4];
@@ -292,7 +292,7 @@ macro moemma_gfn_sh_pair(CFG, ptrs, partial, crd) {
     }
 }
 @pdl @concept(moe) @export template kernel[MMOE_BLK256, REGS] moemma_gfn_sh_up_tpl<FIXED_G5N, C, MAX_R,
-    REGS>(global u8* shared_w1, if (C.code == 1) global f32* shared_s1, global u32* act, global u32* out_bf16,
+    REGS>(u8* shared_w1, if (C.code == 1) f32* shared_s1, u32* act, u32* out_bf16,
         u32 rows, if (FIXED_G5N == 0) u32 hidden_in) {
     shared f32 partial[(MAX_R <= 4 ? MAX_R : 4) * 32];
     acqbulk();
@@ -316,9 +316,9 @@ macro moemma_gfn_sh_pair(CFG, ptrs, partial, crd) {
     preexit();
 }
 @pdl @concept(moe) @export template kernel[MMOE_BLK256, REGS] moemma_gfn_one_up_tpl<FIXED_G5N, C,
-    REGS>(global u8* exp_w1, global f32* exp_s1, global u8* shared_w1, if (FIXED_G5N == 0
-        && C.code == 1) global f32* shared_s1, global u32* act, global u32* route_expert, global u32* inter_out,
-            global u32* shared_inter_out, u32 inter, if (FIXED_G5N == 0) u32 hidden_in,
+    REGS>(u8* exp_w1, f32* exp_s1, u8* shared_w1, if (FIXED_G5N == 0
+        && C.code == 1) f32* shared_s1, u32* act, u32* route_expert, u32* inter_out,
+            u32* shared_inter_out, u32 inter, if (FIXED_G5N == 0) u32 hidden_in,
                 if (C.code == 3) u32 experts_in) {
     shared f32 partial[32];
     acqbulk();
@@ -479,10 +479,10 @@ macro moemma_gfn_fin_sh_nvfp(shared_w2, s_inter, out_row, lane, out_sdot) {
     out_sdot = s_ + shfl_xor(s_, 1);
 }
 @pdl @concept(moe) @export template kernel[MMOE_BLK256, REGS] moemma_gfn_down_fin_tpl<FIXED_G5N, C, IS_B1,
-    REGS>(global u8* exp_w2, global f32* exp_s2, global u8* shared_w2, if (FIXED_G5N == 0
-        && C.code == 1) global f32* shared_s2, global u32* inter_in, global u32* shared_inter_in,
-            global u32* route_expert, if (IS_B1 == 0) global u32* route_packed_row, global f32* route_weight,
-                global u32* out_bf16, if (FIXED_G5N == 0) u32 hidden_in, if (C.code == 3) u32 experts_in) {
+    REGS>(u8* exp_w2, f32* exp_s2, u8* shared_w2, if (FIXED_G5N == 0
+        && C.code == 1) f32* shared_s2, u32* inter_in, u32* shared_inter_in,
+            u32* route_expert, if (IS_B1 == 0) u32* route_packed_row, f32* route_weight,
+                u32* out_bf16, if (FIXED_G5N == 0) u32 hidden_in, if (C.code == 3) u32 experts_in) {
     shared u32 s_inter[576];
     shared u32 s_expert[8];
     if constexpr (IS_B1 == 0) {
@@ -585,8 +585,8 @@ macro moemma_gfn_fin_sh_nvfp(shared_w2, s_inter, out_row, lane, out_sdot) {
     preexit();
 }
 @pdl @concept(moe) @export template kernel[MMOE_BLK256, REGS] moemma_gfn_sh_exact_tpl<FIXED_G5N, IS_FP8,
-    REGS>(global u8* shared_w2, if (IS_FP8 == 1) global f32* shared_s2, global u32* shared_inter,
-        global u32* expert_out, global u32* route_packed_row, global f32* route_weight, global u32* out_bf16,
+    REGS>(u8* shared_w2, if (IS_FP8 == 1) f32* shared_s2, u32* shared_inter,
+        u32* expert_out, u32* route_packed_row, f32* route_weight, u32* out_bf16,
             u32 rows, if (FIXED_G5N == 0) u32 hidden_in) {
     shared u32 s_sh[512];
     shared u32 s_pr[64];

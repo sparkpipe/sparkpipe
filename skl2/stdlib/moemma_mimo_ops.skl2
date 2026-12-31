@@ -91,10 +91,10 @@ macro moemma_mimo_multi_col(IS_W13, ptrs, srow, crd) {
         }
     }
 }
-@pdl @concept(moe) @export template kernel[128, 64] moemma_mimo_skinny_tpl<IS_W13>(global u8* w0_in,
-    global u8* s0_in, if (IS_W13 == 1) global u8* w3_in, if (IS_W13 == 1) global u8* s3_in,
-        global u32* activation, if (IS_W13 >= 1) global u32* route_source_token, global u32* group_row_offset,
-            global u32* output, if (IS_W13 >= 1) u32 rows, u32 k_dim, u32 n_dim, u32 local_experts) {
+@pdl @concept(moe) @export template kernel[128, 64] moemma_mimo_skinny_tpl<IS_W13>(u8* w0_in,
+    u8* s0_in, if (IS_W13 == 1) u8* w3_in, if (IS_W13 == 1) u8* s3_in,
+        u32* activation, if (IS_W13 >= 1) u32* route_source_token, u32* group_row_offset,
+            u32* output, if (IS_W13 >= 1) u32 rows, u32 k_dim, u32 n_dim, u32 local_experts) {
     shared u32 s_prefix[385];
     acqbulk();
     reg u32 tid = tid_x();
@@ -163,9 +163,9 @@ macro moemma_mimo_multi_col(IS_W13, ptrs, srow, crd) {
     }
     preexit();
 }
-@pdl @concept(moe) @export template kernel[128, 40] moemma_mimo_small_fin_tpl<TAG>(global u8* w2, global u8* s2,
-    global u32* expert_act, global u32* route_packed_row, global u32* route_expert, global f32* route_weight,
-        global u32* output, u32 inter, u32 hidden, u32 local_experts, u32 top_k) {
+@pdl @concept(moe) @export template kernel[128, 40] moemma_mimo_small_fin_tpl<TAG>(u8* w2, u8* s2,
+    u32* expert_act, u32* route_packed_row, u32* route_expert, f32* route_weight,
+        u32* output, u32 inter, u32 hidden, u32 local_experts, u32 top_k) {
     shared u32 s_exp[16];
     shared u32 s_pr[16];
     shared f32 s_wt[16];
@@ -411,9 +411,9 @@ macro moemma_mimo_init_crd(in_d, out_d, w_gc, t_af, crd) {
     crd[19] = w_gc.w;
 }
 @pdl @concept(moe) @export template kernel[MMOE_BLK256, REGS] moemma_mimo_exp_mma_tpl<TILE_M, TILE_N, WARPS_N,
-    WARP_M, WARP_N, MF, NF, A_PT, ACT_PACKED, FUSED_GU, REGS, K0>(global u8* w1, global u8* s1, global u8* w3,
-        global u8* s3, global u32* activation, global u32* output, global u32* group_row_offset,
-            global u32* route_source_token, u32 groups, u32 input_dim, u32 output_dim) {
+    WARP_M, WARP_N, MF, NF, A_PT, ACT_PACKED, FUSED_GU, REGS, K0>(u8* w1, u8* s1, u8* w3,
+        u8* s3, u32* activation, u32* output, u32* group_row_offset,
+            u32* route_source_token, u32 groups, u32 input_dim, u32 output_dim) {
     acqbulk();
     reg u32 tid = tid_x();
     reg u32 wid = warp_id();

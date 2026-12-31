@@ -287,12 +287,12 @@ macro idx_dot_relu_score(H_CONST, shared_q, key_ptr, dims, out_sc) {
     }
 }
 @pdl @concept(attention) template kernel[IDX_BLK256, REGS] index_score_tpl<IS_GATH, H_CONST,
-    REGS>(if (IS_GATH == 0) blob[56, 8] kv_view, if (IS_GATH == 1) global u32* gathered_keys,
-        if (IS_GATH == 1) u32 max_local, if (IS_GATH == 1) u32 degree, global u32* query,
-            if (IS_GATH == 0) global u32* seq_of_row, if (IS_GATH == 0) global u32* ctx_len,
-                global u32* positions, if (IS_GATH == 1) u32 first_row, if (IS_GATH == 1) u32 chunk_rows,
-                    if (IS_GATH == 1) u32 total_blocks, global f32* scores,
-                        if (IS_GATH == 0) global u32* candidates, if (IS_GATH == 0) u32 stride, f32 scale,
+    REGS>(if (IS_GATH == 0) blob[56, 8] kv_view, if (IS_GATH == 1) u32* gathered_keys,
+        if (IS_GATH == 1) u32 max_local, if (IS_GATH == 1) u32 degree, u32* query,
+            if (IS_GATH == 0) u32* seq_of_row, if (IS_GATH == 0) u32* ctx_len,
+                u32* positions, if (IS_GATH == 1) u32 first_row, if (IS_GATH == 1) u32 chunk_rows,
+                    if (IS_GATH == 1) u32 total_blocks, f32* scores,
+                        if (IS_GATH == 0) u32* candidates, if (IS_GATH == 0) u32 stride, f32 scale,
                             u32 h_dim, u32 d_dim, u32 index_ratio, u32 index_blocks,
                                 if (IS_GATH == 0) u32 page_slots) {
     shared f32 shared_query[2048];
@@ -366,8 +366,8 @@ macro idx_dot_relu_score(H_CONST, shared_q, key_ptr, dims, out_sc) {
     preexit();
 }
 @pdl @concept(route_topk) template kernel[IDX_BLK256, 80] idx_local_topk_tpl<M>(u32 degree, u32 rank, u32 grain,
-    global f32* scores, u32 stride, global u32* seq_of_row, global u32* ctx_len, global u32* positions,
-        global u32* local_selected, global u32* candidates, u32 index_ratio, u32 index_blocks) {
+    f32* scores, u32 stride, u32* seq_of_row, u32* ctx_len, u32* positions,
+        u32* local_selected, u32* candidates, u32 index_ratio, u32 index_blocks) {
     shared u32 rdx_sm[2048];
     shared u32 s_state[264];
     shared u32 s_wcnt[8];
@@ -513,11 +513,11 @@ macro idx_gath_chunk_fill(gathered, fcfg, rs, rdx_sm) {
     barrier();
 }
 @pdl @concept(route_topk) template kernel[IDX_BLK256,
-    80] index_select_mask_tpl<IS_GATH>(if (IS_GATH == 0) global f32* scores, if (IS_GATH == 0) u32 total_blocks,
-        if (IS_GATH == 1) global u32* gathered, if (IS_GATH == 1) u32 rank_stride, if (IS_GATH == 1) u32 degree,
-            if (IS_GATH == 1) global u32* seq_of_row, if (IS_GATH == 1) global u32* ctx_len,
-                global u32* positions, if (IS_GATH == 0) u32 first_row, if (IS_GATH == 0) u32 chunk_rows,
-                    global u32* mask, u32 mask_words, u32 index_ratio, u32 index_blocks) {
+    80] index_select_mask_tpl<IS_GATH>(if (IS_GATH == 0) f32* scores, if (IS_GATH == 0) u32 total_blocks,
+        if (IS_GATH == 1) u32* gathered, if (IS_GATH == 1) u32 rank_stride, if (IS_GATH == 1) u32 degree,
+            if (IS_GATH == 1) u32* seq_of_row, if (IS_GATH == 1) u32* ctx_len,
+                u32* positions, if (IS_GATH == 0) u32 first_row, if (IS_GATH == 0) u32 chunk_rows,
+                    u32* mask, u32 mask_words, u32 index_ratio, u32 index_blocks) {
     shared u32 rdx_sm[2048];
     shared u32 s_state[264];
     reg u32 tid = 0;

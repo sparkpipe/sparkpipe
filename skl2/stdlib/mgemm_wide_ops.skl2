@@ -254,14 +254,23 @@ macro mgemm_qwide_loop_nv(STAGES, scale_data, ab_src, lcfg, acc) {
     reg u32x2 bsw = pack_u32x2(lane_id() >> 4 & 1, (lane_id() & 3) << 3);
     while (kt_ + (STAGES - 1) < lcfg[0]) {
         mgemm_qload_sc(4, scale_data, pack_u32x4(lcfg[14], lcfg[13], kt_, 0), sc_rv_, sc_out_);
-        depbar_le(STAGES - 2);
-        barrier();
+        if constexpr (STAGES > 2) {
+            depbar_le(STAGES - 2);
+            barrier();
+        }
         mgemm_qwide_iss(4, ab_src, lcfg, pack_u32x4(sp_, kt_ + (STAGES - 1), lcfg[1], 0));
         qmma_adv_stage(STAGES, 20480, sp_);
         ldgdepbar();
+        if constexpr (STAGES == 2) {
+            depbar_le(1);
+            barrier();
+        }
         mgemm_qcons_tile(4 << 16 | 4 << 8 | 4, sc_out_, pack_u32x4(sc_, lcfg[5] & 0xFFFF, lcfg[5] >> 16, 0), bsw,
             acc);
         qmma_adv_stage(STAGES, 20480, sc_);
+        if constexpr (STAGES == 2) {
+            barrier();
+        }
         kt_ += 1;
     }
     unroll (dr_ = 0..STAGES - 1) {
@@ -354,9 +363,9 @@ macro mgemm_resolve_rows(group_row_offset, rows, out_be) {
         ldp32_g(out_be[1], group_row_offset, 1);
     }
 }
-@pdl @concept(linear) template kernel[256, REGS] mgemm_qwide_tpl<CODEC, STAGES, REGS>(global u8* weight,
-    global u16* act, global u16* out_bf16, global f32* out_f32, global u16* accum_bf16, global u8* scale_data,
-        global f32* scale_global, global u32* group_row_offset, u32 sc_row_stride, u32 sc_row_grp, u32 rows,
+@pdl @concept(linear) template kernel[256, REGS] mgemm_qwide_tpl<CODEC, STAGES, REGS>(u8* weight,
+    u16* act, u16* out_bf16, f32* out_f32, u16* accum_bf16, u8* scale_data,
+        f32* scale_global, u32* group_row_offset, u32 sc_row_stride, u32 sc_row_grp, u32 rows,
             u32 in_dim, u32 out_dim, u32 out_row_stride, u32 out_col_off) {
     ureg u32 wid = warp_id();
     ureg u32 nbase = ctaid_x() << 7;
@@ -430,9 +439,9 @@ macro mgemm_qskin_bf(STAGES, weight, a_src, cfg, acc) {
     qmma_run_pipeline(STAGES, 0, 1, 2, 2, 4, 12288, cfg[1] >> 6, cfg[8], a_sm2, b_sm, a_src, b_src, cfg[7], bm,
         a_off, bg_off, bu_off, a0, a1, bg0, bg1, bu0, bu1, acc, acc_u);
 }
-@pdl @concept(linear) template kernel[128, REGS] mgemm_qskinny_tpl<CODEC, STAGES, REGS, K0>(global u8* weight,
-    global u16* act, global u16* out_bf16, global f32* out_f32, global u16* accum_bf16, global u8* scale_data,
-        global f32* scale_global, global u32* group_row_offset, u32 sc_row_stride, u32 sc_row_grp, u32 rows,
+@pdl @concept(linear) template kernel[128, REGS] mgemm_qskinny_tpl<CODEC, STAGES, REGS, K0>(u8* weight,
+    u16* act, u16* out_bf16, f32* out_f32, u16* accum_bf16, u8* scale_data,
+        f32* scale_global, u32* group_row_offset, u32 sc_row_stride, u32 sc_row_grp, u32 rows,
             u32 in_dim, u32 out_dim, u32 out_row_stride, u32 out_col_off) {
     shared u32 smem[STAGES * (CODEC == 0 ? 3072 : 1536)];
     acqbulk();

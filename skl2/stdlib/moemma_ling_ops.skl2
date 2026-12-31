@@ -1,9 +1,9 @@
 import "stdlib/mem_tile_ops.skl2";
 import "stdlib/moemma_qfp_ops.skl2";
 import "stdlib/moemma_cell_ops.skl2";
-@pdl @concept(moe) @export template kernel[MMOE_BLK256, 40] moemma_ling_packed_tpl<TAG>(global u32* w1,
-    global u32* w3, global u32* act, global f32* packed_weight, global u32* packed_expert, global u32* route_src,
-        global u32* group_row_offset, global u16* output, u32 k_dim, u32 n_dim, u32 local_experts, u32 flags,
+@pdl @concept(moe) @export template kernel[MMOE_BLK256, 40] moemma_ling_packed_tpl<TAG>(u32* w1,
+    u32* w3, u32* act, f32* packed_weight, u32* packed_expert, u32* route_src,
+        u32* group_row_offset, u16* output, u32 k_dim, u32 n_dim, u32 local_experts, u32 flags,
             f32 limit) {
     acqbulk();
     ureg u32 pr = ctaid_y();
@@ -145,9 +145,9 @@ macro moemma_ling_exp_dot(CFG, ptrs, crd, a_out) {
     crd[3] = cnt_;
 }
 @pdl @concept(moe) @export template kernel[MMOE_BLK256, REGS] moemma_ling_small_fin_tpl<IS_FP8, LANES,
-    REGS>(global u8* w2, global f32* s2, global u32* expert_act, global u32* route_packed_row,
-        global u32* route_expert, global f32* route_weight, global u16* shared_gu, global u32* shared_down,
-            global u16* output, u32 k_dim, u32 n_dim, u32 sh_k, u32 local_experts, u32 flags, f32 slim) {
+    REGS>(u8* w2, f32* s2, u32* expert_act, u32* route_packed_row,
+        u32* route_expert, f32* route_weight, u16* shared_gu, u32* shared_down,
+            u16* output, u32 k_dim, u32 n_dim, u32 sh_k, u32 local_experts, u32 flags, f32 slim) {
     shared u32 s_sh[256];
     shared u32 s_exp[8];
     shared u32 s_pr[8];
@@ -257,9 +257,9 @@ macro moemma_ling_load_tile(CFG, act, s_src, s_act, crd) {
     barrier();
 }
 @pdl @concept(moe) @export template kernel[THREADS, REGS] moemma_ling_exact_up_tpl<IS_FP8, THREADS, CPG,
-    REGS>(global u8* w1, global f32* s1, global u8* w3, global f32* s3, global u32* act,
-        global f32* packed_weight, global u32* active_experts, global u32* group_row_offset,
-            global u32* route_src, global u16* output, u32 k_dim, u32 n_dim, u32 flags, f32 limit) {
+    REGS>(u8* w1, f32* s1, u8* w3, f32* s3, u32* act,
+        f32* packed_weight, u32* active_experts, u32* group_row_offset,
+            u32* route_src, u16* output, u32 k_dim, u32 n_dim, u32 flags, f32 limit) {
     shared u32 s_act[4 * (IS_FP8 ? 256 : 128)];
     shared u32 s_src[4];
     acqbulk();
@@ -345,8 +345,8 @@ macro moemma_ling_load_tile(CFG, act, s_src, s_act, crd) {
     preexit();
 }
 @pdl @concept(moe) @export template kernel[MMOE_BLK256, REGS] moemma_ling_exact_down_tpl<IS_FP8, LANES, CPG,
-    REGS>(global u8* w2, global f32* s2, global u32* expert_act, global u32* active_experts,
-        global u32* group_row_offset, global u16* output, u32 k_dim, u32 n_dim) {
+    REGS>(u8* w2, f32* s2, u32* expert_act, u32* active_experts,
+        u32* group_row_offset, u16* output, u32 k_dim, u32 n_dim) {
     shared u32 s_act[4 * 640];
     acqbulk();
     ureg u32 eb[3];

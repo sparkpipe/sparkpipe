@@ -63,9 +63,9 @@ macro moemma_hy_fast_col(CFG, ptrs, srow, crd, lim) {
     moemma_hy_fast_fin(CFG, ptrs, crd, a0, a1);
 }
 @pdl @concept(moe) @export template kernel[MMOE_BLK128, REGS] moemma_hy_fast_tpl<IS_W13, IS_FP8, LANES,
-    REGS>(global u8* w1, global u8* s1, if (IS_W13 == 1) global u8* w3, if (IS_W13 == 1) global u8* s3,
-        global u32* act, if (IS_W13 == 1) global f32* packed_wt, if (IS_W13 == 1) global u32* route_src,
-            global u32* group_row_offset, global u16* out_bf16, u32 local_experts, u32 k_dim, u32 n_dim,
+    REGS>(u8* w1, u8* s1, if (IS_W13 == 1) u8* w3, if (IS_W13 == 1) u8* s3,
+        u32* act, if (IS_W13 == 1) f32* packed_wt, if (IS_W13 == 1) u32* route_src,
+            u32* group_row_offset, u16* out_bf16, u32 local_experts, u32 k_dim, u32 n_dim,
                 if (IS_W13 == 1) u32 rows, if (IS_W13 == 1) f32 limit) {
     shared u32 s_prefix[65];
     acqbulk();
@@ -128,8 +128,8 @@ macro moemma_hy_fast_col(CFG, ptrs, srow, crd, lim) {
     preexit();
 }
 @pdl @concept(moe) @export template kernel[MMOE_BLK128, 64] moemma_hy_small_fin_tpl<IS_FP8, LANES, K0,
-    K1>(global u8* w2, global u8* s2, global u32* act, global u32* route_packed_row, global u32* route_expert,
-        global u16* shared_buf, global u16* out_bf16, u32 top_k, u32 local_experts, u32 k_dim, u32 n_dim) {
+    K1>(u8* w2, u8* s2, u32* act, u32* route_packed_row, u32* route_expert,
+        u16* shared_buf, u16* out_bf16, u32 top_k, u32 local_experts, u32 k_dim, u32 n_dim) {
     shared u32 s_exp[16];
     shared u32 s_pr[16];
     shared u32 s_cnt[1];

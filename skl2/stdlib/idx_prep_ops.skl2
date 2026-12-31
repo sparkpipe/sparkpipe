@@ -4,8 +4,8 @@ import "stdlib/rq_quant_ops.skl2";
 import "stdlib/mem_tile_ops.skl2";
 import "stdlib/idx_radix_ops.skl2";
 @pdl @concept(norm_rope) template kernel[THREADS, REGS] index_q_prep_tpl<THREADS, Q_ONLY,
-    REGS>(global u32* index_qk, global f32* q_norm, global u32* positions, global u32* seq_of_row,
-        global u32* ctx_len, global u32* index_query, global u32* index_key, u32 rows, u32 h_dim, u32 d_dim,
+    REGS>(u32* index_qk, f32* q_norm, u32* positions, u32* seq_of_row,
+        u32* ctx_len, u32* index_query, u32* index_key, u32 rows, u32 h_dim, u32 d_dim,
             u32 rope_dim, u32 index_ratio, u32 index_blocks, f32 inv_log2_step, f32 eps) {
     shared u32 s_q[512];
     acqbulk();
@@ -95,10 +95,10 @@ import "stdlib/idx_radix_ops.skl2";
     }
     preexit();
 }
-@pdl @concept(norm_rope) template kernel[THREADS, REGS] index_block_store_tpl<THREADS, REGS>(global u32* raw,
-    global u32* tail, global f32* norm, blob[56, 8] kv_view, global u32* seq_of_row, global u32* positions,
-        global u32* row_lane, global u32* row_ordinal, global u32* seq_row_begin, global u32* seq_row_indices,
-            global u32* recurrent_slot, u32 d_dim, u32 index_ratio, u32 page_slots, u32 rope_dim,
+@pdl @concept(norm_rope) template kernel[THREADS, REGS] index_block_store_tpl<THREADS, REGS>(u32* raw,
+    u32* tail, f32* norm, blob[56, 8] kv_view, u32* seq_of_row, u32* positions,
+        u32* row_lane, u32* row_ordinal, u32* seq_row_begin, u32* seq_row_indices,
+            u32* recurrent_slot, u32 d_dim, u32 index_ratio, u32 page_slots, u32 rope_dim,
                 f32 inv_log2_step, f32 eps) {
     shared f32 reduction[THREADS / 32];
     shared f32 s_normed[THREADS];
@@ -176,9 +176,9 @@ import "stdlib/idx_radix_ops.skl2";
     stg_k(6, slot, d, out_v);
     preexit();
 }
-@pdl @concept(stage_mem) template kernel[IDX_BLK128, 64] idx_tail_tpl<M>(global u32* raw, global u32* tail,
-    global u32* positions, global u32* seq_row_begin, global u32* seq_row_indices, global u32* recurrent_slot,
-        u32 commit, global u32* row_count, u32 d_dim, u32 index_ratio) {
+@pdl @concept(stage_mem) template kernel[IDX_BLK128, 64] idx_tail_tpl<M>(u32* raw, u32* tail,
+    u32* positions, u32* seq_row_begin, u32* seq_row_indices, u32* recurrent_slot,
+        u32 commit, u32* row_count, u32 d_dim, u32 index_ratio) {
     shared u32 s_vals[1024];
     acqbulk();
     reg u32 rl = ctaid_x();
@@ -216,7 +216,7 @@ import "stdlib/idx_radix_ops.skl2";
     preexit();
 }
 @pdl @concept(stage_mem) template kernel[IDX_BLK256, 64] idx_pack_keys_tpl<M>(blob[56, 8] kv_view,
-    global u32* seq_of_row, u32 total_blocks, u32 max_local, global u32* out_keys, u32 d_dim, u32 page_slots) {
+    u32* seq_of_row, u32 total_blocks, u32 max_local, u32* out_keys, u32 d_dim, u32 page_slots) {
     acqbulk();
     reg u32 local = ctaid_x();
     guard_cta(local >= max_local);

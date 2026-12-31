@@ -21,9 +21,9 @@ macro moemma_gem_store_act_pair(ptrs, crd, limit, gu) {
     }
 }
 @pdl @concept(moe) @export template kernel[THREADS, REGS] moemma_gem_mma_tpl<FUSED, TILE_M, TILE_N, THREADS,
-    WARPS_M, STAGES, M_SHIFT, REGS, K0, K1, K2, K3, K4>(global u32* w_gate, if (FUSED == 1) global u32* w_up,
-        global u32* act, if (FUSED == 1) global f32* packed_weight, global u32* group_row_offset,
-            global u32* tile_prefix, if (FUSED == 1) global u32* source_row_map, global u32* out_ptr, u32 groups,
+    WARPS_M, STAGES, M_SHIFT, REGS, K0, K1, K2, K3, K4>(u32* w_gate, if (FUSED == 1) u32* w_up,
+        u32* act, if (FUSED == 1) f32* packed_weight, u32* group_row_offset,
+            u32* tile_prefix, if (FUSED == 1) u32* source_row_map, u32* out_ptr, u32 groups,
                 u32 k_dim, u32 n_dim, if (FUSED == 1) u32 is_gelu, if (FUSED == 1) f32 limit,
                     if (FUSED == 0) u32 stream_out) {
     acqbulk();
@@ -104,9 +104,9 @@ macro moemma_gem_store_act_pair(ptrs, crd, limit, gu) {
     }
     preexit();
 }
-@pdl @concept(moe) @export template kernel[MMOE_BLK128, 40] moemma_gem_one_fin_tpl<HALF_WARP, K5>(global u32* w2,
-    global u32* expert_act, global u32* route_packed_row, global u32* route_expert, global u16* shared_in,
-        global u16* output, u32 top_k, u32 local_experts, u32 k_dim, u32 n_dim, u32 has_shared) {
+@pdl @concept(moe) @export template kernel[MMOE_BLK128, 40] moemma_gem_one_fin_tpl<HALF_WARP, K5>(u32* w2,
+    u32* expert_act, u32* route_packed_row, u32* route_expert, u16* shared_in,
+        u16* output, u32 top_k, u32 local_experts, u32 k_dim, u32 n_dim, u32 has_shared) {
     shared u32 s_exp[32];
     shared u32 s_pr[32];
     shared u32 s_cnt[1];
@@ -235,9 +235,9 @@ macro moemma_gem_gu_col(MAX_R, ptrs, a_row, u_crd) {
     }
 }
 @pdl @concept(moe) @export template kernel[MMOE_BLK128, REGS] moemma_gem_exact_up_tpl<IS_B1, MAX_R,
-    REGS>(global u32* w1, global u32* w3, global u32* act, global f32* packed_weight,
-        if (IS_B1 == 1) global u32* packed_expert, global u32* group_row_offset,
-            if (IS_B1 == 0) global u32* route_source_token, global u16* output,
+    REGS>(u32* w1, u32* w3, u32* act, f32* packed_weight,
+        if (IS_B1 == 1) u32* packed_expert, u32* group_row_offset,
+            if (IS_B1 == 0) u32* route_source_token, u16* output,
                 if (IS_B1 == 1) u32 local_experts, u32 k_dim, u32 n_dim, u32 is_gelu, f32 limit) {
     acqbulk();
     ureg u32 grp = ctaid_y();
@@ -299,8 +299,8 @@ macro moemma_gem_down_init(group_row_offset, u_grp, r_tid) {
     guard_cta(u_grp.y >= u_grp.z);
     r_tid = tid_x();
 }
-@pdl @concept(moe) @export template kernel[MMOE_BLK256, 64] moemma_gem_exact_fixed_tpl<TAG>(global u32* w2,
-    global u32* act, global u32* group_row_offset, global u16* out_bf16, u32 n_dim) {
+@pdl @concept(moe) @export template kernel[MMOE_BLK256, 64] moemma_gem_exact_fixed_tpl<TAG>(u32* w2,
+    u32* act, u32* group_row_offset, u16* out_bf16, u32 n_dim) {
     shared u32 s_act[512];
     reg u32x4 g;
     reg u32 tid = 0;
@@ -351,8 +351,8 @@ macro moemma_gem_gen_dot(vw01, crd, a0, a1) {
         }
     }
 }
-@pdl @concept(moe) @export template kernel[MMOE_BLK128, 56] moemma_gem_exact_gen_tpl<TAG>(global u32* w2,
-    global u32* act, global u32* group_row_offset, global u32* out_bf16, u32 k_dim, u32 n_dim, u32 stream_w) {
+@pdl @concept(moe) @export template kernel[MMOE_BLK128, 56] moemma_gem_exact_gen_tpl<TAG>(u32* w2,
+    u32* act, u32* group_row_offset, u32* out_bf16, u32 k_dim, u32 n_dim, u32 stream_w) {
     ureg u32x4 g;
     reg u32 tid = 0;
     moemma_gem_down_init(group_row_offset, g, tid);
