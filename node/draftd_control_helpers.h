@@ -15,6 +15,7 @@
 #include <poll.h>
 #include <signal.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 #include <sys/socket.h>
 #include <sys/stat.h>
@@ -25,7 +26,7 @@
 #define DRAFTD_MAX_LANES 32u
 #define DRAFTD_MAX_STREAMS 1024u
 #define DRAFTD_MAX_NODES 4096u
-#define DRAFTD_LANE_TOKEN_SLAB 262144u
+#define DRAFTD_LANE_TOKEN_SLAB 1048576u
 #define DRAFTD_NS_PER_MS 1000000ULL
 #define DRAFTD_SUMMARY_KEYS 4096u
 #define DRAFTD_PATH_BYTES 512u
@@ -48,7 +49,8 @@ typedef struct {
 	float confidence;
 	uint32_t capacity, require_taps, delay_ms, count, slab_used, seen_count;
 	DraftdStream streams[DRAFTD_MAX_STREAMS + 1u];
-	uint32_t token_slab[DRAFTD_LANE_TOKEN_SLAB + 1u];
+	uint32_t *token_slab;
+	uint32_t slab_capacity;
 	DraftdTapSeen seen[DRAFTD_SUMMARY_KEYS];
 	uint64_t drafted, unknown, unavailable, waited;
 } DraftdReplay;
@@ -203,6 +205,25 @@ static SparkStatus DraftdLanePortsOpen(DraftdLane *lane)
 	return SPARK_STATUS_OK;
 }
 
+static SparkStatus draftd_replay_slab_alloc(DraftdReplay *rep, uint32_t max_tokens)
+{
+	const uint32_t cap = max_tokens > DRAFTD_LANE_TOKEN_SLAB ? max_tokens : DRAFTD_LANE_TOKEN_SLAB;
+	if ( cap > UINT32_MAX - 1u ) SPARK_FAIL(SPARK_STATUS_CAPACITY_EXCEEDED);
+	rep->token_slab = (uint32_t *)calloc((size_t)cap + 1u, sizeof(*rep->token_slab));
+	if ( !rep->token_slab ) SPARK_FAIL(SPARK_STATUS_CAPACITY_EXCEEDED);
+	rep->slab_capacity = cap;
+	return SPARK_STATUS_OK;
+}
+
+static void draftd_replay_slab_free(DraftdReplay *rep)
+{
+	free(rep->token_slab);
+	rep->token_slab = 0;
+	rep->slab_capacity = 0u;
+	rep->count = 0u;
+	rep->slab_used = 0u;
+}
+
 static void DraftdLanePortsClose(DraftdLane *lane)
 {
 	if ( lane->server && lane->waiting ) {
@@ -221,11 +242,8 @@ static void DraftdLanePortsClose(DraftdLane *lane)
 
 static void DraftdLaneClose(DraftdLane *lane)
 {
-	lane->waiting = 0u;
-	lane->answer_pending = 0u;
 	DraftdLanePortsClose(lane);
-	lane->replay.count = 0u;
-	lane->replay.slab_used = 0u;
+	draftd_replay_slab_free(&lane->replay);
 	if ( lane->module_state ) lane->module->close(lane->module_state);
 	lane->module_state = 0;
 	lane->active = 0u;
@@ -479,7 +497,7 @@ static int32_t DraftdControlClient(const char *path, const char *cmd, const char
 		fprintf(stderr, "sparkpipe_draftd: no control reply from %s within 900 s\n", path);
 		return 1;
 	}
-	return !strncmp(reply, "OK", 2u) ? 0 : 1;
+	return !strncmp(reply, "OK", sizeof("OK") - 1u) ? 0 : 1;
 }
 
 #endif

@@ -115,7 +115,7 @@ static void TestHookCopy(void *context,uint32_t asynchronous,cudaMemcpyKind kind
 		while ( hook->release == 0u )
 			assert(pthread_cond_wait(&hook->condition,&hook->mutex) == 0);
 	}
-	if ( hook->sleep_second_save != 0u && hook->save_thread_copies == 2u )
+	if ( hook->sleep_second_save != 0u && hook->save_thread_copies == 2u + TEST_LAYERS )
 	{
 		delay.tv_sec = 0;
 		delay.tv_nsec = 300000000L;
@@ -564,9 +564,7 @@ static void TestCopyOnWriteDuringAPark(void)
 	assert(resident == TEST_PHYSICAL - 1u);
 	HookReset();
 	assert(pthread_mutex_lock(&HOOK.mutex) == 0);
-	HOOK.save_thread = BINDING.save_thread;
-	HOOK.track_threads = 1u;
-	HOOK.block_kind_mask = KindBit(cudaMemcpyDeviceToHost);
+	HOOK.block_sync = 1u;
 	assert(pthread_mutex_unlock(&HOOK.mutex) == 0);
 	StepInit(&w,4u,1u,0u,8u);
 	status = StepAdmit(&w,SPARK_MODEL_DRIVER_ADMISSION_FLAG_CACHE_PREPARE);
@@ -2910,7 +2908,9 @@ static void TestSd13MonotonicCondAndSaveIdleBroadcast(void)
 	assert(SparkKvPageCacheSavePending(&BINDING.page_cache) == 2u);
 	HookReset();
 	assert(pthread_mutex_lock(&HOOK.mutex) == 0);
-	HOOK.block_sync = 1u;
+	HOOK.save_thread = BINDING.save_thread;
+	HOOK.track_threads = 1u;
+	HOOK.block_kind_mask = KindBit(cudaMemcpyDeviceToHost);
 	assert(pthread_mutex_unlock(&HOOK.mutex) == 0);
 	assert(SparkStageKvBindingHoldSaves(&BINDING, 0u) == SPARK_STATUS_OK);
 	HookWaitActive();

@@ -128,7 +128,8 @@ SparkStatus SparkDeviceStageReserve(SparkDeviceStage *stage, uint64_t scratch_by
 	return SPARK_STATUS_OK;
 }
 
-SparkStatus SparkDeviceStageEntry(DEVICE_STAGE_ENTRY_ARGS)
+SparkStatus SparkStageLoadEntry(
+	SparkDeviceStage *stage, const char *name, const char *kind, SparkDeviceEntryOut out)
 {
 	SparkNamedPackEntry entry;
 	if ( SparkNamedPackEntryLoad(&stage->pack,name,&entry) != SPARK_STATUS_OK || strcmp(entry.kind,kind) != 0 ||
@@ -137,9 +138,9 @@ SparkStatus SparkDeviceStageEntry(DEVICE_STAGE_ENTRY_ARGS)
 		fprintf(stderr,"%s: pack tensor %s missing or not %s\n",stage->shape->tag,name,kind);
 		return SPARK_STATUS_PARSE_ERROR;
 	}
-	*offset = stage->pack.payload_base + entry.payload_offset;
-	*bytes = entry.bytes;
-	if ( rows ) *rows = entry.shape[0];
+	*out.offset = stage->pack.payload_base + entry.payload_offset;
+	*out.bytes = entry.bytes;
+	if ( out.rows ) *out.rows = entry.shape[0];
 	return SPARK_STATUS_OK;
 }
 
@@ -204,66 +205,64 @@ static SparkStatus StageGeometryCheck(const SparkDeviceStage *stage, const Spark
 	return SPARK_STATUS_OK;
 }
 
-SparkStatus SparkDeviceStageTensor(DEVICE_STAGE_TENSOR_ARGS)
+SparkStatus SparkStageBindTensor(
+	SparkDeviceStage *stage, const SparkStageRunnerDeviceWeights *weights,
+	const char *name, SparkDeviceTensorReq req)
 {
 	SparkDeviceRange range;
 	uint64_t offset = 0u, bytes = 0u;
-	SparkStatus status = SparkDeviceStageEntry(stage,name,kind,&offset,&bytes,0);
+	SparkStatus status = SparkStageLoadEntry(stage,name,req.kind,(SparkDeviceEntryOut){&offset,&bytes,0});
 	if ( status != SPARK_STATUS_OK ) return status;
-	uint32_t bad_span = bytes != expected_bytes || offset > weights->pack_bytes ||
-		bytes > weights->pack_bytes - offset;
-	if ( bad_span || offset % 16u != 0u || offset > UINT64_MAX - weights->pack_address ) {
-		fprintf(stderr,
-			"%s: pack tensor %s holds %" PRIu64 " bytes at %" PRIu64
+	uint32_t bad = bytes != req.expected_bytes || offset > weights->pack_bytes || bytes > weights->pack_bytes - offset;
+	if ( bad || offset % 16u != 0u || offset > UINT64_MAX - weights->pack_address ) {
+		fprintf(stderr,"%s: pack tensor %s holds %" PRIu64 " bytes at %" PRIu64
 			"; the model needs %" PRIu64 " aligned bytes inside the pack\n",
-			stage->shape->tag,name,bytes,offset,expected_bytes);
+			stage->shape->tag,name,bytes,offset,req.expected_bytes);
 		return SPARK_STATUS_SCHEMA_ERROR;
 	}
 	status = SparkDeviceResolve(weights->pack_address + offset,bytes,&range);
 	if ( status != SPARK_STATUS_OK )
 		return SparkDeviceStageRefuse(stage,status,"the pack mapping does not hold a tensor's bytes");
-	tensor->range = range;
-	tensor->bytes = bytes;
+	*req.tensor = (SparkTensor){range,bytes};
 	return SPARK_STATUS_OK;
 }
 
-SparkStatus SparkDeviceStageLayerWeight(DEVICE_STAGE_LWEIGHT_ARGS)
+SparkStatus SparkStageLayerWeight(
+	SparkDeviceStage *stage, const SparkStageRunnerDeviceWeights *weights,
+	uint32_t layer, const char *name, SparkDeviceWeightReq req)
 {
-	char key[SPARK_NAMED_PACK_MAX_NAME_BYTES], scale_key[SPARK_NAMED_PACK_MAX_NAME_BYTES + 8u];
+	char key[SPARK_NAMED_PACK_MAX_NAME_BYTES], sk[SPARK_NAMED_PACK_MAX_NAME_BYTES + 8u];
 	SparkNamedPackEntry entry;
-	SparkStatus status;
-	memset(weight,0,sizeof(*weight));
+	const uint64_t elems = req.rows * req.columns;
+	memset(req.weight,0,sizeof(*req.weight));
 	snprintf(key,sizeof(key),"layers.%u.%s",layer,name);
-	if ( SparkNamedPackEntryLoad(&stage->pack,key,&entry) == SPARK_STATUS_OK && strcmp(entry.kind,"fp8") == 0 ) {
-		if ( columns % SPARK_MXFP8_GROUP )
+	const uint32_t got = SparkNamedPackEntryLoad(&stage->pack,key,&entry) == SPARK_STATUS_OK;
+	const uint32_t mxfp8 = got && !strcmp(entry.kind,"fp8");
+	if ( !mxfp8 && (!got || strcmp(entry.kind,"fp8_e4m3") != 0) )
+		return SparkStageBindTensor(stage,weights,key,(SparkDeviceTensorReq){"bf16",elems * 2u,&req.weight->values});
+	snprintf(sk,sizeof(sk),mxfp8 ? "%s_scale" : "%s.scale",key);
+	SparkStatus st = SparkStageBindTensor(stage,weights,key,
+		(SparkDeviceTensorReq){mxfp8 ? "fp8" : "fp8_e4m3",elems,&req.weight->values});
+	if ( st != SPARK_STATUS_OK ) return st;
+	if ( mxfp8 || (SparkNamedPackEntryLoad(&stage->pack,sk,&entry) == SPARK_STATUS_OK && !strcmp(entry.kind,"u8")) ) {
+		if ( req.columns % SPARK_MXFP8_GROUP )
 			return SparkDeviceStageRefuse(stage,SPARK_STATUS_SCHEMA_ERROR,"an MXFP8 weight's inputs are whole groups of 32");
-		snprintf(scale_key,sizeof(scale_key),"%s_scale",key);
-		weight->scale_group = SPARK_MXFP8_GROUP;
-		status = SparkDeviceStageTensor(stage,weights,key,"fp8",rows * columns,&weight->values);
-		return status == SPARK_STATUS_OK ?
-			SparkDeviceStageTensor(stage,weights,scale_key,"u8",rows * (columns / SPARK_MXFP8_GROUP),&weight->scale) : status;
+		req.weight->scale_group = SPARK_MXFP8_GROUP;
+		return SparkStageBindTensor(stage,weights,sk,
+			(SparkDeviceTensorReq){"u8",req.rows * (req.columns / SPARK_MXFP8_GROUP),&req.weight->scale});
 	}
-	if ( SparkNamedPackEntryLoad(&stage->pack,key,&entry) != SPARK_STATUS_OK || strcmp(entry.kind,"fp8_e4m3") != 0 )
-		return SparkDeviceStageTensor(stage,weights,key,"bf16",rows * columns * 2u,&weight->values);
-	snprintf(scale_key,sizeof(scale_key),"%s.scale",key);
-	status = SparkDeviceStageTensor(stage,weights,key,"fp8_e4m3",rows * columns,&weight->values);
-	if ( status == SPARK_STATUS_OK && SparkNamedPackEntryLoad(&stage->pack,scale_key,&entry) == SPARK_STATUS_OK &&
-		strcmp(entry.kind,"u8") == 0 ) {
-		if ( columns % SPARK_MXFP8_GROUP )
-			return SparkDeviceStageRefuse(stage,SPARK_STATUS_SCHEMA_ERROR,"an MXFP8 weight's inputs are whole groups of 32");
-		weight->scale_group = SPARK_MXFP8_GROUP;
-		return SparkDeviceStageTensor(stage,weights,scale_key,"u8",rows * (columns / SPARK_MXFP8_GROUP),&weight->scale);
-	}
-	uint64_t groups = (columns + SPARK_FP8_SCALE_K - 1u) / SPARK_FP8_SCALE_K;
-	return status == SPARK_STATUS_OK ?
-		SparkDeviceStageTensor(stage,weights,scale_key,"f32",rows * groups * sizeof(float),&weight->scale) : status;
+	const uint64_t groups = (req.columns + SPARK_FP8_SCALE_K - 1u) / SPARK_FP8_SCALE_K;
+	return SparkStageBindTensor(stage,weights,sk,
+		(SparkDeviceTensorReq){"f32",req.rows * groups * sizeof(float),&req.weight->scale});
 }
 
-SparkStatus SparkDeviceStageLayerTensor(DEVICE_STAGE_LTENSOR_ARGS)
+SparkStatus SparkStageLayerTensor(
+	SparkDeviceStage *stage, const SparkStageRunnerDeviceWeights *weights,
+	uint32_t layer, const char *name, SparkDeviceTensorReq req)
 {
 	char key[SPARK_NAMED_PACK_MAX_NAME_BYTES];
 	snprintf(key,sizeof(key),"layers.%u.%s",layer,name);
-	return SparkDeviceStageTensor(stage,weights,key,kind,expected_bytes,tensor);
+	return SparkStageBindTensor(stage,weights,key,req);
 }
 
 uint64_t SparkDeviceStagePlan(const SparkDeviceBuffer *buffer, const SparkDeviceStageSlice *slices, uint32_t count)
@@ -672,18 +671,18 @@ SparkStatus SparkStageReduceFp(SparkDeviceStage *stage, SparkDeviceQueue *queue,
 		(StageRoundSpec){ SPARK_TP_DEVICE_COLLECTIVE_OPERATION_ALL_REDUCE_SUM_F32, count, 0u }, partial, rows);
 }
 
-SparkStatus SparkDeviceStageGatherRows(DEVICE_STAGE_GATHER_ARGS)
+SparkStatus SparkStageGatherRows(
+	SparkDeviceStage *stage, SparkDeviceQueue *queue, SparkDeviceGatherReq req)
 {
-	uint64_t bytes = (uint64_t)count * width * sizeof(uint16_t);
-	SparkStatus st;
-	if ( local.bytes < bytes || gathered.bytes < bytes * stage->tp_degree || rows.bytes < bytes * stage->tp_degree )
+	uint64_t bytes = (uint64_t)req.count * req.width * sizeof(uint16_t), all = bytes * stage->tp_degree;
+	if ( req.local.bytes < bytes || req.gathered.bytes < all || req.rows.bytes < all )
 		return SparkDeviceStageRefuse(stage, SPARK_STATUS_INVALID_ARGUMENT,
 			"a row gather needs each rank's rows and room for every rank's");
-	st = StageRound(stage, queue, (StageRoundSpec){ SPARK_TP_DEVICE_COLLECTIVE_OPERATION_ALL_GATHER, count, width },
-		SparkTensorSlice(local, 0u, bytes), SparkTensorSlice(gathered, 0u, bytes * stage->tp_degree));
-	if ( st == SPARK_STATUS_OK )
-		st = SparkOpsRankRows(stage->ops, queue, gathered, rows, stage->tp_degree, count, width);
-	return st;
+	SparkStatus st = StageRound(stage, queue,
+		(StageRoundSpec){ SPARK_TP_DEVICE_COLLECTIVE_OPERATION_ALL_GATHER, req.count, req.width },
+		SparkTensorSlice(req.local, 0u, bytes), SparkTensorSlice(req.gathered, 0u, all));
+	return st == SPARK_STATUS_OK ?
+		SparkOpsRankRows(stage->ops, queue, req.gathered, req.rows, stage->tp_degree, req.count, req.width) : st;
 }
 
 static SparkStatus StageDumpOpen(SparkDeviceStage *stage)
@@ -706,31 +705,29 @@ static SparkStatus StageDumpOpen(SparkDeviceStage *stage)
 	return SPARK_STATUS_OK;
 }
 
-SparkStatus SparkDeviceStageDumpRows(DEVICE_STAGE_DUMP_ARGS)
+SparkStatus SparkStageDumpRows(
+	SparkDeviceStage *stage, SparkDeviceQueue *queue,
+	const SparkDeviceStepTensors *tensors, SparkDeviceDumpReq req)
 {
-	uint64_t bytes = (uint64_t)tensors->rows * width * sizeof(uint16_t);
-	uint32_t header[4] = { 0x4c445344u, layer, tensors->rows, width };
+	uint64_t bytes = (uint64_t)tensors->rows * req.width * sizeof(uint16_t);
+	uint32_t header[4] = { 0x4c445344u, req.layer, tensors->rows, req.width };
 	SparkStatus st = StageDumpOpen(stage);
-	uint32_t ok;
 	if ( st != SPARK_STATUS_OK || !stage->dump ) return st;
-	if ( rows.bytes < bytes || !tensors->host_positions )
+	if ( req.rows.bytes < bytes || !tensors->host_positions )
 		return SparkDeviceStageRefuse(stage, SPARK_STATUS_INVALID_ARGUMENT,
 			"a layer dump needs the step's rows and host positions");
-	if ( stage->dump_buffer.bytes < bytes )
-	{
+	if ( stage->dump_buffer.bytes < bytes ) {
 		if ( stage->dump_buffer.handle ) SparkDeviceFree(&stage->dump_buffer);
 		st = SparkDeviceAllocate(&stage->dump_buffer, SPARK_DEVICE_SPACE_SHARED_COHERENT, bytes, "device layer dump");
-		if ( st != SPARK_STATUS_OK )
-			return SparkDeviceStageRefuse(stage, st, "cannot allocate the layer dump buffer");
+		if ( st != SPARK_STATUS_OK ) return SparkDeviceStageRefuse(stage, st, "cannot allocate the layer dump buffer");
 	}
-	st = SparkDeviceCopy(queue, SparkTensorAt(&stage->dump_buffer, 0u, bytes).range, rows.range, bytes);
+	st = SparkDeviceCopy(queue, SparkTensorAt(&stage->dump_buffer, 0u, bytes).range, req.rows.range, bytes);
 	if ( st == SPARK_STATUS_OK ) st = SparkDeviceQueueWait(queue, SPARK_DEVICE_WAIT_FOREVER);
-	if ( st != SPARK_STATUS_OK )
-		return SparkDeviceStageRefuse(stage, st, "cannot read a layer back for the dump");
-	ok = fwrite(header, sizeof(header), 1u, (FILE *)stage->dump) == 1u &&
-		fwrite(tensors->host_positions, sizeof(uint32_t), tensors->rows, (FILE *)stage->dump) == tensors->rows;
-	ok = ok && fwrite(stage->dump_buffer.host, 1u, (size_t)bytes, (FILE *)stage->dump) == (size_t)bytes &&
-		fflush((FILE *)stage->dump) == 0;
+	if ( st != SPARK_STATUS_OK ) return SparkDeviceStageRefuse(stage, st, "cannot read a layer back for the dump");
+	FILE *fp = (FILE *)stage->dump;
+	uint32_t ok = fwrite(header, sizeof(header), 1u, fp) == 1u &&
+		fwrite(tensors->host_positions, sizeof(uint32_t), tensors->rows, fp) == tensors->rows;
+	ok = ok && fwrite(stage->dump_buffer.host, 1u, (size_t)bytes, fp) == (size_t)bytes && !fflush(fp);
 	return ok ? SPARK_STATUS_OK : SparkDeviceStageRefuse(stage, SPARK_STATUS_IO_ERROR, "cannot write the layer dump");
 }
 

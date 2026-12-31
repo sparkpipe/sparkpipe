@@ -3,15 +3,15 @@
 static uint64_t DraftdRuleKey(const SparkRowSampling *rule)
 {
 	uint32_t inv = 0u, nuc = 0u;
-	memcpy(&inv, &rule->inverse_temperature, 4u);
-	memcpy(&nuc, &rule->nucleus, 4u);
+	memcpy(&inv, &rule->inverse_temperature, sizeof(inv));
+	memcpy(&nuc, &rule->nucleus, sizeof(nuc));
 	return (rule->seed * 0x9e3779b97f4a7c15ULL) ^ ((uint64_t)inv << 32u) ^ nuc ^ ((uint64_t)rule->top_k << 17u);
 }
 
 static uint32_t DraftdStartsWith(const uint32_t *toks, uint32_t count, const uint32_t *pfx, uint32_t pfx_cnt)
 {
 	if ( !pfx_cnt ) return 1u;
-	return count >= pfx_cnt && toks && pfx && !memcmp(toks, pfx, 4ULL * pfx_cnt);
+	return count >= pfx_cnt && toks && pfx && !memcmp(toks, pfx, sizeof(*toks) * pfx_cnt);
 }
 
 static const DraftdStream *DraftdContinuation(const DraftdReplay *rep, uint64_t rule,
@@ -30,7 +30,7 @@ static const DraftdStream *DraftdContinuation(const DraftdReplay *rep, uint64_t 
 static void DraftdDropStream(DraftdReplay *rep, uint32_t idx)
 {
 	const uint32_t off = rep->streams[idx].offset, cnt = rep->streams[idx].count;
-	memmove(&rep->token_slab[off], &rep->token_slab[off + cnt], 4ULL * (rep->slab_used - off - cnt));
+	memmove(&rep->token_slab[off], &rep->token_slab[off + cnt], sizeof(*rep->token_slab) * (rep->slab_used - off - cnt));
 	rep->slab_used -= cnt;
 	for ( uint32_t cur = idx + 1u; cur < rep->count; ++cur ) rep->streams[cur].offset -= cnt;
 	memmove(&rep->streams[idx], &rep->streams[idx + 1u], (--rep->count - idx) * sizeof(*rep->streams));
@@ -43,8 +43,8 @@ static int32_t DraftdExtendStream(DraftdReplay *rep, uint32_t idx, const uint32_
 	if ( DraftdStartsWith(toks, st->count, committed, count) ) return 1;
 	if ( !DraftdStartsWith(committed, count, toks, st->count) ) return 0;
 	const uint32_t extra = count - st->count;
-	if ( idx + 1u == rep->count && rep->slab_used + extra <= DRAFTD_LANE_TOKEN_SLAB ) {
-		memcpy(&rep->token_slab[st->offset + st->count], committed + st->count, 4ULL * extra);
+	if ( idx + 1u == rep->count && extra <= rep->slab_capacity - rep->slab_used ) {
+		memcpy(&rep->token_slab[st->offset + st->count], committed + st->count, sizeof(*rep->token_slab) * extra);
 		st->count = count;
 		rep->slab_used += extra;
 		return 1;
@@ -56,16 +56,16 @@ static int32_t DraftdExtendStream(DraftdReplay *rep, uint32_t idx, const uint32_
 static SparkStatus DraftdLearn(DraftdReplay *rep, uint64_t rule, const uint32_t *committed, uint32_t count)
 {
 	if ( count && !committed ) SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
-	if ( count > DRAFTD_LANE_TOKEN_SLAB ) SPARK_FAIL(SPARK_STATUS_CAPACITY_EXCEEDED);
+	if ( !rep->token_slab || count > rep->slab_capacity ) return SPARK_STATUS_OK;
 	for ( uint32_t idx = 0u; idx < rep->count; ++idx ) {
 		if ( rep->streams[idx].rule != rule ) continue;
 		const int32_t ext = DraftdExtendStream(rep, idx, committed, count);
 		if ( ext > 0 ) return SPARK_STATUS_OK;
 		if ( ext < 0 ) break;
 	}
-	while ( rep->count && (rep->count >= rep->capacity || rep->slab_used + count > DRAFTD_LANE_TOKEN_SLAB) )
+	while ( rep->count && (rep->count >= rep->capacity || count > rep->slab_capacity - rep->slab_used) )
 		DraftdDropStream(rep, 0u);
-	if ( count ) memcpy(&rep->token_slab[rep->slab_used], committed, 4ULL * count);
+	if ( count ) memcpy(&rep->token_slab[rep->slab_used], committed, sizeof(*rep->token_slab) * count);
 	rep->streams[rep->count++] = (DraftdStream){rule, rep->slab_used, count};
 	rep->slab_used += count;
 	return SPARK_STATUS_OK;
@@ -285,7 +285,12 @@ static SparkStatus DraftdLaneOpen(const SparkJsonDocument *doc, int32_t object, 
 		fflush(stdout);
 		return SPARK_STATUS_OK;
 	}
-	if ( DraftdLanePortsOpen(lane) != SPARK_STATUS_OK ) SPARK_FAIL(SPARK_STATUS_IO_ERROR);
+	const SparkStatus src = draftd_replay_slab_alloc(&lane->replay, srv->max_committed_tokens);
+	if ( src != SPARK_STATUS_OK ) SPARK_FAIL(src);
+	if ( DraftdLanePortsOpen(lane) != SPARK_STATUS_OK ) {
+		draftd_replay_slab_free(&lane->replay);
+		SPARK_FAIL(SPARK_STATUS_IO_ERROR);
+	}
 	printf("DRAFTD-READY lane=%s draft=%u taps=%u drafter=%s\n",
 		lane->name, SparkDraftServerPort(lane->server), SparkTapStreamReaderPort(lane->taps), kind);
 	fflush(stdout);
