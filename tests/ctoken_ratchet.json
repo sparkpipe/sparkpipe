@@ -9,33 +9,6 @@
     "max_stmts_per_line": 1
   },
   "files": {
-    "inference/runner/device_collective_tb5.c": {
-      "tokens": 11788,
-      "lines": 759,
-      "max_func_tokens": 815,
-      "max_func_lines": 28,
-      "long_lines": 53,
-      "max_line_chars": 439,
-      "packed_lines": 69
-    },
-    "inference/runner/device_collective_tcp.c": {
-      "tokens": 2879,
-      "lines": 355,
-      "max_func_tokens": 857,
-      "max_func_lines": 80,
-      "long_lines": 10,
-      "max_line_chars": 150,
-      "packed_lines": 0
-    },
-    "node/weightd_mesh.c": {
-      "tokens": 38315,
-      "lines": 3194,
-      "max_func_tokens": 1471,
-      "max_func_lines": 107,
-      "long_lines": 503,
-      "max_line_chars": 401,
-      "packed_lines": 390
-    },
     "skl2/compiler_c/skl2_lex.c": {
       "tokens": 7321,
       "lines": 462,

@@ -20,6 +20,39 @@
 #include "sparkpipe/spark_sha256.h"
 
 #include "../node/weightd_mesh.c"
+#define SparkWeightdMeshShmSlabAlloc wm_shm_slab_alloc
+#define SparkWeightdMeshShmSlabFree wm_shm_slab_free
+#define SparkWeightdMeshDoorbellPoll wm_doorbell_poll
+#define SparkWeightdMeshDoorbellAt wm_doorbell_at
+#define SparkWeightdMeshTryWire wm_try_wire
+#define SparkWeightdMeshDrainCq wm_drain_cq
+#define SparkWeightdMeshHybridCtrlPtr wm_hybrid_ctrl_ptr
+#define SparkWeightdMeshReadPeerRecord wm_read_peer_record
+#define SparkWeightdMeshCellFailed wm_cell_failed
+#define SparkWeightdMeshDoorbellCell wm_doorbell_cell
+#define SparkWeightdMeshDoorbellShippable wm_doorbell_shippable
+#define SparkWeightdMeshDoorbellStable wm_doorbell_stable
+#define SparkWeightdMeshHasDoorbellWork wm_has_doorbell_work
+#define SparkWeightdMeshHasPending wm_has_pending
+#define SparkWeightdMeshHasWaitWork wm_has_wait_work
+#define SparkWeightdMeshHybridRefreshLocked wm_hybrid_refresh_locked
+#define SparkWeightdMeshHybridRevokeLocked wm_hybrid_revoke_locked
+#define SparkWeightdMeshLaneResetLocked wm_lane_reset_locked
+#define SparkWeightdMeshPeerIndexFromRank wm_peer_index_from_rank
+#define SparkWeightdMeshRebuildFastMaps wm_rebuild_fast_maps
+#define SparkWeightdMeshRepairAndReport wm_repair_and_report
+#define SparkWeightdMeshShmOffset wm_shm_offset
+#define SparkWeightdMeshSqRing wm_sq_ring
+#define SparkWeightdMeshTimingReport wm_timing_report
+#define SparkWeightdMeshWaitForActivity wm_wait_for_activity
+#define SparkWeightdMeshWaitRequestsPoll wm_wait_poll
+#define SparkWeightdMeshPostPeer(rec_, bnd_, pr_, sb_, off_, len_, rt_, log_, tg_) \
+    wm_post_peer_span(&(const WmPeerSpan){ (sb_), (off_), (len_), (rec_), (bnd_), (pr_), \
+        (log_)[(pr_) < weightd_mesh.local_rank ? (pr_) : (pr_) + 1u] }, (rt_), (tg_))
+#define SparkWeightdMeshPostSlot(bnd_, rnk_, sq_, sl_, by_, rt_, nw_) \
+    wm_post_slot(&(const WmSlotReq){ (sq_), (sl_), (by_), (nw_), (bnd_), (rnk_) }, (rt_))
+#define SparkWeightdMeshSqWrite(pr_, id_, sg_, la_, lk_, ln_, ro_, iw_) \
+    wm_sq_write(&(const WmSqOp){ (id_), (la_), (ro_), (pr_), (sg_), (lk_), (ln_) }, (iw_))
 
 uint64_t spark_stub_mlx5_wr_id(uint32_t qpn,uint32_t index)
 {
@@ -64,6 +97,7 @@ typedef struct TestMeshRecord
     uint32_t pair_recv_qpn[TEST_MESH_PEERS];
     uint32_t ports;
     uint32_t switched_pair;
+    uint8_t hmac[SPARK_SHA256_DIGEST_BYTES];
 } TestMeshRecord;
 
 _Static_assert(sizeof(TestMeshRecord) == sizeof(SparkWeightdMeshRecord),"the test record mirrors the daemon record");
@@ -198,14 +232,16 @@ static int test_write_fully(int fd, const void *buffer, size_t bytes)
 
 static int test_write_record_raw(const TestMeshRecord *record)
 {
+    TestMeshRecord sr = *record;
     char path[256];
-    int fd;
-    int result;
+    int fd, result;
+    (void)wm_sign_record((SparkWeightdMeshRecord *)&sr);
     test_record_path(record->rank,path,sizeof(path));
-    fd = open(path,O_WRONLY | O_CREAT | O_TRUNC,0644);
+    fd = open(path,O_WRONLY | O_CREAT | O_TRUNC,0600);
     if (fd < 0)
         return -1;
-    result = test_write_fully(fd,record,sizeof(*record));
+    (void)fchmod(fd,0600);
+    result = test_write_fully(fd,&sr,sizeof(sr));
     if (close(fd) != 0)
         result = -1;
     return result;
@@ -218,10 +254,12 @@ static int test_write_record(uint32_t rank, uint32_t generation)
     int fd;
     int result;
     test_fill_record(&record,rank,generation);
+    (void)wm_sign_record((SparkWeightdMeshRecord *)&record);
     test_record_path(rank,path,sizeof(path));
-    fd = open(path,O_WRONLY | O_CREAT | O_TRUNC,0644);
+    fd = open(path,O_WRONLY | O_CREAT | O_TRUNC,0600);
     if (fd < 0)
         return -1;
+    (void)fchmod(fd,0600);
     result = test_write_fully(fd,&record,sizeof(record));
     if (result == 0 && fsync(fd) != 0)
         result = -1;
@@ -358,9 +396,12 @@ static void test_ready_path(char *path, size_t path_bytes)
 
 static void test_clean_dir(void)
 {
+    (void)chmod(SPARK_WEIGHTD_MESH_DIR,0700);
     char path[256];
     uint32_t rank;
     test_ready_path(path,sizeof(path));
+    (void)unlink(path);
+    (void)snprintf(path,sizeof(path),"%s/.mesh.key",SPARK_WEIGHTD_MESH_DIR);
     (void)unlink(path);
     for (rank = 0u; rank < SPARK_WEIGHTD_MESH_RANKS_PER_BAND; rank++)
     {
@@ -379,8 +420,8 @@ static void test_sleep_ns(uint64_t ns)
 
 static uint64_t test_shipped(uint32_t band, uint32_t rank)
 {
-    return *(volatile uint64_t *)((uint8_t *)weightd_mesh.recv_buffer +
-        SPARK_WEIGHTD_MESH_SHIPPED_ENTRY(band,rank));
+    return __atomic_load_n((uint64_t *)((uint8_t *)weightd_mesh.recv_buffer +
+        SPARK_WEIGHTD_MESH_SHIPPED_ENTRY(band,rank)),__ATOMIC_ACQUIRE);
 }
 
 static SparkStatus test_post_route(uint32_t band, uint32_t rank,
@@ -631,13 +672,11 @@ static void test_half_slot_publish(uint32_t band, uint32_t rank, uint64_t seq, u
     route.fields.peer_mask = peers;
     route.fields.half = half;
     memset(slot + SPARK_WEIGHTD_MESH_HALF_OFFSET(half),(int)(seq & 0xffu),bytes);
-    *(volatile uint64_t *)(slot + SPARK_WEIGHTD_MESH_TAIL_OFFSET(half)) = seq;
-    entry[1] = bytes;
-    entry[2] = (uint64_t)rank * SPARK_WEIGHTD_MESH_SLOTS_PER_RANK + ((seq - 1u) & (SPARK_WEIGHTD_MESH_SLOTS_PER_RANK - 1u));
-    entry[3] = route.word;
-    __sync_synchronize();
-    entry[0] = seq;
-    __sync_synchronize();
+    __atomic_store_n((volatile uint64_t *)(slot + SPARK_WEIGHTD_MESH_TAIL_OFFSET(half)),seq,__ATOMIC_RELAXED);
+    __atomic_store_n(&entry[1],bytes,__ATOMIC_RELAXED);
+    __atomic_store_n(&entry[2],(uint64_t)rank * SPARK_WEIGHTD_MESH_SLOTS_PER_RANK + ((seq - 1u) & (SPARK_WEIGHTD_MESH_SLOTS_PER_RANK - 1u)),__ATOMIC_RELAXED);
+    __atomic_store_n(&entry[3],route.word,__ATOMIC_RELAXED);
+    __atomic_store_n(&entry[0],seq,__ATOMIC_RELEASE);
 }
 
 static void test_expect_half_chunks(uint32_t first, uint32_t last, uint32_t band, uint32_t local_rank,
@@ -2325,7 +2364,7 @@ static void test_mesh_lane_protocol(void)
                         "reversed job startup preserves coordinator lane across ranks");
                     out = SPARK_WEIGHTD_LANE_NONE;
                     CHECK(SparkWeightdClientLaneAcquire(clients[rank][ordered],
-                        lanes[count],0,&out,timeout) == SPARK_STATUS_DUPLICATE &&
+                        lanes[count < 4u ? count : ((ordered + 1u) & 3u)],0,&out,timeout) == SPARK_STATUS_DUPLICATE &&
                         out == SPARK_WEIGHTD_LANE_NONE,
                         "duplicate acquisition cannot reserve a second lane");
                 }
@@ -2810,7 +2849,7 @@ static void test_mesh_second_rail(uint32_t local_rank)
     test_record_ports = 3u;
     test_record_switched = 1u;
     test_clean_dir();
-    (void)mkdir(SPARK_WEIGHTD_MESH_DIR,0755);
+    (void)mkdir(SPARK_WEIGHTD_MESH_DIR,0700);
     for (rank = 0u; rank < SPARK_WEIGHTD_MESH_RANKS_PER_BAND; rank++)
         if (rank != local_rank && rank != partner)
             CHECK(test_write_record(rank,9u) == 0,"second rail case writes peer records");
@@ -2901,7 +2940,7 @@ static void test_mesh_ports(uint32_t local_rank)
     SparkStatus result;
     test_rank_mask = 0xffffu;
     SparkWeightdMeshUseSecondRail();
-    (void)mkdir(SPARK_WEIGHTD_MESH_DIR,0755);
+    (void)mkdir(SPARK_WEIGHTD_MESH_DIR,0700);
     (void)snprintf(log_path,sizeof(log_path),"%s/capture-ports.log",SPARK_WEIGHTD_MESH_DIR);
     weightd_mesh_port_grace_ns = UINT64_C(300000000);
 
@@ -3034,7 +3073,7 @@ static void test_mesh_pair_link(uint32_t local_rank)
     test_rank_mask = 0xffffu;
     test_record_ports = 3u;
     test_clean_dir();
-    (void)mkdir(SPARK_WEIGHTD_MESH_DIR,0755);
+    (void)mkdir(SPARK_WEIGHTD_MESH_DIR,0700);
     for (rank = 0u; rank < SPARK_WEIGHTD_MESH_RANKS_PER_BAND; rank++)
         if (rank != local_rank)
             CHECK(test_write_record(rank,9u) == 0,"pair case writes peer records");
@@ -3256,8 +3295,6 @@ static void test_mesh_status_surface(uint32_t local_rank)
     test_ready_path(path,sizeof(path));
     SparkWeightdMeshTryWire();
     CHECK(stat(path,&st) == 0,"status: the marker exists before stop");
-    SparkWeightdMeshStop();
-    CHECK(stat(path,&st) != 0 && SparkWeightdMeshReady() == 1u,"status: stop removes the daemon's own marker and leaves readiness alone");
     {
         int fd = open(path,O_WRONLY | O_CREAT | O_TRUNC,0644);
         const char *foreign = "weightd-ready v1 pid=1 boot_ns=1 rank=0 rank_mask=0xffff\n";
@@ -3265,11 +3302,25 @@ static void test_mesh_status_surface(uint32_t local_rank)
         if ( fd >= 0 )
             (void)close(fd);
     }
-    SparkWeightdMeshStop();
-    CHECK(stat(path,&st) == 0,"status: stop leaves a marker it did not write");
+    CHECK(wm_ready_marker_remove(1u) == 0u && stat(path,&st) == 0,"status: owned-marker removal leaves a marker it did not write");
     weightd_mesh.artifact_check_ns = 0u;
     SparkWeightdMeshPoll();
     CHECK(test_ready_text(text,sizeof(text)) == 0 && strcmp(text,expected) == 0,"status: the self-heal replaces a foreign marker with its own");
+    SparkWeightdMeshStop();
+    test_status(&status);
+    CHECK(stat(path,&st) != 0 && SparkWeightdMeshReady() == 0u && SparkWeightdMeshBufferFd() == -1 &&
+        status.mesh_state == SPARK_WEIGHTD_MESH_STATE_DISABLED,
+        "status: stop removes the daemon's own marker, clears readiness, and disables mesh status");
+    {
+        int fd = open(path,O_WRONLY | O_CREAT | O_TRUNC,0644);
+        const char *foreign = "weightd-ready v1 pid=1 boot_ns=1 rank=0 rank_mask=0xffff\n";
+        CHECK(fd >= 0 && test_write_fully(fd,foreign,strlen(foreign)) == 0,"status: a foreign marker is planted after stop");
+        if ( fd >= 0 )
+            (void)close(fd);
+    }
+    SparkWeightdMeshStop();
+    CHECK(stat(path,&st) == 0,"status: idempotent second stop leaves a marker it did not write");
+    (void)unlink(path);
 }
 
 static void test_mesh_record_addresses(uint32_t local_rank)
@@ -3800,17 +3851,7 @@ static uint32_t test_hybrid_write_wqe(SparkWeightdMeshHybridCtrl *ctrl,uint32_t 
             d->lkey = is_peer != 0u ? hp->staging_lkey_be : hp->recv_lkey_be;
             d->addr = htobe64(local_iova);
         }
-        {
-            uint32_t copy_bytes = num_bb * 64u,start_off = sq_idx * 64u;
-            if ( start_off + copy_bytes <= sq_bytes )
-                memcpy(q->buffer + start_off,sq + start_off,copy_bytes);
-            else
-            {
-                uint32_t first = sq_bytes - start_off;
-                memcpy(q->buffer + start_off,sq + start_off,first);
-                memcpy(q->buffer,sq,copy_bytes - first);
-            }
-        }
+
         next_pi = pi + num_bb;
         ctrl->gpu_pi[i] = next_pi;
         ctrl->gpu_wrs[i]++;
@@ -4241,8 +4282,8 @@ static void test_tp16_20us_phase3_hybrid(uint32_t local_rank)
         const SparkWeightdMeshHybridPeer *hp0 = &ctrl->peers[0];
         SparkWeightdMeshSendQueue *q0 = &weightd_mesh.send_queues[hp0->peer];
         uint32_t bad_idx = q0->produced & q0->mask;
-        CHECK(weightd_mesh.hybrid_verify == 0u,
-            "tp16-20us phase3: hybrid_verify defaults to 0 for zero-C2C-readback critical path");
+        CHECK(weightd_mesh.hybrid_verify == 1u,
+            "tp16-20us phase3: hybrid_verify defaults to 1 for private-SQ WQE validation");
         {
             SparkWeightdMeshHybridTrigger *bad_trig = &ctrl->trigger[bad_seq & 1u];
             bad_trig->meta = SparkWeightdMeshHybridMetaPack(peer_mask,3u,2u,weightd_mesh.hybrid_grant_gen);
@@ -4258,7 +4299,7 @@ static void test_tp16_20us_phase3_hybrid(uint32_t local_rank)
         weightd_mesh.hybrid_verify = 1u;
         CHECK(test_hybrid_write_wqe(ctrl,band,bad_slot,bad_seq,bad_tag,peer_mask,640u,1u,1u,0u,UINT64_C(0x7300000000000000)) == 1u,
             "tp16-20us phase3: stage hybrid WQE before corrupting SQ header");
-        memset(q0->buffer + (size_t)bad_idx * 64u,0,8u);
+        memset(weightd_mesh.hybrid_shm.base + hp0->sq_shm_off + (size_t)bad_idx * 64u,0,8u);
         first = spark_stub_ibv_posted_count();
         SparkWeightdMeshDoorbellPoll();
         CHECK(spark_stub_ibv_posted_count() == first &&
@@ -4279,13 +4320,12 @@ static void test_tp16_20us_phase3_hybrid(uint32_t local_rank)
         bad_idx = q0->produced & q0->mask;
         CHECK(test_hybrid_write_wqe(ctrl,band,bad_slot,bad_seq,bad_tag,peer_mask,4096u,0u,0u,0u,0u) == 1u,
             "tp16-20us phase3: stage hybrid DMA WQE before corrupting remote address");
-        memset(q0->buffer + (size_t)bad_idx * 64u + 16u,0xaa,8u);
+        memset(weightd_mesh.hybrid_shm.base + hp0->sq_shm_off + (size_t)bad_idx * 64u + 16u,0xaa,8u);
         first = spark_stub_ibv_posted_count();
         SparkWeightdMeshDoorbellPoll();
         CHECK(spark_stub_ibv_posted_count() == first &&
               SparkWeightdMeshCellFailed(band * SPARK_WEIGHTD_MESH_RANKS_PER_BAND + local_rank) != 0u,
             "tp16-20us phase3: hybrid ring rejects corrupted DMA WQE raddr without ringing QP doorbells");
-        weightd_mesh.hybrid_verify = 0u;
         pthread_mutex_lock(&SparkWeightdMeshWireLock);
         SparkWeightdMeshHybridRevokeLocked();
         SparkWeightdMeshLaneResetLocked(0u);
@@ -4313,7 +4353,7 @@ static void test_tp16_20us_fallback(uint32_t local_rank)
     uint32_t peer,ok;
     test_rank_mask = 0xffffu;
     test_clean_dir();
-    (void)mkdir(SPARK_WEIGHTD_MESH_DIR,0755);
+    (void)mkdir(SPARK_WEIGHTD_MESH_DIR,0700);
     spark_stub_ibv_set_td_fail(1u);
     spark_stub_ibv_set_max_inline(256u);
     CHECK(SparkWeightdMeshInit(local_rank,TEST_MESH_INTERFACE,3u,SPARK_WEIGHTD_MESH_DIR,test_rank_mask,0,0u,0u) == SPARK_STATUS_BUSY,
@@ -4331,6 +4371,229 @@ static void test_tp16_20us_fallback(uint32_t local_rank)
           weightd_mesh.hybrid_shm.base == 0 && weightd_mesh.hybrid_active == 0u,
         "tp16-20us phase3 fallback: SPARK_WEIGHTD_MESH_HYBRID=0 cleanly disables SHM slab and hybrid mode");
     (void)unsetenv("SPARK_WEIGHTD_MESH_HYBRID");
+    test_clean_dir();
+    (void)rmdir(SPARK_WEIGHTD_MESH_DIR);
+}
+
+
+typedef struct Sp3251StressCtx {
+    _Atomic uint32_t stop;
+} Sp3251StressCtx;
+
+static void *test_sp3251_status_worker(void *arg)
+{
+    Sp3251StressCtx *ctx = (Sp3251StressCtx *)arg;
+    SparkWeightdIpcMeshStatusResult st;
+    for (uint32_t i = 0u; i < 120u && !atomic_load(&ctx->stop); i++) {
+        (void)SparkWeightdMeshStatusFill(&st);
+        (void)SparkWeightdMeshReady();
+        int bfd = SparkWeightdMeshBufferFd(), sfd = SparkWeightdMeshStagingFd();
+        if (bfd >= 0) close(bfd);
+        if (sfd >= 0) close(sfd);
+    }
+    return 0;
+}
+
+static void *test_sp3251_doorbell_worker(void *arg)
+{
+    Sp3251StressCtx *ctx = (Sp3251StressCtx *)arg;
+    for (uint32_t i = 0u; i < 120u && !atomic_load(&ctx->stop); i++) {
+        SparkWeightdMeshDoorbellPoll();
+        (void)SparkWeightdMeshHasPending();
+        (void)SparkWeightdMeshHasWaitWork();
+    }
+    return 0;
+}
+
+static void test_sp3251_remediation(uint32_t local_rank)
+{
+    struct stat st;
+    char own_p[256], p1[256], sym_t[256];
+    SparkWeightdMeshRecord rec;
+    uint32_t lr = 0u, pr = 1u;
+    (void)local_rank;
+
+    test_rank_mask = 0xfu;
+    test_clean_dir();
+    (void)mkdir(SPARK_WEIGHTD_MESH_DIR, 0700);
+    CHECK(SparkWeightdMeshInit(lr, TEST_MESH_INTERFACE, 3u, SPARK_WEIGHTD_MESH_DIR, test_rank_mask, 0, 0u, 0u) == SPARK_STATUS_BUSY,
+        "SP3251: rank 0 init succeeds for MD-01..06 verification");
+    test_record_path(lr, own_p, sizeof(own_p));
+    CHECK(stat(own_p, &st) == 0 && (st.st_mode & 0777) == 0600,
+        "SP3251 MD-05: own published .rec file enforces 0600 permissions");
+    CHECK(weightd_mesh.hybrid_shm.fd >= 0 && fstat(weightd_mesh.hybrid_shm.fd, &st) == 0 && (st.st_mode & 0777) == 0600,
+        "SP3251 MD-05: hybrid SHM slab fd enforces 0600 permissions");
+
+    CHECK(test_write_record(pr, 1u) == 0 && SparkWeightdMeshReadPeerRecord(pr, &rec) == SPARK_STATUS_OK,
+        "SP3251 MD-01: valid HMAC-signed 0600 peer .rec accepted");
+    test_record_path(pr, p1, sizeof(p1));
+    {
+        int tfd = open(p1, O_RDWR);
+        uint8_t b = 0u;
+        CHECK(tfd >= 0 && pread(tfd, &b, 1u, (off_t)offsetof(SparkWeightdMeshRecord, hmac)) == 1,
+            "SP3251 MD-01: read peer HMAC byte");
+        b ^= 0x01u;
+        CHECK(pwrite(tfd, &b, 1u, (off_t)offsetof(SparkWeightdMeshRecord, hmac)) == 1,
+            "SP3251 MD-01: flip 1 bit in peer HMAC");
+        close(tfd);
+        CHECK(SparkWeightdMeshReadPeerRecord(pr, &rec) == SPARK_STATUS_INVALID_ARGUMENT,
+            "SP3251 MD-01: 1-bit tampered peer .rec HMAC rejected");
+    }
+    CHECK(test_write_record(pr, 1u) == 0 && chmod(p1, 0644) == 0 &&
+          SparkWeightdMeshReadPeerRecord(pr, &rec) == SPARK_STATUS_INVALID_ARGUMENT,
+        "SP3251 MD-05: group/world-readable 0644 peer .rec rejected");
+    (void)snprintf(sym_t, sizeof(sym_t), "%s/sp3251-target.rec", SPARK_WEIGHTD_MESH_DIR);
+    CHECK(chmod(p1, 0600) == 0 && rename(p1, sym_t) == 0 && symlink(sym_t, p1) == 0 &&
+          SparkWeightdMeshReadPeerRecord(pr, &rec) == SPARK_STATUS_INVALID_ARGUMENT,
+        "SP3251 MD-05: symlinked peer .rec rejected via O_NOFOLLOW");
+    (void)unlink(p1);
+    (void)unlink(sym_t);
+
+    for (uint32_t r = 1u; r < 4u; r++)
+        CHECK(test_write_record(r, 1u) == 0, "SP3251: publish peer record");
+    SparkWeightdMeshTryWire();
+    CHECK(SparkWeightdMeshReady() == 1u, "SP3251: 4-rank mesh wired");
+
+    {
+        SparkWeightdMeshTopology topo = test_identity_topology(4u, 0u);
+        void *sq_ptrs[3] = {0}, *dbr_ptrs[3] = {0};
+        SparkWeightdMeshHybridCtrl *ctrl = SparkWeightdMeshHybridCtrlPtr();
+        CHECK(SparkWeightdMeshLaneConfigure(0u, &topo) == SPARK_STATUS_OK, "SP3251: configure lane 0");
+        for (uint32_t p2 = 0u; p2 < 3u; p2++) {
+            dbr_ptrs[p2] = SparkWeightdMeshShmSlabAlloc(&weightd_mesh.hybrid_shm, 8u, 8u);
+            sq_ptrs[p2] = SparkWeightdMeshShmSlabAlloc(&weightd_mesh.hybrid_shm, 65536u, 4096u);
+            weightd_mesh.send_queues[p2].dbrec_shm_off = SparkWeightdMeshShmOffset(dbr_ptrs[p2], 8u);
+            weightd_mesh.send_queues[p2].sq_shm_off = SparkWeightdMeshShmOffset(sq_ptrs[p2], 65536u);
+        }
+        CHECK(SparkWeightdMeshSetActivity(0u, 1u) == SPARK_STATUS_OK && weightd_mesh.hybrid_active == 1u && ctrl != 0,
+            "SP3251: hybrid mode granted on lane 0");
+
+        ctrl->owner_rank = 999999u;
+        ctrl->owner_band = 999999u;
+        ctrl->owner_lane = 999999u;
+        SparkWeightdMeshDoorbellPoll();
+        (void)SparkWeightdMeshHasDoorbellWork();
+        (void)SparkWeightdMeshDoorbellShippable(0u);
+        SparkWeightdMeshPoll();
+        CHECK(SparkWeightdMeshReady() == 1u,
+            "SP3251 MD-02: untrusted ctrl->owner_rank=999999u in MAP_SHARED safely ignored without OOB");
+        ctrl->owner_rank = 0u;
+        ctrl->owner_band = 0u;
+        ctrl->owner_lane = 0u;
+
+        {
+            uint8_t ka[128] = {0}, kb[128] = {0}, fake[32];
+            size_t kla = 0u, klb = 0u;
+            char kp[272], kt[304];
+            memset(fake, 0x7au, sizeof(fake));
+            (void)snprintf(kp, sizeof(kp), "%s/.mesh.key", SPARK_WEIGHTD_MESH_DIR);
+            (void)snprintf(kt, sizeof(kt), "%s.tmp.race", kp);
+            CHECK(wm_resolve_dir_key(ka, &kla) == 0 && kla == 32u,
+                "SP3251-R4: resolve initial 32-byte .mesh.key");
+            CHECK(wm_write_atomic_0600(kt, kp, fake, sizeof(fake), 2u) == EEXIST &&
+                  wm_resolve_dir_key(kb, &klb) == 0 && memcmp(ka, kb, 32u) == 0,
+                "SP3251-R4: link-based publish preserves winning .mesh.key on EEXIST without overwrite");
+        }
+        {
+            uint32_t first4 = spark_stub_ibv_posted_count();
+            CHECK(test_hybrid_write_wqe(ctrl, 0u, 0u, 1u, 1u, 0xeu, 4u, 1u, 0u, 0u, UINT64_C(0x4400000000000000)) == 1u,
+                "SP3251-R3: stage 4-byte inline hybrid WQE (ds=3, MLX5_INLINE_SEG)");
+            SparkWeightdMeshDoorbellPoll();
+            CHECK(spark_stub_ibv_posted_count() == first4 + 3u && weightd_mesh.issued[0] == 1u &&
+                  SparkWeightdMeshCellFailed(0u) == 0u,
+                "SP3251-R3: 4-byte inline hybrid WQE (ds=3) accepted and rung across all 3 peers");
+            test_complete_range(first4, spark_stub_ibv_posted_count());
+
+            SP_AS(&SparkWeightdMeshDoorbellAt(0u, 0u)[0], 2u);
+            CHECK(test_hybrid_write_wqe(ctrl, 0u, 1u, 3u, 3u, 0xeu, 4u, 1u, 0u, 0u, UINT64_C(0x4500000000000000)) == 1u,
+                "SP3251-R3: stage deferred 4-byte inline hybrid WQE behind CPU doorbell");
+            pthread_mutex_lock(&SparkWeightdMeshWireLock);
+            SparkWeightdMeshHybridRevokeLocked();
+            SP_AS(&SparkWeightdMeshDoorbellAt(0u, 0u)[0], 0u);
+            CHECK(weightd_mesh.hybrid_deferred_count == 1u && weightd_mesh.hybrid_deferred[0].is_inline == 1u &&
+                  weightd_mesh.hybrid_deferred[0].bytes == 4u && weightd_mesh.hybrid_quarantined == 0u,
+                "SP3251-R3: deferred 4-byte inline hybrid WQE captured with is_inline=1 via MLX5_INLINE_SEG");
+            weightd_mesh.hybrid_deferred_count = 0u;
+            SparkWeightdMeshHybridRefreshLocked(0u);
+            pthread_mutex_unlock(&SparkWeightdMeshWireLock);
+        }
+
+        CHECK(SPARK_WEIGHTD_MESH_HYBRID_DEFERRED_CAP == 8u,
+            "SP3251 MD-03: hybrid deferred capacity expanded from 2 to 8");
+        pthread_mutex_lock(&SparkWeightdMeshWireLock);
+        SparkWeightdMeshHybridRevokeLocked();
+        weightd_mesh.issued[0] = 0u;
+        weightd_mesh.hybrid_deferred_count = 4u;
+        for (uint32_t d = 0u; d < 4u; d++) {
+            SparkWeightdMeshHybridDeferred *df = &weightd_mesh.hybrid_deferred[d];
+            memset(df, 0, sizeof(*df));
+            df->seq = (uint64_t)(d + 1u);
+            df->slot = (uint64_t)(d & 3u);
+            df->bytes = 64u;
+            df->lane = 0u;
+            df->band = 0u;
+            df->rank = 0u;
+            df->peer_mask = 0xeu;
+            df->is_inline = 1u;
+            for (uint32_t p2 = 0u; p2 < 3u; p2++)
+                memset(df->inline_data[p2], (int)(0x41u + d), 72u);
+        }
+        {
+            uint32_t first = spark_stub_ibv_posted_count();
+            uint32_t drained = wm_hybrid_drain_deferred(SparkMonotonicNs());
+            pthread_mutex_unlock(&SparkWeightdMeshWireLock);
+            test_complete_range(first, spark_stub_ibv_posted_count());
+            pthread_mutex_lock(&SparkWeightdMeshWireLock);
+            if (weightd_mesh.hybrid_deferred_count) {
+                first = spark_stub_ibv_posted_count();
+                drained += wm_hybrid_drain_deferred(SparkMonotonicNs());
+                pthread_mutex_unlock(&SparkWeightdMeshWireLock);
+                test_complete_range(first, spark_stub_ibv_posted_count());
+                pthread_mutex_lock(&SparkWeightdMeshWireLock);
+            }
+            CHECK(drained == 4u && weightd_mesh.hybrid_deferred_count == 0u && weightd_mesh.issued[0] == 4u,
+                "SP3251 MD-03: >2 (4) deferred hybrid triggers drained in strict FIFO order");
+        }
+
+        SparkWeightdMeshHybridRefreshLocked(0u);
+        CHECK(weightd_mesh.hybrid_active == 1u, "SP3251 MD-03: hybrid refreshed after 4-entry FIFO drain");
+        SP_AS(&SparkWeightdMeshDoorbellAt(0u, 0u)[0], 5u);
+        pthread_mutex_unlock(&SparkWeightdMeshWireLock);
+        CHECK(test_hybrid_write_wqe(ctrl, 0u, 0u, 6u, 6u, 0xeu, 64u, 1u, 0u, 0u, UINT64_C(0x5500000000000000)) == 1u,
+            "SP3251 MD-03: stage uncaptured trigger while deferred queue is full");
+        pthread_mutex_lock(&SparkWeightdMeshWireLock);
+        weightd_mesh.hybrid_deferred_count = SPARK_WEIGHTD_MESH_HYBRID_DEFERRED_CAP;
+        SparkWeightdMeshHybridRevokeLocked();
+        SP_AS(&SparkWeightdMeshDoorbellAt(0u, 0u)[0], 0u);
+        pthread_mutex_unlock(&SparkWeightdMeshWireLock);
+        CHECK(weightd_mesh.hybrid_quarantined != 0u && SparkWeightdMeshReady() == 0u,
+            "SP3251 MD-03: deferred queue overflow fails closed into lane quarantine");
+    }
+
+    SparkWeightdMeshStop();
+    test_clean_dir();
+    (void)mkdir(SPARK_WEIGHTD_MESH_DIR, 0700);
+    CHECK(SparkWeightdMeshInit(0u, TEST_MESH_INTERFACE, 3u, SPARK_WEIGHTD_MESH_DIR, 0xfu, 0, 0u, 0u) == SPARK_STATUS_BUSY,
+        "SP3251 MD-06: re-init mesh for concurrent TSan stress");
+    for (uint32_t r = 1u; r < 4u; r++)
+        CHECK(test_write_record(r, 2u) == 0, "SP3251 MD-06: publish peer record");
+    SparkWeightdMeshTryWire();
+    CHECK(SparkWeightdMeshReady() == 1u, "SP3251 MD-06: mesh ready for TSan stress");
+    {
+        Sp3251StressCtx sctx = {0};
+        pthread_t ta, tb;
+        CHECK(pthread_create(&ta, 0, test_sp3251_status_worker, &sctx) == 0 &&
+              pthread_create(&tb, 0, test_sp3251_doorbell_worker, &sctx) == 0,
+            "SP3251 MD-06: spawn concurrent status and doorbell poll threads");
+        for (uint32_t i = 0u; i < 80u; i++) {
+            SparkWeightdMeshPoll();
+            (void)SP_AL(&SparkWeightdMeshDoorbellAt(0u, 0u)[0]);
+        }
+        atomic_store(&sctx.stop, 1u);
+        (void)pthread_join(ta, 0);
+        (void)pthread_join(tb, 0);
+    }
+    SparkWeightdMeshStop();
     test_clean_dir();
     (void)rmdir(SPARK_WEIGHTD_MESH_DIR);
 }
@@ -4369,7 +4632,8 @@ int main(void)
     }
     local_rank = 7u; /* explicit: the rank now comes from --mesh-rank */
     test_clean_dir();
-    if (mkdir(SPARK_WEIGHTD_MESH_DIR,0755) != 0 && errno != EEXIST)
+    (void)chmod(SPARK_WEIGHTD_MESH_DIR,0700);
+    if (mkdir(SPARK_WEIGHTD_MESH_DIR,0700) != 0 && errno != EEXIST)
     {
         fprintf(stderr,"SETUP FAIL test_weightd_mesh_mock: cannot create %s errno=%d\n",
             SPARK_WEIGHTD_MESH_DIR,errno);
@@ -4550,7 +4814,8 @@ int main(void)
         char dir2[256];
         uint64_t dir1_boot = own_record.boot_ns;
         (void)snprintf(dir2,sizeof(dir2),"%s-second",SPARK_WEIGHTD_MESH_DIR);
-        (void)mkdir(dir2,0755);
+        (void)mkdir(dir2,0700);
+        (void)chmod(dir2,0700);
         status = SparkWeightdMeshInit(local_rank,TEST_MESH_INTERFACE,3u,dir2,test_rank_mask,0,0u,0u);
         CHECK(status == SPARK_STATUS_BUSY,"case6 second init publishes");
         {
@@ -4566,6 +4831,8 @@ int main(void)
                 "case6 original record not clobbered by the second instance");
         }
         CHECK(unlink(path) == 0,"case6 remove second instance record");
+        (void)snprintf(path,sizeof(path),"%s/.mesh.key",dir2);
+        (void)unlink(path);
         CHECK(rmdir(dir2) == 0,"case6 remove second instance directory");
     }
 
@@ -4637,6 +4904,7 @@ int main(void)
     test_mesh_second_rail(local_rank);
     test_mesh_ports(local_rank);
     test_tp16_20us_fallback(local_rank);
+    test_sp3251_remediation(local_rank);
     fprintf(stderr,"%s: %u checks, %u failures\n",
         "test_weightd_mesh_mock",test_checks,test_failures);
     return test_failures != 0u ? 1 : 0;
