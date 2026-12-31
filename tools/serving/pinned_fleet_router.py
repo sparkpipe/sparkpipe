@@ -163,7 +163,7 @@ class PoolState:
         self._mtime_ns = -1
         self.fleet = "dynamic"
         self.default_model = ""
-        self.models: Dict[str, Dict[str, Any]] = {}
+        self.models = {}
         self.alias_map: Dict[str, str] = {}
         self.upstream_fleet: Dict[str, str] = {}
         self.last_resident_fleet: Dict[str, str] = {}
@@ -172,15 +172,15 @@ class PoolState:
         self._rr = itertools.count()
         self.reload_if_needed()
 
-    def reload_if_needed(self) -> None:
+    def reload_if_needed(self):
         st = self.config_path.stat()
         if st.st_mtime_ns == self._mtime_ns:
             return
         raw = json.loads(self.config_path.read_text(encoding="utf-8"))
         fleet = str(raw.get("fleet") or "dynamic")
-        models: Dict[str, Dict[str, Any]] = {}
-        aliases: Dict[str, str] = {}
-        ufleet: Dict[str, str] = {}
+        models = {}
+        aliases = {}
+        ufleet = {}
         backends = raw.get("backends")
         routes = raw.get("routes")
         if isinstance(routes, dict) and isinstance(backends, dict):
@@ -188,7 +188,7 @@ class PoolState:
                 mid = str(mid_raw).strip()
                 if not mid or not isinstance(route, dict):
                     continue
-                ups: List[str] = []
+                ups = []
                 for bn in route.get("backends") or []:
                     bi = backends.get(bn)
                     if isinstance(bi, dict) and bi.get("url"):
@@ -228,24 +228,24 @@ class PoolState:
                     if u in self.upstream_fleet:
                         self.last_resident_fleet.setdefault(mid, self.upstream_fleet[u])
 
-    def record_fleet_residency(self, model_id: str, fleet_id: str) -> None:
+    def record_fleet_residency(self, model_id, fleet_id):
         if model_id and fleet_id and fleet_id != "dynamic":
             with self.lock:
                 self.last_resident_fleet[model_id] = fleet_id
 
-    def select_reload_fleet(self, model_id: str, candidate_fleets: List[Dict[str, Any]]) -> Optional[str]:
+    def select_reload_fleet(self, model_id, candidate_fleets):
         with self.lock:
             canon = self.alias_map.get(model_id) or self.alias_map.get(model_id.lower()) or model_id
             return select_fleet_for_reload(canon, candidate_fleets, dict(self.last_resident_fleet), self.models.get(canon))
 
-    def probe_once(self) -> None:
+    def probe_once(self):
         try:
             self.reload_if_needed()
         except Exception:
             pass
         with self.lock:
             urls = sorted({u for m in self.models.values() for u in m["upstreams"]})
-        updates: Dict[str, Tuple[bool, int]] = {}
+        updates = {}
         for u in urls:
             try:
                 conn, pfx = _open_upstream(u, timeout=2.5)
@@ -267,16 +267,16 @@ class PoolState:
                     if self.health.get(u, (False, 0))[0] and u in self.upstream_fleet:
                         self.last_resident_fleet[mid] = self.upstream_fleet[u]
 
-    def run_prober(self) -> None:
+    def run_prober(self):
         self.probe_once()
         while True:
             time.sleep(self.health_interval)
             self.probe_once()
 
-    def _up_count(self, spec: Dict[str, Any]) -> int:
+    def _up_count(self, spec):
         return sum(1 for u in spec["upstreams"] if self.health.get(u, (True, 0))[0])
 
-    def resolve(self, requested: Optional[str]) -> Optional[Dict[str, Any]]:
+    def resolve(self, requested):
         self.reload_if_needed()
         with self.lock:
             name = (requested or "").strip()
@@ -291,11 +291,11 @@ class PoolState:
             canon = self.alias_map.get(name) or self.alias_map.get(name.lower())
             return dict(self.models[canon]) if canon and canon in self.models else None
 
-    def resident_ids(self) -> List[str]:
+    def resident_ids(self):
         with self.lock:
             return [mid for mid, s in self.models.items() if self._up_count(s) > 0]
 
-    def ordered_upstreams(self, spec: Dict[str, Any]) -> List[str]:
+    def ordered_upstreams(self, spec):
         with self.lock:
             pref = None if spec.get("global_kv_enabled") else self.last_resident_fleet.get(spec["id"])
             up_list, down_list = [], []
@@ -306,7 +306,7 @@ class PoolState:
             up_list.sort()
             return [u for *_, u in up_list] or [u for *_, u in down_list]
 
-    def health_summary(self) -> Dict[str, Any]:
+    def health_summary(self):
         self.reload_if_needed()
         with self.lock:
             out = {}
@@ -323,7 +323,7 @@ class PoolState:
                 }
             return {"ok": any_up, "fleet": self.fleet, "routing_mode": "dynamic_logical_discovery", "models": out}
 
-    def models_list(self) -> Dict[str, Any]:
+    def models_list(self):
         self.reload_if_needed()
         ts = int(time.time())
         with self.lock:
@@ -355,19 +355,19 @@ class ThreadedHTTPServer(socketserver.ThreadingMixIn, http.server.HTTPServer):
     daemon_threads = True
 
 
-def _strip_client_header(name: str) -> bool:
+def _strip_client_header(name):
     low = name.lower()
     return low in HOP_HEADERS or low.startswith("x-sparkpipe-")
 
 
-def make_handler(pool: PoolState):
+def make_handler(pool):
     class RouterHandler(http.server.BaseHTTPRequestHandler):
         protocol_version = "HTTP/1.1"
 
-        def log_message(self, fmt: str, *args: Any) -> None:
+        def log_message(self, fmt, *args):
             pass
 
-        def _send_json(self, status: int, payload: Dict[str, Any]) -> None:
+        def _send_json(self, status, payload):
             raw = json.dumps(payload, separators=(",", ":")).encode("utf-8")
             self.send_response(status)
             self.send_header("Content-Type", "application/json")
@@ -377,7 +377,7 @@ def make_handler(pool: PoolState):
             self.wfile.write(raw)
             self.close_connection = True
 
-        def _authorized(self, path: str) -> bool:
+        def _authorized(self, path):
             if path in ("/health", "/api/hello"):
                 return True
             if pool.bearer_token is None:
@@ -387,7 +387,7 @@ def make_handler(pool: PoolState):
             cand = auth[7:].strip() if auth.startswith("Bearer ") else (self.headers.get("X-Api-Key") or "").strip()
             return bool(cand) and hmac.compare_digest(cand.encode("utf-8"), pool.bearer_token.encode("utf-8"))
 
-        def _forward_resp_headers(self, resp: http.client.HTTPResponse, model_id: str, fleet_id: str, clen: Optional[int]) -> None:
+        def _forward_resp_headers(self, resp, model_id, fleet_id, clen):
             self.send_response(resp.status, resp.reason)
             for rk, rv in resp.getheaders():
                 rl = rk.lower()
@@ -400,7 +400,7 @@ def make_handler(pool: PoolState):
                 self.send_header("Content-Length", str(clen))
             self.end_headers()
 
-        def do_GET(self) -> None:
+        def do_GET(self):
             path = urllib.parse.urlsplit(self.path).path
             if not self._authorized(path):
                 return self._send_json(401, {"error": {"code": "invalid_api_key", "message": "authentication required"}})
@@ -413,7 +413,7 @@ def make_handler(pool: PoolState):
                 return self._send_json(200, pool.models_list())
             return self._send_json(404, {"error": {"code": "not_found", "message": f"Not found: {path}"}})
 
-        def do_HEAD(self) -> None:
+        def do_HEAD(self):
             path = urllib.parse.urlsplit(self.path).path
             status = 401 if not self._authorized(path) else (200 if path in ("/health", "/api/hello", "/v1/models") else 404)
             self.send_response(status)
@@ -422,7 +422,7 @@ def make_handler(pool: PoolState):
             self.end_headers()
             self.close_connection = True
 
-        def do_POST(self) -> None:
+        def do_POST(self):
             parts = urllib.parse.urlsplit(self.path)
             path = parts.path
             if not self._authorized(path):
@@ -513,7 +513,7 @@ def make_handler(pool: PoolState):
     return RouterHandler
 
 
-def main() -> int:
+def main():
     ap = argparse.ArgumentParser(description="Dynamic logical worker discovery SparkPipe router")
     ap.add_argument("--config", required=True)
     ap.add_argument("--host", default="127.0.0.1")

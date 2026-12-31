@@ -137,6 +137,8 @@ class Dsv41Tp4RolloutTests(unittest.TestCase):
             lane_root = Path(info["lane_root"])
             self.assertTrue((pack_dir / "tokenizer" / "tokenizer.compiled").is_file())
             self.assertEqual((lane_root / "tokenizer" / "tokenizer.compiled").read_bytes(), b"TOK_BYTES")
+            written_acfg = json.loads((lane_root / "config" / "adapter.json").read_text(encoding="utf-8"))
+            self.assertEqual(written_acfg["taps"], {"entries": "o36,o37,o38", "stream": "10.10.201.201:7711", "rank": 0})
 
     def test_canonical_four_replicas_and_fleet2_router_update(self) -> None:
         specs_a = dtr.canonical_four_replica_specs(include_replica_a=True)
@@ -198,8 +200,10 @@ class Dsv41Tp4RolloutTests(unittest.TestCase):
             self.assertEqual((base / "dstdir" / "k.cubin").read_bytes(), b"CUBIN")
 
         dep = dtr.render_tp4_deployment(dtr.replica_a_100g_mgmt_spec())
-        self.assertEqual(dep["draft_server"]["host"], "172.30.3.235")
+        self.assertEqual(dep["draft_server"]["host"], "172.30.0.36")
         self.assertEqual(dep["draft_server"]["port"], 7712)
+        acfg = dtr.render_rank_adapter_config("spark78", 0, tap_stream="10.10.201.201:7711")
+        self.assertEqual(acfg["taps"], {"entries": "o36,o37,o38", "stream": "10.10.201.201:7711", "rank": 0})
 
 
     def test_md09_ssh_host_key_pinning_and_atomic_lane_swap(self) -> None:

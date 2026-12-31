@@ -758,16 +758,15 @@ static SparkStatus tap_advance_once(
 	if ( reader->fd == TAP_READER_CLOSED || reader->phase == TAP_READER_PHASE_IDLE ) {
 		return reader->file != 0u ? SPARK_STATUS_NOT_FOUND : SPARK_STATUS_PENDING;
 	}
-	if ( reader->deadline_ns != 0u && SparkMonotonicNs() > reader->deadline_ns ) {
-		tap_refuse_stream(reader, "the stream stalled inside a hello or frame");
-		return SPARK_STATUS_PENDING;
-	}
 	SparkStatus done_status = SPARK_STATUS_PENDING;
 	const int32_t ready = tap_step_phase(reader, frame_out, &done_status);
 	if ( done_status != SPARK_STATUS_PENDING ) {
 		return done_status;
 	}
 	if ( ready == 0 ) {
+		if ( reader->deadline_ns != 0u && SparkMonotonicNs() > reader->deadline_ns ) {
+			tap_refuse_stream(reader, "the stream stalled inside a hello or frame");
+		}
 		return SPARK_STATUS_PENDING;
 	}
 	if ( ready > 0 ) {
