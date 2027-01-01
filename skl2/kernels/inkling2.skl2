@@ -683,69 +683,6 @@ instantiate ink_moe_wgu_tpl<1, 40> as ink2_moe_mxfp8_w1w3;
 instantiate ink_moe_down_tpl<0, 48> as ink2_moe_nvfp4_w2_acc;
 instantiate ink_moe_down_tpl<1, 48> as ink2_moe_mxfp8_w2_acc;
 
-@pdl @concept(moe) template kernel[256, REGS] ink_moe_mma_tpl<IS_MXFP8, FUSED, MAX_M_TILES, K_HALF, STAGES, REGS>(
-    u8* w1, u8* w1_scale_blob, u8* w3, u8* w3_scale_blob, u32* act,
-        u32* output,
-    u32* group_row_offset, u32* route_src, u32 groups, u32 input_dim, u32 output_dim, f32 gate_cap,
-        f32 up_cap) {
-    shared u32 smem[STAGES * (MAX_M_TILES * (1024 >> K_HALF) + ((2048 >> K_HALF) << IS_MXFP8))];
-    acqbulk();
-    ureg u32 grp;
-    ureg u32 rb;
-    ureg u32 re;
-    reg u32 col;
-    reg u32 a_sm0;
-    reg u32 b_sm0;
-    reg u64 b_src[(2 >> K_HALF) << IS_MXFP8];
-    reg u32 b_mask;
-    reg u64 s0_r = w1_scale_blob;
-    reg u64 s1_r = w3_scale_blob;
-    reg u32 ao0;
-    reg u32 bo0;
-    reg u32 bo1;
-    nvfp4_moe_setup(IS_MXFP8, FUSED, K_HALF, MAX_M_TILES * (4096 >> K_HALF), w1, w3, w1_scale_blob, w3_scale_blob,
-        group_row_offset, groups, input_dim, output_dim, tid_x(), warp_id(), lane_id(), grp, rb, re, col, a_sm0,
-            b_sm0, b_src, b_mask, s0_r, s1_r, ao0, bo0, bo1);
-    reg f32 gs0 = 1.0f;
-    reg f32 gs1 = 1.0f;
-    if constexpr (IS_MXFP8 == 0) {
-        ldpf32_g(gs0, w1_scale_blob, grp);
-        gs1 = gs0;
-        if constexpr (FUSED == 1) {
-            ldpf32_g(gs1, w3_scale_blob, grp);
-        }
-    }
-    for (ureg u32 first = rb; first < re; first += (MAX_M_TILES << 4)) {
-        reg u64 ap[MAX_M_TILES >> K_HALF];
-        reg u32 av;
-        reg f32x4 a0[MAX_M_TILES];
-        reg f32x4 a1[MAX_M_TILES];
-        nvfp4_moe_init_a_ptrs(FUSED, MAX_M_TILES >> K_HALF, 4 + K_HALF, first, re, tid_x() >> (4 - K_HALF),
-            tid_x() & ((16 >> K_HALF) - 1), act, route_src, input_dim, ap, av);
-        nvfp4_moe_kloop(IS_MXFP8, K_HALF, MAX_M_TILES, STAGES, MAX_M_TILES * (4096 >> K_HALF)
-            + ((8192 >> K_HALF) << IS_MXFP8), smem_base(smem), input_dim >> (7 - K_HALF), a_sm0, ap, av, b_sm0,
-                b_src, b_mask,
-                s0_r, s1_r, ao0, bo0, bo1, lane_id(), a0, a1);
-        unroll (m = 0..MAX_M_TILES) {
-            if constexpr (IS_MXFP8 == 0) {
-                a0[m] = pack_f32x4(a0[m].x * gs0, a0[m].y * gs0, a0[m].z * gs0, a0[m].w * gs0);
-                a1[m] = pack_f32x4(a1[m].x * gs1, a1[m].y * gs1, a1[m].z * gs1, a1[m].w * gs1);
-            }
-            reg u64 rr = u64_pack(first + (m << 4) + (lane_id() >> 2), re);
-            if constexpr (FUSED == 1) {
-                rao_situ_pair(a0[m], a1[m], gate_cap, up_cap);
-            }
-            else {
-                rao_store_one(output, rr, u64_pack(col + 8, output_dim), a1[m]);
-            }
-            rao_store_one(output, rr, u64_pack(col, output_dim), a0[m]);
-        }
-        if (first + (MAX_M_TILES << 4) < re) {
-            barrier();
-        }
-    }
-    preexit();
-}
 instantiate ink_moe_mma_tpl<0, 1, 1, 0, 3, 128> as ink2_moe_nvfp4_mma_w1w3_m16;
 instantiate ink_moe_mma_tpl<0, 0, 1, 0, 3, 128> as ink2_moe_nvfp4_mma_w2_m16;
 instantiate ink_moe_mma_tpl<0, 1, 2, 0, 3, 128> as ink2_moe_nvfp4_mma_w1w3_m32;

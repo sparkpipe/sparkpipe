@@ -552,12 +552,42 @@ static int32_t dedup_can_drop_op(sk_copp op, uint64_t u_used)
     return (ur_only && no_fx && no_mem) ? 1 : 0;
 }
 
+static int32_t dedup_drop_overwritten_ur_bb(sk_kcp kc)
+{
+    sk_oppp ops_ = kc->ops;
+    uint64_t live = ~0ull;
+    int32_t hit = 0;
+    for (size_t i = kc->op_len; i > 0u; --i) {
+        sk_opp op = ops_[i - 1u];
+        if (op->kind == OP_LABEL || op->is_branch || op->is_exit) {
+            live = ~0ull;
+        } else if (dedup_can_drop_op(op, live)) {
+            ops_[i - 1u] = NULL;
+            hit = 1;
+            continue;
+        } else if (op->pred == ISA_PT) {
+            live &= ~op->uwrites;
+        }
+        live |= op->ureads;
+    }
+    if (!hit)
+        return 0;
+    size_t uw = 0u;
+    for (size_t i = 0u; i < kc->op_len; ++i) {
+        if (ops_[i])
+            ops_[uw++] = ops_[i];
+    }
+    kc->op_len = uw;
+    return 1;
+}
+
 static void dedup_clean_dead_ur(sk_kcp kc, sk_i32p any)
 {
     sk_oppp ops_ = kc->ops;
     int32_t uchg = 1;
     while (uchg)
     {
+        *any |= dedup_drop_overwritten_ur_bb(kc);
         uint64_t u_used = 0ull;
         size_t uw = 0u;
         uchg = 0;
