@@ -1,0 +1,382 @@
+import "codecs.skl2";
+import "math.skl2";
+
+@export macro store_bf16_pair_tail(out_ptr, r, col, N, pk) {
+    reg u64 dp_ = ptr_add(ptr_add(out_ptr, r, N << 1), col, 2);
+    reg u32 pk_ = pk;
+    reg u32 al_ = dp_[0] & 3;
+    reg u32 fc_ = al_ == 0 ? col + 1 : N;
+    if (fc_ < N) {
+        stg32(dp_, pk_);
+    }
+    if ((fc_ < N ? N : col) < N) {
+        stg16(dp_, pk_);
+    }
+    if ((al_ != 0 ? col + 1 : N) < N) {
+        stg_k(0, dp_, 1, pk_ >> 16);
+    }
+}
+
+@export macro qmma_adv_stage(STAGES, STAGE_BYTES, off) {
+    nvfp4_moe_ring_adv(STAGES, STAGE_BYTES, 0, off);
+}
+
+@export macro qmma_issue_side(CNT, sm, src, mask, st_kp) {
+    unroll (q = 0..CNT) {
+        ldgsts128_z(st_kp.x + sm[q], ptr_add(src[q], st_kp.y, 128), mask >> q & 1);
+    }
+}
+
+@export macro qmma_load_vec(CNT, st_ks, off, dst) {
+    unroll (k_ = 0..CNT) {
+        dst[k_] = ldsm_x4(st_ks.x + (off[k_] ^ st_ks.y << 5));
+    }
+}
+
+@export macro qmma_mma_tile(CFG, a_reg, b_reg, acc) {
+    unroll (i = 0..CFG >> 8) {
+        unroll (jh = 0..CFG & 255) {
+            acc[(i * (CFG & 255) + jh) * 2] =
+                hmma16816_bf16(a_reg[i], lo_u32x2(b_reg[jh]), acc[(i * (CFG & 255) + jh) * 2]);
+            acc[(i * (CFG & 255) + jh) * 2 + 1] =
+                hmma16816_bf16(a_reg[i], hi_u32x2(b_reg[jh]), acc[(i * (CFG & 255) + jh) * 2 + 1]);
+        }
+    }
+}
+
+@export macro qmma_init_foffs(CFG, wmn_ln, a_off, bg_off, bu_off) {
+    reg u32x4 wl = wmn_ln;
+    reg u32 ac0 = wl.z >> 4 & 1;
+    unroll (ii = 0..CFG >> 24 & 15) {
+        reg u32 ar = wl.x + (ii << 4) + (wl.z & 15);
+        a_off[ii] = ar << 7 | (ac0 ^ ((ar & 1) << 2 | ar >> 1 & 3)) << 4;
+    }
+    reg u32 bc0 = wl.z >> 3 & 1;
+    unroll (jh = 0..CFG >> 20 & 15) {
+        reg u32 br = wl.y + (jh << 4) + (wl.z & 7) + (ac0 << 3);
+        reg u32 swz = br << 7 | (bc0 ^ ((br & 1) << 2 | br >> 1 & 3)) << 4;
+        bg_off[jh] = ((CFG >> 10 & 1023) << 7) + swz;
+        if constexpr ((CFG >> 28 & 1) == 1) {
+            bu_off[jh] = ((CFG >> 10 & 1023) + (CFG & 1023) << 7) + swz;
+        }
+    }
+}
+
+@export macro qmma_ptrs_act(CFG, act, rkt, a_sm, a_src) {
+    reg u32 r0 = rkt[3] >> 3;
+    reg u32 c0 = rkt[3] & 7;
+    rkt[4] = 0;
+    unroll (q = 0..CFG & 255) {
+        reg u32 r = r0 + q * (CFG >> 11);
+        reg u32 va = rkt[0] + r < rkt[1] ? 1 : 0;
+        a_sm[q] = r << 7 | (c0 ^ ((r & 1) << 2 | r >> 1 & 3)) << 4;
+        a_src[q] = ptr_add(ptr_add(act, va != 0 ? rkt[0] + r : 0, rkt[2] << 1), va != 0 ? c0 << 3 : 0, 2);
+        rkt[4] |= va << q;
+    }
+}
+
+@export macro qmma_ptrs_wgt(CFG, wgt, ckt, b_sm, b_src) {
+    reg u32 r0 = ckt[3] >> 3;
+    reg u32 c0 = ckt[3] & 7;
+    ckt[4] = 0;
+    unroll (q = 0..CFG & 15) {
+        reg u32 br = r0 + q * (CFG >> 4 & 63);
+        reg u32 tn = CFG >> 10 & 511;
+        reg u32 iu = (CFG >> 28 & 1) == 1 && br >= tn ? 1 : 0;
+        reg u32 gn = ckt[0] + (iu != 0 ? br - tn : br);
+        reg u32 vb = gn < ckt[1] ? 1 : 0;
+        reg u32 wr = iu != 0 ? ckt[1] + gn : gn;
+        b_sm[q] = (CFG >> 19 & 511) + br << 7 | (c0 ^ ((br & 1) << 2 | br >> 1 & 3)) << 4;
+        b_src[q] = ptr_add(ptr_add(wgt, vb != 0 ? wr : 0, ckt[2] << 1), vb != 0 ? c0 << 3 : 0, 2);
+        ckt[4] |= vb << q;
+    }
+}
+
+@export macro qmma_set_sm(QA, QB, a_sm, b_sm, meta) {
+    unroll (q = 0..QA) {
+        meta[5 + q] = a_sm[q];
+    }
+    unroll (q = 0..QB) {
+        meta[5 + QA + q] = b_sm[q];
+    }
+}
+
+@export macro qmma_set_src(QA, QB, a_src, b_src, ab_src) {
+    unroll (q = 0..QA) {
+        ab_src[q] = a_src[q];
+    }
+    unroll (q = 0..QB) {
+        ab_src[QA + q] = b_src[q];
+    }
+}
+
+@export macro qmma_set_foff(PCFG, a_off, bg_off, bu_off, meta) {
+    unroll (i = 0..PCFG >> 4 & 15) {
+        meta[5 + (PCFG >> 12 & 15) + (PCFG >> 16 & 15) + i] = a_off[i];
+    }
+    unroll (j = 0..PCFG >> 8 & 15) {
+        meta[5 + (PCFG >> 12 & 15) + (PCFG >> 16 & 15) + (PCFG >> 4 & 15) + j] = bg_off[j];
+        if constexpr ((PCFG >> 2 & 1) == 1) {
+            meta[5 + (PCFG >> 12 & 15) + (PCFG >> 16 & 15) + (PCFG >> 4 & 15) + (PCFG >> 8 & 15) + j] = bu_off[j];
+        }
+    }
+}
+
+macro qmma_meta_iss(PCFG, meta, ab_src, st_off, kp) {
+    unroll (q = 0..PCFG >> 12 & 15) {
+        ldgsts128_z(st_off + meta[5 + q], ptr_add(ab_src[q], kp, 128), meta[3] >> q & 1);
+    }
+    unroll (q = 0..PCFG >> 16 & 15) {
+        ldgsts128_z(st_off + meta[5 + (PCFG >> 12 & 15) + q],
+            ptr_add(ab_src[(PCFG >> 12 & 15) + q], kp, 128), meta[4] >> q & 1);
+    }
+}
+
+macro qmma_meta_ld(SB, KCFG, ks, meta, frags) {
+    unroll (i = 0..KCFG >> 4 & 15) {
+        frags[SB + i] = ldsm_x4(meta[2] + (meta[5 + (KCFG >> 12 & 15) + (KCFG >> 16 & 15) + i] ^ ks << 5));
+    }
+    unroll (j = 0..KCFG >> 8 & 15) {
+        frags[SB + (KCFG >> 4 & 15) + j] =
+            ldsm_x4(meta[2] + (meta[5 + (KCFG >> 12 & 15) + (KCFG >> 16 & 15) + (KCFG >> 4 & 15) + j] ^ ks << 5));
+        if constexpr ((KCFG >> 2 & 1) == 1) {
+            frags[SB + (KCFG >> 4 & 15) + (KCFG >> 8 & 15) + j] =
+                ldsm_x4(meta[2] + (meta[5 + (KCFG >> 12 & 15) + (KCFG >> 16 & 15)
+                    + (KCFG >> 4 & 15) + (KCFG >> 8 & 15) + j] ^ ks << 5));
+        }
+    }
+}
+
+macro qmma_meta_mma(SB, KCFG, frags, acc_g, acc_u) {
+    unroll (i = 0..KCFG >> 4 & 15) {
+        unroll (jh = 0..KCFG >> 8 & 15) {
+            acc_g[(i * (KCFG >> 8 & 15) + jh) * 2] = hmma16816_bf16(
+                frags[SB + i], lo_u32x2(frags[SB + (KCFG >> 4 & 15) + jh]),
+                acc_g[(i * (KCFG >> 8 & 15) + jh) * 2]);
+            acc_g[(i * (KCFG >> 8 & 15) + jh) * 2 + 1] = hmma16816_bf16(
+                frags[SB + i], hi_u32x2(frags[SB + (KCFG >> 4 & 15) + jh]),
+                acc_g[(i * (KCFG >> 8 & 15) + jh) * 2 + 1]);
+            if constexpr ((KCFG >> 2 & 1) == 1) {
+                acc_u[(i * (KCFG >> 8 & 15) + jh) * 2] = hmma16816_bf16(
+                    frags[SB + i], lo_u32x2(frags[SB + (KCFG >> 4 & 15) + (KCFG >> 8 & 15) + jh]),
+                    acc_u[(i * (KCFG >> 8 & 15) + jh) * 2]);
+                acc_u[(i * (KCFG >> 8 & 15) + jh) * 2 + 1] = hmma16816_bf16(
+                    frags[SB + i], hi_u32x2(frags[SB + (KCFG >> 4 & 15) + (KCFG >> 8 & 15) + jh]),
+                    acc_u[(i * (KCFG >> 8 & 15) + jh) * 2 + 1]);
+            }
+        }
+    }
+}
+
+@export macro qmma_ksteps_body(KCFG, meta, frags, acc_g, acc_u) {
+    if constexpr ((KCFG & 3) == 2) {
+        qmma_meta_ld(0, KCFG, 0, meta, frags);
+    }
+    qmma_meta_ld((KCFG >> 4 & 15) + (1 + (KCFG >> 2 & 1)) * (KCFG >> 8 & 15), KCFG, 1, meta, frags);
+    qmma_meta_mma(0, KCFG, frags, acc_g, acc_u);
+    qmma_meta_ld(0, KCFG, 2, meta, frags);
+    qmma_meta_mma((KCFG >> 4 & 15) + (1 + (KCFG >> 2 & 1)) * (KCFG >> 8 & 15), KCFG, frags, acc_g, acc_u);
+    qmma_meta_ld((KCFG >> 4 & 15) + (1 + (KCFG >> 2 & 1)) * (KCFG >> 8 & 15), KCFG, 3, meta, frags);
+    qmma_meta_mma(0, KCFG, frags, acc_g, acc_u);
+    if constexpr ((KCFG & 3) == 3 && (KCFG >> 20 & 1) == 1) {
+        depbar_le(1);
+        barrier();
+        qmma_adv_stage(3, meta[0], meta[2]);
+        qmma_meta_ld(0, KCFG, 0, meta, frags);
+    }
+    qmma_meta_mma((KCFG >> 4 & 15) + (1 + (KCFG >> 2 & 1)) * (KCFG >> 8 & 15), KCFG, frags, acc_g, acc_u);
+    if constexpr ((KCFG & 3) == 2) {
+        qmma_adv_stage(2, meta[0], meta[2]);
+    }
+}
+
+@export macro qmma_run_pipeline(PCFG, meta, ab_src, acc_g, acc_u) {
+    reg u32 sp_off = meta[2];
+    reg u32 k_tiles = meta[1];
+    reg u32x4 frags[2 * ((PCFG >> 4 & 15) + (1 + (PCFG >> 2 & 1)) * (PCFG >> 8 & 15))];
+    unroll (ps = 0..(PCFG & 3) - 1) {
+        if (ps < k_tiles) {
+            qmma_meta_iss(PCFG, meta, ab_src, sp_off, ps);
+        }
+        ldgdepbar();
+        qmma_adv_stage(PCFG & 3, meta[0], sp_off);
+    }
+    if constexpr ((PCFG & 3) == 3) {
+        depbar_le(1);
+        barrier();
+        qmma_meta_ld(0, PCFG, 0, meta, frags);
+        for (ureg u32 kt = 0; kt + 2 < k_tiles; kt += 1) {
+            qmma_meta_iss(PCFG, meta, ab_src, sp_off, kt + 2);
+            qmma_adv_stage(3, meta[0], sp_off);
+            ldgdepbar();
+            qmma_ksteps_body(PCFG | 1 << 20, meta, frags, acc_g, acc_u);
+        }
+        if (k_tiles >= 2) {
+            ldgdepbar();
+            qmma_ksteps_body(PCFG | 1 << 20, meta, frags, acc_g, acc_u);
+        }
+        if (k_tiles >= 1) {
+            qmma_ksteps_body(PCFG, meta, frags, acc_g, acc_u);
+        }
+    } else {
+        for (ureg u32 kt = 0; kt + 1 < k_tiles; kt += 1) {
+            qmma_meta_iss(PCFG, meta, ab_src, sp_off, kt + 1);
+            qmma_adv_stage(2, meta[0], sp_off);
+            ldgdepbar();
+            depbar_le(1);
+            barrier();
+            qmma_ksteps_body(PCFG, meta, frags, acc_g, acc_u);
+            barrier();
+        }
+        if (k_tiles >= 1) {
+            depbar_le(0);
+            barrier();
+            qmma_ksteps_body(PCFG, meta, frags, acc_g, acc_u);
+        }
+    }
+    depbar_le(0);
+}
+
+macro qmma_store_row(CFG, out_ptr, rcn, g_v, u_v) {
+    reg f32 v0 = g_v[CFG >> 1];
+    reg f32 v1 = g_v[(CFG >> 1) + 1];
+    if constexpr ((CFG & 1) == 1) {
+        reg f32 s0;
+        reg f32 s1 = 0.0f;
+        silu_exact_f32(bf16_lo(f32_to_bf16(v0)), s0);
+        silu_exact_f32(bf16_lo(f32_to_bf16(v1)), s1);
+        v0 = s0 * bf16_lo(f32_to_bf16(u_v[CFG >> 1]));
+        v1 = s1 * bf16_lo(f32_to_bf16(u_v[(CFG >> 1) + 1]));
+    }
+    store_bf16_pair_tail(out_ptr, rcn.x, rcn.y, rcn.z, pack_bf16x2(v0, v1));
+}
+
+@export macro qmma_store_ij(FUSED, output, r_cfg, g_v, u_v) {
+    if (r_cfg.x < r_cfg.z) {
+        qmma_store_row(FUSED, output, pack_u32x4(r_cfg.x, r_cfg.y, r_cfg.w, 0), g_v, u_v);
+    }
+    if (r_cfg.x + 8 < r_cfg.z) {
+        qmma_store_row(FUSED | 2, output, pack_u32x4(r_cfg.x + 8, r_cfg.y, r_cfg.w, 0), g_v, u_v);
+    }
+}
+
+@export macro qmma_rc(rc, k_dim, sbase, rcn, wmn) {
+    reg u32x4 r_ = rcn;
+    reg u32x2 w_ = wmn;
+    lin_set_quad(rc, r_.x, r_.y, r_.z, r_.w);
+    set_mid_quad(rc, k_dim, w_.x, w_.y, sbase);
+}
+
+macro qmma_setup_meta(SCFG, aw_ptr, rc, meta, ab_src) {
+    reg u32 rkt[5];
+    lin_set_quad(rkt, rc[0], rc[2], rc[4], tid_x());
+    reg u32 ckt[5];
+    lin_set_quad(ckt, rc[1], rc[3], rc[4], tid_x());
+    reg u32 a_sm[SCFG >> 12 & 15];
+    reg u32 b_sm[SCFG >> 16 & 15];
+    reg u64 a_src[SCFG >> 12 & 15];
+    reg u64 b_src[SCFG >> 16 & 15];
+    qmma_ptrs_act(((SCFG >> 20 & 31) << 7) / (SCFG >> 12 & 15) << 8 | SCFG >> 12 & 15, aw_ptr[0], rkt, a_sm, a_src);
+    qmma_ptrs_wgt((SCFG >> 2 & 1) << 28 | (SCFG >> 20 & 31) << 23 | (SCFG >> 25 & 63) << 14
+        | ((SCFG >> 20 & 31) << 4) / (SCFG >> 12 & 15) << 4 | SCFG >> 16 & 15,
+        aw_ptr[1], ckt, b_sm, b_src);
+    lin_set_quad(meta, (SCFG >> 20 & 31) + (1 + (SCFG >> 2 & 1)) * (SCFG >> 25 & 63) << 11, rc[4] >> 6, rc[7], rkt[4]);
+    meta[4] = ckt[4];
+    qmma_set_sm(SCFG >> 12 & 15, SCFG >> 16 & 15, a_sm, b_sm, meta);
+    qmma_set_src(SCFG >> 12 & 15, SCFG >> 16 & 15, a_src, b_src, ab_src);
+}
+
+@export macro qmma_prep_pipe(SCFG, aw_ptr, rc, meta, ab_src) {
+    qmma_setup_meta(SCFG, aw_ptr, rc, meta, ab_src);
+    reg u32 a_off[SCFG >> 4 & 15];
+    reg u32 bg_off[SCFG >> 8 & 15];
+    reg u32 bu_off[(SCFG >> 2 & 1) == 1 ? SCFG >> 8 & 15 : 1];
+    qmma_init_foffs((SCFG >> 2 & 1) << 28 | (SCFG >> 4 & 15) << 24 | (SCFG >> 8 & 15) << 20
+        | (SCFG >> 20 & 31) << 14 | (SCFG >> 25 & 63) << 4,
+        pack_u32x4(rc[5], rc[6], lane_id(), 0), a_off, bg_off, bu_off);
+    qmma_set_foff(SCFG, a_off, bg_off, bu_off, meta);
+}
+
+@export macro qmma_setup_and_run(SCFG, aw_ptr, rc, acc_g, acc_u) {
+    unroll (z_ = 0..(SCFG >> 4 & 15) * (SCFG >> 8 & 15) * 2) {
+        clear_fvec(acc_g[z_]);
+        if constexpr ((SCFG >> 2 & 1) == 1) {
+            clear_fvec(acc_u[z_]);
+        }
+    }
+    if constexpr ((SCFG >> 2 & 1) == 0) {
+        clear_fvec(acc_u[0]);
+    }
+    reg u32 meta[5 + (SCFG >> 12 & 15) + (SCFG >> 16 & 15)
+        + (SCFG >> 4 & 15) + (1 + (SCFG >> 2 & 1)) * (SCFG >> 8 & 15)];
+    reg u64 ab_src[(SCFG >> 12 & 15) + (SCFG >> 16 & 15)];
+    qmma_prep_pipe(SCFG, aw_ptr, rc, meta, ab_src);
+    qmma_run_pipeline(SCFG & 0xFFFFF, meta, ab_src, acc_g, acc_u);
+}
+
+@export macro qmma_tile_run(TCFG, aw_ptr, rc, acc_g, acc_u) {
+    qmma_setup_and_run(TCFG & 7
+        | (TCFG >> 12 & 31) / (TCFG >> 3 & 15) << 4
+        | (TCFG >> 17 & 63) * (TCFG >> 3 & 15) / (TCFG >> 7 & 31) << 8
+        | ((TCFG >> 12 & 31) << 2) / (TCFG >> 7 & 31) << 12
+        | (1 + (TCFG >> 2 & 1)) * ((TCFG >> 17 & 63) << 2) / (TCFG >> 7 & 31) << 16
+        | (TCFG >> 12 & 31) << 20
+        | (TCFG >> 17 & 63) << 25, aw_ptr, rc, acc_g, acc_u);
+}
+
+@export macro qmma_tile_nf(TCFG, aw_ptr, k_dim, rws, acc_g) {
+    reg u32x8 u_ = rws;
+    reg u32 rc_[8];
+    lin_set_quad(rc_, u_[0], u_[1], u_[2], u_[3]);
+    set_mid_quad(rc_, k_dim, u_[4], u_[5], u_[6]);
+    reg f32x4 au_[1];
+    qmma_tile_run(TCFG, aw_ptr, rc_, acc_g, au_);
+}
+
+macro qmma_absmax_row(r0, r1, f_out, out_am) {
+    unroll (k_ = 0..4) {
+        f_out[k_ * 2] = bf16_lo(r0[k_]);
+        f_out[k_ * 2 + 1] = bf16_hi(r0[k_]);
+        f_out[8 + k_ * 2] = bf16_lo(r1[k_]);
+        f_out[8 + k_ * 2 + 1] = bf16_hi(r1[k_]);
+    }
+    reg f32 am_ = maxf(maxf(fabsf(f_out[0]), fabsf(f_out[1])), maxf(fabsf(f_out[2]), fabsf(f_out[3])));
+    unroll (g_ = 1..4) {
+        maxf_to(am_, maxf(maxf(fabsf(f_out[g_ * 4]), fabsf(f_out[g_ * 4 + 1])),
+            maxf(fabsf(f_out[g_ * 4 + 2]), fabsf(f_out[g_ * 4 + 3]))));
+    }
+    out_am = maxf(am_, shfl_xor(am_, 1));
+}
+
+@export macro qmma_quant_row(K32_ONLY, r0, r1, addr_xy, ac) {
+    reg f32 f_[16];
+    reg f32 am_;
+    qmma_absmax_row(r0, r1, f_, am_);
+    reg u32 eb_ = pow2_ceil_e8m0_bits(am_);
+    reg f32 inv_ = eb_ == 0 ? 0.0f : u32_as_f32(254 - eb_ << 23);
+    reg u32 q_[4];
+    unroll (k_ = 0..4) {
+        q_[k_] = pack_u16x2(
+            cvt_f32x2_e4m3x2(f_[k_ * 4] * inv_, f_[k_ * 4 + 1] * inv_),
+            cvt_f32x2_e4m3x2(f_[k_ * 4 + 2] * inv_, f_[k_ * 4 + 3] * inv_));
+    }
+    sts128_addr(addr_xy.x, pack_u32x4(q_[0], q_[1], q_[2], q_[3]));
+    if constexpr (K32_ONLY == 1) {
+        if (ac == 0) {
+            sts32_addr(addr_xy.y, eb_);
+        }
+    } else {
+        reg u32 sp_ = eb_ | shfl_down(eb_, 2) << 8;
+        sp_ |= shfl_down(sp_, 4) << 16;
+        if (ac == 0) {
+            sts32_addr(addr_xy.y, sp_);
+        }
+    }
+}
+
+@export macro qmma_pack_fp4(wl, wh, c_odd, out_bv) {
+    reg u32 ww_ = c_odd != 0 ? prmt_i(wl, wh, 0x7632) : prmt_i(wl, wh, 0x5410);
+    reg u32 ev_ = ww_ << 2 & 0x3C3C3C3C;
+    reg u32 od_ = ww_ >> 2 & 0x3C3C3C3C;
+    out_bv = pack_u32x2(prmt_i(ev_, od_, 0x5140), prmt_i(ev_, od_, 0x7362));
+}

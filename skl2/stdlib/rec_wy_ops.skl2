@@ -1,0 +1,454 @@
+import "stdlib/codecs.skl2";
+import "stdlib/math.skl2";
+import "stdlib/mma.skl2";
+import "stdlib/rec_conv_ops.skl2";
+import "stdlib/rec_gdn_ops.skl2";
+
+const WY_CARRIED = 0;
+const WY_KEY = 4096;
+const WY_QUERY = 8192;
+const WY_FORGET = 12288;
+const WY_FTMP = 16384;
+const WY_TRI_A = 18432;
+const WY_TRI_M = 19488;
+const WY_TRI_X = 20544;
+const WY_TAIL = 21600;
+const WY_BETA = 21728;
+const WYS_W = 0;
+const WYS_QEFF = 4096;
+const WYS_UIN = 8192;
+const WYS_OIN = 8704;
+const WYS_TAIL = 9216;
+const WYS_RED0 = 9344;
+const WYS_RED1 = 12928;
+
+@export macro wy_seq_bounds(srb, total_rows, out_beg, out_cnt) {
+    out_beg = 0;
+    reg u32 end_ = total_rows;
+    if ((srb[0] | srb[1]) != 0) {
+        out_beg = ldg32_persist(srb);
+        ldp32_g(end_, srb, 1);
+    }
+    out_cnt = end_ > out_beg ? end_ - out_beg : 0;
+}
+
+macro wy_dots_accum(CFG, j_t_ml, a, m) {
+    reg u32 j_off = j_t_ml.x * (128 + (CFG >> 8) * 4);
+    reg u32 t_off = j_t_ml.y * (128 + (CFG >> 8) * 4);
+    if constexpr (32 >> (CFG & 15) == 1) {
+        reg u32 cc = j_t_ml.z << 2;
+        reg f32x4 w4 = dyn_lds128_f32((CFG >> 8) * 4224 + j_off + cc);
+        reg f32x4 k4 = dyn_lds128_f32((1 - (CFG >> 8)) * 4096 + t_off + cc);
+        reg f32x4 q4 = dyn_lds128_f32(8192 - (CFG >> 8) * 6080 + t_off + cc);
+        unroll (d_ = 0..4) {
+            a[d_] = k4[d_] * w4[d_];
+            m[d_] = q4[d_] * w4[d_];
+        }
+    } else {
+        for (u32 vi = 0; vi < 32 >> (CFG & 15); vi += 1) {
+            reg u32 cc = (vi << (CFG & 15)) + j_t_ml.z << 2;
+            reg f32x4 w4 = dyn_lds128_f32((CFG >> 8) * 4224 + j_off + cc);
+            reg f32x4 k4 = dyn_lds128_f32((1 - (CFG >> 8)) * 4096 + t_off + cc);
+            reg f32x4 q4 = dyn_lds128_f32(8192 - (CFG >> 8) * 6080 + t_off + cc);
+            unroll (d_ = 0..4) {
+                fma_to(a[d_], k4[d_], w4[d_]);
+                fma_to(m[d_], q4[d_], w4[d_]);
+            }
+        }
+    }
+}
+
+@export macro fvec_mul_sts(addr, a, b) {
+    reg f32x4 a_ = a;
+    reg f32x4 b_ = b;
+    dyn_sts128(addr, pack_f32x4(a_[0] * b_[0], a_[1] * b_[1], a_[2] * b_[2], a_[3] * b_[3]));
+}
+
+macro wy_dots_store(CFG, j, t, sa, sm) {
+    if constexpr (CFG >> 8 == 1) {
+        dyn_sts32(8448 + t * 16 + j, f32_as_u32(dyn_lds32_f32(10368 + t) * sa));
+        dyn_sts32(8704 + t * 16 + j, f32_as_u32(sm));
+    } else {
+        dyn_sts32(WY_TRI_A + t * 33 + j, f32_as_u32(dyn_lds32_f32(WY_BETA + t) * sa));
+        dyn_sts32(WY_TRI_M + t * 33 + j, f32_as_u32(sm));
+    }
+}
+
+@export macro wy_merge_dots(CFG, tid, chunk_rows) {
+    reg u32 pair = tid >> (CFG & 15);
+    reg u32 mlane = tid & (1 << (CFG & 15)) - 1;
+    reg u32 lim = (CFG >> 8 == 1 ? 8 : 16) << (CFG >> 4 & 15);
+    if ((tid & 0xFFFFFFE0) >> (CFG & 15) < lim) {
+        reg u32 ssh = CFG >> 4 & 15;
+        reg u32 base = pair >> (ssh << 1) << ssh + 1;
+        reg u32 at = pair & (1 << (ssh << 1)) - 1;
+        reg u32 j = base + (at >> ssh);
+        reg u32 t = base + (1 << ssh) + (at & (1 << ssh) - 1);
+        reg f32 a[4];
+        reg f32 m[4];
+        fill_arr_n(4, a, 0.0f);
+        fill_arr_n(4, m, 0.0f);
+        if (pair < lim && t < chunk_rows) {
+            wy_dots_accum(CFG, pack_u32x4(j, t, mlane, 0), a, m);
+        }
+        reg f32 sa = a[0] + a[1] + (a[2] + a[3]);
+        reg f32 sm = m[0] + m[1] + (m[2] + m[3]);
+        unroll (sh = 0..CFG & 15) {
+            sa += shfl_xor(sa, 1 << sh);
+            sm += shfl_xor(sm, 1 << sh);
+        }
+        if (mlane == 0 && pair < lim && t < chunk_rows) {
+            wy_dots_store(CFG, j, t, sa, sm);
+        }
+    }
+    barrier();
+}
+
+macro wy_scale_root(CFG, idx_in, fl, fr) {
+    reg u32 hf = idx_in >> 5;
+    if ((hf & (1 << (CFG >> 4 & 15)) - 1) == 0) {
+        reg u32 fst = hf >> (CFG >> 4 & 15) << (CFG >> 4 & 15) + 1;
+        reg u32 dim = (idx_in & 31) << 2;
+        if constexpr ((CFG & 1) == 1) {
+            fvec_mul_sts((CFG >> 8 == 1 ? 9216 : 21600) + dim, fl, fr);
+        } else if constexpr ((CFG >> 1 & 1) == 1) {
+            fvec_mul_sts((CFG >> 8 == 1 ? 10384 : 12288) + (fst << 7) + dim, fl, fr);
+        } else {
+            fvec_mul_sts((CFG >> 8 == 1 ? 9344 : 16384) + (fst >> (CFG >> 4 & 15) + 1 << 7) + dim, fl, fr);
+        }
+    }
+}
+
+macro wy_scale_item(CFG, idx_in) {
+    reg u32 hf = idx_in >> 5;
+    reg u32 dim = (idx_in & 31) << 2;
+    reg u32 fst = hf >> (CFG >> 4 & 15) << (CFG >> 4 & 15) + 1;
+    reg u32 lo_ = (fst + (hf & (1 << (CFG >> 4 & 15)) - 1)) * (128 + (CFG >> 8) * 4) + dim;
+    reg u32 ro_ = lo_ + (1 << (CFG >> 4 & 15)) * (128 + (CFG >> 8) * 4);
+    reg u32 fo_ = (fst >> (CFG >> 1 & 1) * (CFG >> 4 & 15) << 7) + dim;
+    reg f32x4 fr = dyn_lds128_f32((12288 - (CFG >> 8) * 1904 + (CFG >> 1 & 1) * (4096 - (CFG >> 8) * 5136)
+        + ((1 << (1 - (CFG >> 1 & 1)) * (CFG >> 4 & 15)) << 7)) + fo_);
+    reg f32x4 fl = dyn_lds128_f32((12288 - (CFG >> 8) * 1904 + (CFG >> 1 & 1) * (4096 - (CFG >> 8) * 5136)) + fo_);
+    fvec_mul_sts((CFG >> 8) * 4224 + lo_, dyn_lds128_f32((CFG >> 8) * 4224 + lo_), fr);
+    fvec_mul_sts((1 - (CFG >> 8)) * 4096 + ro_, dyn_lds128_f32((1 - (CFG >> 8)) * 4096 + ro_), fl);
+    fvec_mul_sts(8192 - (CFG >> 8) * 6080 + ro_, dyn_lds128_f32(8192 - (CFG >> 8) * 6080 + ro_), fl);
+    wy_scale_root(CFG, idx_in, fl, fr);
+}
+
+@export macro wy_merge_scale(CFG, tid) {
+    if constexpr (CFG >> 8 == 1) {
+        wy_scale_item(CFG, tid);
+    } else {
+        for (u32 idx = tid; idx < 512; idx += 256) {
+            wy_scale_item(CFG, idx);
+        }
+    }
+    barrier();
+}
+
+@export macro wy_prep_merge_all(tid, chunk_rows) {
+    wy_merge_dots(4, tid, chunk_rows);
+    wy_merge_scale(0, tid);
+    wy_merge_dots(1 << 4 | 3, tid, chunk_rows);
+    wy_merge_scale(1 << 4 | 2, tid);
+    wy_merge_dots(2 << 4 | 2, tid, chunk_rows);
+    wy_merge_scale(2 << 4, tid);
+    wy_merge_dots(3 << 4 | 1, tid, chunk_rows);
+    wy_merge_scale(3 << 4 | 2, tid);
+    wy_merge_dots(4 << 4, tid, chunk_rows);
+    wy_merge_scale(4 << 4 | 1, tid);
+}
+
+macro wy_prep_norm_row(ptrs, rh_bo, rw_ln) {
+    reg u32 c0 = rw_ln.y << 2;
+    reg u64 kq_p[2];
+    set_pair(kq_p, ptrs[1], ptrs[2]);
+    reg f32x4 nk;
+    reg f32x4 nq;
+    chunk_load_norm_kq(rh_bo.x, c0, kq_p, nk, nq);
+    reg u32x4 fg = ldg128_persist(ptr_add(ptr_add(ptrs[3], rh_bo.x, 512), c0, 4));
+    reg f32 dg = warp_sum(fma(nk[0], nq[0], fma(nk[1], nq[1], fma(nk[2], nq[2], nk[3] * nq[3]))));
+    dyn_sts128(WY_CARRIED + rh_bo.y, nk);
+    dyn_sts128(WY_KEY + rh_bo.y,
+        pack_f32x4(nk[0] * u32_as_f32(fg[0]), nk[1] * u32_as_f32(fg[1]),
+            nk[2] * u32_as_f32(fg[2]), nk[3] * u32_as_f32(fg[3])));
+    dyn_sts128(WY_QUERY + rh_bo.y,
+        pack_f32x4(nq[0] * u32_as_f32(fg[0]), nq[1] * u32_as_f32(fg[1]),
+            nq[2] * u32_as_f32(fg[2]), nq[3] * u32_as_f32(fg[3])));
+    dyn_sts128(WY_FORGET + rh_bo.y, fg);
+    if (rw_ln.y == 0) {
+        dyn_sts32(WY_TRI_M + rw_ln.x * 33 + rw_ln.x, f32_as_u32(dg));
+        dyn_sts32(WY_BETA + rw_ln.x, ldg32_persist(ptr_add(ptrs[4], rh_bo.x, 4)));
+    }
+}
+
+@export macro wy_prep_load_norm(ptrs, cfg) {
+    reg u32 c0 = cfg[1] << 2;
+    for (u32 rw = cfg[0]; rw < 32; rw += 8) {
+        reg u32 bo = (rw << 7) + c0;
+        if (rw < cfg[2]) {
+            reg u32 row;
+            conv_sri_row(cfg[5], ptrs[0], cfg[3] + cfg[4] + rw, row);
+            wy_prep_norm_row(ptrs, pack_u32x2(row * cfg[7] + cfg[6], bo), pack_u32x2(rw, cfg[1]));
+        } else {
+            dyn_sts128(WY_CARRIED + bo, pack_f32x4(0.0f, 0.0f, 0.0f, 0.0f));
+            dyn_sts128(WY_KEY + bo, pack_f32x4(0.0f, 0.0f, 0.0f, 0.0f));
+            dyn_sts128(WY_QUERY + bo, pack_f32x4(0.0f, 0.0f, 0.0f, 0.0f));
+            dyn_sts128(WY_FORGET + bo, pack_f32x4(1.0f, 1.0f, 1.0f, 1.0f));
+            if (cfg[1] == 0) {
+                dyn_sts32(WY_TRI_M + rw * 33 + rw, 0);
+                dyn_sts32(WY_BETA + rw, 0);
+            }
+        }
+    }
+    barrier();
+}
+
+@export macro wy_solve_tri(lane, chunk_rows) {
+    for (u32 t = 0; t < 32; t += 1) {
+        reg f32 val = 0.0f;
+        if (t == lane) {
+            if (t < chunk_rows) {
+                val = dyn_lds32_f32(WY_BETA + t);
+            }
+        } else if (t > lane && t < chunk_rows) {
+            for (u32 j = lane; j < t; j += 1) {
+                fma_to(val, -dyn_lds32_f32(WY_TRI_A + t * 33 + j), dyn_lds32_f32(WY_TRI_X + j * 33 + lane));
+            }
+        }
+        dyn_sts32(WY_TRI_X + t * 33 + lane, f32_as_u32(val));
+    }
+}
+
+@export macro wy_stage_val(ptrs, cfg) {
+    reg u32 wt = cfg[8] - 32;
+    for (u32 idx = wt; idx < 1024; idx += 224) {
+        reg u32 t = idx >> 5;
+        reg u32 cc = (idx & 31) << 2;
+        stg128(ptr_add(ptrs[2], (t << 7) + cc, 4), dyn_lds128(WY_CARRIED + (t << 7) + cc));
+        if (t < cfg[2]) {
+            reg u32 row;
+            conv_sri_row(cfg[5], ptrs[0], cfg[3] + cfg[4] + t, row);
+            reg u32x2 rv = ldg64_persist(ptr_add(ptr_add(ptrs[1], row * cfg[7] + cfg[6], 256), cc, 2));
+            dyn_sts128(WY_FORGET + (t << 7) + cc,
+                pack_f32x4(bf16_lo(rv[0]), bf16_hi(rv[0]), bf16_lo(rv[1]), bf16_hi(rv[1])));
+        } else {
+            dyn_sts128(WY_FORGET + (t << 7) + cc, pack_f32x4(0.0f, 0.0f, 0.0f, 0.0f));
+        }
+    }
+    if (wt < 32) {
+        reg u32x4 dl_ = dyn_lds128(WY_TAIL + (wt << 2));
+        stg_k(1, ptrs[3], wt, dl_);
+    }
+}
+
+macro wy_tri_elem(IS_PASS, r_k_cr, out_v) {
+    if constexpr (IS_PASS == 0) {
+        out_v = dyn_lds32_f32(WY_TRI_X + r_k_cr.x * 33 + r_k_cr.y);
+    } else {
+        out_v = 0.0f;
+        if (r_k_cr.y <= r_k_cr.x && r_k_cr.x < r_k_cr.z) {
+            out_v = dyn_lds32_f32(WY_TRI_M + r_k_cr.x * 33 + r_k_cr.y);
+        }
+    }
+}
+
+@export macro wy_prep_mma_loop(IS_PASS, d_gt_cr, acc_w, acc_u) {
+    zero_fvec_pair(4, acc_w, acc_u);
+    for (u32 kb = 0; kb < 4; kb += 1) {
+        reg u32 k0 = (kb << 3) + d_gt_cr.z;
+        reg u32 k1 = k0 + 4;
+        reg u32x4 awh[2];
+        reg u32x4 awl[2];
+        unroll (mb = 0..2) {
+            reg u32 r0 = (mb << 4) + d_gt_cr.y;
+            reg f32 e0;
+            reg f32 e1 = 0.0f;
+            reg f32 e2 = 0.0f;
+            reg f32 e3 = 0.0f;
+            wy_tri_elem(IS_PASS, pack_u32x4(r0, k0, d_gt_cr.w, 0), e0);
+            wy_tri_elem(IS_PASS, pack_u32x4(r0 + 8, k0, d_gt_cr.w, 0), e1);
+            wy_tri_elem(IS_PASS, pack_u32x4(r0, k1, d_gt_cr.w, 0), e2);
+            wy_tri_elem(IS_PASS, pack_u32x4(r0 + 8, k1, d_gt_cr.w, 0), e3);
+            tf32_split_vec(pack_f32x4(e0, e1, e2, e3), awh[mb], awl[mb]);
+        }
+        unroll (nb = 0..2) {
+            reg u32 dc = d_gt_cr.x + (nb << 3) + d_gt_cr.y;
+            reg u32x4 bhl_[2];
+            tf32_split_bpair(dyn_lds32_f32(WY_KEY + (k0 << 7) + dc), dyn_lds32_f32(WY_KEY + (k1 << 7) + dc),
+                dyn_lds32_f32(WY_FORGET + (k0 << 7) + dc), dyn_lds32_f32(WY_FORGET + (k1 << 7) + dc), bhl_);
+            unroll (mb = 0..2) {
+                tf32_mma_pair(acc_w[mb * 2 + nb], acc_u[mb * 2 + nb], awh[mb], awl[mb], bhl_);
+            }
+        }
+    }
+}
+
+macro wy_sts_quad(BASE, o0, v) {
+    dyn_sts32(BASE + o0, f32_as_u32(v[0]));
+    dyn_sts32(BASE + o0 + 1, f32_as_u32(v[1]));
+    dyn_sts32(BASE + o0 + 1024, f32_as_u32(v[2]));
+    dyn_sts32(BASE + o0 + 1025, f32_as_u32(v[3]));
+}
+
+macro wy_stg_quad(dst, o0, v) {
+    reg f32x4 v_ = v;
+    stg64(ptr_add(dst, o0, 4), pack_u32x2(f32_as_u32(v_[0]), f32_as_u32(v_[1])));
+    stg64(ptr_add(dst, o0 + 1024, 4), pack_u32x2(f32_as_u32(v_[2]), f32_as_u32(v_[3])));
+}
+
+@export macro wy_prep_mma_store(IS_PASS, d_gt, out_p, acc_w, acc_u) {
+    if constexpr (IS_PASS == 0) {
+        barrier();
+    }
+    unroll (mb = 0..2) {
+        unroll (nb = 0..2) {
+            reg u32 o0 = ((mb << 4) + d_gt.y << 7) + d_gt.x + (nb << 3) + (d_gt.z << 1);
+            reg f32x4 aw = acc_w[mb * 2 + nb];
+            reg f32x4 au = acc_u[mb * 2 + nb];
+            if constexpr (IS_PASS == 0) {
+                wy_sts_quad(WY_KEY, o0, aw);
+                wy_sts_quad(WY_FORGET, o0, au);
+                wy_stg_quad(out_p[0], o0, aw);
+            } else {
+                wy_stg_quad(out_p[0], o0, pack_f32x4(
+                    dyn_lds32_f32(WY_QUERY + o0) - aw[0], dyn_lds32_f32(WY_QUERY + o0 + 1) - aw[1],
+                    dyn_lds32_f32(WY_QUERY + o0 + 1024) - aw[2], dyn_lds32_f32(WY_QUERY + o0 + 1025) - aw[3]));
+            }
+            wy_stg_quad(out_p[1], o0, au);
+        }
+    }
+    if constexpr (IS_PASS == 0) {
+        barrier();
+    }
+}
+
+@export macro wy_state_async_stage(tid, col_base, in_p) {
+    for (u32 idx = tid; idx < 1024; idx += 256) {
+        reg u32 bo = (idx >> 5 << 7) + ((idx & 31) << 2);
+        ldgsts128_z(WYS_W + bo << 2, ptr_add(in_p[0], bo, 4), 1);
+        ldgsts128_z(WYS_QEFF + bo << 2, ptr_add(in_p[2], bo, 4), 1);
+    }
+    ldgdepbar();
+    if (tid < 128) {
+        reg u32 t = tid >> 2;
+        reg u32 cc = (tid & 3) << 2;
+        ldgsts128_z(WYS_UIN + (t << 4) + cc << 2, ptr_add(in_p[1], (t << 7) + col_base + cc, 4), 1);
+        ldgsts128_z(WYS_OIN + (t << 4) + cc << 2, ptr_add(in_p[3], (t << 7) + col_base + cc, 4), 1);
+    }
+    if (tid < 32) {
+        ldgsts128_z(WYS_TAIL + (tid << 2) << 2, ptr_add(in_p[4], tid, 16), 1);
+    }
+    ldgdepbar();
+    depbar_le(1);
+    barrier();
+}
+
+@export macro wy_state_mma_red(cfg, s, u_sub, o_sub) {
+    zero_fvec_pair(4, u_sub, o_sub);
+    unroll (kb = 0..2) {
+        reg u32x4 ah;
+        reg u32x4 al;
+        tf32_split_vec(pack_f32x4(s[kb][0], s[kb][2], s[kb][1], s[kb][3]), ah, al);
+        reg u32 k0 = cfg[5] + (kb << 3) + cfg[3];
+        reg u32 k1 = k0 + 4;
+        unroll (ct = 0..4) {
+            reg u32 wr = (ct << 3) + cfg[4];
+            reg u32 qr = (ct << 3) + cfg[2];
+            reg u32x4 bhl_[2];
+            tf32_split_bpair(dyn_lds32_f32(WYS_W + (wr << 7) + k0), dyn_lds32_f32(WYS_W + (wr << 7) + k1),
+                dyn_lds32_f32(WYS_QEFF + (qr << 7) + k0), dyn_lds32_f32(WYS_QEFF + (qr << 7) + k1), bhl_);
+            tf32_mma_pair(u_sub[ct], o_sub[ct], ah, al, bhl_);
+        }
+    }
+    if (cfg[0] > 0) {
+        rec_reduce_io(1 << 8 | 4, WYS_RED0 + (cfg[0] - 1) * 512, u_sub, cfg[1]);
+    }
+    if (cfg[0] != 1) {
+        rec_reduce_io(1 << 8 | 4, WYS_RED1 + (cfg[0] == 0 ? 0 : cfg[0] - 1) * 512, o_sub, cfg[1]);
+    }
+    depbar_le(0);
+    barrier();
+}
+
+@export macro wy_state_fin_first(ln_gt, chunk_rows, u_sub) {
+    unroll (ks_ = 0..7) {
+        rec_reduce_io(2 << 8 | 4, WYS_RED0 + ks_ * 512, u_sub, ln_gt.x);
+    }
+    unroll (ct = 0..4) {
+        reg u32 t0 = (ct << 3) + ln_gt.z;
+        reg u32 t1 = t0 + 4;
+        if (t0 < chunk_rows) {
+            u_sub[ct][0] = dyn_lds32_f32(WYS_UIN + (t0 << 4) + ln_gt.y) - u_sub[ct][0];
+            u_sub[ct][2] = dyn_lds32_f32(WYS_UIN + (t0 << 4) + ln_gt.y + 8) - u_sub[ct][2];
+        } else {
+            u_sub[ct][0] = 0.0f;
+            u_sub[ct][2] = 0.0f;
+        }
+        if (t1 < chunk_rows) {
+            u_sub[ct][1] = dyn_lds32_f32(WYS_UIN + (t1 << 4) + ln_gt.y) - u_sub[ct][1];
+            u_sub[ct][3] = dyn_lds32_f32(WYS_UIN + (t1 << 4) + ln_gt.y + 8) - u_sub[ct][3];
+        } else {
+            u_sub[ct][1] = 0.0f;
+            u_sub[ct][3] = 0.0f;
+        }
+    }
+    rec_reduce_io(1 << 8 | 4, WYS_RED0, u_sub, ln_gt.x);
+}
+
+@export macro wy_state_fin_second(sri_out, cfg, o_sub) {
+    unroll (ks_ = 0..7) {
+        rec_reduce_io(2 << 8 | 4, WYS_RED1 + ks_ * 512, o_sub, cfg[1]);
+    }
+    unroll (ct = 0..4) {
+        reg u32 cev = (ct << 3) + (cfg[3] << 1);
+        reg u32 cod = cev + 1;
+        if (cev < cfg[6]) {
+            reg u32 row;
+            conv_sri_row(cfg[8], sri_out[0], cfg[7] + cev, row);
+            reg u64 out_r = ptr_add(sri_out[1], row * cfg[10] + cfg[9], 256);
+            stg16(ptr_add(out_r, cfg[11], 2),
+                f32_to_bf16(dyn_lds32_f32(WYS_OIN + (cev << 4) + cfg[2]) + o_sub[ct][0]));
+            stg16(ptr_add(out_r, cfg[12], 2),
+                f32_to_bf16(dyn_lds32_f32(WYS_OIN + (cev << 4) + cfg[2] + 8) + o_sub[ct][2]));
+        }
+        if (cod < cfg[6]) {
+            reg u32 row;
+            conv_sri_row(cfg[8], sri_out[0], cfg[7] + cod, row);
+            reg u64 out_r = ptr_add(sri_out[1], row * cfg[10] + cfg[9], 256);
+            stg16(ptr_add(out_r, cfg[11], 2),
+                f32_to_bf16(dyn_lds32_f32(WYS_OIN + (cod << 4) + cfg[2]) + o_sub[ct][1]));
+            stg16(ptr_add(out_r, cfg[12], 2),
+                f32_to_bf16(dyn_lds32_f32(WYS_OIN + (cod << 4) + cfg[2] + 8) + o_sub[ct][3]));
+        }
+    }
+}
+
+@export macro wy_state_upd(cfg, u_sub, s) {
+    if (cfg[0] > 0) {
+        rec_reduce_io(4, WYS_RED0, u_sub, cfg[1]);
+    }
+    reg u32x4 auh[4];
+    reg u32x4 aul[4];
+    unroll (ct = 0..4) {
+        tf32_split_vec(pack_f32x4(u_sub[ct][0], u_sub[ct][2], u_sub[ct][1], u_sub[ct][3]), auh[ct], aul[ct]);
+    }
+    unroll (kb = 0..2) {
+        reg f32 t0 = dyn_lds32_f32(WYS_TAIL + cfg[5] + (kb << 3) + cfg[3]);
+        reg f32 t1 = dyn_lds32_f32(WYS_TAIL + cfg[5] + (kb << 3) + cfg[3] + 4);
+        s[kb][0] *= t0;
+        s[kb][1] *= t1;
+        s[kb][2] *= t0;
+        s[kb][3] *= t1;
+    }
+    reg u32 kc0 = cfg[5] + cfg[4];
+    reg u32 kc1 = kc0 + 8;
+    unroll (ct = 0..4) {
+        reg u32 j0 = (ct << 3) + cfg[3];
+        reg u32x4 bhl_[2];
+        tf32_split_bpair(dyn_lds32_f32(WYS_W + (j0 << 7) + kc0), dyn_lds32_f32(WYS_W + (j0 + 4 << 7) + kc0),
+            dyn_lds32_f32(WYS_W + (j0 << 7) + kc1), dyn_lds32_f32(WYS_W + (j0 + 4 << 7) + kc1), bhl_);
+        tf32_mma_pair(s[0], s[1], auh[ct], aul[ct], bhl_);
+    }
+}
+

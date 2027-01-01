@@ -1,3 +1,4 @@
+import "../stdlib/codecs.skl2";
 import "../stdlib/mma.skl2";
 import "train_stdlib.skl2";
 
@@ -375,20 +376,15 @@ instantiate bf16_trans_pad64_tpl<1> as bf16_trans_pad64;
         preexit();
         return;
     }
-    reg u32 tid = tid_x();
     reg u32 wid = warp_id();
     reg u32 lane = lane_id();
     reg u32 wm_r0 = (wid >> 1) << 5;
     reg u32 wn_n0 = (wid & 1) << 5;
     reg f32x4 acc_g[8];
-    reg f32x4 acc_u[1];
-    acc_u[0] = pack_f32x4(0.0f, 0.0f, 0.0f, 0.0f);
-    unroll (z = 0..8) {
-        acc_g[z] = pack_f32x4(0.0f, 0.0f, 0.0f, 0.0f);
-    }
-    qmma_setup_and_run(
-        2, 0, 64, 64, 128, 2, 0, smem, a_bf16, b_bf16,
-        row0, col0, m_dim, k_pad64, n_dim, tid, wm_r0, wn_n0, lane, acc_g, acc_u);
+    reg u64 aw_p[2];
+    set_pair(aw_p, a_bf16, b_bf16);
+    qmma_tile_nf(2 | 2 << 3 | 128 << 2 | 64 << 8 | 64 << 13, aw_p, k_pad64,
+        pack_u32x8(row0, col0, m_dim, n_dim, wm_r0, wn_n0, smem_base(smem), 0), acc_g);
     reg u32 gid = lane >> 2;
     reg u32 tg = lane & 3;
     reg u32 scfg[5];

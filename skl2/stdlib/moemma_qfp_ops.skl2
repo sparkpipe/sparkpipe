@@ -1,14 +1,14 @@
 import "stdlib/mem_tile_ops.skl2";
 import "stdlib/moemma_util_ops.skl2";
 @export macro moemma_ling_clamp(g_in, u_in, lw, flags, out_v) {
-    reg f32 sg_ = 0.0f;
+    reg f32 sg_;
     silu_exact_f32(bf16_lo(f32_to_bf16(g_in)), sg_);
     if ((flags & 1) != 0) {
         sg_ = bf16_lo(f32_to_bf16(sg_));
     }
     reg f32 ov_ = minf(sg_, lw.x) * minf(maxf(bf16_lo(f32_to_bf16(u_in)), 0.0f - lw.x), lw.x);
     if ((flags >> 1 & 1) != 0) {
-        ov_ = ov_ * lw.y;
+        ov_ *= lw.y;
     }
     out_v = ov_;
 }
@@ -28,7 +28,7 @@ import "stdlib/moemma_util_ops.skl2";
             reg f32 v1_ = 0.0f;
             moemma_ling_clamp(gv[e_ * 2], uv[e_ * 2], pack_f32x4(limit, wt_, 0.0f, 0.0f), crd[4], v0_);
             moemma_ling_clamp(gv[e_ * 2 + 1], uv[e_ * 2 + 1], pack_f32x4(limit, wt_, 0.0f, 0.0f), crd[4], v1_);
-            store_bf16_pair_tail(ptrs[0], rr_, crd[2], crd[3], v0_, v1_);
+            store_bf16_pair_tail(ptrs[0], rr_, crd[2], crd[3], pack_bf16x2(v0_, v1_));
         }
     }
 }
@@ -68,14 +68,12 @@ macro moemma_fp_lds_pair(NF, bo, sh, w01) {
         reg u32 wb01_[2 * (CFG >> 16 & 15) + 1];
         moemma_fp_lds_pair(CFG >> 16 & 15, bo_ + ((CFG & 255) << 7), crd[5], wb01_);
         moemma_fp_b_mma(CFG >> 17 & 256 | (CFG >> 20 & 15) << 4 | CFG >> 16 & 15, w01_, sc01, a_reg_, acc0);
-        moemma_fp_b_mma(512 | (CFG >> 17 & 256 | (CFG >> 20 & 15) << 4 | CFG >> 16 & 15), wb01_, sc01, a_reg_,
-            acc1);
+        moemma_fp_b_mma(512 | (CFG >> 17 & 256 | (CFG >> 20 & 15) << 4 | CFG >> 16 & 15), wb01_, sc01, a_reg_, acc1);
     } else {
         moemma_fp_b_mma(CFG >> 17 & 256 | (CFG >> 20 & 15) << 4 | CFG >> 16 & 15, w01_, sc01, a_reg_, acc0);
         if constexpr ((CFG >> 26 & 1) == 1) {
             moemma_fp_lds_pair(CFG >> 16 & 15, bo_ + ((CFG & 255) << 7), crd[5], w01_);
-            moemma_fp_b_mma(512 | (CFG >> 17 & 256 | (CFG >> 20 & 15) << 4 | CFG >> 16 & 15), w01_, sc01, a_reg_,
-                acc1);
+            moemma_fp_b_mma(512 | (CFG >> 17 & 256 | (CFG >> 20 & 15) << 4 | CFG >> 16 & 15), w01_, sc01, a_reg_, acc1);
         }
     }
 }
@@ -165,8 +163,7 @@ macro moemma_fp_up_setup(MODE, ptrs, crd, sc_ab, sc_crd) {
     reg u32 k_tiles_ = crd[2] >> 7;
     reg u32 c0_ = crd[1] + crd[9] + ((crd[10] & 3) << 1);
     sc_ab[0] = ptr_add(ptrs[3], crd[0] * (MODE < 2 ? 256 : crd[3]) + c0_, k_tiles_ << 2);
-    sc_ab[1] = MODE < 2 ? ptr_add(sc_ab[0], 128 * k_tiles_, 4) : ptr_add(ptrs[4], crd[0] * crd[3] + c0_,
-        k_tiles_ << 2);
+    sc_ab[1] = MODE < 2 ? ptr_add(sc_ab[0], 128 * k_tiles_, 4) : ptr_add(ptrs[4], crd[0] * crd[3] + c0_, k_tiles_ << 2);
     lin_set_quad(sc_crd, 0, crd[5], crd[6], crd[7]);
     set_mid_quad(sc_crd, crd[8], c0_, MODE < 2 ? 128 : crd[3], k_tiles_);
 }

@@ -71,7 +71,7 @@ macro tp_ship_poll(ctrl_p, ok_out) {
 }
 
 macro tp_ship_gate(gate_p, ctrl_p, mode_v, timeout_ns) {
-    reg u32 prior_ = (mode_v & 32) ? 1 : 0;
+    reg u32 prior_ = mode_v & 32 ? 1 : 0;
     reg u32 done_ = 0;
     if ((mode_v & 4)) {
         tp_already_shipped(ctrl_p, prior_, done_);
@@ -121,9 +121,9 @@ macro tp_arrival_wait_warp(bnd, actx, ucfg, s_arr, aout) {
     reg u32 ln_ = tid_x();
     reg u64 ctrl_ = actx[0];
     reg u64 st_ = shfl_idx_u64(globaltimer_u64(), 0);
-    reg u64 tag_ = ldg64_sys(ptr_add(ctrl_, 24, 1)) - ((ucfg[2] & 2) ? 1 : 0);
-    reg u64 ring_ = (tag_ - 1) & (bnd[2] - 1);
-    reg u64 toff_ = ((ucfg[2] & 1) && (1 + (((u64_lo(tag_) - 1) >> 2) & 1)) == 1) ? (bnd[1] - 16) : (bnd[1] - 8);
+    reg u64 tag_ = ldg64_sys(ptr_add(ctrl_, 24, 1)) - ( ucfg[2] & 2 ? 1 : 0);
+    reg u64 ring_ = tag_ - 1 & bnd[2] - 1;
+    reg u64 toff_ = ucfg[2] & 1 && 1 + ( u64_lo(tag_) - 1 >> 2 & 1) == 1 ? bnd[1] - 16 : bnd[1] - 8;
     reg u64 tp_;
     mesh_peer_slot(bnd, ln_, ring_, toff_, tp_);
     reg u32 miss_ = ln_ < ucfg[1] && ln_ != ucfg[0];
@@ -199,7 +199,7 @@ macro tp_arrival_wait_block(bnd, actx, ucfg, s_arr, aout) {
         tp_atom_exch_wide(error_word, TP_ERR_PARITY | seq);
         return;
     }
-    reg u64 tag = (ldg64_sys(epoch_cell) << 32) | u32_to_u64(u64_lo(seq));
+    reg u64 tag = ldg64_sys(epoch_cell) << 32 | u32_to_u64(u64_lo(seq));
     stg64_sys(round_seq, tag);
     mesh_ring_db_fields(entry, bytes, slot_index, u32_to_u64(peer_mask));
     membar_sys();
@@ -276,7 +276,7 @@ macro tp_round_poll_step(wctx, cell_p, pk_u, sp_io, dec_o) {
             reg u64 ctrl_e66 = wctx[2];
             reg u64 tag_e66 = wctx[6];
             reg u64 sv_e66 = _p1_66;
-            reg u32 lo_e66 = ((u64_lo(tag_e66) & 65535) << 16) | (u64_lo(sv_e66) & 65535);
+            reg u32 lo_e66 = (u64_lo(tag_e66) & 65535) << 16 | u64_lo(sv_e66) & 65535;
             if (pk_u >> 16) {
             stg_k(7, ctrl_e66, 72, u64_pack(lo_e66, (prk_e66 << 24) | ((u64_lo(wctx[7]) & 255) << 16)
             | (u64_lo(wctx[8]) & 65535)));
@@ -305,9 +305,9 @@ macro tp_round_ship_wait(wctx, prev_tag, rank, dec_o) {
 macro tp_round_wait_peers(bnd, wctx, deg, rank, dc_o) {
     reg u64 sp_ = 0;
     dc_o = 0;
-    reg u64 ring_ = wctx[7] & (bnd[2] - 1);
+    reg u64 ring_ = wctx[7] & bnd[2] - 1;
     for (u32 p_ = 0; p_ < deg - 1; p_ += 1) {
-        reg u32 prk_ = p_ < rank ? p_ : (p_ + 1);
+        reg u32 prk_ = p_ < rank ? p_ : p_ + 1;
         reg u64 ep_;
         mesh_peer_slot(bnd, prk_, ring_, bnd[1] - 8, ep_);
         while (dc_o == 0) {
@@ -368,10 +368,9 @@ macro tp_round_wait_peers(bnd, wctx, deg, rank, dc_o) {
             break;
         }
         if (tid == 0) {
-            reg u64 ring = cur & (slots_per_rank - 1);
+            reg u64 ring = cur & slots_per_rank - 1;
             reg u64 sidx = u32_to_u64(rank * u64_lo(slots_per_rank)) + ring;
-             
-            mesh_dual_st(1, s_v, 0x10000, sidx * slot_bytes, ring * slot_bytes);
+              mesh_dual_st(1, s_v, 0x10000, sidx * slot_bytes, ring * slot_bytes);
             sts64(s_v, 2, (ldg64_sys(ptr_add(ctrl, 56, 1)) << 32) | u32_to_u64(u64_lo(ldg64_sys(ptr_add(ctrl, 48,
                 1)) + 1)));
             sts64(s_v, 3, sidx);
@@ -383,7 +382,7 @@ macro tp_round_wait_peers(bnd, wctx, deg, rank, dc_o) {
         barrier();
         reg u64 s_tag = lds64(s_v, 2);
         if (tid == 0) {
-            mesh_ring_db_fields(entry, bytes, lds64(s_v, 3), u32_to_u64(((1 << degree) - 1) & (~(1 << rank))));
+            mesh_ring_db_fields(entry, bytes, lds64(s_v, 3), u32_to_u64( (1 << degree) - 1 & ~(1 << rank) ));
             mesh_ctrl_add_ns(ctrl, 48, 1);
             stg_k(7, ctrl, 24, s_tag);
             membar_sys();
@@ -471,7 +470,7 @@ macro tp_tree_fold(scratch, src_p, count, op, do_red) {
 macro tp_tree_finish(output, scratch, begin, count, op) {
     for (u64 i_ = u32_to_u64(tid_x()); i_ < count; i_ += 256) {
         if (op == 1) {
-            stg16(ptr_add(output, begin + i_, 2), f32_to_bf16((u32_as_f32(ldg32_stream(ptr_add(scratch, i_, 4))))));
+            stg16(ptr_add(output, begin + i_, 2), f32_to_bf16( u32_as_f32(ldg32_stream(ptr_add(scratch, i_, 4))) ));
         } else if (op == 2) {
             stg64(ptr_add(output, begin + i_, 8), ldg64_u64(ptr_add(scratch, i_, 8)));
         } else {
@@ -508,8 +507,8 @@ macro tp_tree_route_step(rcfg, phase, snd_o, rcv_o) {
     reg u32 rank_ = rcfg[0];
     reg u32 levels_ = rcfg[2];
     reg u32 red_ = phase < levels_;
-    reg u32 step_ = 1 << (red_ ? phase : (levels_ + levels_ - phase - 1));
-    reg u32 res_ = rank_ & ((step_ << 1) - 1);
+    reg u32 step_ = 1 << (red_ ? phase : levels_ + levels_ - phase - 1 );
+    reg u32 res_ = rank_ & (step_ << 1) - 1;
     reg u32 pr_ = 0xFFFFFFFF;
     if (res_ == 0 && rank_ + step_ < rcfg[1]) {
         pr_ = rank_ + step_;
@@ -527,7 +526,7 @@ macro tp_tree_route_step(rcfg, phase, snd_o, rcv_o) {
     }
 }
 macro tp_tree_phase_send(bnd, tctx, scratch, snd, tag_v) {
-    reg u64 sidx_ = tctx[6] * bnd[2] + ((tag_v - 1) & (bnd[2] - 1));
+    reg u64 sidx_ = tctx[6] * bnd[2] + ( tag_v - 1 & bnd[2] - 1 );
     reg u64 oslot_ = sidx_ * bnd[1];
     reg u64 nb_ = tctx[7] * tctx[8];
     for (u64 b_ = u32_to_u64(tid_x()); b_ < nb_; b_ += 256) {
@@ -536,7 +535,7 @@ macro tp_tree_phase_send(bnd, tctx, scratch, snd, tag_v) {
     membar_sys();
     barrier();
     if (tid_x() == 0) {
-        mesh_ring_db_fields(tctx[4], nb_, sidx_, u32_to_u64(1 << (snd - 1)));
+        mesh_ring_db_fields(tctx[4], nb_, sidx_, u32_to_u64(1 << snd - 1 ));
         stg_k(7, tctx[1], 24, tag_v);
         membar_sys();
         stg_k(7, bnd[0], oslot_ + bnd[1] - 8, tag_v);
@@ -551,15 +550,14 @@ macro tp_tree_phase_run(bnd, tctx, rcfg, scratch, s_rdy) {
     reg u32 rcv_;
     tp_tree_route_step(rcfg, rcfg[4], snd_, rcv_);
     if (tid_ == 0) {
-        
-    reg u64 z8_ctrl_ = tctx[1];
+         reg u64 z8_ctrl_ = tctx[1];
     reg u64 z8_sq_;
     ldg_k(12, z8_sq_, z8_ctrl_, 48);
-    reg u32 z8_rd_ = (z8_sq_ < 0xFFFFFFFF && ldg64_sys(ptr_add(z8_ctrl_, 64, 1)) == 0);
+    reg u32 z8_rd_ = z8_sq_ < 0xFFFFFFFF && ldg64_sys(ptr_add(z8_ctrl_, 64, 1)) == 0;
     if (z8_rd_ == 0) {
         stg_k(7, z8_ctrl_, 64, MESH_U64_MAX);
     }
-    tctx[9] = (ldg64_sys(ptr_add(z8_ctrl_, 56, 1)) << 32) | (z8_sq_ + 1);
+    tctx[9] = ldg64_sys(ptr_add(z8_ctrl_, 56, 1)) << 32 | z8_sq_ + 1;
     if (snd_ && z8_rd_) {
         reg u64 z8_prev_t_;
         ldg_k(12, z8_prev_t_, z8_ctrl_, 24);
@@ -574,7 +572,7 @@ macro tp_tree_phase_run(bnd, tctx, rcfg, scratch, s_rdy) {
     }
     reg u64 tag_ = shfl_idx_u64(tctx[9], 0);
     if (tid_ >= 32) {
-        tag_ = (ldg64_sys(ptr_add(tctx[1], 56, 1)) << 32) | (ldg64_sys(ptr_add(tctx[1], 48, 1)) + 1);
+        tag_ = ldg64_sys(ptr_add(tctx[1], 56, 1)) << 32 | ldg64_sys(ptr_add(tctx[1], 48, 1)) + 1;
     }
     if (snd_) {
         tp_tree_phase_send(bnd, tctx, scratch, snd_, tag_);
@@ -582,7 +580,7 @@ macro tp_tree_phase_run(bnd, tctx, rcfg, scratch, s_rdy) {
     if (rcv_) {
         barrier();
         reg u64 src_;
-        mesh_peer_slot(bnd, rcv_ - 1, (tag_ - 1) & (bnd[2] - 1), 0, src_);
+        mesh_peer_slot(bnd, rcv_ - 1, tag_ - 1 & bnd[2] - 1 , 0, src_);
         if (tid_ == 0) {
             reg u32 r2_;
             tp_tree_wait_cell(ptr_add(src_, bnd[1] - 8, 1), tag_, tctx, r2_);
@@ -593,7 +591,7 @@ macro tp_tree_phase_run(bnd, tctx, rcfg, scratch, s_rdy) {
             return;
         }
         membar_sys();
-        tp_tree_fold(scratch, src_, tctx[7], rcfg[3], (rcfg[4] < rcfg[2]));
+        tp_tree_fold(scratch, src_, tctx[7], rcfg[3], rcfg[4] < rcfg[2] );
     }
     barrier();
     if (tid_ == 0) {
@@ -622,7 +620,7 @@ macro tp_tree_phase_run(bnd, tctx, rcfg, scratch, s_rdy) {
     rcfg[3] = operation;
     for (u32 rd = 0; rd < rounds; rd += 1) {
         for (u64 beg = 0; beg < elements; beg += capacity) {
-            reg u64 cnt = elements - beg < capacity ? (elements - beg) : capacity;
+            reg u64 cnt = elements - beg < capacity ? elements - beg : capacity;
             tctx[7] = cnt;
             reg u64 bcfg[3];
             skinny_set_cr3(bcfg, per_rank, beg, cnt);

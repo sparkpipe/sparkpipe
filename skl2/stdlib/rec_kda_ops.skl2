@@ -1,0 +1,213 @@
+import "stdlib/codecs.skl2";
+import "stdlib/math.skl2";
+import "stdlib/rec_conv_ops.skl2";
+
+macro ling_kda_beta_val(raw_u16, doubled, out_f) {
+    reg f32 sg;
+    sigmoid_exact_f32(bf16_lo(raw_u16), sg);
+    out_f = doubled != 0 ? 2.0f * bf16_lo(f32_to_bf16(sg)) : sg;
+}
+
+macro ling_kda_conv_loop(ptrs, qkv_p, cfg, tw) {
+    reg u32 has_sri_ = ptrs[3][0] | ptrs[3][1];
+    reg u64 slot_ = ptr_add(ptr_add(ptrs[0], ldg32_persist(ptr_add(ptrs[1], cfg[0], 4)), cfg[2] << 3), cfg[1], 8);
+    reg u32x2 sw_ = ldg64_stream(slot_);
+    reg u32 t0_ = sw_[0] & 0xFFFF;
+    reg u32 t1_ = sw_[0] >> 16;
+    reg u32 t2_ = sw_[1] & 0xFFFF;
+    reg u32 t3_ = sw_[1] >> 16;
+    for (u32 ord_ = cfg[7]; ord_ < cfg[8]; ord_ += 1) {
+        reg u32 row_;
+        conv_sri_row(has_sri_, ptrs[3], ord_, row_);
+        reg u32 iv_ = ldg16_stream(ptr_add(ptr_add(ptrs[4], row_, cfg[2] << 1), cfg[1], 2));
+        if (cfg[6]) {
+            stg_k(0, ptr_add(ptrs[6], row_, cfg[2] << 1), cfg[1], iv_);
+        }
+        t0_ = t1_;
+        t1_ = t2_;
+        t2_ = t3_;
+        t3_ = iv_;
+        reg u32 ob_ = 0;
+        conv_tap_swish(1, cfg[5] >> 2 & 1, pack_f32x4(bf16_lo(t0_), bf16_lo(t1_), bf16_lo(t2_), bf16_lo(t3_)), tw, ob_);
+        ling_kda_write_split(qkv_p, pack_u32x4(row_, cfg[1], cfg[3], 0), ob_);
+    }
+    if (cfg[4]) {
+        stg64(slot_, pack_u32x2(pack_u16x2(t0_, t1_), pack_u16x2(t2_, t3_)));
+    }
+}
+
+@export macro ling_kda_prep_conv(ptrs, qkv_p, cfg) {
+    if (cfg[0] < cfg[9] && cfg[1] < cfg[2]) {
+        reg u64 null_p_ = 0;
+        conv_seq_bounds(cfg[0], ptrs[2], null_p_, cfg[7], cfg[8]);
+        if (cfg[8] > cfg[7]) {
+            reg f32 tw[4];
+            conv_load_weights(0, 1, ptrs[5], cfg[1], tw);
+            ling_kda_conv_loop(ptrs, qkv_p, cfg, tw);
+        }
+    }
+}
+
+macro ling_kda_beta_warp(ptrs, cfg) {
+    for (u32 row_ = cfg[3]; row_ < cfg[4]; row_ += 1) {
+        reg f32 acc_ = 0.0f;
+        reg u64 xr_ = ptr_add(ptrs[1], row_, cfg[2] << 1);
+        for (u32 c = cfg[7]; c < cfg[2] >> 3; c += 32) {
+            bf16_dot8_seq_acc(acc_, ldg128_persist(ptr_add(xr_, c, 16)), ldg128_persist(ptr_add(ptrs[0], c, 16)));
+        }
+        warp_sum_down(acc_);
+        if (cfg[7] == 0) {
+            reg u64 idx_ = mul_wide_u32(row_, cfg[1]) + u32_to_u64(cfg[0]);
+            reg f32 wg_;
+            ling_kda_beta_val(f32_to_bf16(acc_), cfg[5] >> 3 & 1, wg_);
+            stgf32_g(ptrs[2], idx_, wg_);
+            if (cfg[6]) {
+                stgf32_g(ptrs[3], idx_, wg_);
+            }
+        }
+    }
+}
+
+@export macro ling_kda_prep_beta(ptrs, cfg) {
+    if ((cfg[5] >> 1 & 1) != 0) {
+        reg u32 wid_ = warp_id();
+        if (wid_ < cfg[1]) {
+            reg u64 wptrs[4];
+            lin_set_quad(wptrs, ptr_add(ptrs[1], wid_, cfg[2] << 1), ptrs[2], ptrs[3], ptrs[4]);
+            cfg[0] = wid_;
+            cfg[7] = lane_id();
+            ling_kda_beta_warp(wptrs, cfg);
+        }
+    } else if (cfg[8] < cfg[1]) {
+        for (u32 row_ = cfg[3]; row_ < cfg[4]; row_ += 1) {
+            reg u64 idx_ = mul_wide_u32(row_, cfg[1]) + u32_to_u64(cfg[8]);
+            reg f32 wg_;
+            ling_kda_beta_val(ldg16_stream(ptr_add(ptrs[0], idx_, 2)), cfg[5] >> 3 & 1, wg_);
+            stgf32_g(ptrs[3], idx_, wg_);
+            if (cfg[6]) {
+                stgf32_g(ptrs[4], idx_, wg_);
+            }
+        }
+    }
+}
+
+@pdl @concept(recurrent) @export template kernel[BLK, 48] ling_kda_gates_tpl<FUSE_BETA, BLK>(u16* decay_logit,
+    f32* dt_bias, f32* a_log, u16* beta, u32* beta_w, u32* normed,
+    f32* retention, f32* write_gate, f32* replay_ret, f32* replay_wg, u32 width,
+    u32 heads, u32 hidden, u32 rows, u32 doubled, f32 lower_b) {
+    if constexpr (FUSE_BETA == 1) {
+        shared u32 s_x[2048];
+    }
+    acqbulk();
+    reg u32 row = ctaid_x();
+    reg u32 tid = tid_x();
+    guard_cta(row >= rows);
+    reg u32 has_rr = replay_ret[0] | replay_ret[1];
+    reg u64 base = mul_wide_u32(row, width);
+    for (u32 col = tid; col < width; col += BLK) {
+        reg u64 off = base + u32_to_u64(col);
+        reg f32 ret = 0.0f;
+        bounded_decay_f32(bf16_lo(ldg16_persist(ptr_add(decay_logit, off, 2))),
+            u32_as_f32(ldg32_persist(ptr_add(dt_bias, col, 4))),
+            u32_as_f32(ldg32_persist(ptr_add(a_log, col >> 7, 4))), lower_b, ret);
+        stgf32_g(retention, off, ret);
+        if (has_rr) {
+            stgf32_g(replay_ret, off, ret);
+        }
+    }
+    if constexpr (FUSE_BETA == 0) {
+        for (u32 h = tid; h < heads; h += BLK) {
+            reg u64 bi = mul_wide_u32(row, heads) + u32_to_u64(h);
+            reg f32 wg;
+            ling_kda_beta_val(ldg16_persist(ptr_add(beta, bi, 2)), doubled, wg);
+            stgf32_g(write_gate, bi, wg);
+            if (has_rr) {
+                stgf32_g(replay_wg, bi, wg);
+            }
+        }
+    } else {
+        reg u32 vecs = hidden >> 3;
+        for (u32 c = tid; c < vecs; c += BLK) {
+            sts128(s_x, c << 2, ldg128_persist(ptr_add(ptr_add(normed, row, hidden << 1), c, 16)));
+        }
+        barrier();
+        reg u32 wid = warp_id();
+        reg u32 lane = lane_id();
+        if (wid < heads) {
+            reg u64 w4 = ptr_add(beta_w, wid, hidden << 1);
+            reg f32 acc = 0.0f;
+            for (u32 c = lane; c < vecs; c += 32) {
+                bf16_dot8_seq_acc(acc, lds128(s_x, c << 2), ldg128_persist(ptr_add(w4, c, 16)));
+            }
+            warp_sum_down(acc);
+            if (lane == 0) {
+                reg u64 bi = mul_wide_u32(row, heads) + u32_to_u64(wid);
+                reg f32 wg;
+                ling_kda_beta_val(f32_to_bf16(acc), doubled, wg);
+                stgf32_g(write_gate, bi, wg);
+                if (has_rr) {
+                    stgf32_g(replay_wg, bi, wg);
+                }
+            }
+        }
+    }
+    preexit();
+}
+
+@export macro ling_kda_cg_conv(ptrs, qkv_p, cfg) {
+    if (cfg[0] < cfg[1] && cfg[2] < cfg[4]) {
+        reg u64 slot = ptr_add(ptr_add(ptrs[0], ldg32_persist(ptrs[1]), cfg[1] << 3), cfg[0], 8);
+        reg u64 qkv_ch = ptr_add(ptrs[2], cfg[0], 2);
+        reg f32 tw[4];
+        conv_load_weights(0, 1, ptrs[3], cfg[0], tw);
+        reg u32 t1 = 0;
+        if (cfg[2] >= 3) {
+            t1 = ldg16_persist(ptr_add(qkv_ch, cfg[2] - 3, cfg[1] << 1));
+        } else {
+            t1 = ldg16_persist(ptr_add(slot, 1 + cfg[2], 2));
+        }
+        reg u32 t2 = 0;
+        if (cfg[2] + 1 >= 3) {
+            t2 = ldg16_persist(ptr_add(qkv_ch, cfg[2] - 2, cfg[1] << 1));
+        } else {
+            t2 = ldg16_persist(ptr_add(slot, 2 + cfg[2], 2));
+        }
+        reg u32 t3 = 0;
+        if (cfg[2] + 2 >= 3) {
+            t3 = ldg16_persist(ptr_add(qkv_ch, cfg[2] - 1, cfg[1] << 1));
+        } else {
+            t3 = ldg16_persist(ptr_add(slot, 3 + cfg[2], 2));
+        }
+        for (u32 r = cfg[2]; r < cfg[3]; r += 1) {
+            reg u32 t0 = t1;
+            t1 = t2;
+            t2 = t3;
+            t3 = ldg16_persist(ptr_add(qkv_ch, r, cfg[1] << 1));
+            reg u32 ob;
+            conv_tap_swish(1, cfg[6] & 1, pack_f32x4(bf16_lo(t0), bf16_lo(t1), bf16_lo(t2), bf16_lo(t3)), tw, ob);
+            ling_kda_write_split(qkv_p, pack_u32x4(r, cfg[0], cfg[5], 0), ob);
+        }
+    }
+}
+
+@export macro ling_kda_cg_gates(ptrs, cfg, lower_b) {
+    reg u32 lane = lane_id();
+    for (u32 r = cfg[0] + warp_id(); r < cfg[1]; r += 8) {
+        reg u64 base = mul_wide_u32(r, cfg[2]);
+        for (u32 col = lane; col < cfg[2]; col += 32) {
+            reg u64 off = base + u32_to_u64(col);
+            reg f32 ret = 0.0f;
+            bounded_decay_f32(bf16_lo(ldg16_persist(ptr_add(ptrs[0], off, 2))),
+                u32_as_f32(ldg32_persist(ptr_add(ptrs[1], col, 4))),
+                u32_as_f32(ldg32_persist(ptr_add(ptrs[2], col >> 7, 4))), lower_b, ret);
+            stgf32_g(ptrs[4], off, ret);
+        }
+        if (lane < cfg[3]) {
+            reg u64 bi = mul_wide_u32(r, cfg[3]) + u32_to_u64(lane);
+            reg f32 wg;
+            ling_kda_beta_val(ldg16_persist(ptr_add(ptrs[3], bi, 2)), cfg[4] >> 1 & 1, wg);
+            stgf32_g(ptrs[5], bi, wg);
+        }
+    }
+}
+

@@ -22,7 +22,7 @@ macro idx_store_row_pair(dst, sr, dcfg, v0, v1) {
     if (dcfg[3] == 0) {
         write_tile(dst, sr, dcfg[2] << 1, dcfg[1], v0);
     } else {
-        store_bf16_pair_tail(dst, sr, dcfg[1], dcfg[2], v0, v1);
+        store_bf16_pair_tail(dst, sr, dcfg[1], dcfg[2], pack_bf16x2(v0, v1));
     }
 }
 macro idx_skip_store_one(skip_sm, r_off, dst, dcfg, a0) {
@@ -412,22 +412,25 @@ macro idx_exact_stage_rows(MODE, rctx, udims, s_rows, s_krows) {
     }
     barrier();
     guard_cta(lds32(s_any, 0) == 0 || row0 >= rows || col0 >= n_dim);
-    reg u32 wm = WARPS_M == 2 ? wid >> 2 : wid >> 1;
     reg u32 wn = wid & 8 / WARPS_M - 1;
-    reg u32 wm_r0 = wm << 4;
+    reg u32 wm_r0 = (WARPS_M == 2 ? wid >> 2 : wid >> 1) << 4;
     reg u32 wn_n0 = wn * K0;
     reg f32x4 acc_g[K0 / 8];
     reg f32x4 acc_u[1];
     clear_fvec(acc_u[0]);
-    unroll (z = 0..K0 / 8) {
-        clear_fvec(acc_g[z]);
+    reg u32 sbase_ = 0;
+    if constexpr (DYN_SMEM == 0) {
+        sbase_ = smem_base(smem);
     }
-    qmma_setup_and_run(STAGES, 0, TILE_M, TILE_N, IDX_BLK256, WARPS_M, DYN_SMEM, DYN_SMEM ? 0 : smem, activation,
-        weight, row0, col0, rows, k_dim, n_dim, tid, wm_r0, wn_n0, lane, acc_g, acc_u);
+    reg u64 aw_p[2];
+    set_pair(aw_p, activation, weight);
+    clear_fvec(acc_u[0]);
+    qmma_tile_nf(STAGES | WARPS_M << 3 | IDX_BLK256 << 2 | TILE_M << 8 | TILE_N << 13, aw_p, k_dim,
+        pack_u32x8(row0, col0, rows, n_dim, wm_r0, wn_n0, sbase_, 0), acc_g);
     unroll (j = 0..K0 / 8) {
         reg u32 r0 = row0 + wm_r0 + (lane >> 2);
         reg u32 c0 = col0 + wn_n0 + (j << 3) + ((lane & 3) << 1);
-        qmma_store_ij(0, output, r0, r0 + 8, c0, rows, n_dim, acc_g[j], acc_u[0]);
+        qmma_store_ij(0, output, pack_u32x4(r0, c0, rows, n_dim), acc_g[j], acc_u[0]);
     }
     preexit();
 }
@@ -483,7 +486,7 @@ macro idx_q_mma_consume(CODEC, TILE_M, scale, ccfg, acc) {
             mma_acc(af, lo_u32x2(bf), acc[0]);
         }
     } else {
-        hy_sc_acc(((CODEC == 1 ? 1 : 0) << 16) | 256 | (TILE_M == 32 ? 2 : 1),
+        hy_sc_acc((CODEC == 1 ? 1 : 0) << 16 | 256 | (TILE_M == 32 ? 2 : 1),
             pack_u32x4(ccfg.x, ccfg.x + (TILE_M << 8), ccfg[4], ccfg[5]),
                 pack_u32x4(ccfg.y, ccfg.z, ccfg.w, ccfg[6]), scale, acc);
     }
@@ -572,10 +575,10 @@ macro idx_q_mma_consume(CODEC, TILE_M, scale, ccfg, acc) {
         reg u32 c0 = col0 + wn_n0 + (j << 3) + ((lane_id() & 3) << 1);
         if (c0 < n_dim) {
             if (r0 < rows) {
-                store_bf16_pair_tail(output, r0, c0, n_dim, acc[j][0], acc[j][1]);
+                store_bf16_pair_tail(output, r0, c0, n_dim, pack_bf16x2(acc[j][0], acc[j][1]));
             }
             if (r0 + 8 < rows) {
-                store_bf16_pair_tail(output, r0 + 8, c0, n_dim, acc[j][2], acc[j][3]);
+                store_bf16_pair_tail(output, r0 + 8, c0, n_dim, pack_bf16x2(acc[j][2], acc[j][3]));
             }
         }
     }

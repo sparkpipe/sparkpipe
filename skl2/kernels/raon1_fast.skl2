@@ -96,12 +96,11 @@ macro raon1_dn_route(desc, col, r, tot) {
             reg u32 ci_ = c_;
             reg f32 sc_ = u32_as_f32(ldg8_persist(ptr_add(ptr_add(param_u64(desc, 8), er_, inter_ >> 5), ci_
                 >> 1, 1)) << 23);
-            fp8_half(dot_, sc_, wv_, ptr_add(ptr_add(param_u64(desc, 16), mul_wide_u32(r, inter_), 2), ci_ << 1,
-                16));
+            fp8_half(dot_, sc_, wv_, ptr_add(ptr_add(param_u64(desc, 16), mul_wide_u32(r, inter_), 2), ci_ << 1, 16));
         }
         warp_sum_down(dot_);
         if (lane_id() == 0) {
-            tot = fma(dot_, u32_as_f32(ldg32_persist(ptr_add(param_u64(desc, 32), r, 4))), tot);
+            fma_to(tot, dot_, u32_as_f32(ldg32_persist(ptr_add(param_u64(desc, 32), r, 4))));
         }
     }
 }
@@ -226,8 +225,7 @@ macro r1m_issue_ab(st_off, desc, bases, kt) {
         reg u32 sw_ = r_ << 7 | (c0_ ^ r_ & 7) << 4;
         reg u32 gr_ = bases.x + r_;
         reg u32 ok_a_ = gr_ < param_u32(desc, 32) ? 1 : 0;
-        ldgsts128_z(st_off + sw_, ptr_add(ptr_add(param_u64(desc, 16), ok_a_ ? gr_ : 0, hid_ << 1), k_off_, 2),
-            ok_a_);
+        ldgsts128_z(st_off + sw_, ptr_add(ptr_add(param_u64(desc, 16), ok_a_ ? gr_ : 0, hid_ << 1), k_off_, 2), ok_a_);
         reg u32 gn_ = bases.y + r_;
         reg u32 ok_b_ = gn_ < param_u32(desc, 40) ? 1 : 0;
         reg u32 rn_ = ok_b_ ? gn_ : 0;
@@ -313,15 +311,13 @@ macro r1m_act_pair(IS_SITU, desc, gu, out_y) {
         if (col_ < inter_) {
             if (r0_ < rows_) {
                 reg f32 yy_[2];
-                r1m_act_pair(IS_SITU, desc, pack_f32x4(acc_g[j_][0], acc_g[j_][1], acc_u[j_][0], acc_u[j_][1]),
-                    yy_);
-                store_bf16_pair_tail(out_p_, r0_, col_, inter_, yy_[0], yy_[1]);
+                r1m_act_pair(IS_SITU, desc, pack_f32x4(acc_g[j_][0], acc_g[j_][1], acc_u[j_][0], acc_u[j_][1]), yy_);
+                store_bf16_pair_tail(out_p_, r0_, col_, inter_, pack_bf16x2(yy_[0], yy_[1]));
             }
             if (r0_ + 8 < rows_) {
                 reg f32 yy_[2];
-                r1m_act_pair(IS_SITU, desc, pack_f32x4(acc_g[j_][2], acc_g[j_][3], acc_u[j_][2], acc_u[j_][3]),
-                    yy_);
-                store_bf16_pair_tail(out_p_, r0_ + 8, col_, inter_, yy_[0], yy_[1]);
+                r1m_act_pair(IS_SITU, desc, pack_f32x4(acc_g[j_][2], acc_g[j_][3], acc_u[j_][2], acc_u[j_][3]), yy_);
+                store_bf16_pair_tail(out_p_, r0_ + 8, col_, inter_, pack_bf16x2(yy_[0], yy_[1]));
             }
         }
     }

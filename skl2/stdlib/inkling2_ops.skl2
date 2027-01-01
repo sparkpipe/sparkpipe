@@ -197,7 +197,7 @@ macro ink_load_tail(x_bf, sri, end_w, col, h) {
     if constexpr (MODE == 2) {
         t0 = beg + (ctaid_y() << 5);
         guard_cta(t0 >= end);
-        t1 = (t0 + 32 < end) ? (t0 + 32) : end;
+        t1 = t0 + 32 < end ? t0 + 32 : end;
     }
     out_sb = u64_pack(seq, beg);
     out_tr = u64_pack(t0, t1);
@@ -205,8 +205,7 @@ macro ink_load_tail(x_bf, sri, end_w, col, h) {
 
 @export macro ink_sconv_inith(st_ptr, x_bf, sri, t0_w, h) {
     if (u64_hi(t0_w) == 0) {
-        
-    h[0] = u32_as_f32(ldg32_stream(st_ptr));
+         h[0] = u32_as_f32(ldg32_stream(st_ptr));
     ldc_k(0, h[1], st_ptr, 1);
     ldc_k(0, h[2], st_ptr, 2);
 
@@ -356,8 +355,7 @@ macro ink_load_tail(x_bf, sri, end_w, col, h) {
     if (gst[11] != 0.0f) {
          
         stg_str_k(0, split_out, dst_base + (lane_id() << 2), 4, pack_u32x4(f32_as_u32(gst[5]),
-            f32_as_u32(gst[6]),
-            f32_as_u32(gst[7]), f32_as_u32(gst[8])));
+            f32_as_u32(gst[6]), f32_as_u32(gst[7]), f32_as_u32(gst[8])));
         if (lane_id() == 0) {
             stg_str_k(1, split_out, dst_base + 128, 4, pack_u32x2(f32_as_u32(gst[9]), f32_as_u32(gst[10])));
         }

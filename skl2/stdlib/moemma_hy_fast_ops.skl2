@@ -27,13 +27,13 @@ macro moemma_hy_fast_fin(CFG, ptrs, crd, a0, a1) {
             if (crd[7] == 0 & r < crd[2]) {
                 reg f32 wt;
                 ldpf32_g(wt, ptrs[5], crd[1] + r);
-                reg f32 y0 = 0.0f;
+                reg f32 y0;
                 moemma_lim_swiglu(1, a0[r], a1[r], pack_f32x4(u32_as_f32(crd[8]), wt, 0.0f, 0.0f), y0);
                 stg_k(6, ptrs[7], (crd[1] + r) * crd[4] + crd[3], y0);
             }
         }
         else if (crd[7] == 0 & r < crd[2] & crd[9] != 0) {
-            store_bf16_pair_tail(ptrs[7], crd[1] + r, crd[3], crd[4], a0[r], a1[r]);
+            store_bf16_pair_tail(ptrs[7], crd[1] + r, crd[3], crd[4], pack_bf16x2(a0[r], a1[r]));
         }
     }
 }
@@ -86,8 +86,8 @@ macro moemma_hy_fast_col(CFG, ptrs, srow, crd, lim) {
         ptrs[6] = route_src;
     }
     for (ureg u32 tile = ctaid_x(); tile < total_tiles; tile += grid_x()) {
-        reg u32 cid_r = 0;
-        reg u32 nb_r = 0;
+        reg u32 cid_r;
+        reg u32 nb_r;
         u32_divmod(tile, n_blocks, cid_r, nb_r);
         ureg u32 nb = shfl_idx(nb_r, 0);
         reg u32 col0 = IS_W13 ? (nb << 2) + grp << 1 : nb * (128 / LANES) + grp << 2;

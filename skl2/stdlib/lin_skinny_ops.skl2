@@ -54,7 +54,7 @@ macro skinny_aq_row(R_IDX, aq, cnt, rb_, out_rp) {
     if constexpr (R_IDX == 0) {
         out_rp = aq;
     } else {
-        out_rp = ptr_add(aq, (R_IDX < cnt) ? R_IDX : 0, rb_);
+        out_rp = ptr_add(aq, R_IDX < cnt ? R_IDX : 0, rb_);
     }
 }
 macro skinny_deq_pair(w0, w1, sc, d2) {
@@ -250,11 +250,11 @@ macro std_skinny_grp_four(CODEC, ptrs, ucfg) {
     ureg u32 r_end = shfl_idx(ucfg[8], 0);
     ureg u32 is_dir = shfl_idx(ucfg[3], 0);
     for (ureg u32 rb = shfl_idx(ucfg[7], 0); rb < r_end; rb += 4) {
-        ureg u32 cnt = (r_end - rb < 4) ? (r_end - rb) : 4;
+        ureg u32 cnt = r_end - rb < 4 ? r_end - rb : 4;
         reg u64 ap[4];
         reg f32 acc[4];
         unroll (r = 0..4) {
-            ureg u32 pk = (r < cnt) ? (rb + r) : rb;
+            ureg u32 pk = r < cnt ? rb + r : rb;
             reg u32 sr_r = pk;
             if (is_dir == 0) {
                 ldp32_g(sr_r, ptrs[1], pk);
@@ -335,7 +335,7 @@ macro skinny_nv4_step_sc(CODEC, H_IDX, sr, ci_, out_sc) {
 }
 macro skinny_nv4_sc(sr, idx, out_sc) {
     reg u32 sb_ = ldg8_persist(ptr_add(sr, idx, 1)) & 0x7F;
-    out_sc = cvt_e4m3x4_f32x4(sb_ - (((sb_ + 1) >> 7) & 1)).x;
+    out_sc = cvt_e4m3x4_f32x4(sb_ - ( sb_ + 1 >> 7 & 1)).x;
 }
 @pdl @concept(linear) template kernel[BLOCK256, REGS] std_skinny_r1_tpl<CODEC, REGS>(u8* weight,
     u16* act, u16* out_bf16, f32* out_f32, u8* scale_data, f32* scale_global,
@@ -347,7 +347,7 @@ macro skinny_nv4_sc(sr, idx, out_sc) {
     ureg u32 sk;
     skinny_skip_3p(skip_seq, skip_ctx, skip_pos, (rows == 1) ? skip_max : 0, sk);
     if (sk == 0 && col < out_dim && ctaid_y() < rows) {
-        ureg u32 ch = in_dim >> ((CODEC == 0) ? 3 : ((CODEC <= 2) ? 4 : 5));
+        ureg u32 ch = in_dim >> ( CODEC == 0 ? 3 : CODEC <= 2 ? 4 : 5 );
         ureg u64 wr = ptr_add(weight, col, ch << 4);
         ureg u64 ab = ptr_add(act, ctaid_y(), in_dim << 1);
         ureg u64 sr;
@@ -391,9 +391,9 @@ macro skinny_nv4_sc(sr, idx, out_sc) {
     ureg u32 sk;
     skinny_skip_3p(skip_seq, skip_ctx, skip_pos, (rows == 1) ? skip_max : 0, sk);
     if (sk == 0 && col < out_dim && r0 < rows) {
-        ureg u32 cnt = (rows - r0 < ROWS) ? (rows - r0) : ROWS;
+        ureg u32 cnt = rows - r0 < ROWS ? rows - r0 : ROWS;
         ureg u32 rb_ = in_dim << 1;
-        ureg u32 ch = in_dim >> ((CODEC == 0) ? 3 : ((CODEC <= 2) ? 4 : 5));
+        ureg u32 ch = in_dim >> ( CODEC == 0 ? 3 : CODEC <= 2 ? 4 : 5 );
         ureg u64 wr = ptr_add(weight, col, ch << 4);
         ureg u64 ab = ptr_add(act, r0, rb_);
         ureg u64 sr;
@@ -468,7 +468,7 @@ macro skinny_nv4_sc(sr, idx, out_sc) {
     ureg u32 iy = ctaid_y();
     acqbulk();
     if (col < out_dim && iy < count_y) {
-        ureg u32 chunks = in_dim >> ((CODEC == 0) ? 3 : ((CODEC <= 2) ? 4 : 5));
+        ureg u32 chunks = in_dim >> ( CODEC == 0 ? 3 : CODEC <= 2 ? 4 : 5 );
         ureg u32 is_grp = mode_flags & 1;
         reg u32 grp_r = iy;
         if (is_grp == 0) {
@@ -522,15 +522,15 @@ macro skinny_multi_part(desc, bx, part, p_blk0) {
     skinny_skip_3p(skip_seq, skip_ctx, skip_pos, (rows == 1) ? skip_max : 0, sk);
         guard_cta(sk != 0);
     }
-    ureg u32 p4 = (part < 4) ? (part << 2) : 0;
-    ureg u32 col = ((ctaid_x() - p_blk0) << 3) + warp_id();
+    ureg u32 p4 = part < 4 ? part << 2 : 0;
+    ureg u32 col = ( ctaid_x() - p_blk0 << 3) + warp_id();
     ureg u32 r0 = ctaid_y() * ROWS;
     ureg u32 out_dim = param_u32(desc, 128 + p4);
     if (col < out_dim && r0 < rows) {
-        ureg u32 cnt = (rows - r0 < ROWS) ? (rows - r0) : ROWS;
+        ureg u32 cnt = rows - r0 < ROWS ? rows - r0 : ROWS;
         ureg u32 rb_ = in_dim << 1;
-        ureg u32 ch = in_dim >> ((CODEC == 0) ? 3 : 4);
-        ureg u64 wr = ptr_add(param_u64(desc, (p4 << 1)), col, ch << 4);
+        ureg u32 ch = in_dim >> ( CODEC == 0 ? 3 : 4);
+        ureg u64 wr = ptr_add(param_u64(desc, p4 << 1 ), col, ch << 4);
         ureg u64 ab = ptr_add(act, r0, rb_);
         ureg u64 sr = 0;
         if constexpr (CODEC != 0) {
@@ -595,10 +595,10 @@ macro std_skinny_cell_kloop(ROWS, base, cfg, ap, acc) {
     guard_cta(do_skip != 0 || ctaid_x() >= out_dim || r0 >= rows);
     ureg u32 wid = warp_id();
     reg u32 lane = lane_id();
-    ureg u32 cnt = (rows - r0 < ROWS) ? (rows - r0) : ROWS;
+    ureg u32 cnt = rows - r0 < ROWS ? rows - r0 : ROWS;
     ureg u32 chunks = in_dim >> 3;
-    ureg u32 first = (chunks * wid) >> 3;
-    ureg u32 end = (chunks * (wid + 1)) >> 3;
+    ureg u32 first = chunks * wid >> 3;
+    ureg u32 end = chunks * (wid + 1) >> 3;
     ureg u32 row_b = in_dim << 1;
     ureg u64 w_row = ptr_add(weight, ctaid_x(), chunks << 4);
     ureg u64 a_base = ptr_add(act, r0, row_b);
@@ -663,7 +663,7 @@ macro std_skinny_cell_kloop(ROWS, base, cfg, ap, acc) {
     ureg u32 r_end;
     ldp32_g(r_end, group_row_offset, grp + 1);
     guard_cta(r_beg >= r_end);
-    ureg u32 use_sec = (grp >= primary_groups && (w_secondary[0] | w_secondary[1]) != 0) ? 1 : 0;
+    ureg u32 use_sec = grp >= primary_groups && (w_secondary[0] | w_secondary[1]) != 0 ? 1 : 0;
     ureg u64 base = ptr_add(ptr_add((use_sec != 0) ? w_secondary : w_primary, ((use_sec != 0) ? (grp
         - primary_groups) : grp) << 4, group_chunks), ctaid_x(), 272);
     ureg u32 tile_stride = cells * 272;
@@ -675,11 +675,11 @@ macro std_skinny_cell_kloop(ROWS, base, cfg, ap, acc) {
     ureg u32 od_u = out_dim;
     ureg u32 kt_u = k_tiles;
     for (ureg u32 rb = r_beg; rb < r_end; rb += 4) {
-        ureg u32 cnt = (r_end - rb < 4) ? (r_end - rb) : 4;
+        ureg u32 cnt = r_end - rb < 4 ? r_end - rb : 4;
         ureg u64 ap[4];
         reg f32 acc[4];
     unroll (z20_r_ = 0..4) {
-        ureg u32 z20_pk_ = (z20_r_ < cnt) ? (rb + z20_r_) : rb;
+        ureg u32 z20_pk_ = z20_r_ < cnt ? rb + z20_r_ : rb;
         ureg u32 z20_sr_ = z20_pk_;
         if (ap_u == 0) {
             z20_sr_ = shfl_idx(ldg32_persist(ptr_add(rst_u, z20_pk_, 4)), 0);

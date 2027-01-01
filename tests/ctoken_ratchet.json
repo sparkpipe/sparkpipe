@@ -1,58 +1,40 @@
 {
+  "limits": {
+    "tokens_per_line": 9,
+    "max_file_tokens": 9000,
+    "max_file_lines": 1000,
+    "max_func_tokens": 450,
+    "max_func_lines": 60,
+    "max_line_chars": 120,
+    "max_stmts_per_line": 1
+  },
   "files": {
     "skl2/kernels/attention.skl2": {
+      "tokens": 121421,
       "lines": 2333,
-      "long_lines": 1421,
-      "max_func_lines": 18,
       "max_func_tokens": 1123,
+      "max_func_lines": 18,
+      "long_lines": 1421,
       "max_line_chars": 855,
-      "packed_lines": 1287,
-      "tokens": 121421
+      "packed_lines": 1287
     },
     "skl2/kernels/norm_rope.skl2": {
+      "tokens": 40071,
       "lines": 969,
-      "long_lines": 493,
-      "max_func_lines": 39,
       "max_func_tokens": 855,
+      "max_func_lines": 39,
+      "long_lines": 493,
       "max_line_chars": 711,
-      "packed_lines": 520,
-      "tokens": 40071
-    },
-    "skl2/kernels/recurrent.skl2": {
-      "lines": 710,
-      "long_lines": 429,
-      "max_func_lines": 25,
-      "max_func_tokens": 1526,
-      "max_line_chars": 788,
-      "packed_lines": 380,
-      "tokens": 38550
+      "packed_lines": 520
     },
     "skl2/stdlib/math.skl2": {
+      "tokens": 20927,
       "lines": 895,
-      "long_lines": 193,
-      "max_func_lines": 25,
       "max_func_tokens": 701,
+      "max_func_lines": 25,
+      "long_lines": 193,
       "max_line_chars": 465,
-      "packed_lines": 358,
-      "tokens": 20927
-    },
-    "skl2/stdlib/mma.skl2": {
-      "lines": 226,
-      "long_lines": 109,
-      "max_func_lines": 7,
-      "max_func_tokens": 573,
-      "max_line_chars": 392,
-      "packed_lines": 96,
-      "tokens": 8863
+      "packed_lines": 358
     }
-  },
-  "limits": {
-    "max_file_lines": 1000,
-    "max_file_tokens": 9000,
-    "max_func_lines": 60,
-    "max_func_tokens": 450,
-    "max_line_chars": 120,
-    "max_stmts_per_line": 1,
-    "tokens_per_line": 9
   }
 }

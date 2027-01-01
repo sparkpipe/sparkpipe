@@ -5,7 +5,7 @@ import "stdlib/rq_quant_ops.skl2";
 
 @export macro attn_prep_row_guard(IS_LOCAL, rows, eps, cfg, fcfg) {
     cfg[0] = rows;
-    cfg[1] = (IS_LOCAL == 1) ? ctaid_x() : ctaid_y();
+    cfg[1] = IS_LOCAL == 1 ? ctaid_x() : ctaid_y();
     guard_cta(cfg[1] >= rows);
     fcfg[1] = eps;
 }

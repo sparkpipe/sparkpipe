@@ -113,16 +113,16 @@ macro hc_norm_store_waves(SLOTS, staged, ptrs, reduction, cfg) {
         u32 width, u32 low_rank) {
     shared f32 partial[(THREADS / 32) * RG];
     acqbulk();
-    ureg u32 chunks = (streams * width) >> 3;
+    ureg u32 chunks = streams * width >> 3;
     reg u32 n0_r;
     reg u32 rg_r;
-    u32_divmod(ctaid_x(), (rows + RG - 1) >> ((RG == 1) ? 0 : ((RG == 4) ? 2 : 3)), n0_r, rg_r);
+    u32_divmod(ctaid_x(), rows + RG - 1 >> ( RG == 1 ? 0 : RG == 4 ? 2 : 3 ), n0_r, rg_r);
     ureg u32 n0 = shfl_idx(n0_r, 0);
     ureg u32 first_row = shfl_idx(rg_r, 0) * RG;
-    guard_cta(n0 >= low_rank + (((inject_w[0] | inject_w[1]) != 0) ? streams : 0));
-    ureg u32 count = (rows - first_row < RG) ? (rows - first_row) : RG;
+    guard_cta(n0 >= low_rank + ( (inject_w[0] | inject_w[1]) != 0 ? streams : 0));
+    ureg u32 count = rows - first_row < RG ? rows - first_row : RG;
     ureg u32 row_b = chunks << 4;
-    ureg u64 w0 = (n0 < low_rank) ? ptr_add(down, n0 * chunks, 16) : ptr_add(inject_w, (n0 - low_rank) * chunks, 16);
+    ureg u64 w0 = n0 < low_rank ? ptr_add(down, n0 * chunks, 16) : ptr_add(inject_w, (n0 - low_rank) * chunks, 16);
     ureg u64 a_base = ptr_add(hc_normed, first_row, row_b);
     reg f32 acc[RG];
     unroll (r = 0..RG) {
@@ -138,7 +138,7 @@ macro hc_norm_store_waves(SLOTS, staged, ptrs, reduction, cfg) {
             bf16_unpack8_f32(vw, wf_);
             reg u64 ac = ptr_add(a_base, ci, 16);
             unroll (r = 0..RG) {
-                bf16_dot8_wf_acc(acc[r], wf_, ldg128_persist((r > 0 && r < count) ? ptr_add(ac, r, row_b) : ac));
+                bf16_dot8_wf_acc(acc[r], wf_, ldg128_persist( r > 0 && r < count ? ptr_add(ac, r, row_b) : ac));
             }
         }
     }
@@ -189,14 +189,13 @@ macro hc_norm_store_waves(SLOTS, staged, ptrs, reduction, cfg) {
     ureg u32 chunks = low_rank >> 3;
     reg u32 cb_r;
     reg u32 rg_r;
-    u32_divmod(ctaid_x(), (rows + RG - 1) >> ((RG == 1) ? 0 : 2), cb_r, rg_r);
+    u32_divmod(ctaid_x(), rows + RG - 1 >> ( RG == 1 ? 0 : 2), cb_r, rg_r);
     ureg u32 cb_c = shfl_idx(cb_r, 0) * (HC_BLK256 / LANES);
     ureg u32 first_row = shfl_idx(rg_r, 0) * RG;
-    ureg u32 count = (rows - first_row < RG) ? (rows - first_row) : RG;
-     
-    reg u32 col = cb_c + (tid_x() >> (3 + (LANES >> 4)));
-    ureg u32 wcol = cb_c + ((warp_id() << 5) >> (3 + (LANES >> 4)));
-    reg u32 sub = tid_x() & (LANES - 1);
+    ureg u32 count = rows - first_row < RG ? rows - first_row : RG;
+      reg u32 col = cb_c + (tid_x() >> 3 + (LANES >> 4) );
+    ureg u32 wcol = cb_c + ( warp_id() << 5 >> 3 + (LANES >> 4) );
+    reg u32 sub = tid_x() & LANES - 1;
     
     for (u32 z1_idx = tid_x(); z1_idx < count * chunks; z1_idx += HC_BLK256) {
         reg u32 z1_rr;
@@ -207,7 +206,7 @@ macro hc_norm_store_waves(SLOTS, staged, ptrs, reduction, cfg) {
     }
     barrier();
  guard_cta(wcol >= width);
- reg u32 c0 = (col < width) ? col : wcol;
+ reg u32 c0 = col < width ? col : wcol;
     ureg u32 st_u = streams;
     ureg u32 w_u = width;
     ureg u64 up_u = up;
@@ -231,7 +230,7 @@ macro hc_norm_store_waves(SLOTS, staged, ptrs, reduction, cfg) {
                 reg f32 wf_[8];
                 bf16_unpack8_f32(vw, wf_);
                 unroll (r = 0..RG) {
-                    bf16_dot8_wf_acc(acc[r], wf_, lds128(s_low, (((r < count) ? r : 0) * chunks + ci) * 4));
+                    bf16_dot8_wf_acc(acc[r], wf_, lds128(s_low, (( r < count ? r : 0) * chunks + ci) * 4));
                 }
             }
         }
@@ -306,11 +305,10 @@ macro hc_norm_store_waves(SLOTS, staged, ptrs, reduction, cfg) {
         }
         preexit();
     } else {
-        reg u32 total_v = (streams * width) >> 3;
+        reg u32 total_v = streams * width >> 3;
          
         for (u32 si = 0; si < streams; si += 1) {
-             
-            reg f32 acc = 0.0f;
+              reg f32 acc = 0.0f;
             for (u32 c = tid; c < total_v; c += HC_BLK256) {
                 bf16_dot8_acc(acc, ldg128_stream(ptr_add(ptr_add(p1, si, total_v << 4), c, 16)),
                     ldg128_persist(ptr_add(ptr_add(p0, row, total_v << 4), c, 16)));
