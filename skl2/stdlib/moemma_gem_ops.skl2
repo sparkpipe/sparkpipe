@@ -5,7 +5,7 @@ macro moemma_gem_store_bf_pair(stream_out, out_ptr, rcn, v01) {
     if (stream_out && rcn.y + 1 < rcn.z && (dst_.x & 3) == 0) {
         stg32_stream(dst_, pack_bf16x2(v01.x, v01.y));
     } else {
-        store_bf16_pair_tail(out_ptr, rcn.x, rcn.y, rcn.z, v01.x, v01.y);
+        store_bf16_pair_tail(out_ptr, rcn.x, rcn.y, rcn.z, pack_bf16x2(v01.x, v01.y));
     }
 }
 macro moemma_gem_store_act_pair(ptrs, crd, limit, gu) {
@@ -16,8 +16,7 @@ macro moemma_gem_store_act_pair(ptrs, crd, limit, gu) {
         reg f32 y1_ = 0.0f;
         g4_moe_act_f32(crd[4], gu.x, gu.z, wt_, limit, y0_);
         g4_moe_act_f32(crd[4], gu.y, gu.w, wt_, limit, y1_);
-        moemma_gem_store_bf_pair(0, ptrs[0], pack_u32x4(crd[0], crd[2], crd[3], 0), pack_f32x4(y0_, y1_, 0.0f,
-            0.0f));
+        moemma_gem_store_bf_pair(0, ptrs[0], pack_u32x4(crd[0], crd[2], crd[3], 0), pack_f32x4(y0_, y1_, 0.0f, 0.0f));
     }
 }
 @pdl @concept(moe) @export template kernel[THREADS, REGS] moemma_gem_mma_tpl<FUSED, TILE_M, TILE_N, THREADS,
@@ -36,7 +35,8 @@ macro moemma_gem_store_act_pair(ptrs, crd, limit, gu) {
     reg u32 a_off[K2];
     reg u32 bg_off[K0];
     reg u32 bu_off[FUSED * K0 + (1 - FUSED)];
-    qmma_init_foffs(FUSED, K2, K0, TILE_M, TILE_N, wm_r0, wn_n0, lane, a_off, bg_off, bu_off);
+    qmma_init_foffs(FUSED << 28 | K2 << 24 | K0 << 20 | TILE_M << 10 | TILE_N,
+        pack_u32x4(wm_r0, wn_n0, lane, 0), a_off, bg_off, bu_off);
     reg u32 n_tiles = n_dim + TILE_N - 1 >> (TILE_N == 128 ? 7 : 6);
     reg u32 gdim = grid_x();
     for (u32 tile = ctaid_x(); tile < total_tiles; tile += gdim) {
@@ -62,17 +62,18 @@ macro moemma_gem_store_act_pair(ptrs, crd, limit, gu) {
         moemma_bf_init_wgt(K1, ptrs, dim, b_sm, b_src);
         reg f32x4 acc_g[K2 * (K0 * 2)];
         reg f32x4 acc_u[K3];
-        reg u32x4 a0_[K2];
-        reg u32x4 a1_[K2];
-        reg u32x4 bg0_[K0];
-        reg u32x4 bg1_[K0];
-        reg u32x4 bu0_[FUSED * K0 + (1 - FUSED)];
-        reg u32x4 bu1_[FUSED * K0 + (1 - FUSED)];
         moemma_zero_vec(K2 * (K0 * 2), acc_g);
         moemma_zero_vec(K3, acc_u);
-        qmma_run_pipeline(STAGES, FUSED, K2, K0, TILE_M * 8 / THREADS, K4, (TILE_M + (1 + FUSED) * TILE_N) * 128,
-            k_dim >> 6, 0, a_sm, b_sm, a_src, b_src, dim[7], dim[8], a_off, bg_off, bu_off, a0_, a1_, bg0_, bg1_,
-                bu0_, bu1_, acc_g, acc_u);
+        reg u32 meta[5 + TILE_M * 8 / THREADS + K4 + K2 + (1 + FUSED) * K0];
+        reg u64 ab_src[TILE_M * 8 / THREADS + K4];
+        lin_set_quad(meta, (TILE_M + (1 + FUSED) * TILE_N) * 128, k_dim >> 6, 0, dim[7]);
+        meta[4] = dim[8];
+        qmma_set_sm(TILE_M * 8 / THREADS, K4, a_sm, b_sm, meta);
+        qmma_set_src(TILE_M * 8 / THREADS, K4, a_src, b_src, ab_src);
+        qmma_set_foff(STAGES | FUSED << 2 | K2 << 4 | K0 << 8 | TILE_M * 8 / THREADS << 12 | K4 << 16,
+            a_off, bg_off, bu_off, meta);
+        qmma_run_pipeline(STAGES | FUSED << 2 | K2 << 4 | K0 << 8 | TILE_M * 8 / THREADS << 12 | K4 << 16,
+            meta, ab_src, acc_g, acc_u);
         unroll (i = 0..K2) {
             reg u32 r0 = tv[1] + wm_r0 + (i << 4) + (lane >> 2);
             unroll (j = 0..K0 * 2) {
@@ -155,8 +156,7 @@ macro moemma_gem_store_act_pair(ptrs, crd, limit, gu) {
             pipeline(2) for (u32 c_ = sub; c_ < crd_2_1; c_ += 32) {
                 reg u32x4 vw0_ = ldg128_stream(ptr_add(w0_, c_, 16));
                 reg u32x4 vw1_ = ldg128_stream(ptr_add(w1_, c_, 16));
-                reg u32 ci_ = c_;
-                reg u64 ap_ = ptr_add(ar_, ci_, 16);
+                reg u64 ap_ = ptr_add(ar_, c_, 16);
                 unroll (j_ = 0..4) {
                     reg u32 av_;
                     ldp32_g(av_, ap_, j_);
@@ -181,7 +181,7 @@ macro moemma_gem_store_act_pair(ptrs, crd, limit, gu) {
                 if (has_shared) {
                     sv = ldg16_persist(ptr_add(shared_in, col0 + n, 2));
                 }
-                stg16(ptr_add(output, col0 + n, 2), count == 0 ? sv : f32_to_bf16(tot[n] + bf16_lo(sv)));
+                stg_k(0, output, col0 + n, count == 0 ? sv : f32_to_bf16(tot[n] + bf16_lo(sv)));
             }
         }
     }

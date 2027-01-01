@@ -1,44 +1,30 @@
 {
-  "files": {
-    "skl2/kernels/attention.skl2": {
-      "long_func_names": 0,
-      "max_func_name_chars": 33,
-      "max_func_name_words": 8,
-      "sibling_collisions": 0,
-      "wordy_func_names": 50
-    },
-    "skl2/kernels/norm_rope.skl2": {
-      "long_func_names": 0,
-      "max_func_name_chars": 34,
-      "max_func_name_words": 8,
-      "sibling_collisions": 1,
-      "wordy_func_names": 18
-    },
-    "skl2/kernels/recurrent.skl2": {
-      "long_func_names": 0,
-      "max_func_name_chars": 38,
-      "max_func_name_words": 9,
-      "sibling_collisions": 0,
-      "wordy_func_names": 11
-    },
-    "skl2/stdlib/math.skl2": {
-      "long_func_names": 0,
-      "max_func_name_chars": 29,
-      "max_func_name_words": 12,
-      "sibling_collisions": 0,
-      "wordy_func_names": 31
-    },
-    "skl2/stdlib/mma.skl2": {
-      "long_func_names": 0,
-      "max_func_name_chars": 26,
-      "max_func_name_words": 9,
-      "sibling_collisions": 0,
-      "wordy_func_names": 12
-    }
-  },
   "limits": {
     "max_func_name_chars": 40,
     "max_func_name_words": 5,
     "max_sibling_collisions": 0
+  },
+  "files": {
+    "skl2/kernels/attention.skl2": {
+      "long_func_names": 0,
+      "max_func_name_chars": 33,
+      "wordy_func_names": 50,
+      "max_func_name_words": 8,
+      "sibling_collisions": 0
+    },
+    "skl2/kernels/norm_rope.skl2": {
+      "long_func_names": 0,
+      "max_func_name_chars": 34,
+      "wordy_func_names": 18,
+      "max_func_name_words": 8,
+      "sibling_collisions": 1
+    },
+    "skl2/stdlib/math.skl2": {
+      "long_func_names": 0,
+      "max_func_name_chars": 29,
+      "wordy_func_names": 31,
+      "max_func_name_words": 12,
+      "sibling_collisions": 0
+    }
   }
 }

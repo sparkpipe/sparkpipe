@@ -39,7 +39,7 @@ macro hc_sinkhorn_row_solve(val, inv, sp, row, ucfg) {
     reg u32 cell = ln & 15;
     reg f32 cv = fma(shfl_idx(val, 8 + cell) * inv, u32_as_f32(ldg32_persist(ptr_add(sp[1], 2, 4))),
         u32_as_f32(ldg32_persist(ptr_add(sp[2], 8 + cell, 4))));
-    hc_sinkhorn_matrix_norm(cv, (cell >> 2) << 2, cell & 3, ucfg[0], eps);
+    hc_sinkhorn_matrix_norm(cv, cell >> 2 << 2, cell & 3, ucfg[0], eps);
     if (ln < 16) {
         stgf32_g(ptr_add(sp[5], row, 64), ln, cv);
     }
@@ -93,7 +93,7 @@ macro hc_collapse_rms(THREADS, rms_eps, s_row, s_red, rscale) {
         reg f32 acc = 0.0f;
         for (u32 off = 0; off < 2560; off += 128) {
             reg u32 w0 = lds32(s_row, off + (pass << 6) + (tid_x() >> 1));
-            reg f32 a = ((tid_x() & 1) == 0) ? bf16_lo(w0) : bf16_hi(w0);
+            reg f32 a = (tid_x() & 1) == 0 ? bf16_lo(w0) : bf16_hi(w0);
             fma_to(acc, a, a);
         }
         warp_sum_down(acc);
@@ -120,7 +120,7 @@ macro hc_collapse_store_mx(has_mx, cp, row, q, cb) {
     if (has_mx != 0) {
         stg_k(2, ptr_add(cp[3], row, HC_D41_HIDDEN), q, pack_u32x2(cb[0], cb[1]));
         if ((q & 3) == 0) {
-            stg_k(3, ptr_add(cp[4], row, 160), q >> 2, (cb[2] >> 23) & 0xFF);
+            stg_k(3, ptr_add(cp[4], row, 160), q >> 2, cb[2] >> 23 & 0xFF);
         }
     } else {
         reg u32x4 qv;
@@ -129,8 +129,8 @@ macro hc_collapse_store_mx(has_mx, cp, row, q, cb) {
     }
 }
 macro hc_collapse_quant_store(THREADS, cp, row, rscale, s_row) {
-    ureg u32 has_x = ((u64_lo(cp[1]) | u64_hi(cp[1])) != 0) ? 1 : 0;
-    ureg u32 has_mx = ((u64_lo(cp[3]) | u64_hi(cp[3])) != 0) ? 1 : 0;
+    ureg u32 has_x = (u64_lo(cp[1]) | u64_hi(cp[1])) != 0 ? 1 : 0;
+    ureg u32 has_mx = (u64_lo(cp[3]) | u64_hi(cp[3])) != 0 ? 1 : 0;
     for (u32 q = tid_x(); q < HC_D41_OCTETS; q += THREADS) {
         reg u32x4 sr = lds128(s_row, q << 2);
         reg u32x4 wb;
@@ -229,8 +229,7 @@ macro hc_sinkhorn_ksplit_direct(SUB_R, st_b, fn, cfg, acc) {
 macro hc_ksplit_staged_tile(SUB_R, ptrs, cfg, s_row, acc) {
     reg u32 lr = tid_x() >> 4;
     reg u32 lc = tid_x() & 15;
-     
-    reg u32 lane = lane_id();
+      reg u32 lane = lane_id();
     ureg u32 flat = cfg[4];
     ureg u64 st_b = ptr_add(ptrs[0], cfg[0], flat << 1);
     if (lr < cfg[1]) {
@@ -259,7 +258,7 @@ macro hc_ksplit_staged_tile(SUB_R, ptrs, cfg, s_row, acc) {
     barrier();
 }
 macro hc_ksplit_staged_loop(SUB_R, ptrs, cfg, s_row, acc) {
-    ureg u32 vec_ok = (((cfg[4] & 7) == 0) && (((u64_lo(ptrs[0]) | u64_lo(ptrs[1])) & 15) == 0)) ? 1 : 0;
+    ureg u32 vec_ok = (cfg[4] & 7) == 0 && ((u64_lo(ptrs[0]) | u64_lo(ptrs[1])) & 15) == 0 ? 1 : 0;
     ureg u64 st_b = ptr_add(ptrs[0], cfg[0], cfg[4] << 1);
     for (ureg u32 k_it = cfg[5]; k_it < cfg[6]; k_it += 128) {
         cfg[5] = k_it;
@@ -272,8 +271,7 @@ macro hc_ksplit_staged_loop(SUB_R, ptrs, cfg, s_row, acc) {
     }
 }
 macro hc_ksplit_store_part(SUB_R, partials, cfg, acc) {
-     
-    ureg u32 ks4 = cfg[3] << 2;
+      ureg u32 ks4 = cfg[3] << 2;
     unroll (ri = 0..SUB_R) {
         if (ri < cfg[1]) {
             reg f32 s0 = acc[ri * 4];
@@ -302,15 +300,15 @@ macro hc_sinkhorn_ksplit_pass(HAS_TAIL, SUB_R, ptrs, cfg, s_row) {
     ureg u32 flat = cfg[4];
     reg u32 sk_r;
     reg u32 srem;
-    u32_divmod((flat + 127) >> 7, cfg[3], sk_r, srem);
+    u32_divmod( flat + 127 >> 7, cfg[3], sk_r, srem);
     if (srem != 0) {
         sk_r += 1;
     }
     ureg u32 step_k = shfl_idx(sk_r << 7, 0);
     ureg u32 k_base = cfg[2] * step_k;
-    ureg u32 k_lim = (k_base + step_k < flat) ? (k_base + step_k) : flat;
+    ureg u32 k_lim = k_base + step_k < flat ? k_base + step_k : flat;
     for (ureg u32 rb = 0; rb < live; rb += SUB_R) {
-        ureg u32 sub_live = (live - rb < SUB_R) ? (live - rb) : SUB_R;
+        ureg u32 sub_live = live - rb < SUB_R ? live - rb : SUB_R;
         reg f32 acc[SUB_R * 4];
         unroll (ai = 0..(SUB_R * 4)) {
             acc[ai] = 0.0f;
@@ -333,10 +331,10 @@ macro hc_m0_accum_step(MAX_R, st0, fn, cfg, tot) {
         ldc_k(0, fac, fn, cfg[3] * HC_D41_FLAT + cfg[0]);
     }
     unroll (ri = 0..MAX_R) {
-        reg u32 off = (ri < cfg[1]) ? ri : 0;
+        reg u32 off = ri < cfg[1] ? ri : 0;
         reg f32 v;
     ldc_k(4, v, st0, off * HC_D41_FLAT + cfg[0]);
-        fma_to(tot[ri], (cfg[2] != 0) ? fac : v, v);
+        fma_to(tot[ri], cfg[2] != 0 ? fac : v, v);
     }
 }
 macro hc_sinkhorn_m0_task(MAX_R, ptrs, bx, rows, chunk) {
@@ -347,14 +345,14 @@ macro hc_sinkhorn_m0_task(MAX_R, ptrs, bx, rows, chunk) {
     ureg u32 lid = shfl_idx(loc_r, 0);
     ureg u32 gw = ((lid & 1) << 2) + warp_id();
     ureg u32 r0 = chunk * MAX_R;
-    ureg u32 lv = (rows - r0 < MAX_R) ? (rows - r0) : MAX_R;
+    ureg u32 lv = rows - r0 < MAX_R ? rows - r0 : MAX_R;
     ureg u32 tsk = lid >> 1;
     if (tsk < HC_D41_KTASKS) {
         reg f32 tot[MAX_R];
         unroll (ri = 0..MAX_R) {
             tot[ri] = 0.0f;
         }
-        ureg u32 is_m = (tsk < HC_D41_KMIX) ? 1 : 0;
+        ureg u32 is_m = tsk < HC_D41_KMIX ? 1 : 0;
         ureg u64 st0 = ptr_add(ptrs[0], r0, HC_D41_FLAT * 2);
         for (ureg u32 step = 0; step < 80; step += 1) {
             hc_m0_accum_step(MAX_R, st0, ptrs[1], pack_u32x4((step << 8) + (gw << 5) + lane_id(), lv, is_m, tsk), tot);
@@ -382,7 +380,7 @@ macro hc_sinkhorn_m0_task(MAX_R, ptrs, bx, rows, chunk) {
     reg u32 crem;
     u32_divmod(rows + MAX_R - 1, MAX_R, ch_r, crem);
     ureg u32 chunks = shfl_idx(ch_r, 0);
-    ureg u32 sink_blocks = (MODE == 0) ? (chunks * 50) : ((MODE == 1) ? (chunks << 3) : (chunks * k_splits));
+    ureg u32 sink_blocks = MODE == 0 ? chunks * 50 : MODE == 1 ? chunks << 3 : chunks * k_splits;
     if (bx >= sink_blocks) {
         if (bx - sink_blocks < rows) {
             ureg u32 cr = bx - sink_blocks;
@@ -414,26 +412,26 @@ macro hc_sinkhorn_m0_task(MAX_R, ptrs, bx, rows, chunk) {
         ureg u32 r0 = chunk * MAX_R;
         ureg u32 cfg[7];
         cfg[0] = r0;
-        cfg[1] = (rows - r0 < MAX_R) ? (rows - r0) : MAX_R;
+        cfg[1] = rows - r0 < MAX_R ? rows - r0 : MAX_R;
         cfg[2] = shfl_idx(ks_q, 0);
         cfg[3] = k_splits;
         cfg[4] = HC_D41_FLAT;
-        hc_sinkhorn_ksplit_pass(0, (MAX_R == 1) ? 1 : 4, ptrs, cfg, s_row);
+        hc_sinkhorn_ksplit_pass(0, MAX_R == 1 ? 1 : 4, ptrs, cfg, s_row);
     }
     else if constexpr (MODE == 1) {
         chunk = bx >> 3;
         arrivals = 8;
         ureg u32 r0 = chunk * MAX_R;
         ureg u32 cfg[7];
-        lin_set_quad(cfg, r0, (rows - r0 < MAX_R) ? (rows - r0) : MAX_R, bx & 7, 8);
+        lin_set_quad(cfg, r0, rows - r0 < MAX_R ? rows - r0 : MAX_R, bx & 7, 8);
         cfg[4] = HC_D41_FLAT;
-        hc_sinkhorn_ksplit_pass(0, (MAX_R == 1) ? 1 : 4, ptrs, cfg, s_row);
+        hc_sinkhorn_ksplit_pass(0, MAX_R == 1 ? 1 : 4, ptrs, cfg, s_row);
     }
     else {
         hc_sinkhorn_m0_task(MAX_R, ptrs, bx, rows, chunk);
     }
     ureg u32 row0 = chunk * MAX_R;
-    ureg u32 live = (rows - row0 < MAX_R) ? (rows - row0) : MAX_R;
+    ureg u32 live = rows - row0 < MAX_R ? rows - row0 : MAX_R;
     reg u32 is_last;
     fused_last_arrival(ptr_add(counters, chunk, 4), arrivals, tid_x(), s_last, is_last);
     if (is_last != 0) {
@@ -464,8 +462,7 @@ macro hc_sinkhorn_m0_task(MAX_R, ptrs, bx, rows, chunk) {
     shared f32 s_red[8];
     shared u32 s_last[1];
     acqbulk();
-     
-    reg u32 tid = tid_x();
+      reg u32 tid = tid_x();
     reg u32 wid = warp_id();
     reg u32 lane = lane_id();
     reg u32 sink_blks = rows * HC_D41_KTASKS;
@@ -475,7 +472,7 @@ macro hc_sinkhorn_m0_task(MAX_R, ptrs, bx, rows, chunk) {
         u32_divmod(ctaid_x(), HC_D41_KTASKS, row, item);
         reg u64 z21_src = ptr_add(param_u64(args, 0), row, HC_D41_FLAT * 2);
         reg u64 z21_wt = ptr_add(param_u64(args, 8), item * HC_D41_FLAT, 4);
-        reg u32 z21_is_mix = (item < HC_D41_KMIX) ? 1 : 0;
+        reg u32 z21_is_mix = item < HC_D41_KMIX ? 1 : 0;
         reg f32 z21_total = 0.0f;
         for (u32 z21_base = tid; z21_base < HC_D41_FLAT; z21_base += 4096) {
             unroll (z21_step = 0..16) {
@@ -545,9 +542,9 @@ macro hc_sinkhorn_m0_task(MAX_R, ptrs, bx, rows, chunk) {
     ureg u64 ptrs[3];
     skinny_set_cr3(ptrs, streams, fn, partials);
     ureg u32 r0 = ctaid_y() << 4;
-    ureg u32 rem = (rows > r0) ? (rows - r0) : 0;
+    ureg u32 rem = rows > r0 ? rows - r0 : 0;
     ureg u32 cfg[7];
-    lin_set_quad(cfg, r0, (rem < 16) ? rem : 16, ctaid_x(), 8);
+    lin_set_quad(cfg, r0, rem < 16 ? rem : 16, ctaid_x(), 8);
     set_trio_at(4, cfg, width << 2, 0, 0);
     hc_sinkhorn_ksplit_pass(1, 4, ptrs, cfg, s_row);
     preexit();
@@ -598,8 +595,7 @@ macro hc_sinkhorn_m0_task(MAX_R, ptrs, bx, rows, chunk) {
         u32 iterations, f32 hc_eps) {
     acqbulk();
      
-     
-    reg f32 val = 0.0f;
+      reg f32 val = 0.0f;
     if (lane_id() < HC_D41_KTASKS) {
         reg u64 part = ptr_add(partials, mul_wide_u32(ctaid_x(), HC_D41_KTASKS) + u32_to_u64(lane_id()), 32);
         unroll (w = 0..8) {

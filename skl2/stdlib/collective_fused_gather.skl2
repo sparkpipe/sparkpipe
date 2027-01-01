@@ -6,7 +6,7 @@ macro mesh_fused_stage_one(sctx, p_v, mode_c, ln, lns) {
     if ((mode_c & 1)) {
         mesh_slice_bounds(p_v, sctx[5], sctx[3], fi_, le_);
     }
-    reg u64 ds_ = ptr_add(sctx[0], (u32_to_u64(p_v) * sctx[1] + sctx[2]) << 1, 1);
+    reg u64 ds_ = ptr_add(sctx[0], u32_to_u64(p_v) * sctx[1] + sctx[2] << 1, 1);
     if (le_) {
         mesh_copy_halves_run(ds_, ptr_add(sctx[8], fi_, 2), le_, u64_pack(u64_lo(ln), u64_lo(lns)), 0);
     }
@@ -41,8 +41,7 @@ macro mesh_fused_setup_base(fctx, ovf_lim, hband, s64, out_b) {
         out_b,
         pseq_,
         ldg64_sys(ptr_add(ctrl_, 56, 1)),
-        ldg64_sys(ptr_add(ctrl_, 24, 1)),
-        (ldg64_sys(ptr_add(ctrl_, 64, 1)) || pseq_ > ovf_lim) ? 1 : 0);
+        ldg64_sys(ptr_add(ctrl_, 24, 1)), (ldg64_sys(ptr_add(ctrl_, 64, 1)) || pseq_ > ovf_lim) ? 1 : 0);
     reg u64 hctx_[5];
     skinny_set_cr3(hctx_, fctx[3], fctx[4], fctx[5]);
     set_pair_at(3, hctx_, fctx[0], u32_to_u64(hband));
@@ -64,8 +63,7 @@ macro mesh_fused_commit_ctl(pctx, stg_fl, s64, cidx_in) {
     reg u64 ctrl_ = pctx[3];
     reg u64 seq_ = lds64(s64, 1);
     reg u64 tag_ = lds64(s64, 2);
-     
-    stg64_sys(ptr_add(ctrl_, 312, 1), lds64(s64, 7) | (cidx.y ? 0 : MESH_PRIOR_CPU) | stg_fl);
+      stg64_sys(ptr_add(ctrl_, 312, 1), lds64(s64, 7) | (cidx.y ? 0 : MESH_PRIOR_CPU) | stg_fl);
     stg64_sys(ptr_add(ctrl_, 24, 1), tag_);
     stg_k(7, ctrl_, 48, seq_);
     if (cidx.y == 0) {
@@ -75,9 +73,9 @@ macro mesh_fused_commit_ctl(pctx, stg_fl, s64, cidx_in) {
     }
     reg u64 now_ = globaltimer_u64();
     reg u64 st0_ = lds64(s64, 0);
-    sts64(s64, cidx.z & 255, now_ > st0_ ? (now_ - st0_) : 0);
+    sts64(s64, cidx.z & 255, now_ > st0_ ? now_ - st0_ : 0);
     stg_k(7, ctrl_, 112, now_);
-    mesh_dual_st(1, s64, (cidx.w) | ((cidx.z >> 8) << 16), now_, 0);
+    mesh_dual_st(1, s64, cidx.w | cidx.z >> 8 << 16 , now_, 0);
 }
 
 macro mesh_fused_poll_warp(IS_GATHER, pctx, s32, s64, st_io) {
@@ -118,7 +116,7 @@ macro mesh_fused_abort_tail(control) {
 macro mesh_fused_pick_peer(mk_v, can_fan, wcfg, fan_o, p_o) {
     fan_o = popc(mk_v) == 1 && can_fan;
     reg u32 p_fan_ = wcfg.x != wcfg.y ? ctz(mk_v) : wcfg.z;
-    p_o = fan_o ? p_fan_ : ((mk_v & (1 << wcfg.x)) != 0 ? wcfg.x : wcfg.z);
+    p_o = fan_o ? p_fan_ : (mk_v & 1 << wcfg.x ) != 0 ? wcfg.x : wcfg.z;
 }
 
 macro mesh_fused_finish_ns(control, s64, s32, ae_idx, extra_idx) {
@@ -127,7 +125,7 @@ macro mesh_fused_finish_ns(control, s64, s32, ae_idx, extra_idx) {
         membar_gpu();
         if (lds32(s32, 0) == 0) {
             reg u64 ae_ = lds64(s64, ae_idx);
-            reg u64 dc_ = (ae_ && globaltimer_u64() > ae_) ? (globaltimer_u64() - ae_) : 0;
+            reg u64 dc_ = ae_ && globaltimer_u64() > ae_ ? globaltimer_u64() - ae_ : 0;
             reg u64 tot_ = dc_;
         if (extra_idx) {
             tot_ = lds64(s64, extra_idx) + dc_;
@@ -177,8 +175,8 @@ macro mesh_gather_setup_shm(fctx, out_b, rank, fused_op, s64) {
         mesh_check_route_compact(cap_, fctx[7], fctx[0], fctx[8], compact_);
     }
     reg u32 uh_ = fused_op == 2 && compact_ && fctx[7] + 8 <= MESH_HALF_BYTES;
-    mesh_dual_st(1, s64, 0x20001, seq_, (out_b[1] << 32) | seq_);
-    mesh_dual_st(1, s64, 0x40003, slot_, compact_ ? (fctx[8] | MESH_ROUTE_COMPACT_BIT) : fctx[8]);
+    mesh_dual_st(1, s64, 0x20001, seq_, out_b[1] << 32 | seq_);
+    mesh_dual_st(1, s64, 0x40003, slot_, compact_ ? fctx[8] | MESH_ROUTE_COMPACT_BIT : fctx[8]);
     mesh_dual_st(1, s64, 0x60005, compact_ ? fctx[7] : (fctx[0] - 8),
         (uh_ && (u64_lo(slot_) & 1) != 0) ? (MESH_HALF_BYTES >> 1) : 0);
     sts64(s64, 7, out_b[2]);
@@ -199,7 +197,7 @@ macro mesh_gather_setup_lane(fctx, ucfg, s64, s32) {
         alpr_ = uh_ && (ldg64_sys(ptr_add(fctx[2], 312, 1)) & MESH_PRIOR_FULL_STG) == 0;
     }
     reg u32 try_inl_;
-    mesh_fused_try_inl((failed_ == 0 && compact_), fctx, fctx[7], u64_lo(out_b_[5]), try_inl_);
+    mesh_fused_try_inl( failed_ == 0 && compact_ , fctx, fctx[7], u64_lo(out_b_[5]), try_inl_);
     mesh_dual_st(0, s32, 0x20001, cap_, compact_);
     mesh_dual_st(0, s32, 0x40003, uh_, pmask_);
     if (failed_ == 0 && try_inl_ == 0) {
@@ -220,7 +218,7 @@ macro mesh_gather_fused_setup(fctx, ucfg, s64, s32, s_hyb) {
     reg u32 pmask_ = shfl_idx(u64_lo(fctx[12]), 0);
     reg u64 prev_rs_ = shfl_idx_u64(fctx[10], 0);
     reg u32 go_;
-    mesh_hybrid_gate(((st_ & 3) == 2), fctx[3], fctx[4], fctx[0], go_);
+    mesh_hybrid_gate( (st_ & 3) == 2 , fctx[3], fctx[4], fctx[0], go_);
     if (go_) {
         reg u64 hctx_[4];
         mesh_put_lo(hctx_, fctx[2], fctx[3], fctx[5], prev_rs_);
@@ -228,7 +226,7 @@ macro mesh_gather_fused_setup(fctx, ucfg, s64, s32, s_hyb) {
             1 | (((st_ >> 2) & 1) == 0 ? 2 : 0), 0), s_hyb);
         if (tid_x() == 0 && ((st_ >> 2) & 1) != 0 && lds32(s_hyb, 0) == 0) {
             reg u32 ef_;
-            mesh_ensure_shipped(fctx[1], fctx[2], fctx[9], (((st_ >> 3) & 1) | (prev_rs_ ? 2 : 0)), ef_);
+            mesh_ensure_shipped(fctx[1], fctx[2], fctx[9], st_ >> 3 & 1 | (prev_rs_ ? 2 : 0) , ef_);
             if (ef_) {
                 sts32(s32, 0, 1);
             }
@@ -237,13 +235,12 @@ macro mesh_gather_fused_setup(fctx, ucfg, s64, s32, s_hyb) {
 }
 
 macro mesh_gather_lane_pk(p_deg, wid, rank, fan, pcfg_o) {
-    reg u32 w_adj_ = wid > rank ? (wid - 1) : wid;
-    pcfg_o = pack_u32x4(p_deg & 255, p_deg >> 8, fan ? ((w_adj_ << 5) + lane_id()) : lane_id(), fan ? 480 : 32);
+    reg u32 w_adj_ = wid > rank ? wid - 1 : wid;
+    pcfg_o = pack_u32x4(p_deg & 255, p_deg >> 8, fan ? (w_adj_ << 5) + lane_id() : lane_id(), fan ? 480 : 32);
 }
 
 macro mesh_gather_apply_step(bnd, actx, ep_ctx, ucfg, s_land) {
-     
-    reg u32 rank_ = ucfg[0];
+      reg u32 rank_ = ucfg[0];
     reg u32 deg_ = ucfg[1];
     if (ucfg[4] < 3) {
         reg u32 fan_;
@@ -254,7 +251,7 @@ macro mesh_gather_apply_step(bnd, actx, ep_ctx, ucfg, s_land) {
             reg u64 sp_;
             mesh_peer_slot(bnd, p_, actx[2], 0, sp_);
             reg u32x4 pcfg_;
-            mesh_gather_lane_pk(p_ | (deg_ << 8), warp_id(), rank_, fan_, pcfg_);
+            mesh_gather_lane_pk(p_ | deg_ << 8 , warp_id(), rank_, fan_, pcfg_);
             mesh_gather_apply_peer(ep_ctx, sp_, actx[1], pcfg_, 1);
         }
     }
@@ -276,7 +273,7 @@ macro mesh_gather_apply_step(bnd, actx, ep_ctx, ucfg, s_land) {
 macro mesh_gather_max_epilogue(bnd, out_p, ring, mcfg_in, s_own_max) {
     reg u32x4 mcfg = mcfg_in;
     for (u32 k_ = 0; k_ < 4; k_ += 1) {
-        reg u32 e_ = (warp_id()) + (k_ << 4);
+        reg u32 e_ = warp_id() + (k_ << 4);
         if (e_ >= mcfg.z) {
             break;
         }
@@ -332,9 +329,9 @@ macro mesh_gather_pub_all(pctx, pcfg, s64, s32, s_hyb) {
     mesh_fused_pub_step(0, pctx, pcfg, s64, s_hyb);
     if (tid_x() == 0) {
         reg u32 hyb_ok_ = lds32(s_hyb, 0);
-        reg u32 need_f_ = (pcfg[3] == 2 && lds32(s32, 3) == 0);
-        reg u64 stg_fl_ = (need_f_ && (hyb_ok_ == 0 || lds32(s_hyb, 4) == 0)) ? MESH_PRIOR_FULL_STG : 0;
-        mesh_fused_commit_ctl(pctx, stg_fl_, s64, pack_u32x4(lds32(s32, 1), hyb_ok_, 9 | (8 << 8), 10));
+        reg u32 need_f_ = pcfg[3] == 2 && lds32(s32, 3) == 0;
+        reg u64 stg_fl_ = need_f_ && (hyb_ok_ == 0 || lds32(s_hyb, 4) == 0) ? MESH_PRIOR_FULL_STG : 0;
+        mesh_fused_commit_ctl(pctx, stg_fl_, s64, pack_u32x4(lds32(s32, 1), hyb_ok_, 9 | 8 << 8 , 10));
     }
     if (tid_x() < 32) {
         warpsync();
@@ -360,9 +357,8 @@ macro mesh_gather_poll_one(actx, ep_ctx, s64, s32, s_land) {
             sts64(s_land, tid_, actx[17]);
         }
     } else {
-        reg u32 own_d_ = (apk_ >> 21) & 1;
-        reg u32x8 _p2_31 = pack_u32x8(apk_ & 255, (apk_ >> 8) & 255, 0, 0, (apk_ >> 16) & 15,
-        (apk_ >> 20) & 1, 0, 0);
+        reg u32 own_d_ = apk_ >> 21 & 1;
+        reg u32x8 _p2_31 = pack_u32x8(apk_ & 255, apk_ >> 8 & 255, 0, 0, apk_ >> 16 & 15, apk_ >> 20 & 1, 0, 0);
         if (own_d_ == 0) {
         mesh_gather_apply_peer(ep_ctx, (_p2_31[4] == 2 ? ptr_add(actx[7], (u32_to_u64(_p2_31[0]) * actx[1]) << 1, 1)
         : actx[7]), actx[1], pack_u32x4(_p2_31[0], _p2_31[1], tid_x() - 32, 480), 0);
@@ -371,7 +367,7 @@ macro mesh_gather_poll_one(actx, ep_ctx, s64, s32, s_land) {
         if (actx[8]) {
         mesh_prefetch_progress(actx[8], _p2_31[5], tid_x(), s32, 6);
         }
-        apk_ = (apk_ & 0xFFDFFFFF) | ((own_d_ & 1) << 21);
+        apk_ = apk_ & 0xFFDFFFFF | (own_d_ & 1) << 21;
     }
     actx[12] = u32_to_u64(apk_ | 0x100000);
     barrier();
@@ -389,13 +385,13 @@ macro mesh_gather_poll_one(actx, ep_ctx, s64, s32, s_land) {
     shared u64 s64[11];
     shared u64 s_land[16];
     acqbulk();
-    ureg u32 fused_op = (flags >> 26) & 7;
+    ureg u32 fused_op = flags >> 26 & 7;
     reg u32 tid = tid_x();
     ureg u32 degree = flags & 255;
-    ureg u32 rank = (flags >> 8) & 255;
-    ureg u32 hband = (flags >> 16) & 255;
-    ureg u64 raw_b = fused_op == 3 ? (loc_elems << 3) : (loc_elems << 1);
-    ureg u64 bytes = fused_op == 2 ? ((raw_b + 7) & 0xFFFFFFFFFFFFFFF8) : raw_b;
+    ureg u32 rank = flags >> 8 & 255;
+    ureg u32 hband = flags >> 16 & 255;
+    ureg u64 raw_b = fused_op == 3 ? loc_elems << 3 : loc_elems << 1;
+    ureg u64 bytes = fused_op == 2 ? raw_b + 7 & 0xFFFFFFFFFFFFFFF8 : raw_b;
     if (fused_op == 3 && u32_to_u64(tid) < loc_elems) {
         sts64(s_own_max, tid, ldg64_u64(ptr_add(local, tid, 8)));
     }
@@ -426,18 +422,17 @@ macro mesh_gather_poll_one(actx, ep_ctx, s64, s32, s_land) {
     set_pair_at(4, pcfg, lds32(s_hyb, 0), lds32(s32, 4));
     mesh_gather_pub_all(pctx, pcfg, s64, s32, s_hyb);
     reg u64 seq = lds64(s64, 1);
-    reg u64 ring = (seq - 1) & (slots_per_rank - 1);
+    reg u64 ring = seq - 1 & slots_per_rank - 1;
     ureg u64 bnd[3];
     skinny_set_cr3(bnd, band, slot_bytes, slots_per_rank);
     ureg u64 ep_ctx[6];
-    mesh_put_lo(ep_ctx, output, u32_to_u64((flags >> 29) & 7), u32_to_u64(ep_width), ep_dst);
+    mesh_put_lo(ep_ctx, output, u32_to_u64( flags >> 29 & 7), u32_to_u64(ep_width), ep_dst);
     set_pair_at(4, ep_ctx, ep_post, ep_comb);
     reg u64 actx[18];
     mesh_put_lo(actx, control, loc_elems, ring, seq);
     set_trio_at(7, actx, local, prefetch, timeout_ns);
     actx[11] = u32_to_u64(lds32(s32, 4));
-    actx[12] = u32_to_u64(rank | (degree << 8) | (fused_op << 16) | (((flags >> 24) & 1) << 20)
-        | (((fused_op == 3)) << 21));
+    actx[12] = u32_to_u64(rank | degree << 8 | fused_op << 16 | ( flags >> 24 & 1) << 20 | ( fused_op == 3 ) << 21 );
     reg u32 tid_ = tid_x();
     reg u32 apk_ = u64_lo(actx[12]);
     reg u32 rank_ = apk_ & 255;
@@ -454,7 +449,7 @@ macro mesh_gather_poll_one(actx, ep_ctx, s64, s32, s_land) {
             break;
         }
         ureg u32 mk = lds32(s32, 5);
-        actx[11] = u32_to_u64(u64_lo(actx[11]) & (~mk));
+        actx[11] = u32_to_u64(u64_lo(actx[11]) & ~mk );
         set_trio_at(4, actx, lds64(s64, 10), lds64(s64, 8), lds64(s64, 9));
         mesh_gather_apply_step(bnd, actx, ep_ctx, pack_u32x8(rank, degree, mk, u64_lo(actx[11]), fused_op, 0, 0,
             0), s_land);

@@ -225,8 +225,7 @@ macro mesh_publish_wide_tail(pctx, ucfg, s64, s_hyb) {
         reg u64 dest;
         mesh_own_slot(band, slot, slot_bytes, 0, dest);
         if (failed == 0 & bytes != 0) {
-            mesh_copy_bytes_vol(dest, source, bytes, u32_to_u64(ctaid_x() * 256 + tid_x()), u32_to_u64(grid_x()
-                * 256));
+            mesh_copy_bytes_vol(dest, source, bytes, u32_to_u64(ctaid_x() * 256 + tid_x()), u32_to_u64(grid_x() * 256));
         }
         membar_sys();
         barrier();

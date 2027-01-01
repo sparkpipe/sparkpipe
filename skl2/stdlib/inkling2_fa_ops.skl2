@@ -5,8 +5,7 @@ import "stdlib/inkling2_ops.skl2";
 macro ink_rel_ptr(rel_proj, qp_pos, rel_extent, out_rp) {
     reg u64 qpp = qp_pos;
     reg u32 qp = u64_lo(qpp);
-     
-    reg u32 dist = (qp >= u64_hi(qpp)) ? (qp - u64_hi(qpp)) : 0xFFFFFFFF;
+      reg u32 dist = qp >= u64_hi(qpp) ? qp - u64_hi(qpp) : 0xFFFFFFFF;
     out_rp = 0;
     if (dist < rel_extent) {
         out_rp = ptr_add(rel_proj, dist * 16 + (lane_id() & 15), 4);
@@ -15,8 +14,7 @@ macro ink_rel_ptr(rel_proj, qp_pos, rel_extent, out_rp) {
 
 @export macro ink_gqa_init(query_bf, rel_bf, rh_qp, qk_ext, gst) {
     reg u32 rh = u64_lo(rh_qp);
-     
-    reg f32 qks = u32_as_f32(u64_lo(qk_ext));
+      reg f32 qks = u32_as_f32(u64_lo(qk_ext));
     reg u32x2 qv;
     ldg_k(3, qv, query_bf, rh * 32 + lane_id());
     lin_set_quad(gst, bf16_lo(qv[0]) * qks, bf16_hi(qv[0]) * qks, bf16_lo(qv[1]) * qks, bf16_hi(qv[1]) * qks);
@@ -71,7 +69,7 @@ macro ink_gqa_step(kv, vv, rel_p, gst) {
     ureg u32 p1 = u64_hi(p_rng);
      
     while (cur < p1) {
-        ureg u32 pg_end = ((cur >> 6) + 1) << 6;
+        ureg u32 pg_end = (cur >> 6) + 1 << 6;
         if (pg_end > p1) {
             pg_end = p1;
         }
@@ -103,7 +101,7 @@ macro ink_gqa_step(kv, vv, rel_p, gst) {
     out_lm = shfl_idx(ldg32_persist(ptr_add(ctx_len, u64_lo(sq_r), 4)), 0);
     out_qp = shfl_idx(ldg32_persist(ptr_add(row_pos, u64_hi(sq_r), 4)), 0);
     if (out_qp == 0xFFFFFFFF) {
-        out_qp = (out_lm > 0) ? (out_lm - 1) : 0;
+        out_qp = out_lm > 0 ? out_lm - 1 : 0;
     } else if (out_qp + 1 < out_lm) {
         out_lm = out_qp + 1;
     }
@@ -112,8 +110,7 @@ macro ink_gqa_step(kv, vv, rel_p, gst) {
 @export macro ink_gqa_ttok(kv_view, rel_proj, seq_kh, pos_peff, gst) {
     ureg u32 tag = u64_hi(seq_kh);
     ureg u32 kv_heads = tag & 15;
-     
-    reg u64 slot = 0;
+      reg u64 slot = 0;
     reg u32 ok = 0;
     if (lane_id() == 0) {
         kv_shard_slot_addr(kv_view, u64_lo(seq_kh), u64_hi(pos_peff), kv_heads * 512, slot, ok);
@@ -162,12 +159,12 @@ macro ink_gqa_pfbnd(lm_qp, win, sq_tag, meta, s_kv) {
     reg u32 tag = u64_hi(sq_tag);
     reg u32 m = tag >> 1;
     if (qp == 0xFFFFFFFF) {
-        qp = (lm > 0) ? (lm - 1) : 0;
+        qp = lm > 0 ? lm - 1 : 0;
     }
     else if (qp + 1 < lm) {
         lm = qp + 1;
     }
-    reg u32 st = (win != 0 && lm > win) ? (lm - win) : 0;
+    reg u32 st = win != 0 && lm > win ? lm - win : 0;
     sts32(s_kv, 2048 + m, qp);
     sts32(s_kv, 2052 + m, lm);
     sts32(s_kv, 2056 + m, st);
@@ -186,8 +183,7 @@ macro ink_gqa_pfbnd(lm_qp, win, sq_tag, meta, s_kv) {
 
 @export macro ink_gqa_pfscan(seq_r0, ctx_len, pos_r0, ms_win, s_kv) {
     if (tid_x() == 0) {
-        
-    reg u32 z2_rcnt = u64_hi(ms_win) & 7;
+         reg u32 z2_rcnt = u64_hi(ms_win) & 7;
     sts32(s_kv, 2063, z2_rcnt);
     reg u32 z2_meta[4];
     z2_meta[0] = ldg32_persist(seq_r0);
@@ -195,7 +191,7 @@ macro ink_gqa_pfbnd(lm_qp, win, sq_tag, meta, s_kv) {
     z2_meta[2] = 0xFFFFFFFF;
     z2_meta[3] = 0;
     unroll (z2_m = 0..4) {
-        reg u32 z2_mi = (z2_m < z2_rcnt) ? z2_m : 0;
+        reg u32 z2_mi = z2_m < z2_rcnt ? z2_m : 0;
         reg u32 z2_sq;
     ldp32_g(z2_sq, seq_r0, z2_mi);
         reg u32 z2_lm = 0;
@@ -262,7 +258,7 @@ macro ink_gqa_pfrow(m, s_kv, kvv, rp, pf_st) {
     for (u32 idx = tid_x(); idx < 1024; idx += 128) {
         reg u32 s = idx >> 4;
         reg u32 c = idx & 15;
-        reg u32 ok = (pok != 0 && t0 + s < u64_hi(tile_lim)) ? 1 : 0;
+        reg u32 ok = pok != 0 && t0 + s < u64_hi(tile_lim) ? 1 : 0;
         ldgsts128_z(dst_base + (s << 8) + ((c ^ (s & 7)) << 4),
             (ok != 0) ? ptr_add(pbase, s * (kv_heads * 32) + ((((tag >> 8) * kv_heads) + ((tag >> 4) & 15)) << 4)
                 + c, 16) : query_bf, ok);
@@ -275,18 +271,17 @@ macro ink_gqa_pfrow(m, s_kv, kvv, rp, pf_st) {
     for (u32 idx = tid_x(); idx < 1024; idx += 128) {
         reg u32 r = idx >> 4;
         reg u32 c = idx & 15;
-        reg u32 vr = (r_first + r < row_end) ? 1 : 0;
+        reg u32 vr = r_first + r < row_end ? 1 : 0;
         ldgsts128_z(k_base + (r << 8) + ((c ^ (r & 7)) << 4),
             (vr != 0) ? ptr_add(query_bf, ((r_first + r) * (KV_H * 3) + ctaid_x()) * 16 + c, 16) : query_bf, vr);
     }
     ldgdepbar();
     depbar_le(0);
     barrier();
-     
-    reg u32 mat = lane_id() >> 3;
+      reg u32 mat = lane_id() >> 3;
     unroll (ks = 0..8) {
         reg u32 ar = (warp_id() << 4) + ((mat & 1) << 3) + (lane_id() & 7);
-        q_frag[ks] = ldsm_x4(k_base + (ar << 8) + ((((ks << 1) + (mat >> 1)) ^ (ar & 7)) << 4));
+        q_frag[ks] = ldsm_x4(k_base + (ar << 8) + (( (ks << 1) + (mat >> 1) ^ ar & 7 ) << 4));
     }
     barrier();
 }
@@ -302,8 +297,7 @@ macro ink_fa_hmma(qf, bv, score, base) {
         clear_fvec(score[f]);
     }
     unroll (ks = 0..8) {
-        reg u32 kst = (k_base + (((((ln >> 3) >> 1) << 3) + (ln & 7)) << 8))
-            + (((ks << 1) ^ ((ln & 7) ^ ((ln >> 3) & 1))) << 4);
+        reg u32 kst = k_base + ( ( ln >> 3 >> 1 << 3) + (ln & 7) << 8) + (( ks << 1 ^ ( ln & 7 ^ ln >> 3 & 1 )) << 4);
         reg u32x4 b0 = ldsm_x4(kst);
         reg u32x4 b1 = ldsm_x4(kst + 4096);
         ink_fa_hmma(q_frag[ks], b0, score, 0);
@@ -365,15 +359,13 @@ macro ink_fa_relone(rel_row, rel_proj, rp, kp_ext, sv) {
     for (ureg u32 f = 0; f < 8; f += 1) {
         reg u32 kp = u64_lo(t_ext) + (f << 3) + ((lane_id() & 3) << 1);
         reg f32x4 sf;
-        
-    sf = score[0];
+         sf = score[0];
     unroll (z4_i = 1..8) {
         if (f == z4_i) {
             sf = score[z4_i];
         }
     }
-
-        reg f32 sx = sf.x;
+ reg f32 sx = sf.x;
         reg f32 sy = sf.y;
         reg f32 sz = sf.z;
         reg f32 sw = sf.w;
@@ -396,13 +388,13 @@ macro ink_fa_relone(rel_row, rel_proj, rp, kp_ext, sv) {
 
 macro ink_fa_resc(pk, rmax, rsum, sc) {
     reg f32 nm = maxf(rmax, quad_max(pk));
-    sc = (f32_as_u32(rmax) == INK2_NEG_INF) ? 0.0f : exp2_ftz((rmax - nm) * INK2_LOG2E);
+    sc = f32_as_u32(rmax) == INK2_NEG_INF ? 0.0f : exp2_ftz((rmax - nm) * INK2_LOG2E);
     rmax = nm;
     rsum *= sc;
 }
 
 macro ink_fa_expone(sv, rm, out_w) {
-    out_w = (f32_as_u32(sv) == INK2_NEG_INF) ? 0.0f : exp2_ftz((sv - rm) * INK2_LOG2E);
+    out_w = f32_as_u32(sv) == INK2_NEG_INF ? 0.0f : exp2_ftz((sv - rm) * INK2_LOG2E);
 }
 
 @export macro ink_fa_weights(score, ms, out) {
@@ -437,12 +429,11 @@ macro ink_fa_expone(sv, rm, out_w) {
 }
 
 @export macro ink_fa_pvpipe(score, v_base, out) {
-     
-    reg u32 mat = lane_id() >> 3;
+      reg u32 mat = lane_id() >> 3;
     reg u32 wth = lane_id() & 7;
     reg u32 mh = mat >> 1;
     unroll (st = 0..4) {
-        reg u32 vrb = (v_base + ((((mat & 1) << 3) + wth) << 8)) + (st << 12);
+        reg u32 vrb = v_base + ( ((mat & 1) << 3) + wth << 8) + (st << 12);
         reg u32x4 bc = ldsm_x4_t(vrb + ((mh ^ wth) << 4));
         reg u32x4 wt = pack_u32x4(pack_bf16x2(score[st * 2].x, score[st * 2].y), pack_bf16x2(score[st * 2].z,
             score[st * 2].w), pack_bf16x2(score[st * 2 + 1].x, score[st * 2 + 1].y), pack_bf16x2(score[st * 2
@@ -456,7 +447,7 @@ macro ink_fa_sink(sink_p, rmax, rsum, out_is) {
     if ((sink_p[0] | sink_p[1]) != 0) {
         reg f32 sk = bf16_to_f32(ldg16_persist(sink_p));
         reg f32 fm = maxf(rmax, sk);
-        reg f32 rc = (f32_as_u32(rmax) == INK2_NEG_INF) ? 0.0f : exp2_ftz((rmax - fm) * INK2_LOG2E);
+        reg f32 rc = f32_as_u32(rmax) == INK2_NEG_INF ? 0.0f : exp2_ftz((rmax - fm) * INK2_LOG2E);
         reg f32 id;
         rcp_nr2_f32(fma(rsum, rc, exp2_ftz((sk - fm) * INK2_LOG2E)), id);
         out_is = rc * id;
@@ -477,7 +468,7 @@ macro ink_fa_outpair(gate_row, out_row, cp, vx_s, vy_s) {
 
 macro ink_fa_qnorm(qp, lim_seq) {
     if (qp == 0xFFFFFFFF) {
-        qp = (lim_seq > 0) ? (lim_seq - 1) : 0;
+        qp = lim_seq > 0 ? lim_seq - 1 : 0;
     }
 }
 
@@ -542,7 +533,7 @@ macro ink_fa_qnorm(qp, lim_seq) {
         s0 = ptr_add(sink_bf, rh0, 2);
     }
     if ((vm >> 1) != 0) {
-        s1 = ptr_add(sink_bf, rh0 + ((tag >> 2) << 3), 2);
+        s1 = ptr_add(sink_bf, rh0 + ( tag >> 2 << 3), 2);
     }
     reg f32 is0;
     reg f32 is1;
@@ -554,7 +545,7 @@ macro ink_fa_qnorm(qp, lim_seq) {
 @export macro ink_fa_finish(gate_bf, out_bf, rh_vm, sc_pair, out) {
     reg u32 rh0 = u64_lo(rh_vm);
     reg u32 tag = u64_hi(rh_vm);
-    reg u32 h8 = (tag >> 2) << 3;
+    reg u32 h8 = tag >> 2 << 3;
     reg u32 vm = tag & 3;
     reg f32 is0 = u32_as_f32(u64_lo(sc_pair));
     reg f32 is1 = u32_as_f32(u64_hi(sc_pair));

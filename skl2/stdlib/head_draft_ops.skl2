@@ -31,10 +31,10 @@ import "stdlib/head_proj_ops.skl2";
     guard_cta(lds32(s_st, 1) >= stop_o || begin >= end);
     reg u64 src = ptr_add(logits, mul_wide_u32(row, vocab), 2);
     reg u64 rout = ptr_add(out, mul_wide_u32(row, k), 4);
-    reg u32 is_vec = ((vocab & 7) == 0) ? 1 : 0;
-    reg u32 lb = (is_vec != 0) ? (begin >> 3) : begin;
-    reg u32 le = (is_vec != 0) ? (end >> 3) : end;
-    reg u32 n_steps = (le - lb + 255) >> 8;
+    reg u32 is_vec = (vocab & 7) == 0 ? 1 : 0;
+    reg u32 lb = is_vec != 0 ? begin >> 3 : begin;
+    reg u32 le = is_vec != 0 ? end >> 3 : end;
+    reg u32 n_steps = le - lb + 255 >> 8;
     for (u32 step = 0; step < n_steps; step += 1) {
         if (lds32(s_st, 1) >= stop_o) {
             break;
@@ -55,7 +55,7 @@ import "stdlib/head_proj_ops.skl2";
         barrier();
         if (lds32(s_st, 4 + (step & 1)) != 0) {
             reg u32 _uc52[6];
-            lin_set_quad(_uc52, gb, eb, (is_vec != 0) ? (v << 3) : v, warp_id());
+            lin_set_quad(_uc52, gb, eb, is_vec != 0 ? v << 3 : v, warp_id());
             _uc52[4] = lane_id();
             _uc52[5] = step;
             hd__m1_emit(_uc52, s_sg, s_se, s_st, rout);
@@ -124,8 +124,7 @@ import "stdlib/head_proj_ops.skl2";
             reg f32 sum = 0.0f;
             hd__m2_smem(vec, 0, ptr_add(m_next, cand * markov, 2), markov, sum);
             if (lane_id() == 0) {
-                stgf32_g(rout, slot, bf16_lo(ldg16_persist(ptr_add(logits, step * draft_vocab
-                    + cand, 2))) + sum);
+                stgf32_g(rout, slot, bf16_lo(ldg16_persist(ptr_add(logits, step * draft_vocab + cand, 2))) + sum);
             }
             }
             }
@@ -137,8 +136,8 @@ macro draft_bitonic_pass(keys, cands, sz, st) {
         if (o_ > i_) {
             reg u64 a_ = lds64(keys, i_);
             reg u64 b_ = lds64(keys, o_);
-            reg u32 lt_ = (a_ < b_) ? 1 : 0;
-            reg u32 gt_ = (a_ > b_) ? 1 : 0;
+            reg u32 lt_ = a_ < b_ ? 1 : 0;
+            reg u32 gt_ = a_ > b_ ? 1 : 0;
             if ((((i_ & sz) == 0) ? lt_ : gt_) != 0) {
                 sts64(keys, i_, b_);
                 sts64(keys, o_, a_);
@@ -196,8 +195,8 @@ macro draft_warp_sample_32(keys, _upw, s_chosen, s_alt, s_peak) {
             run_ += a_;
         }
     }
-    reg u32 n_ok_ = (nucleus_ <= 0.0f || run_ - pnorm_ < nucleus_) ? 1 : 0;
-    reg u32 k_ok_ = (top_k_ == 0 || lane_id() < top_k_) ? 1 : 0;
+    reg u32 n_ok_ = nucleus_ <= 0.0f || run_ - pnorm_ < nucleus_ ? 1 : 0;
+    reg u32 k_ok_ = top_k_ == 0 || lane_id() < top_k_ ? 1 : 0;
     reg f32 keyed_ = u32_as_f32(0xFF800000);
     if (lane_id() == 0 || (n_ok_ & k_ok_) != 0) {
         reg f32 gn_;
@@ -228,10 +227,9 @@ macro draft_row_exp_sum_1024(_uc, row, pk, red) {
     for (u32 i_ = tid_x(); i_ < hidden + markov; i_ += stride) {
         reg f32 feat_ = 0.0f;
         if (i_ < hidden) {
-            feat_ = bf16_lo(ldg16_persist(ptr_add(u64_pack(zpk31[0], zpk31[1]), (zpk30[0]) * hidden + i_, 2)));
+            feat_ = bf16_lo(ldg16_persist(ptr_add(u64_pack(zpk31[0], zpk31[1]), zpk30[0] * hidden + i_, 2)));
         } else {
-            feat_ = bf16_lo(ldg16_persist(ptr_add(u64_pack(zpk31[2], zpk31[3]), (zpk30[1]) * markov + (i_
-                - hidden), 2)));
+            feat_ = bf16_lo(ldg16_persist(ptr_add(u64_pack(zpk31[2], zpk31[3]), zpk30[1] * markov + (i_ - hidden), 2)));
         }
         out_ldot = fma(bf16_lo(ldg16_persist(ptr_add(w_ptr, i_, 2))), feat_, out_ldot);
     }
@@ -260,7 +258,7 @@ macro draft_row_exp_sum_1024(_uc, row, pk, red) {
     if (step != 0) {
         ldp32_g(prev, out_toks, step - 1);
     }
-    reg f32 sc = (inv_t > 0.0f) ? inv_t : 1.0f;
+    reg f32 sc = inv_t > 0.0f ? inv_t : 1.0f;
     if (inv_t > 0.0f) {
         draft_bitonic_sort_u64(keys, row, cands);
         if (wid == 0) {
@@ -407,7 +405,7 @@ macro draft_branch_insert(_uc, bfork, blen, btoks, bsc) {
         for (u32 i = tid; i < cands; i += 1024) {
             reg u64 ck;
             draft_sample_key(u32_as_f32(ldg32_persist(ptr_add(row, i, 4))), i, ck);
-            f0 = (ck > f0) ? ck : f0;
+            f0 = ck > f0 ? ck : f0;
         }
         subwarp_max_u64(32, f0);
         if (lane_id() == 0) {
@@ -418,7 +416,7 @@ macro draft_branch_insert(_uc, bfork, blen, btoks, bsc) {
             f0 = lds64(s_b, 0);
             for (u32 w = 1; w < 32; w += 1) {
                 reg u64 bw = lds64(s_b, w);
-                f0 = (bw > f0) ? bw : f0;
+                f0 = bw > f0 ? bw : f0;
             }
             reg u32 ch = 0xFFFFFFFF - u64_lo(f0);
             sts32(s_ch, 0, ch);
@@ -482,15 +480,15 @@ macro hd_ds41_mred_commit(_upm) {
     reg u32 need_sm_ = u64_hi(_upm[5]);
     reg u32 step_ = u64_lo(_upm[6]);
     if (need_sm_ != 0) {
-        reg u32 po_ = (step_ * grid_x() + ctaid_x()) << 1;
+        reg u32 po_ = step_ * grid_x() + ctaid_x() << 1;
         stg32_g(_upm[2], po_, u64_hi(_upm[6]));
         stg32_g(_upm[2], po_ + 1, u64_lo(_upm[7]));
     }
     if (greedy_ != 0) {
         reg u64 prev_k_ = atomg_max_u64(ptr_add(_upm[3], step_, 8), _upm[0]);
         if (need_sm_ != 0) {
-            reg u64 loser_ = (prev_k_ > _upm[0]) ? _upm[0] : prev_k_;
-            reg u64 runner_ = (loser_ > _upm[1]) ? loser_ : _upm[1];
+            reg u64 loser_ = prev_k_ > _upm[0] ? _upm[0] : prev_k_;
+            reg u64 runner_ = loser_ > _upm[1] ? loser_ : _upm[1];
             if ((u64_lo(runner_) | u64_hi(runner_)) != 0) {
                 atomg_max_u64(ptr_add(_upm[4], step_, 8), runner_);
             }
@@ -514,7 +512,7 @@ macro draft_ds41_markov_reduce(_upm, s_b0, s_b1, s_top, s_sum) {
                 draft_top2_insert(bi_, f0_, s0_);
                 draft_top2_insert(lds64(s_b1, i_), f0_, s0_);
             } else {
-                f0_ = (bi_ > f0_) ? bi_ : f0_;
+                f0_ = bi_ > f0_ ? bi_ : f0_;
             }
         }
     }
@@ -542,7 +540,7 @@ macro hd__m3_step(pk, emb, _up3, z35) {
                 draft_top2_insert(ck_, f0_, s0_);
             }
             else {
-                f0_ = (ck_ > f0_) ? ck_ : f0_;
+                f0_ = ck_ > f0_ ? ck_ : f0_;
             }
             _up3[2] = f0_;
             _up3[3] = s0_;
@@ -563,7 +561,7 @@ macro hd__m4_step(pk, emb, logits, z4, _io4) {
             reg f32 val_ = u32_as_f32(ldg32_persist(ptr_add(logits, z4[2] * 129280 + z4[1], 4))) + dot_;
             reg u64 ck_;
             draft_sample_key(val_, z4[1], ck_);
-            _io4[0] = (ck_ > _io4[0]) ? ck_ : _io4[0];
+            _io4[0] = ck_ > _io4[0] ? ck_ : _io4[0];
             reg f32 top_ = u32_as_f32(u64_lo(_io4[1]));
             reg f32 sum_ = u32_as_f32(u64_hi(_io4[1]));
             draft_softmax_merge(top_, sum_, val_ * u32_as_f32(z4[3]), 1.0f);
@@ -583,9 +581,9 @@ macro draft_ds41_branch_reduce(_upb, s_b, s_top, s_sum) {
             for (u32 i = 1; i < 8; i += 1) {
                 draft_softmax_merge(tb_, sb_, lds32(s_top, (b << 3) + i), lds32(s_sum, (b << 3) + i));
                 reg u64 bi = lds64(s_b, (b << 3) + i);
-                fb_ = (bi > fb_) ? bi : fb_;
+                fb_ = bi > fb_ ? bi : fb_;
             }
-            reg u32 po = (b * grid_x() + ctaid_x()) << 1;
+            reg u32 po = b * grid_x() + ctaid_x() << 1;
             stgf32_g(_upb[0], po, tb_);
             stgf32_g(_upb[0], po + 1, sb_);
             atomg_max_u64(ptr_add(_upb[1], b, 8), fb_);
@@ -615,7 +613,7 @@ macro draft_ds41_branch_reduce(_upb, s_b, s_top, s_sum) {
     }
     if constexpr (IS_BRANCH == 0) {
         reg u32 tree = ldg32_persist(tree_ptr);
-        reg u32 need_sm = (greedy == 0) ? 1 : ((tree != 0) ? 1 : 0);
+        reg u32 need_sm = greedy == 0 ? 1 : tree != 0 ? 1 : 0;
         reg u32 _uc59[4];
         lin_set_quad(_uc59, step_or_off, greedy, 0, 0);
         draft_ds41_prev_tok(_uc59, anchor_ptr, p_or_b_keys, p_toks);
@@ -626,7 +624,7 @@ macro draft_ds41_branch_reduce(_upb, s_b, s_top, s_sum) {
         _up3[4] = u64_pack(0xFF800000, 0);
         for (u32 tok = ctaid_x() * 8 + wid; tok < 129280; tok += grid_x() * 8) {
             reg u32x4 pk = ldg128_persist(ptr_add(m_head, (tok << 8) + (lane << 3), 2));
-            hd__m3_step(pk, emb, _up3, pack_u32x4(step_or_off, tok, greedy | (need_sm << 1), f32_as_u32(sc)));
+            hd__m3_step(pk, emb, _up3, pack_u32x4(step_or_off, tok, greedy | need_sm << 1 , f32_as_u32(sc)));
         }
         if (lane == 0) {
             sts64(s_b0, wid, _up3[2]);
@@ -651,7 +649,7 @@ macro draft_ds41_branch_reduce(_upb, s_b, s_top, s_sum) {
         unroll (b = 0..2) {
             reg u32 fk;
     ldp32_g(fk, bfork, b);
-            st[b] = (fk < drafts && fk + step_or_off < drafts) ? (fk + step_or_off) : 5;
+            st[b] = fk < drafts && fk + step_or_off < drafts ? fk + step_or_off : 5;
             f0[b] = 0;
             top[b] = u32_as_f32(0xFF800000);
             sum[b] = 0.0f;

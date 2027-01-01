@@ -223,8 +223,7 @@ template kernel[256, 64] ar_combine_norm_tpl<M>(
     reg u32 off = row * chunks16;
     ureg u64 p0 = ptr_add(rank0_bf16, off, 32);
      
-     
-    reg f32 s0 = 0.0f;
+      reg f32 s0 = 0.0f;
     reg f32 s1 = 0.0f;
     pipeline(2) for (u32 c = tid; c < chunks16; c += 256) {
         reg u32x8 a = ldg256_stream(ptr_add(p0, c, 32));

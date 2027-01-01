@@ -1,7 +1,7 @@
 import "stdlib/codecs.skl2";
 
 @export macro write_tile(base, row, rstride, col, val) {
-    stg16(ptr_add(ptr_add(base, row, rstride), col, 2), f32_to_bf16(val));
+    stg_k(6, ptr_add(base, row, rstride), col, val);
 }
 @export macro sync_pipe(lim) {
     ldgdepbar();
@@ -35,7 +35,7 @@ import "stdlib/codecs.skl2";
 }
 @export macro pull_when(cond, base, idx, dst) {
     if (cond) {
-        dst = ldg32_persist(ptr_add(base, idx, 4));
+        ldp32_g(dst, base, idx);
     }
 }
 @export macro sts_lane0(sm, idx, val) {
@@ -44,22 +44,22 @@ import "stdlib/codecs.skl2";
     }
 }
 macro deq_fp_pair(r0, r1, ln, b0, b1) {
-    reg u32 slo = (ln & 28) | ((ln & 3) >> 1);
+    reg u32 slo = ln & 28 | (ln & 3) >> 1;
     reg u32 shi = slo | 2;
     reg u32 a0_ = shfl_idx(r0, slo);
     reg u32 a1_ = shfl_idx(r0, shi);
     reg u32 b0_ = shfl_idx(r1, slo);
     reg u32 b1_ = shfl_idx(r1, shi);
-    deq_bf16((ln & 1) ? prmt_i(a0_, a1_, 0x7632) : prmt_i(a0_, a1_, 0x5410), b0);
-    deq_bf16((ln & 1) ? prmt_i(b0_, b1_, 0x7632) : prmt_i(b0_, b1_, 0x5410), b1);
+    deq_bf16(ln & 1 ? prmt_i(a0_, a1_, 0x7632) : prmt_i(a0_, a1_, 0x5410), b0);
+    deq_bf16(ln & 1 ? prmt_i(b0_, b1_, 0x7632) : prmt_i(b0_, b1_, 0x5410), b1);
 }
 macro moe_col_step(CH, STEP, CFG, ab_ln, part) {
-    reg u32 swz = ((STEP << 1) + (ab_ln.w >> 19 & 1)) ^ ((ab_ln.w & 1) << 2 | ab_ln.w >> 1 & 3);
+    reg u32 swz = (STEP << 1) + (ab_ln.w >> 19 & 1) ^ ((ab_ln.w & 1) << 2 | ab_ln.w >> 1 & 3);
     reg u32x4 raw = ldsm_x4(ab_ln.y + ((ab_ln.w & 0xFFFF) << 7) + (swz << 4));
     reg u32x2 b0;
     reg u32x2 b1;
-    deq_fp_pair((CFG & 1) ? raw.z : raw.x, (CFG & 1) ? raw.w : raw.y, ab_ln.w >> 16, b0, b1);
-    reg u32 alo = ab_ln.x + ((ab_ln.z + ((CFG >> 24) << 12)) ^ (STEP << 6));
+    deq_fp_pair(CFG & 1 ? raw.z : raw.x, CFG & 1 ? raw.w : raw.y, ab_ln.w >> 16, b0, b1);
+    reg u32 alo = ab_ln.x + (ab_ln.z + (CFG >> 24 << 12) ^ STEP << 6);
     reg u32 ahi = alo ^ 32;
     unroll (i = 0..CH) {
         if constexpr ((CFG >> 24) + i < (CFG >> 16 & 255)) {
@@ -82,34 +82,35 @@ macro moe_col_fma(CH, CFG, sc_p, part, acc) {
             clear_fvec(part[z]);
         }
         unroll (step = 0..4) {
-            moe_col_step(CH, step, ((mc * CH) << 24) | CFG, ab_ln, part);
+            moe_col_step(CH, step, mc * CH << 24 | CFG, ab_ln, part);
         }
-        moe_col_fma(CH, ((mc * CH) << 24) | CFG, sc_p, part, acc);
+        moe_col_fma(CH, mc * CH << 24 | CFG, sc_p, part, acc);
     }
 }
 @export macro hy_fp_acc(CFG, smw, ckt, scale, acc) {
     reg u32 ln = lane_id();
     reg u32 a_foff = 0;
-    moe_fp8_init_a_foff(smw[2], ln, a_foff);
+    moe_fp8_a_foff(smw[2], ln, a_foff);
     reg u32 sc0 = smw[0];
     reg u32 bo0 = smw[1];
-    unroll (j = 0..(CFG & 255)) {
+    unroll (j = 0..CFG & 255) {
         reg u32 c = ckt[0] + smw[3] + (j << 3) + ((ln & 3) << 1);
         reg u32 s0;
         reg u32 s1;
         ldp32_g(s0, scale, (c < ckt[1] ? c : 0) * ckt[2] + ckt[3]);
         ldp32_g(s1, scale, (c + 1 < ckt[1] ? c + 1 : 0) * ckt[2] + ckt[3]);
-        reg u32 sh3 = (CFG & 255) == 1 ? 0 : (ln >> 4 & 1) << 3;
-        reg u32 br = smw[3] + (j >> 1 << 4) + (ln & 7) + sh3;
-        moe_col_acc(((CFG >> 8) * (CFG & 255) >= 8) ? 2 : (CFG >> 8), (CFG << 8) | j,
-            pack_u32x4(sc0, bo0, a_foff, br | (ln << 16)), pack_u32x2(s0, s1), acc);
+        reg u32 br = smw[3] + (j >> 1 << 4) + (ln & 7) + ((CFG & 255) == 1 ? 0 : (ln >> 4 & 1) << 3);
+        moe_col_acc((CFG >> 8) * (CFG & 255) >= 8 ? 2 : CFG >> 8, CFG << 8 | j,
+            pack_u32x4(sc0, bo0, a_foff, br | ln << 16), pack_u32x2(s0, s1), acc);
     }
 }
 @export macro hy_sc_acc(CFG, smw, ckt, scale, acc) {
-    if constexpr ((CFG >> 16) == 1) {
+    if constexpr (CFG >> 16 == 1) {
         hy_fp_acc(CFG & 0xFFFF, smw, ckt, scale, acc);
     } else {
-        moe_mxfp8_mma_k128_acc(CFG >> 8 & 255, CFG & 255, smw[0], smw[1], smw[2], smw[3],
-            ckt[0], ckt[1], scale, ckt[2], ckt[3], lane_id(), acc);
+        reg u32 mx_o[8];
+        lin_set_quad(mx_o, smw[0], smw[1], smw[2], smw[3]);
+        set_mid_quad(mx_o, ckt[0], ckt[1], ckt[2], ckt[3]);
+        moe_mxfp8_acc(CFG & 0xFFFF, mx_o, scale, acc);
     }
 }

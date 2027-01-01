@@ -71,21 +71,19 @@ macro mx_small_issue_stg(CFG, st_off, k_idx, pcfg, ptrs) {
     }
 }
 
-macro mx_small_lda(MF_STEP, st, a_row0, lane, af) {
+macro mx_small_lda(MF_STEP, st, a_swz0, af) {
     unroll (i = 0..(MF_STEP >> 4)) {
-        reg u32 ar = a_row0 + (i << 4);
-        af[i] = ldsm_x4(st + (ar << 7) + (((((MF_STEP & 15) << 1) + (lane >> 4)) ^ (ar & 7)) << 4));
+        af[i] = ldsm_x4(st + (i << 11) + (a_swz0 ^ ((MF_STEP & 15) << 5)));
     }
 }
 
-macro mx_small_ldb_one(b_base, b_row0, lane, step, bv) {
-    bv = ldsm_x2(b_base + (b_row0 << 7) + ((((step << 1) + ((lane >> 3) & 1)) ^ (b_row0 & 7)) << 4));
+macro mx_small_ldb_one(b_base, b_swz0, step, bv) {
+    bv = ldsm_x2(b_base + (b_swz0 ^ (step << 5)));
 }
 
-macro mx_small_ldb_pair(NF_STEP, b_base, b_row0, lane, bvp) {
+macro mx_small_ldb_pair(NF_STEP, b_base, b_swz0, bvp) {
     unroll (jp = 0..((NF_STEP >> 4) / 2)) {
-        reg u32 br = b_row0 + (jp << 4);
-        bvp[jp] = ldsm_x4(b_base + (br << 7) + (((((NF_STEP & 15) << 1) + ((lane >> 3) & 1)) ^ (br & 7)) << 4));
+        bvp[jp] = ldsm_x4(b_base + (jp << 11) + (b_swz0 ^ ((NF_STEP & 15) << 5)));
     }
 }
 
@@ -107,24 +105,24 @@ macro mx_small_mma_pair(CFG, af, bvp, sc_ab, total) {
     }
 }
 
-macro mx_small_mma_nf_one(MF_AB, st, ab_row0_in, sc_ab, total) {
-    reg u32 lane = ab_row0_in >> 24;
-    reg u32 ab_row0 = ab_row0_in & 0xFFFFFF;
+macro mx_small_mma_nf_one(MF_AB, st, ab_swz, sc_ab, total) {
+    reg u32 a_swz = ab_swz >> 16;
+    reg u32 b_swz = ab_swz & 65535;
     reg u32 b_base = st + ((MF_AB & 4095) << 7);
     reg u32x4 af0[MF_AB >> 12];
     reg u32x4 af1[MF_AB >> 12];
     reg u32x2 bv0;
     reg u32x2 bv1;
-    mx_small_lda(((MF_AB >> 12) << 4) | 0, st, ab_row0 >> 16, lane, af0);
-    mx_small_ldb_one(b_base, ab_row0 & 65535, lane, 0, bv0);
-    mx_small_lda(((MF_AB >> 12) << 4) | 1, st, ab_row0 >> 16, lane, af1);
-    mx_small_ldb_one(b_base, ab_row0 & 65535, lane, 1, bv1);
+    mx_small_lda(((MF_AB >> 12) << 4) | 0, st, a_swz, af0);
+    mx_small_ldb_one(b_base, b_swz, 0, bv0);
+    mx_small_lda(((MF_AB >> 12) << 4) | 1, st, a_swz, af1);
+    mx_small_ldb_one(b_base, b_swz, 1, bv1);
     mx_small_mma_one(((MF_AB >> 12) << 4) | 0, af0, bv0, sc_ab, total);
-    mx_small_lda(((MF_AB >> 12) << 4) | 2, st, ab_row0 >> 16, lane, af0);
-    mx_small_ldb_one(b_base, ab_row0 & 65535, lane, 2, bv0);
+    mx_small_lda(((MF_AB >> 12) << 4) | 2, st, a_swz, af0);
+    mx_small_ldb_one(b_base, b_swz, 2, bv0);
     mx_small_mma_one(((MF_AB >> 12) << 4) | 1, af1, bv1, sc_ab, total);
-    mx_small_lda(((MF_AB >> 12) << 4) | 3, st, ab_row0 >> 16, lane, af1);
-    mx_small_ldb_one(b_base, ab_row0 & 65535, lane, 3, bv1);
+    mx_small_lda(((MF_AB >> 12) << 4) | 3, st, a_swz, af1);
+    mx_small_ldb_one(b_base, b_swz, 3, bv1);
     mx_small_mma_one(((MF_AB >> 12) << 4) | 2, af0, bv0, sc_ab, total);
     mx_small_mma_one(((MF_AB >> 12) << 4) | 3, af1, bv1, sc_ab, total);
 }
@@ -132,45 +130,46 @@ macro mx_small_mma_nf_one(MF_AB, st, ab_row0_in, sc_ab, total) {
 macro mx_small_mma_quad(st, pcfg, lane, sc_ab, total) {
     reg u32 a_row0 = (pcfg[2] << 6) + (lane & 15);
     reg u32 b_row0 = (pcfg[3] << 5) + ((lane >> 4) << 3) + (lane & 7);
+    reg u32 a_swz = (a_row0 << 7) | (((lane >> 4) ^ (a_row0 & 7)) << 4);
+    reg u32 b_swz = (b_row0 << 7) | ((((lane >> 3) & 1) ^ (b_row0 & 7)) << 4);
     reg u32x4 af0[4];
     reg u32x4 af1[4];
     reg u32x4 bvp[2];
-    mx_small_lda((4 << 4) | 0, st, a_row0, lane, af0);
+    mx_small_lda((4 << 4) | 0, st, a_swz, af0);
     unroll (s_ = 0..4) {
-        mx_small_ldb_pair((4 << 4) | s_, st + 16384, b_row0, lane, bvp);
+        mx_small_ldb_pair((4 << 4) | s_, st + 16384, b_swz, bvp);
         if constexpr ((s_ & 1) == 0) {
             if constexpr (s_ + 1 < 4) {
-                mx_small_lda((4 << 4) | (s_ + 1), st, a_row0, lane, af1);
+                mx_small_lda((4 << 4) | (s_ + 1), st, a_swz, af1);
             }
             mx_small_mma_pair((4 << 8) | (4 << 4) | s_, af0, bvp, sc_ab, total);
         } else {
             if constexpr (s_ + 1 < 4) {
-                mx_small_lda((4 << 4) | (s_ + 1), st, a_row0, lane, af0);
+                mx_small_lda((4 << 4) | (s_ + 1), st, a_swz, af0);
             }
             mx_small_mma_pair((4 << 8) | (4 << 4) | s_, af1, bvp, sc_ab, total);
         }
     }
 }
 
-macro mx_small_mma_gen(MNF_TM, st, ab_row0_in, sc_ab, total) {
-    reg u32 lane = ab_row0_in >> 24;
-    reg u32 ab_row0 = ab_row0_in & 0xFFFFFF;
+macro mx_small_mma_gen(MNF_TM, st, ab_swz, sc_ab, total) {
+    reg u32 a_swz = ab_swz >> 16;
+    reg u32 b_swz = ab_swz & 65535;
     reg u32 b_base = st + ((MNF_TM & 4095) << 7);
-    reg u32 b_r0 = ab_row0 & 65535;
     reg u32x4 af0[MNF_TM >> 16];
     reg u32x4 af1[MNF_TM >> 16];
     reg u32x4 bvp0[((MNF_TM >> 12) & 15) / 2];
     reg u32x4 bvp1[((MNF_TM >> 12) & 15) / 2];
-    mx_small_lda(((MNF_TM >> 16) << 4) | 0, st, ab_row0 >> 16, lane, af0);
-    mx_small_ldb_pair((((MNF_TM >> 12) & 15) << 4) | 0, b_base, b_r0, lane, bvp0);
-    mx_small_lda(((MNF_TM >> 16) << 4) | 1, st, ab_row0 >> 16, lane, af1);
-    mx_small_ldb_pair((((MNF_TM >> 12) & 15) << 4) | 1, b_base, b_r0, lane, bvp1);
+    mx_small_lda(((MNF_TM >> 16) << 4) | 0, st, a_swz, af0);
+    mx_small_ldb_pair((((MNF_TM >> 12) & 15) << 4) | 0, b_base, b_swz, bvp0);
+    mx_small_lda(((MNF_TM >> 16) << 4) | 1, st, a_swz, af1);
+    mx_small_ldb_pair((((MNF_TM >> 12) & 15) << 4) | 1, b_base, b_swz, bvp1);
     mx_small_mma_pair(((MNF_TM >> 12) << 4) | 0, af0, bvp0, sc_ab, total);
-    mx_small_lda(((MNF_TM >> 16) << 4) | 2, st, ab_row0 >> 16, lane, af0);
-    mx_small_ldb_pair((((MNF_TM >> 12) & 15) << 4) | 2, b_base, b_r0, lane, bvp0);
+    mx_small_lda(((MNF_TM >> 16) << 4) | 2, st, a_swz, af0);
+    mx_small_ldb_pair((((MNF_TM >> 12) & 15) << 4) | 2, b_base, b_swz, bvp0);
     mx_small_mma_pair(((MNF_TM >> 12) << 4) | 1, af1, bvp1, sc_ab, total);
-    mx_small_lda(((MNF_TM >> 16) << 4) | 3, st, ab_row0 >> 16, lane, af1);
-    mx_small_ldb_pair((((MNF_TM >> 12) & 15) << 4) | 3, b_base, b_r0, lane, bvp1);
+    mx_small_lda(((MNF_TM >> 16) << 4) | 3, st, a_swz, af1);
+    mx_small_ldb_pair((((MNF_TM >> 12) & 15) << 4) | 3, b_base, b_swz, bvp1);
     mx_small_mma_pair(((MNF_TM >> 12) << 4) | 2, af0, bvp0, sc_ab, total);
     mx_small_mma_pair(((MNF_TM >> 12) << 4) | 3, af1, bvp1, sc_ab, total);
 }
@@ -199,7 +198,9 @@ macro mx_small_mma_stg(CFG, st_in, pcfg, total) {
         reg u32 a_row0 = pcfg[2] * (((CFG >> 16) & 255) / ((CFG >> 4) & 15)) + (((lane >> 3) & 1) << 3) + (lane & 7);
         reg u32 nf_sh = (((CFG >> 24) & 15) == 1) ? 0 : ((lane >> 4) << 3);
         reg u32 b_row0 = pcfg[3] * (((CFG >> 8) & 255) / (CFG & 15)) + nf_sh + (lane & 7);
-        reg u32 ab_ln = (lane << 24) | (a_row0 << 16) | b_row0;
+        reg u32 a_swz = (a_row0 << 7) | (((lane >> 4) ^ (a_row0 & 7)) << 4);
+        reg u32 b_swz = (b_row0 << 7) | ((((lane >> 3) & 1) ^ (b_row0 & 7)) << 4);
+        reg u32 ab_ln = (a_swz << 16) | b_swz;
         if constexpr (((CFG >> 24) & 15) == 1) {
             mx_small_mma_nf_one(((CFG >> 28) << 12) | ((CFG >> 16) & 255), st, ab_ln, sc_ab, total);
         } else {
@@ -244,21 +245,17 @@ macro mx_small_store_elem(OUT_F32, out_ptr, scfg, pair_v) {
 }
 
 @export macro mx_small_store(CFG, out_ptr, pcfg, total) {
-     
-    reg u32 grp = lane_id() >> 2;
-    reg u32 quad = lane_id() & 3;
-    reg u32 nf = (CFG >> 20) & 15;
-    reg u32 nsh = (nf == 2) ? 1 : 0;
-    nsh = (nf == 4) ? 2 : nsh;
+    reg u32 r0 = pcfg[4] + pcfg[6] * (CFG >> 8 & 255) + (lane_id() >> 2);
+    reg u32 c0 = pcfg[5] + pcfg[7] * (CFG & 255) + ((lane_id() & 3) << 1);
     reg u32 scfg[6];
     scfg[2] = pcfg[0];
     scfg[3] = pcfg[1];
     scfg[4] = pcfg[2];
     scfg[5] = pcfg[3];
-    unroll (ij = 0..(((CFG >> 24) & 15) * ((CFG >> 20) & 15))) {
+    unroll (ij = 0..(CFG >> 24 & 15) * (CFG >> 20 & 15)) {
         unroll (h = 0..2) {
-            scfg[0] = pcfg[4] + pcfg[6] * ((CFG >> 8) & 255) + ((ij >> nsh) << 4) + grp + (h << 3);
-            scfg[1] = pcfg[5] + pcfg[7] * (CFG & 255) + ((ij & (nf - 1)) << 3) + (quad << 1);
+            scfg[0] = r0 + ((ij / (CFG >> 20 & 15) << 4) + (h << 3));
+            scfg[1] = c0 + ((ij & (CFG >> 20 & 15) - 1) << 3);
             mx_small_store_elem(CFG >> 28, out_ptr, scfg,
                 pack_u32x2(f32_as_u32(total[ij][h * 2]), f32_as_u32(total[ij][h * 2 + 1])));
         }

@@ -2,28 +2,29 @@ import "stdlib/mem_tile_ops.skl2";
 import "stdlib/moemma_qfp_ops.skl2";
 macro moemma_ling_warp_crd(CFG, tile_prefix, local_experts, out_c) {
     skinny_set_cr3(out_c, ldg32_persist(ptr_add(tile_prefix, local_experts, 4)), tid_x(), lane_id());
-    reg u32 wm_ = 0;
-    reg u32 wn_ = 0;
+    reg u32 wm_;
+    reg u32 wn_;
     u32_divmod(warp_id(), (CFG & 1023) / 32 / (CFG >> 26 & 15), wm_, wn_);
     out_c[3] = wm_ * ((CFG >> 18 & 255) / (CFG >> 26 & 15));
     out_c[4] = wn_ * ((CFG >> 10 & 255) / ((CFG & 1023) / 32 / (CFG >> 26 & 15)));
 }
 @pdl @concept(moe) @export template kernel[THREADS, REGS] moemma_ling_mma_up_tpl<TILE_M, TILE_N, THREADS,
-    WARPS_M, STAGES, M_SHIFT, REGS, K0, K1, K2, K3, K4>(global u32* w1, global u32* w3, global u32* act,
-        global f32* packed_w, global u32* group_row_offset, global u32* tile_prefix, global u32* route_src,
-            global u16* out_ptr, u32 local_experts, u32 k_dim, u32 n_dim, u32 flags, f32 limit) {
+    WARPS_M, STAGES, M_SHIFT, REGS, K0, K1, K2, K3, K4>(u32* w1, u32* w3, u32* act,
+        f32* packed_w, u32* group_row_offset, u32* tile_prefix, u32* route_src,
+            u16* out_ptr, u32 local_experts, u32 k_dim, u32 n_dim, u32 flags, f32 limit) {
     acqbulk();
     reg u32 wc[5];
     moemma_ling_warp_crd(WARPS_M << 26 | TILE_M << 18 | TILE_N << 10 | THREADS, tile_prefix, local_experts, wc);
     reg u32 a_off[K1];
     reg u32 bg_off[K0];
     reg u32 bu_off[K0];
-    qmma_init_foffs(1, K1, K0, TILE_M, TILE_N, wc[3], wc[4], wc[2], a_off, bg_off, bu_off);
+    qmma_init_foffs(1 << 28 | K1 << 24 | K0 << 20 | TILE_M << 10 | TILE_N,
+        pack_u32x4(wc[3], wc[4], wc[2], 0), a_off, bg_off, bu_off);
     reg u32 n_tiles = 1;
     if constexpr (TILE_N != 80) {
         n_tiles = n_dim + 63 >> 6;
     } else if (n_dim > 80) {
-        reg u32 nr_ = 0;
+        reg u32 nr_;
         u32_divmod(n_dim + 79, 80, n_tiles, nr_);
     }
     reg u32 k_tiles = k_dim >> 6;
@@ -63,17 +64,16 @@ macro moemma_ling_warp_crd(CFG, tile_prefix, local_experts, out_c) {
         }
         reg f32x4 acc_g[K4];
         reg f32x4 acc_u[K4];
-        reg u32x4 a0_[K1];
-        reg u32x4 a1_[K1];
-        reg u32x4 bg0_[K0];
-        reg u32x4 bg1_[K0];
-        reg u32x4 bu0_[K0];
-        reg u32x4 bu1_[K0];
         moemma_zero_vec(K4, acc_g);
         moemma_zero_vec(K4, acc_u);
-        qmma_run_pipeline(STAGES, 1, K1, K0, K2, K3, (TILE_M + 2 * TILE_N) * 128 + (TILE_N == 80 ? 16 : 0),
-            k_tiles, 0, a_sm, b_sm, a_src, b_src, a_mask, b_mask, a_off, bg_off, bu_off, a0_, a1_, bg0_, bg1_,
-                bu0_, bu1_, acc_g, acc_u);
+        reg u32 meta[5 + K2 + K3 + K1 + 2 * K0];
+        reg u64 ab_src[K2 + K3];
+        lin_set_quad(meta, (TILE_M + 2 * TILE_N) * 128 + (TILE_N == 80 ? 16 : 0), k_tiles, 0, a_mask);
+        meta[4] = b_mask;
+        qmma_set_sm(K2, K3, a_sm, b_sm, meta);
+        qmma_set_src(K2, K3, a_src, b_src, ab_src);
+        qmma_set_foff(STAGES | 4 | K1 << 4 | K0 << 8 | K2 << 12 | K3 << 16, a_off, bg_off, bu_off, meta);
+        qmma_run_pipeline(STAGES | 4 | K1 << 4 | K0 << 8 | K2 << 12 | K3 << 16, meta, ab_src, acc_g, acc_u);
         reg u64 sp[2];
         set_pair(sp, out_ptr, packed_w);
         reg u32 sc[5];
@@ -118,8 +118,8 @@ macro moemma_ling_slice_io(CFG, ptr, crd) {
     }
 }
 @pdl @concept(moe) @export template kernel[THREADS, REGS] moemma_ling_mma_slice_tpl<TILE_M, THREADS, WARPS_M,
-    M_SHIFT, REGS, K5, K7>(global u32* w2, global u32* inter_in, global u32* group_row_offset,
-        global u32* tile_prefix, global u16* out_bf16, u32 local_experts, u32 n_dim, u32 col_begin,
+    M_SHIFT, REGS, K5, K7>(u32* w2, u32* inter_in, u32* group_row_offset,
+        u32* tile_prefix, u16* out_bf16, u32 local_experts, u32 n_dim, u32 col_begin,
             u32 slice_cols) {
     acqbulk();
     reg u32 wc[5];

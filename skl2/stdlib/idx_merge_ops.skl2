@@ -246,8 +246,7 @@ macro idx_merge_radix_step(pass_i, ptrs, rcfg, mrg_sm, s_st) {
         guard_cta(bound <= dense_limit);
         if (bound + 31 >> 5 > row_words) {
             if (tid_x() == 0) {
-                frame_err_report(error, 8, 0, row, ldg32_persist(ptr_add(seq_of_row, row, 4)), bound,
-                    row_words << 5);
+                frame_err_report(error, 8, 0, row, ldg32_persist(ptr_add(seq_of_row, row, 4)), bound, row_words << 5);
             }
             preexit();
             return;
@@ -349,8 +348,7 @@ macro idx_merge_radix_step(pass_i, ptrs, rcfg, mrg_sm, s_st) {
     }
     if (lane == 0) {
         if constexpr (IS_QUERY == 1) {
-            stgf32_g(dst_scales, item, bf16_lo(ldg16_persist(ptr_add(head_weight_bf16, item, 2))) * sc
-                * weight_scale);
+            stgf32_g(dst_scales, item, bf16_lo(ldg16_persist(ptr_add(head_weight_bf16, item, 2))) * sc * weight_scale);
         } else {
             stgf32_g(dst_scales, item, sc);
         }

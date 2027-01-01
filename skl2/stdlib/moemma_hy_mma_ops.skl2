@@ -18,8 +18,8 @@ macro moemma_hy_decode_tile(CFG, group_row_offset, crd, dv) {
     } else {
         u32_divmod(dv[2] - e0 + (CFG >> 10 & 255) - 1, CFG >> 10 & 255, mt_cnt, rm);
     }
-    reg u32 nt = 0;
-    reg u32 mt = 0;
+    reg u32 nt;
+    reg u32 mt;
     u32_divmod(crd.z - dyn_lds32(crd.y + dv[0]), mt_cnt, nt, mt);
     dv[1] = e0 + mt * (CFG >> 10 & 255);
     dv[3] = nt * (CFG & 255);
@@ -146,11 +146,11 @@ macro moemma_hy_store_cell(ptrs, crd, limit, gv, uv) {
         if (rr < crd.y && crd.z < crd.w) {
             reg f32 wt;
             ldpf32_g(wt, ptrs[1], rr);
-            reg f32 v0 = 0.0f;
+            reg f32 v0;
             reg f32 v1 = 0.0f;
             moemma_lim_swiglu(1, gv[e * 2], uv[e * 2], pack_f32x4(limit, wt, 0.0f, 0.0f), v0);
             moemma_lim_swiglu(1, gv[e * 2 + 1], uv[e * 2 + 1], pack_f32x4(limit, wt, 0.0f, 0.0f), v1);
-            store_bf16_pair_tail(ptrs[0], rr, crd.z, crd.w, v0, v1);
+            store_bf16_pair_tail(ptrs[0], rr, crd.z, crd.w, pack_bf16x2(v0, v1));
         }
     }
 }
@@ -250,8 +250,7 @@ macro moemma_hy_reg_step(CFG, in_p, urc) {
     lin_set_quad(fc, urc[10], urc[11], urc[12], urc[13]);
     set_mid_quad(fc, tid, urc[8], urc[1], urc[2]);
     set_pair_at(8, fc, lane, urc[1] >> 7);
-    moemma_hy_fill_ptrs((CFG >> 8 & 255) >> 4,
-        (CFG >> 7 & 0x60000) | (CFG >> 4 & 0xF00) | (CFG >> 5 & 7), in_p, fc, all_p);
+    moemma_hy_fill_ptrs((CFG >> 8 & 255) >> 4, CFG >> 7 & 0x60000 | CFG >> 4 & 0xF00 | CFG >> 5 & 7, in_p, fc, all_p);
     ureg u64 out_pw[2];
     set_pair(out_pw, in_p[7], in_p[8]);
     reg u32 ec[11];
