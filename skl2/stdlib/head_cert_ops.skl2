@@ -512,22 +512,19 @@ macro hd_mma_stg_item(IS_WGT, z_t, src_p, sk_idx) {
         sts32(sm_cn, sc_st_ + (n_ << 1), c0_);
         sts32(sm_cn, sc_st_ + (n_ << 1) + 1, c1_);
     }
-}macro hd_mma_kstep(NF, KSTEP, z_m, sm_b, gdot) {
+}
+macro hd_mma_kstep(NF, KSTEP, z_m, sm_b, gdot) {
     reg u32x4 fa_ = ldsm_x4(z_m[0] + ((((KSTEP << 1) ^ (z_m[3] & 7))) << 4));
     reg u32 q1_ = z_m[3] >> 3;
-    unroll (jh = 0..(NF / 2)) {
-        reg u32 rb0_[2];
-        reg u32 rb1_[2];
-        unroll (s = 0..2) {
-            reg u32 bk_ = z_m[1] + (KSTEP << 2) + (((jh << 1) + s) << 7);
-            rb0_[s] = lds32(sm_b, bk_);
-            rb1_[s] = lds32(sm_b, bk_ + 2);
-        }
-        unroll (s = 0..2) {
-            reg u32x2 bf_ = cvt_e4m3x4_bf16x4((q1_ == 0) ? prmt_i(rb0_[s], rb1_[s], 0x5410) : prmt_i(rb0_[s],
-                rb1_[s], 0x7632));
-            gdot[(jh << 1) + s] = hmma16816_bf16(fa_, bf_, gdot[(jh << 1) + s]);
-        }
+    reg u32 h2_ = z_m[1] & 1;
+    reg u32 ba_ = (z_m[1] ^ h2_) + (KSTEP << 2);
+    unroll (j = 0..NF) {
+        reg u32x4 bv_ = lds128(sm_b, ba_ + (j << 7));
+        reg u32 r0_ = h2_ ? bv_.y : bv_.x;
+        reg u32 r1_ = h2_ ? bv_.w : bv_.z;
+        reg u32x2 bf_;
+        deq_bf16((q1_ == 0) ? prmt_i(r0_, r1_, 0x5410) : prmt_i(r0_, r1_, 0x7632), bf_);
+        gdot[j] = hmma16816_bf16(fa_, bf_, gdot[j]);
     }
 }
 @export macro hd_mma_comp_acc(NF, z_m, sm_b, sm_sc, acc) {
@@ -540,9 +537,9 @@ macro hd_mma_stg_item(IS_WGT, z_t, src_p, sk_idx) {
             hd_mma_kstep(NF, (g << 1) + ks, z_m, sm_b, gdot_);
         }
         unroll (j = 0..NF) {
-            reg u32 si_ = z_m[2] + (j << 4) + g;
-            reg f32 sc0_ = lds32(sm_sc, si_);
-            reg f32 sc1_ = lds32(sm_sc, si_ + 2);
+            reg f32x4 scv_ = lds128(sm_sc, z_m[2] + (j << 4));
+            reg f32 sc0_ = (g == 0) ? scv_.x : scv_.y;
+            reg f32 sc1_ = (g == 0) ? scv_.z : scv_.w;
             acc[j] = pack_f32x4(fma(gdot_[j][0], sc0_, acc[j][0]), fma(gdot_[j][1], sc1_, acc[j][1]),
                 fma(gdot_[j][2], sc0_, acc[j][2]), fma(gdot_[j][3], sc1_, acc[j][3]));
         }
@@ -563,9 +560,9 @@ macro hd_mma_stg_item(IS_WGT, z_t, src_p, sk_idx) {
             ldpf32_g(hn1_, p1_, g);
         }
         unroll (j = 0..NF) {
-            reg u32 ci_ = z_b[3] + (j << 4) + g;
-            reg f32 cn0_ = lds32(sm_cn, ci_);
-            reg f32 cn1_ = lds32(sm_cn, ci_ + 2);
+            reg f32x4 cnv_ = lds128(sm_cn, z_b[3] + (j << 4));
+            reg f32 cn0_ = (g == 0) ? cnv_.x : cnv_.y;
+            reg f32 cn1_ = (g == 0) ? cnv_.z : cnv_.w;
             bnd[j] = pack_f32x4(fma(cn0_, hn0_, bnd[j][0]), fma(cn1_, hn0_, bnd[j][1]),
                 fma(cn0_, hn1_, bnd[j][2]), fma(cn1_, hn1_, bnd[j][3]));
         }

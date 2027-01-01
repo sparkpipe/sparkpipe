@@ -117,24 +117,33 @@ macro cell_mx_load_scale(MCFG, scfg, all_ptrs) {
     }
 }
 
-macro cell_mx_unpack_frag(N_FRAGS, w_tile, ws_tile, c_odd, b_sb) {
+macro cell_mx_unpack_frag(N_FRAGS, w_st, lane, b_sb) {
+    reg u32 w_ln = (lane & 0x1C) << 2;
+    reg u32 h2 = lane & 2;
+    reg u32 c_odd = lane & 1;
+    reg u32 g_hi = lane & 16;
+    reg u32 g_sh = ((lane >> 2) & 3) << 3;
+    unroll (g = 0..(N_FRAGS / 2)) {
+        reg u32x4 sv = lds128_addr(w_st + g * 272 + 256);
+        b_sb[g * 6 + 2] = ((g_hi != 0) ? sv.y : sv.x) >> g_sh & 0xFF;
+        b_sb[g * 6 + 5] = ((g_hi != 0) ? sv.w : sv.z) >> g_sh & 0xFF;
+    }
     unroll (f = 0..N_FRAGS) {
-        reg u32 f_off = (f >> 1) * 272 + ((f & 1) << 7);
-        reg u32 slo = lds32_addr(w_tile + f_off);
-        reg u32 shi = lds32_addr(w_tile + f_off + 8);
+        reg u32x4 wv = lds128_addr(w_st + w_ln + (f >> 1) * 272 + ((f & 1) << 7));
+        reg u32 slo = (h2 != 0) ? wv.y : wv.x;
+        reg u32 shi = (h2 != 0) ? wv.w : wv.z;
         reg u32 ww = (c_odd != 0) ? prmt_i(slo, shi, 0x7632) : prmt_i(slo, shi, 0x5410);
         reg u32 ev = (ww << 2) & 0x3C3C3C3C;
         reg u32 od = (ww >> 2) & 0x3C3C3C3C;
         b_sb[f * 3] = prmt_i(ev, od, 0x5140);
         b_sb[f * 3 + 1] = prmt_i(ev, od, 0x7362);
-        b_sb[f * 3 + 2] = lds8_addr(ws_tile + (f >> 1) * 272 + ((f & 1) << 3));
     }
 }
 
 macro cell_mx_qmma_frags(SCFG, ucfg, b_sb, scale_w, acc) {
-     
-    reg u32 a_col = ((SCFG >> 16) << 1) + (lane_id() >> 4);
-    reg u32 a_row0 = ucfg[6] + (((lane_id() >> 3) & 1) << 3) + (lane_id() & 7);
+    reg u32 lane = b_sb[(4 - (((SCFG >> 3) & 1) << 1)) * 3];
+    reg u32 a_col = ((SCFG >> 16) << 1) + (lane >> 4);
+    reg u32 a_row0 = ucfg[6] + (((lane >> 3) & 1) << 3) + (lane & 7);
     unroll (m = 0..((SCFG >> 4) & 15)) {
         reg u32 ar = a_row0 + (m << 4);
         reg u32x4 af = ldsm_x4((ucfg[0] + ucfg[14]) + (ar << 7) + ((a_col ^ (ar & 7)) << 4));
@@ -146,23 +155,21 @@ macro cell_mx_qmma_frags(SCFG, ucfg, b_sb, scale_w, acc) {
     }
 }
 
-macro cell_mx_mma_stage(MCFG, s_buf, ucfg, acc) {
-    reg u32 lane = lane_id();
+macro cell_mx_mma_stage(MCFG, s_buf_in, ucfg, acc) {
+    reg u32 lane = s_buf_in >> 16;
+    reg u32 s_buf = s_buf_in & 0xFFFF;
     reg u32 scale_word[(MCFG >> 4) & 15];
     unroll (m = 0..((MCFG >> 4) & 15)) {
-        scale_word[m] = lds32_addr(
-            ucfg[1] + ((s_buf + ucfg[6] + (lane >> 2) + ((lane & 1) << 3) + (m << 4)) << 2));
+        lds_u32_wide(ucfg[1] + ((s_buf + ucfg[6] + (lane >> 2) + ((lane & 1) << 3) + (m << 4)) << 2), scale_word[m]);
     }
     reg u32 w_base = (ucfg[0] + ucfg[14]) +
         ((((MCFG >> 3) & 1) == 1) ? 2048 : ((4096 >> ((MCFG >> 2) & 1)) * ((MCFG >> 4) & 15))) +
         ucfg[5] * ((((MCFG >> 3) & 1) == 1) ? 272 : 544);
-    reg u32 w_lane = ((lane & 0x1C) | ((lane & 3) >> 1)) << 2;
-    reg u32 ws_lane = 256 + (lane >> 2);
-    reg u32 c_odd = lane & 1;
     unroll (step = 0..4) {
         reg u32 w_st = w_base + step * ((((MCFG >> 3) & 1) == 1) ? 1088 : (2176 << ((MCFG >> 2) & 1)));
-        reg u32 b_sb[(4 - (((MCFG >> 3) & 1) << 1)) * 3];
-        cell_mx_unpack_frag(4 - (((MCFG >> 3) & 1) << 1), w_st + w_lane, w_st + ws_lane, c_odd, b_sb);
+        reg u32 b_sb[(4 - (((MCFG >> 3) & 1) << 1)) * 3 + 1];
+        b_sb[(4 - (((MCFG >> 3) & 1) << 1)) * 3] = lane;
+        cell_mx_unpack_frag(4 - (((MCFG >> 3) & 1) << 1), w_st, lane, b_sb);
         cell_mx_qmma_frags((step << 16) | MCFG, ucfg, b_sb, scale_word, acc);
     }
 }
@@ -336,7 +343,7 @@ macro cell_mx_k_consume(MCFG, ucfg, tcfg, all_ptrs, acc) {
         cell_mx_load_scale(MCFG, scfg, all_ptrs);
     }
     if (ucfg[7] != 0) {
-        cell_mx_mma_stage(MCFG, s_buf, ucfg, acc);
+        cell_mx_mma_stage(MCFG, ((tid_x() & 31) << 16) | s_buf, ucfg, acc);
     }
     mx_ring_step(ucfg[14], step_b, stages * step_b);
 }
@@ -435,7 +442,7 @@ macro cell_mx_exp_setup_ucfg(MCFG, rcfg, gm, tile_stride, ucfg) {
         rcfg[5] >> 7, 0);
     ucfg[5] = gm[1];
     ucfg[6] = gm[0] * (wc << 4);
-    mx_set_oct(ucfg, 0, gm[1], gm[0] * (wc << 4), 0);
+    set_mid_quad(ucfg, 0, gm[1], gm[0] * (wc << 4), 0);
     ucfg[8] = rcfg[1];
     ucfg[9] = rcfg[2];
     ucfg[10] = rcfg[4];

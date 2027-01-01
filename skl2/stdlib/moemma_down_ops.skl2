@@ -87,22 +87,11 @@ macro moemma_fp_wide_ks(CFG, off_w, acc) {
     unroll (i_ = 0..CFG >> 4 & 15) {
         a_reg_[i_] = ldsm_x4(off_w.x + (off_w.y + (i_ << 12) ^ off_w.w << 5));
     }
-    unroll (blk_ = 0..(CFG & 15) / 4) {
-        reg u32x4 w0_;
-        reg u32x4 w1_;
-        unroll (j_ = 0..4) {
-            reg u32 ad_ = off_w.z + (blk_ * 4 + j_ << 10);
-            w0_[j_] = lds32_addr(ad_);
-            w1_[j_] = lds32_addr(ad_ + 8);
-        }
-        unroll (j_ = 0..4) {
-            reg u32x2 bf_ = cvt_e4m3x4_bf16x4(off_w[4] == 0 ? prmt_i(w0_[j_], w1_[j_], 0x5410) : prmt_i(w0_[j_],
-                w1_[j_], 0x7632));
-            unroll (i_ = 0..CFG >> 4 & 15) {
-                mma_acc(a_reg_[i_], bf_, acc[i_ * (CFG & 15) + blk_ * 4 + j_]);
-            }
-        }
-    }
+    reg f32 dmy_[1];
+    dmy_[0] = 1.0f;
+    reg u32 w01_[2 * (CFG & 15) + 1];
+    moemma_fp_lds_pair(CFG & 15, off_w.z, off_w[4], w01_);
+    moemma_fp_b_mma(CFG, w01_, dmy_, a_reg_, acc);
 }
 macro moemma_fp_single_mma(CFG, crd, acc) {
     reg u32 ar0_ = crd.y + (crd.w & 15);
@@ -170,7 +159,7 @@ macro moemma_gfn_down_fin_store(SCFG, ptrs, st, acc) {
     ureg u64 sp_[2];
     set_pair(sp_, (SCFG & 256) != 0 ? ptrs[3] : ptrs[5], ptrs[5]);
     reg f32 sc01[2 * (SCFG & 15)];
-    reg u32 oc0 = (st[3] << 7) + st[18] + ((lane_id() & 3) << 1);
+    reg u32 oc0 = (st[3] << 7) + st[18] + ((st[19] & 3) << 1);
     if constexpr ((SCFG >> 8 & 1) == 1) {
         reg u32 sb_ = st[0] * st[9] + st[11] + oc0;
         unroll (j = 0..SCFG & 15) {
@@ -184,7 +173,7 @@ macro moemma_gfn_down_fin_store(SCFG, ptrs, st, acc) {
     rc.w = oc0;
     rc[4] = st[20];
     unroll (i = 0..SCFG >> 4 & 15) {
-        rc.x = st[1] + st[17] + (i << 4) + (lane_id() >> 2);
+        rc.x = st[1] + st[17] + (i << 4) + (st[19] >> 2);
         moemma_gfn_down_row((SCFG >> 8 & 1) << 8 | i << 4 | SCFG & 15, sp_[1], rc, sc01, acc);
     }
     unroll (k_ = 0..4) {
@@ -208,7 +197,7 @@ macro moemma_gfn_down_fp_step(CFG, ptrs, st, acc) {
     }
     moemma_zero_vec(((CFG >> 12 & 15) << 4) / (CFG >> 8 & 15) / 16 * (128 / (8 / (CFG >> 8 & 15)) / 8), acc);
     moemma_fp_single_mma(((CFG >> 12 & 15) << 4) / (CFG >> 8 & 15) / 16 << 12 | 128 / (8 / (CFG >> 8 & 15))
-        / 8 << 8 | (CFG >> 12 & 15) << 4, pack_u32x4(st[15], st[17], st[18], lane_id()), acc);
+        / 8 << 8 | (CFG >> 12 & 15) << 4, pack_u32x4(st[15], st[17], st[18], st[19]), acc);
     moemma_gfn_down_fin_store(256 | ((CFG >> 12 & 15) << 4) / (CFG >> 8 & 15) / 16 << 4 | 128 / (8 / (CFG >> 8
         & 15)) / 8, ptrs, st, acc);
     if constexpr ((CFG >> 16 & 1) == 1) {
@@ -236,7 +225,7 @@ macro moemma_gfn_down_bf_pre(CFG, ptrs, st, acc) {
     }
     moemma_zero_vec(((CFG >> 12 & 15) << 4) / (CFG >> 8 & 15) / 16 * ((CFG >> 8 & 15) << 1), acc);
     moemma_bf_half_mma(((CFG >> 12 & 15) << 4 >= 32 ? 1 : 0) << 16 | ((CFG >> 12 & 15) << 4) / (CFG >> 8 & 15)
-        / 16 << 12 | (CFG >> 8 & 15) << 1 << 8 | (CFG >> 12 & 15) << 4, pack_u32x4(st[17], st[18], lane_id(), 0),
+        / 16 << 12 | (CFG >> 8 & 15) << 1 << 8 | (CFG >> 12 & 15) << 4, pack_u32x4(st[17], st[18], st[19], 0),
             acc);
     wait_depbar(0);
 }
@@ -246,7 +235,7 @@ macro moemma_gfn_down_bf_step(CFG, ptrs, st, acc) {
         moemma_gfn_next_fp(1 << 17 | CFG, ptrs, st, pack_u32x2(st[12] + grid_x(), 0));
     }
     moemma_bf_half_mma(((CFG >> 12 & 15) << 4 >= 32 ? 1 : 0) << 16 | ((CFG >> 12 & 15) << 4) / (CFG >> 8 & 15)
-        / 16 << 12 | (CFG >> 8 & 15) << 1 << 8 | (CFG >> 12 & 15) << 4, pack_u32x4(st[17], st[18], lane_id(),
+        / 16 << 12 | (CFG >> 8 & 15) << 1 << 8 | (CFG >> 12 & 15) << 4, pack_u32x4(st[17], st[18], st[19],
             ((CFG >> 12 & 15) << 4) * 128 + 16384), acc);
     moemma_gfn_down_fin_store(((CFG >> 12 & 15) << 4) / (CFG >> 8 & 15) / 16 << 4 | (CFG >> 8 & 15) << 1, ptrs,
         st, acc);
@@ -289,6 +278,7 @@ macro moemma_gfn_down_bf_step(CFG, ptrs, st, acc) {
     st[15] = 0;
     st[17] = wm_r0;
     st[18] = wn_n0;
+    st[19] = tid & 31;
     st[20] = stream_store;
     ureg u64 ptrs[6];
     lin_set_quad(ptrs, group_row_offset, tile_prefix, exp_w2, out_bf16);

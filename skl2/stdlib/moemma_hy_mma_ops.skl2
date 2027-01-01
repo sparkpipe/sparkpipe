@@ -89,30 +89,40 @@ macro moemma_hy_consume_kt(CFG, sc_ab, sc_crd, acc0, acc1) {
             & 255) << 8 | CFG & 255, sc_ab, sc_crd, acc0, acc1);
     }
 }
+macro moemma_hy_drain(CFG, sc_ab, sc_crd, acc0, acc1) {
+    unroll (dr = 0..(CFG >> 26 & 3) - 1) {
+        if (sc_crd[8] < sc_crd[7]) {
+            depbar_le((CFG >> 26 & 3) - 2 - dr);
+            barrier();
+            moemma_hy_consume_kt(CFG & 0x3FFFFFF, sc_ab, sc_crd, acc0, acc1);
+            moemma_hy_adv(CFG >> 26 & 3, CFG & 0x3FFFFFF, sc_crd[0]);
+            sc_crd[8] += 1;
+        }
+    }
+    depbar_le(0);
+}
 macro moemma_hy_kloop(CFG, all_p, crd, acc0, acc1) {
     reg u64 sc_ab[2];
     set_pair(sc_ab, all_p[((CFG >> 8 & 255) >> 4) + 3], all_p[((CFG >> 8 & 255) >> 4) + 4]);
-    reg u32 sp_off = 0;
-    reg u32 sc_off = 0;
+    ureg u32 sp_off = 0;
+    ureg u32 sc_off = 0;
     ureg u32 kt = 0;
+    ureg u32 k_tiles = shfl_idx(crd[9], 0) >> 7;
     reg u32x8 ic;
     reg u32 sc_crd[9];
-    ic.x = 0;
-    unroll (k_ = 0..5) {
-        ic[1 + k_] = crd[k_];
-    }
-    unroll (k_ = 0..7) {
-        sc_crd[1 + k_] = crd[5 + k_];
-    }
+    lin_set_quad(ic, 0, crd[0], crd[1], crd[9]);
+    set_pair_at(4, ic, crd[2], crd[3]);
+    lin_set_quad(sc_crd, 0, crd[4], crd[5], crd[6]);
+    set_mid_quad(sc_crd, crd[7], crd[8], crd[10], k_tiles);
     unroll (ps = 0..(CFG >> 26 & 3) - 1) {
-        if (ps < crd[11]) {
+        if (ps < k_tiles) {
             ic.x = sp_off;
             moemma_hy_mma_issue(CFG & 0x3FFFFFF, all_p, ic);
         }
         ldgdepbar();
         moemma_hy_adv(CFG >> 26 & 3, CFG & 0x3FFFFFF, sp_off);
     }
-    while (kt + ((CFG >> 26 & 3) - 1) < crd[11]) {
+    while (kt + ((CFG >> 26 & 3) - 1) < k_tiles) {
         qmma_pre(CFG >> 26 & 3);
         ic.x = sp_off;
         moemma_hy_mma_issue(CFG & 0x3FFFFFF, all_p, ic);
@@ -126,18 +136,9 @@ macro moemma_hy_kloop(CFG, all_p, crd, acc0, acc1) {
         qmma_s2(CFG >> 26 & 3, 0);
         kt += 1;
     }
-    unroll (dr = 0..(CFG >> 26 & 3) - 1) {
-        if (kt < crd[11]) {
-            depbar_le((CFG >> 26 & 3) - 2 - dr);
-            barrier();
-            sc_crd[0] = sc_off;
-            sc_crd[8] = kt;
-            moemma_hy_consume_kt(CFG & 0x3FFFFFF, sc_ab, sc_crd, acc0, acc1);
-            moemma_hy_adv(CFG >> 26 & 3, CFG & 0x3FFFFFF, sc_off);
-            kt += 1;
-        }
-    }
-    depbar_le(0);
+    sc_crd[0] = sc_off;
+    sc_crd[8] = kt;
+    moemma_hy_drain(CFG, sc_ab, sc_crd, acc0, acc1);
 }
 macro moemma_hy_store_cell(ptrs, crd, limit, gv, uv) {
     unroll (e = 0..2) {
@@ -221,71 +222,62 @@ macro moemma_hy_fill_ptrs(A_PT, CFG, in_p, fc, all_p) {
     fc[11] = bm_;
     fc[12] = sc_c0;
 }
-macro moemma_hy_exec_tile(CFG, all_p, out_pw, ec) {
+macro moemma_hy_exec_tile(CFG, all_p, out_pw, ec, urc) {
     reg f32x4 g_tot[(CFG >> 20 & 15) * (CFG >> 16 & 15)];
     reg f32x4 u_tot[(CFG >> 25 & 1) == 1 ? (CFG >> 20 & 15) * (CFG >> 16 & 15) : 1];
     moemma_zero_vec((CFG >> 20 & 15) * (CFG >> 16 & 15), g_tot);
     moemma_zero_vec((CFG >> 25 & 1) == 1 ? (CFG >> 20 & 15) * (CFG >> 16 & 15) : 1, u_tot);
     moemma_hy_kloop(CFG, all_p, ec, g_tot, u_tot);
+    reg u32 ln = lane_id();
     reg u32x8 sc;
-    lin_set_quad(sc, ec[12] + ec[14] + (ec[17] >> 2), ec[13], ec[15] + ec[16] + ((ec[17] & 3) << 1), ec[10]);
-    sc[4] = ec[18];
+    lin_set_quad(sc, urc[11] + urc[7] + (ln >> 2), urc[12], urc[13] + urc[8] + ((ln & 3) << 1), urc[2]);
+    sc[4] = urc[9];
     moemma_hy_mma_store((CFG >> 25 & 1) << 8 | (CFG >> 20 & 15) << 4 | CFG >> 16 & 15, out_pw, sc, g_tot, u_tot);
-    sync_when(ec[19] + grid_x() < ec[20]);
+    sync_when(urc[4] + grid_x() < urc[5]);
 }
-macro moemma_hy_reg_step(CFG, in_p, rc) {
-    reg u32x4 dv;
-    moemma_hy_decode_tile((CFG >> 8 & 255) << 10 | CFG & 255, in_p[6], pack_u32x4(rc[0], rc[3], rc[4], 0), dv);
+macro moemma_hy_reg_step(CFG, in_p, urc) {
+    reg u32 lane = lane_id();
+    reg u32 tid = tid_x();
+    reg u32 g = lane >> 2;
+    reg u32x4 sm;
+    moemma_hy_init_smem(CFG >> 8 & 255, pack_u32x4(urc[7], tid, lane, 0), sm);
+    reg u32x4 dv_r;
+    moemma_hy_decode_tile((CFG >> 8 & 255) << 10 | CFG & 255, in_p[6], pack_u32x4(urc[0], urc[3], urc[4], 0), dv_r);
+    set_pair_at(10, urc, shfl_idx(dv_r.x, 0), shfl_idx(dv_r.y, 0));
+    set_pair_at(12, urc, shfl_idx(dv_r.z, 0), shfl_idx(dv_r.w, 0));
     reg u64 all_p[((CFG >> 8 & 255) >> 4) + 5];
     reg u32 fc[13];
-    lin_set_quad(fc, dv.x, dv.y, dv.z, dv.w);
-    set_mid_quad(fc, rc[6], rc[8], rc[1], rc[2]);
-    fc[8] = rc[9];
-    fc[9] = rc[1] >> 7;
-    moemma_hy_fill_ptrs((CFG >> 8 & 255) >> 4, (CFG >> 25 & 1) << 18 | (CFG >> 24 & 1) << 17 | (CFG >> 8
-        & 255) >> 4 << 8 | (CFG & 255) >> 5, in_p, fc, all_p);
+    lin_set_quad(fc, urc[10], urc[11], urc[12], urc[13]);
+    set_mid_quad(fc, tid, urc[8], urc[1], urc[2]);
+    set_pair_at(8, fc, lane, urc[1] >> 7);
+    moemma_hy_fill_ptrs((CFG >> 8 & 255) >> 4,
+        (CFG >> 7 & 0x60000) | (CFG >> 4 & 0xF00) | (CFG >> 5 & 7), in_p, fc, all_p);
     ureg u64 out_pw[2];
     set_pair(out_pw, in_p[7], in_p[8]);
-    reg u32 ec[21];
-    lin_set_quad(ec, rc[10], rc[11], rc[1], fc[10]);
-    set_mid_quad(ec, fc[11], rc[12], rc[13], rc[14]);
-    set_pair_at(8, ec, rc[15], fc[12]);
-    set_pair_at(10, ec, rc[2], rc[1] >> 7);
-    set_pair_at(12, ec, dv.y, dv.z);
-    set_pair_at(14, ec, rc[7], dv.w);
-    ec[16] = rc[8];
-    ec[17] = rc[9];
-    ec[18] = rc[16];
-    ec[19] = rc[4];
-    ec[20] = rc[5];
-    moemma_hy_exec_tile(CFG, all_p, out_pw, ec);
+    reg u32 ec[11];
+    lin_set_quad(ec, sm.x, sm.y, fc[10], fc[11]);
+    set_mid_quad(ec, sm.z, (urc[8] + g << 7) + ((lane & 3) >> 1 << 2), (g & 1) << 2 | g >> 1 & 3, (lane & 1) << 4);
+    set_trio_at(8, ec, fc[12], urc[1], urc[2]);
+    moemma_hy_exec_tile(CFG, all_p, out_pw, ec, urc);
 }
-macro moemma_hy_rbr_init(ECFG, W, in_p, rc) {
-    reg u32 lane = lane_id();
-    reg u32 wm_r0 = ((W & 31) == 8 ? 0 : warp_id() >> 2) * ((ECFG >> 8 & 255) / (W >> 8));
-    reg u32 wn_n0 = (warp_id() & (W & 31) - 1) * ((ECFG & 255) / (W & 31));
-    reg u32 p_off = (ECFG >> 26 & 3) * ((ECFG >> 8 & 255) * 256 + (1 + (ECFG >> 25 & 1)) * (ECFG & 255) * 128) >> 2;
-    moemma_prefix_dyn(ECFG >> 8 & 255, p_off, in_p[6], rc[0], (ECFG & 255) == 128 ? rc[2] + 127 >> 7 : rc[2]
+macro moemma_hy_rbr_init(ECFG, W, in_p, urc) {
+    ureg u32 wid = warp_id();
+    ureg u32 wm_r0 = ((W & 31) == 8 ? 0 : wid >> 2) * ((ECFG >> 8 & 255) / (W >> 8));
+    ureg u32 wn_n0 = (wid & (W & 31) - 1) * ((ECFG & 255) / (W & 31));
+    ureg u32 p_off = (ECFG >> 26 & 3) * ((ECFG >> 8 & 255) * 256 + (1 + (ECFG >> 25 & 1)) * (ECFG & 255) * 128) >> 2;
+    moemma_prefix_dyn(ECFG >> 8 & 255, p_off, in_p[6], urc[0], (ECFG & 255) == 128 ? urc[2] + 127 >> 7 : urc[2]
         + 63 >> 6);
-    reg u32x4 sm;
-    moemma_hy_init_smem(ECFG >> 8 & 255, pack_u32x4(wm_r0, tid_x(), lane, 0), sm);
-    reg u32 g = lane >> 2;
-    rc[3] = p_off;
-    rc[5] = dyn_lds32(p_off + rc[0]);
-    rc[6] = tid_x();
-    rc[7] = wm_r0;
-    set_pair_at(8, rc, wn_n0, lane);
-    set_pair_at(10, rc, sm.x, sm.y);
-    set_pair_at(12, rc, sm.z, (wn_n0 + g << 7) + ((lane & 3) >> 1 << 2));
-    set_pair_at(14, rc, (g & 1) << 2 | g >> 1 & 3, (lane & 1) << 4);
+    urc[3] = p_off;
+    urc[5] = shfl_idx(dyn_lds32(p_off + urc[0]), 0);
+    urc[7] = wm_r0;
+    urc[8] = wn_n0;
 }
-macro moemma_hy_rbr(ECFG, W, in_p, rc) {
-    moemma_hy_rbr_init(ECFG, W, in_p, rc);
-    ureg u32 u_tot_t = shfl_idx(rc[5], 0);
-    rc[5] = u_tot_t;
-    for (ureg u32 tile = ctaid_x(); tile < u_tot_t; tile += grid_x()) {
-        rc[4] = tile;
-        moemma_hy_reg_step(ECFG, in_p, rc);
+macro moemma_hy_rbr(ECFG, W, in_p, urc) {
+    moemma_hy_rbr_init(ECFG, W, in_p, urc);
+    ureg u32 gx = grid_x();
+    for (ureg u32 tile = ctaid_x(); tile < urc[5]; tile += gx) {
+        urc[4] = tile;
+        moemma_hy_reg_step(ECFG, in_p, urc);
     }
 }
 @pdl @concept(moe) @export template kernel[MMOE_BLK256, REGS] moemma_hy_mma_tpl<DUAL, IS_FP8, TILE_M, TILE_N,
@@ -308,9 +300,9 @@ macro moemma_hy_rbr(ECFG, W, in_p, rc) {
         in_p[5] = route_src;
         in_p[8] = packed_wt;
     }
-    reg u32 rc[17];
-    lin_set_quad(rc, local_experts, k_dim, n_dim, 0);
-    rc[16] = lim_u;
-    moemma_hy_rbr(K0, WARPS_M << 8 | WARPS_N, in_p, rc);
+    ureg u32 urc[14];
+    lin_set_quad(urc, local_experts, k_dim, n_dim, 0);
+    urc[9] = shfl_idx(lim_u, 0);
+    moemma_hy_rbr(K0, WARPS_M << 8 | WARPS_N, in_p, urc);
     preexit();
 }
