@@ -75,10 +75,14 @@ class Node:
         self.unit_states.update({unit:"enabled" for unit in (
             "serial-getty@ttyS0.service","sparkpipe-fsck-health.timer","ds4-switched-fabric.timer","ds4-rail2-fabric.timer",
             "ssh.service","spark-dma-guard.timer","spark-osd-guard-scan.timer","restart-resolved.service","ds4-ceph-warm-mount.service",
-            "sparkpipe-hub-route.service","spark-firewall.service","sparkpipe-roce-qos.service",f"ceph-{FSID}@osd.3.service",
+            "sparkpipe-hub-route.service","spark-firewall.service","sparkpipe-roce-qos.service","chrony.service",f"ceph-{FSID}@osd.3.service",
         )})
         self.unit_states.update({"fstrim.service":"static","fstrim.timer":"enabled","ds4-switched-fabric.service":"static","ds4-rail2-fabric.service":"static","sparkpipe-fsck-health.service":"static"})
         self.memtotal = 127600808
+        self.sta_unsync = True
+        self.chrony_conf = "pool ntp.ubuntu.com iburst\nmakestep 1 3\n"
+        self.chrony_dropins: dict[str,str] = {}
+        self.no_ec_rtc_grub = MODULE.NO_EC_RTC_GRUB_DROPIN
         self.drift: list[str] = []
         self.enabled_instances = ["osd.3"]
         self.missing_packages: set[str] = set()
@@ -117,6 +121,12 @@ class Node:
         if text == "/etc/default/grub":
             tokens = " ".join(MODULE.recovery_ip_tokens(MODULE.recovery_network_for_node(self.node)))
             return(f'GRUB_DEFAULT=0\nGRUB_CMDLINE_LINUX_DEFAULT="quiet console=tty0 console=ttyS0,921600 {tokens} fsck.mode=skip fsck.repair=no"\n')
+        if text == str(MODULE.NO_EC_RTC_GRUB_DROPIN_PATH):
+            return(self.no_ec_rtc_grub)
+        if text == str(MODULE.CHRONY_CONF_PATH):
+            return(self.chrony_conf)
+        if text in self.chrony_dropins:
+            return(self.chrony_dropins[text])
         if text == "/etc/hosts":
             return(MODULE.canonical_hosts("127.0.0.1\tlocalhost\n",{self.node},MODULE.node_alias_lines(self.node)))
         if text == "/proc/meminfo":
@@ -168,6 +178,8 @@ class Node:
                 mock.patch.object(MODULE,"asset_drift",side_effect=lambda assets: [path for path in self.drift if path in assets]),
                 mock.patch.object(MODULE,"stale_snap_units",return_value=[]),
                 mock.patch.object(MODULE,"retired_paths",return_value=[root / "absent"]),
+                mock.patch.object(MODULE,"kernel_timex_sta_unsync",side_effect=lambda: self.sta_unsync),
+                mock.patch.object(MODULE,"chrony_dropin_paths",side_effect=lambda *_args: [Path(p) for p in sorted(self.chrony_dropins)]),
                 mock.patch.object(MODULE,"CEPH_LOG_ROOT",logs),
                 mock.patch.object(MODULE,"FIREWALL_RULESET",ruleset),
             )
@@ -195,7 +207,7 @@ class RemoteAuditTest(unittest.TestCase):
             (lambda n: n.commands.__setitem__("ip -4 route show default","default via 192.168.50.1 dev enP7s7 proto static metric 100"),{"uplink-default-route"}),
             (lambda n: n.commands.__setitem__("nmcli -t -f NAME,DEVICE connection show --active","netplan-enP7s7:enP7s7"),{"uplink-profile-inactive"}),
             (lambda n: setattr(n,"memtotal",125505916),{"firmware-carveout:125505916"}),
-            (lambda n: n.commands.__setitem__("timedatectl show -p NTPSynchronized --value","no"),{"ntp:192.168.50.4:no"}),
+            (lambda n: n.commands.__setitem__("timedatectl show -p NTPSynchronized --value","no"),{"ntp-unsynchronized:no"}),
             (lambda n: n.commands.__setitem__("loginctl show-user spark3 -p Linger --value","no"),{"linger:no"}),
             (lambda n: n.commands.__setitem__("systemctl show -p RuntimeWatchdogUSec --value","0"),{"systemd-watchdog:0:5min"}),
             (lambda n: n.commands.__setitem__("sysctl -n vm.swappiness","60"),{"sysctl:vm.swappiness=60"}),
@@ -242,9 +254,16 @@ class RemoteAuditTest(unittest.TestCase):
         self.assertEqual(len(added),1)
         self.assertTrue(next(iter(added)).startswith("firewall-ruleset-missing:"))
 
-    def test_ntp_accepts_either_hub_address(self) -> None:
-        self.assert_adds(lambda n: n.commands.__setitem__("timedatectl show-timesync -p ServerName --value","10.10.250.2"),set())
-        self.assert_adds(lambda n: n.commands.__setitem__("timedatectl show-timesync -p ServerName --value","ntp.ubuntu.com"),{"ntp:ntp.ubuntu.com:yes"})
+    def test_chrony_no_rtcsync_sta_unsync_grub_dropin_and_upower_rules_report_failures(self) -> None:
+        self.assert_adds(lambda n: setattr(n,"sta_unsync",False),{"timex-sta-unsync:false"})
+        self.assert_adds(lambda n: setattr(n,"chrony_conf","pool ntp.ubuntu.com iburst\nrtcsync\n"),{"chrony-rtcsync-enabled:/etc/chrony/chrony.conf"})
+        self.assert_adds(lambda n: n.chrony_dropins.__setitem__("/etc/chrony/conf.d/10-rtc.conf","rtcsync\n"),{"chrony-rtcsync-enabled:/etc/chrony/conf.d/10-rtc.conf"})
+        self.assert_adds(lambda n: n.unit_states.__setitem__("chrony.service","disabled"),{"chrony.service:disabled:active"})
+        self.assert_adds(lambda n: n.unit_states.__setitem__("systemd-timesyncd.service","enabled"),{"timesyncd-service:enabled/"})
+        self.assert_adds(lambda n: n.commands.__setitem__("systemctl is-active systemd-timesyncd.service","active"),{"timesyncd-service:disabled/active"})
+        self.assert_adds(lambda n: setattr(n,"no_ec_rtc_grub",""),{"grub-no-ec-rtc-missing"})
+        self.assert_adds(lambda n: n.unit_states.__setitem__("upower.service","disabled"),{"optional-boot-unit:upower.service=disabled"})
+        self.assert_adds(lambda n: n.commands.__setitem__("systemctl is-active upower.service","active"),{"upower-service-active:masked/active"})
 
     def test_the_dirty_page_cap_must_be_live(self) -> None:
         self.assert_adds(lambda n: n.commands.__setitem__("sysctl -n vm.dirty_bytes","0"),{"sysctl:vm.dirty_bytes=0"})

@@ -7,6 +7,7 @@ import argparse
 import base64
 import binascii
 import concurrent.futures
+import ctypes
 import datetime
 import errno
 import fcntl
@@ -99,11 +100,25 @@ LEGACY_HOSTS_BLOCKS = {
 }
 REQUIRED_KERNEL_MODULES = ("sch_fq_codel",)
 FLEET_TOOL_PACKAGES = ("iperf3","fio","ninja-build","gh","exfatprogs","python3.12-dev","libnng-dev","libmbedtls-dev","libexpat1-dev")
+UPOWER_SERVICE = "upower.service"
+CHRONY_SERVICE = "chrony.service"
+TIMESYNCD_SERVICE = "systemd-timesyncd.service"
+CHRONY_CONF_PATH = Path("/etc/chrony/chrony.conf")
+CHRONY_CONF_DIR = Path("/etc/chrony/conf.d")
+TIMESYNCD_HUB_DROPIN_PATH = Path("/etc/systemd/timesyncd.conf.d/sparkpipe-hub.conf")
+TIMEX_MOD_STATUS = 0x0010
+TIMEX_STA_UNSYNC = 0x0040
+NO_EC_RTC_GRUB_DROPIN_PATH = Path("/etc/default/grub.d/99-spark-no-ec-rtc.cfg")
+NO_EC_RTC_GRUB_TOKENS = ("initcall_blacklist=efi_rtc_driver_init","modprobe.blacklist=acpi_tad")
+NO_EC_RTC_GRUB_DROPIN = (
+    'GRUB_CMDLINE_LINUX_DEFAULT="$GRUB_CMDLINE_LINUX_DEFAULT '
+    'initcall_blacklist=efi_rtc_driver_init modprobe.blacklist=acpi_tad"\n'
+)
 OPTIONAL_BOOT_UNITS = (
     "rbdmap.service","nvmf-autoconnect.service","open-iscsi.service","iscsid.service","srp_daemon.service","srptools.service",
     "cloud-init.service","cloud-init-local.service","cloud-config.service","cloud-final.service","pollinate.service",
     "nvidia-spark-run-apt-upgrade-once.service","systemd-networkd-wait-online.service","plymouth-quit-wait.service",
-    "nvidia-spark-mlnx-firmware-manager.service",
+    "nvidia-spark-mlnx-firmware-manager.service",UPOWER_SERVICE,
 )
 VENDOR_UPDATE_SERVICE = "dgx-dashboard-admin.service"
 VENDOR_UPDATE_GUARD = f"/etc/systemd/system/{VENDOR_UPDATE_SERVICE}.d/sparkpipe-off.conf"
@@ -154,7 +169,6 @@ ASSET_SOURCES.update({
     "/usr/local/sbin/ds4-ceph-warm": ("tools/devcycle/fleet/ds4_ceph_warm.sh",0o755),
     "/etc/systemd/system/ds4-ceph-warm-mount.service": ("tools/devcycle/fleet/ds4-ceph-warm-mount.service",0o644),
     "/etc/systemd/system/restart-resolved.service": ("tools/devcycle/fleet/restart-resolved.service",0o644),
-    "/etc/systemd/timesyncd.conf.d/sparkpipe-hub.conf": ("tools/devcycle/fleet/timesyncd-sparkpipe-hub.conf",0o644),
     "/etc/systemd/system/sparkpipe-roce-qos.service": ("tools/fabric/sparkpipe-roce-qos.service",0o644),
     "/usr/local/sbin/sparkpipe_roce_qos.sh": ("tools/fabric/sparkpipe_roce_qos.sh",0o755),
     DSCP_TRUST_RUNTIME: ("tools/fabric/sparkpipe_dscp_trust.sh",0o755),
@@ -1167,11 +1181,113 @@ def install_node_layout(node_id: str,roots: object,home_root: Path = Path("/home
     return(created)
 
 
-def heal_time_sync() -> bool:
-    if command(["timedatectl","show-timesync","-p","ServerName","--value"],check=False) in NTP_SERVERS:
+class _KernelTimex(ctypes.Structure):
+    _fields_ = [
+        ("modes",ctypes.c_uint),
+        ("offset",ctypes.c_long),
+        ("freq",ctypes.c_long),
+        ("maxerror",ctypes.c_long),
+        ("esterror",ctypes.c_long),
+        ("status",ctypes.c_int),
+        ("constant",ctypes.c_long),
+        ("precision",ctypes.c_long),
+        ("tolerance",ctypes.c_long),
+        ("tv_sec",ctypes.c_long),
+        ("tv_usec",ctypes.c_long),
+        ("tick",ctypes.c_long),
+        ("ppsfreq",ctypes.c_long),
+        ("jitter",ctypes.c_long),
+        ("shift",ctypes.c_int),
+        ("stabil",ctypes.c_long),
+        ("jitcnt",ctypes.c_long),
+        ("calcnt",ctypes.c_long),
+        ("errcnt",ctypes.c_long),
+        ("stbcnt",ctypes.c_long),
+        ("tai",ctypes.c_int),
+        ("_pad",ctypes.c_int * 11),
+    ]
+
+
+def _adjtimex_status(timex_struct: _KernelTimex) -> int:
+    libc = ctypes.CDLL("libc.so.6",use_errno=True)
+    rc = int(libc.adjtimex(ctypes.byref(timex_struct)))
+    if rc < 0:
+        code = ctypes.get_errno()
+        raise BrickproofError(f"adjtimex failed ({code}): {os.strerror(code)}")
+    return(int(timex_struct.status))
+
+
+def kernel_timex_sta_unsync() -> bool:
+    return(bool(_adjtimex_status(_KernelTimex()) & TIMEX_STA_UNSYNC))
+
+
+def ensure_kernel_timex_sta_unsync() -> bool:
+    current = _adjtimex_status(_KernelTimex())
+    if current & TIMEX_STA_UNSYNC:
         return(False)
-    run(["systemctl","restart","systemd-timesyncd.service"])
+    update = _KernelTimex()
+    update.modes = TIMEX_MOD_STATUS
+    update.status = current | TIMEX_STA_UNSYNC
+    after = _adjtimex_status(update)
+    if not (after & TIMEX_STA_UNSYNC):
+        raise BrickproofError(f"adjtimex failed to set STA_UNSYNC: 0x{after:x}")
     return(True)
+
+
+def chrony_line_has_rtcsync(line: str) -> bool:
+    stripped = line.strip()
+    if not stripped or stripped.startswith(("#",";","!")):
+        return(False)
+    return(stripped.split()[0] == "rtcsync")
+
+
+def chrony_has_rtcsync(text: str) -> bool:
+    return(any(chrony_line_has_rtcsync(line) for line in text.splitlines()))
+
+
+def strip_chrony_rtcsync(text: str) -> str:
+    kept = [line for line in text.splitlines() if not chrony_line_has_rtcsync(line)]
+    if not kept:
+        return("")
+    return("\n".join(kept) + ("\n" if text.endswith("\n") else ""))
+
+
+def chrony_dropin_paths(conf_dir: Path = CHRONY_CONF_DIR) -> list[Path]:
+    if not conf_dir.is_dir():
+        return([])
+    return(sorted(path for path in conf_dir.glob("*.conf") if path.is_file() or path.is_symlink()))
+
+
+def heal_time_sync(
+    conf_path: Path = CHRONY_CONF_PATH,
+    conf_dir: Path = CHRONY_CONF_DIR,
+    timesyncd_dropin: Path = TIMESYNCD_HUB_DROPIN_PATH,
+) -> bool:
+    changed = False
+    timesyncd_state = is_enabled(TIMESYNCD_SERVICE)
+    timesyncd_active = command(["systemctl","is-active",TIMESYNCD_SERVICE],check=False)
+    if timesyncd_state not in ("disabled","masked","not-found","") or timesyncd_active == "active":
+        run(["systemctl","disable","--now",TIMESYNCD_SERVICE],check=False)
+        changed = True
+    if timesyncd_dropin.exists() or timesyncd_dropin.is_symlink():
+        timesyncd_dropin.unlink()
+        changed = True
+    chrony_config_changed = False
+    for path in (conf_path,*chrony_dropin_paths(conf_dir)):
+        before = read_optional(path)
+        if chrony_has_rtcsync(before):
+            chrony_config_changed |= atomic_write(path,strip_chrony_rtcsync(before),0o644)
+    if chrony_config_changed:
+        changed = True
+    if is_enabled(CHRONY_SERVICE) != "enabled":
+        run(["systemctl","enable",CHRONY_SERVICE])
+        changed = True
+    if chrony_config_changed or service_value(CHRONY_SERVICE,"ActiveState") != "active":
+        run(["systemctl","restart",CHRONY_SERVICE])
+        changed = True
+    if ensure_kernel_timex_sta_unsync():
+        changed = True
+    return(changed)
 
 
 def install_assets(assets: object) -> bool:
@@ -1185,13 +1301,31 @@ def install_assets(assets: object) -> bool:
     return(changed)
 
 
-def install_grub_policy(recovery_network: object) -> bool:
-    path = Path("/etc/default/grub")
-    before = path.read_text()
-    changed = atomic_write(path,canonical_grub(before,recovery_network),0o644)
-    legacy = Path("/etc/grub.d/40_ds4_fastboot")
-    if legacy.exists():
-        legacy.unlink()
+def audit_no_ec_rtc_grub_dropin(text: str) -> list[str]:
+    if not text.strip():
+        return(["grub-no-ec-rtc-missing"])
+    assigned = shell_assignment(text,"GRUB_CMDLINE_LINUX_DEFAULT")
+    tokens = shlex.split(assigned)
+    failures = []
+    if not tokens or tokens[0] not in ("$GRUB_CMDLINE_LINUX_DEFAULT","${GRUB_CMDLINE_LINUX_DEFAULT}"):
+        failures.append("grub-no-ec-rtc-clobbers-cmdline")
+    for token in NO_EC_RTC_GRUB_TOKENS:
+        if token not in tokens:
+            failures.append(f"grub-no-ec-rtc-missing:{token}")
+    return(failures)
+
+
+def install_grub_policy(
+    recovery_network: object,
+    grub_path: Path = Path("/etc/default/grub"),
+    no_ec_rtc_path: Path = NO_EC_RTC_GRUB_DROPIN_PATH,
+    legacy_path: Path = Path("/etc/grub.d/40_ds4_fastboot"),
+) -> bool:
+    before = grub_path.read_text()
+    changed = atomic_write(grub_path,canonical_grub(before,recovery_network),0o644)
+    changed |= atomic_write(no_ec_rtc_path,NO_EC_RTC_GRUB_DROPIN,0o644)
+    if legacy_path.exists():
+        legacy_path.unlink()
         changed = True
     if changed:
         run(["update-grub"],timeout=300)
@@ -1410,8 +1544,6 @@ def enable_policy_services(rank: int | None,node_id: str = "") -> None:
         run(["systemctl","enable","restart-resolved.service","ds4-ceph-warm-mount.service","sparkpipe-roce-qos.service"])
     if node_id:
         run(["loginctl","enable-linger",node_id])
-    if rank is not None:
-        run(["systemctl","restart","systemd-timesyncd.service"])
     run(["systemctl","unmask","fstrim.service"])
     run(["systemctl","enable","--now","fstrim.timer"])
     run(["systemctl","reset-failed","fstrim.service","fstrim.timer"],check=False)
@@ -1445,7 +1577,10 @@ def decouple_optional_boot_work() -> None:
     if configured:
         raise BrickproofError(f"remote storage configuration exists; refusing to mask initiators: {configured}")
     for unit in OPTIONAL_BOOT_UNITS:
-        run(["systemctl","disable",unit],check=False)
+        if unit == UPOWER_SERVICE:
+            run(["systemctl","disable","--now",unit],check=False)
+        else:
+            run(["systemctl","disable",unit],check=False)
         run(["systemctl","mask",unit],check=False)
     atomic_write(Path("/etc/cloud/cloud-init.disabled"),"commissioned by ds4_spark_brickproof\n",0o644)
 
@@ -1717,6 +1852,36 @@ def audit_ceph(observations: dict[str,object]) -> list[str]:
     return(failures)
 
 
+def audit_time_sync(staged: bool,observations: dict[str,object]) -> list[str]:
+    failures = []
+    timesyncd_state = is_enabled(TIMESYNCD_SERVICE)
+    timesyncd_active = command(["systemctl","is-active",TIMESYNCD_SERVICE],check=False)
+    observations[f"{TIMESYNCD_SERVICE}.enabled"] = timesyncd_state
+    observations[f"{TIMESYNCD_SERVICE}.active"] = timesyncd_active
+    if timesyncd_state not in ("disabled","masked","not-found") or timesyncd_active == "active":
+        failures.append(f"timesyncd-service:{timesyncd_state}/{timesyncd_active}")
+    chrony_state = (is_enabled(CHRONY_SERVICE),service_value(CHRONY_SERVICE,"ActiveState"))
+    observations["chrony_service"] = [chrony_state[0],chrony_state[1]]
+    if chrony_state != ("enabled","active"):
+        failures.append(f"{CHRONY_SERVICE}:{chrony_state[0]}:{chrony_state[1]}")
+    rtcsync_files = [
+        str(path)
+        for path in (CHRONY_CONF_PATH,*chrony_dropin_paths())
+        if chrony_has_rtcsync(read_optional(path))
+    ]
+    observations["chrony_rtcsync_files"] = rtcsync_files
+    failures.extend(f"chrony-rtcsync-enabled:{path}" for path in rtcsync_files)
+    sta_unsync = kernel_timex_sta_unsync()
+    observations["timex_sta_unsync"] = sta_unsync
+    if not sta_unsync:
+        failures.append("timex-sta-unsync:false")
+    ntp_sync = command(["timedatectl","show","-p","NTPSynchronized","--value"],check=False)
+    observations["ntp_synchronized"] = ntp_sync
+    if not staged and ntp_sync != "yes":
+        failures.append(f"ntp-unsynchronized:{ntp_sync or 'none'}")
+    return(failures)
+
+
 def remote_audit(payload: dict[str,object]) -> dict[str,object]:
     public_key = str(payload["fleet_public_key"])
     failures = []
@@ -1820,6 +1985,10 @@ def remote_audit(payload: dict[str,object]) -> dict[str,object]:
         observations[f"{unit}.enabled"] = state
         if state != "masked":
             failures.append(f"optional-boot-unit:{unit}={state}")
+    upower_active = command(["systemctl","is-active",UPOWER_SERVICE],check=False)
+    observations[f"{UPOWER_SERVICE}.active"] = upower_active
+    if upower_active == "active":
+        failures.append(f"upower-service-active:{is_enabled(UPOWER_SERVICE)}/{upower_active}")
     vendor_state = is_enabled(VENDOR_UPDATE_SERVICE)
     vendor_active = command(["systemctl","is-active",VENDOR_UPDATE_SERVICE],check=False)
     observations[f"{VENDOR_UPDATE_SERVICE}.enabled"] = vendor_state
@@ -1880,6 +2049,9 @@ def remote_audit(payload: dict[str,object]) -> dict[str,object]:
         failures.append("grub-missing:serial")
     if Path("/etc/grub.d/40_ds4_fastboot").exists():
         failures.append("legacy-fastboot-entry")
+    no_ec_rtc_grub = read_optional(NO_EC_RTC_GRUB_DROPIN_PATH)
+    observations["grub_no_ec_rtc"] = shell_assignment(no_ec_rtc_grub,"GRUB_CMDLINE_LINUX_DEFAULT")
+    failures.extend(audit_no_ec_rtc_grub_dropin(no_ec_rtc_grub))
     efi_boot = command(["efibootmgr","-v"],check=False)
     observations["efi_boot"] = efi_boot
     try:
@@ -1958,9 +2130,7 @@ def remote_audit(payload: dict[str,object]) -> dict[str,object]:
     observations["memtotal_kb"] = memtotal
     if memtotal < MIN_MEMTOTAL_KB:
         failures.append(f"firmware-carveout:{memtotal}")
-    observations["ntp"] = [command(["timedatectl","show-timesync","-p","ServerName","--value"],check=False),command(["timedatectl","show","-p","NTPSynchronized","--value"],check=False)]
-    if not staged and (observations["ntp"][0] not in NTP_SERVERS or observations["ntp"][1] != "yes"):
-        failures.append(f"ntp:{observations['ntp'][0] or 'none'}:{observations['ntp'][1]}")
+    failures.extend(audit_time_sync(staged,observations))
     observations["watchdog"] = [command(["systemctl","show","-p",name,"--value"],check=False) for name in ("RuntimeWatchdogUSec","RebootWatchdogUSec")]
     if observations["watchdog"] != ["10min","5min"]:
         failures.append(f"systemd-watchdog:{observations['watchdog'][0]}:{observations['watchdog'][1]}")

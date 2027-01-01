@@ -776,5 +776,75 @@ Boot0003* Ubuntu HD(1,GPT,d172a605)/File(\\EFI\\ubuntu\\shimx64.efi)
         self.assertEqual(verdict["promoted_spares"], ["spark7c"])
         self.assertEqual(verdict["active_nodes"], ["spark78", "spark79", "spark7a", "spark7c"])
 
+    def test_no_ec_rtc_grub_dropin_installed_and_audited(self) -> None:
+        self.assertEqual(MODULE.audit_no_ec_rtc_grub_dropin(MODULE.NO_EC_RTC_GRUB_DROPIN), [])
+        self.assertEqual(MODULE.audit_no_ec_rtc_grub_dropin(""), ["grub-no-ec-rtc-missing"])
+        self.assertEqual(
+            MODULE.audit_no_ec_rtc_grub_dropin('GRUB_CMDLINE_LINUX_DEFAULT="initcall_blacklist=efi_rtc_driver_init modprobe.blacklist=acpi_tad"\n'),
+            ["grub-no-ec-rtc-clobbers-cmdline"],
+        )
+        self.assertEqual(
+            MODULE.audit_no_ec_rtc_grub_dropin('GRUB_CMDLINE_LINUX_DEFAULT="$GRUB_CMDLINE_LINUX_DEFAULT initcall_blacklist=efi_rtc_driver_init"\n'),
+            ["grub-no-ec-rtc-missing:modprobe.blacklist=acpi_tad"],
+        )
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            grub_file = root / "grub"
+            grub_file.write_text('GRUB_DEFAULT=0\nGRUB_CMDLINE_LINUX_DEFAULT="quiet"\n')
+            dropin_file = root / "grub.d" / "99-spark-no-ec-rtc.cfg"
+            legacy_file = root / "40_ds4_fastboot"
+            with mock.patch.object(MODULE, "run") as run:
+                self.assertTrue(MODULE.install_grub_policy(self.RECOVERY, grub_file, dropin_file, legacy_file))
+                self.assertEqual(dropin_file.read_text(), MODULE.NO_EC_RTC_GRUB_DROPIN)
+                self.assertEqual(dropin_file.stat().st_mode & 0o777, 0o644)
+                run.assert_called_once_with(["update-grub"], timeout=300)
+                run.reset_mock()
+                self.assertFalse(MODULE.install_grub_policy(self.RECOVERY, grub_file, dropin_file, legacy_file))
+                run.assert_not_called()
+
+    def test_chrony_without_rtcsync_and_sta_unsync_replace_timesyncd(self) -> None:
+        raw_conf = (
+            "# comment rtcsync\n"
+            "pool ntp.ubuntu.com iburst\n"
+            "rtcsync\n"
+            "  rtcsync\n"
+            "makestep 1 3\n"
+        )
+        self.assertTrue(MODULE.chrony_has_rtcsync(raw_conf))
+        stripped = MODULE.strip_chrony_rtcsync(raw_conf)
+        self.assertFalse(MODULE.chrony_has_rtcsync(stripped))
+        self.assertIn("# comment rtcsync", stripped)
+        self.assertIn("makestep 1 3", stripped)
+
+        statuses = [0x0000, MODULE.TIMEX_STA_UNSYNC]
+        seen_modes: list[tuple[int, int]] = []
+
+        def fake_adjtimex(tx: object) -> int:
+            seen_modes.append((int(tx.modes), int(tx.status)))
+            return statuses.pop(0)
+
+        with mock.patch.object(MODULE, "_adjtimex_status", side_effect=fake_adjtimex):
+            self.assertTrue(MODULE.ensure_kernel_timex_sta_unsync())
+        self.assertEqual(seen_modes, [(0, 0), (MODULE.TIMEX_MOD_STATUS, MODULE.TIMEX_STA_UNSYNC)])
+
+        with mock.patch.object(MODULE, "_adjtimex_status", return_value=MODULE.TIMEX_STA_UNSYNC):
+            self.assertFalse(MODULE.ensure_kernel_timex_sta_unsync())
+            self.assertTrue(MODULE.kernel_timex_sta_unsync())
+
+        with mock.patch.object(MODULE, "run") as run, mock.patch.object(MODULE, "disable_persistent_unit"):
+            MODULE.enable_policy_services(0, "spark0")
+        rendered_calls = [" ".join(call.args[0]) for call in run.call_args_list if call.args]
+        self.assertFalse([line for line in rendered_calls if "systemd-timesyncd" in line])
+
+    def test_upower_service_is_stopped_and_masked_in_optional_boot_units(self) -> None:
+        self.assertIn("upower.service", MODULE.OPTIONAL_BOOT_UNITS)
+        commands: list[list[str]] = []
+        with mock.patch.object(MODULE, "has_configured_remote_storage", return_value=[]), \
+                mock.patch.object(MODULE, "atomic_write"), \
+                mock.patch.object(MODULE, "run", side_effect=lambda argv, **_kwargs: commands.append(list(argv))):
+            MODULE.decouple_optional_boot_work()
+        self.assertIn(["systemctl", "disable", "--now", "upower.service"], commands)
+        self.assertIn(["systemctl", "mask", "upower.service"], commands)
+
 if __name__ == "__main__":
     unittest.main()
