@@ -38,6 +38,11 @@ static sk_opp emit_alu_req(sk_kcp kc, const EmitAluReq *r)
     op->flags = r->flags;
     op->var_lat = (uint8_t)r->var_lat;
     op->pipe = r->pipe;
+    if (r->kind == OP_LOP3_R) {
+        op->e = r->imm;
+        op->imm = 0u;
+    } else if (r->kind == OP_SEL_I)
+        OP_PR1(op, r->rb);
     OP_ADD_RD(op, r->ra);
     if (r->nsrc >= 2)
         OP_ADD_RD(op, r->rb);
@@ -47,16 +52,13 @@ static sk_opp emit_alu_req(sk_kcp kc, const EmitAluReq *r)
     return op;
 }
 
-#define emit_r1(kc, k, rd, ra, fl, vl, pp) \
-    emit_alu_req(kc, &(EmitAluReq){ (k), rd, ra, 0u, 0u, 0u, fl, vl, 1, pp, 0.0 })
-#define emit_r2(kc, k, rd, ra, rb, fl, pp) \
-    emit_alu_req(kc, &(EmitAluReq){ (k), rd, ra, rb, 0u, 0u, fl, 0, 2, pp, 0.0 })
-#define emit_r3(kc, k, rd, ra, rb, rc, fl, pp) \
-    emit_alu_req(kc, &(EmitAluReq){ (k), rd, ra, rb, rc, 0u, fl, 0, 3, pp, 0.0 })
-#define emit_ri(kc, k, rd, ra, im, rc) \
-    emit_alu_req(kc, &(EmitAluReq){ (k), rd, ra, rc, 0u, im, 0, 0, 2, PIPE_GEN, 0.0 })
-#define emit_iadd3_i(kc, rd, ra, im, rc, na) \
-    emit_alu_req(kc, &(EmitAluReq){ OP_IADD3_I, rd, ra, rc, 0u, im, (na) ? 1 : 0, 0, 2, PIPE_GEN, 0.0 })
+#define EALU0(kc, k, rd, ra, rb, rc, im, fl, vl, ns, pp) \
+    emit_alu_req((kc), &(EmitAluReq){ (k), rd, ra, rb, rc, im, fl, vl, ns, pp, 0.0 })
+#define emit_r1(kc, k, rd, ra, fl, vl, pp) EALU0(kc, k, rd, ra, 0u, 0u, 0u, fl, vl, 1, pp)
+#define emit_r2(kc, k, rd, ra, rb, fl, pp) EALU0(kc, k, rd, ra, rb, 0u, 0u, fl, 0, 2, pp)
+#define emit_r3(kc, k, rd, ra, rb, rc, fl, pp) EALU0(kc, k, rd, ra, rb, rc, 0u, fl, 0, 3, pp)
+#define emit_ri(kc, k, rd, ra, im, rc) EALU0(kc, k, rd, ra, rc, 0u, im, 0, 0, 2, PIPE_GEN)
+#define emit_iadd3_i(kc, rd, ra, im, rc, na) EALU0(kc, OP_IADD3_I, rd, ra, rc, 0u, im, (na) ? 1 : 0, 0, 2, PIPE_GEN)
 #define emit_fp_i(kc, k, rd, ra, fv, rc, fl, pp) \
     emit_alu_req(kc, &(EmitAluReq){ (k), rd, ra, rc, 0u, 0u, fl, 0, 2, pp, (fv) })
 
@@ -120,22 +122,9 @@ static sk_opp emit_shf_r_i(sk_kcp kc, uint32_t rd, uint32_t sh, uint32_t rc, int
 }
 
 
-static sk_opp set_op_lut_pipe(sk_opp op, uint32_t lut, PipeKind pipe, int32_t is_r)
-{
-    if (is_r)
-        op->e = lut;
-    else
-        op->d = lut;
-    op->pipe = pipe;
-    return op;
-}
-
-#define emit_lop3_i(kc, rd, ra, imm, lut, pp) \
-    set_op_lut_pipe((ERI_RZ(kc, OP_LOP3_I, rd, ra, imm)), lut, pp, 0)
-#define emit_lop3_ic(kc, rd, ra, imm, rc, lut) \
-    set_op_lut_pipe((emit_ri(kc, OP_LOP3_I, rd, ra, imm, rc)), lut, PIPE_GEN, 0)
-#define emit_lop3_r(kc, rd, ra, rb, rc, lut) \
-    set_op_lut_pipe(emit_r3(kc, OP_LOP3_R, rd, ra, rb, rc, 0, PIPE_GEN), lut, PIPE_GEN, 1)
+#define emit_lop3_i(kc, rd, ra, imm, lut, pp) EALU0(kc, OP_LOP3_I, rd, ra, ISA_RZ, lut, imm, 0, 0, 2, pp)
+#define emit_lop3_ic(kc, rd, ra, imm, rc, lut) EALU0(kc, OP_LOP3_I, rd, ra, rc, lut, imm, 0, 0, 2, PIPE_GEN)
+#define emit_lop3_r(kc, rd, ra, rb, rc, lut) EALU0(kc, OP_LOP3_R, rd, ra, rb, rc, lut, 0, 0, 3, PIPE_GEN)
 
 typedef struct {
     OpKind kind;
@@ -180,25 +169,8 @@ static sk_opp emit_sel_reg(sk_kcp kc, uint32_t rd, uint32_t ra, uint32_t rb, uin
 }
 #define emit_sel_r emit_sel_reg
 
-static sk_opp finish_sel_imm(sk_opp op, uint32_t imm, uint32_t pred)
-{
-    op->imm = imm;
-    op->c = pred;
-    OP_PR1(op, pred);
-    return op;
-}
-#define emit_sel_i(kc, rd, ra, im, pr, ng) \
-    finish_sel_imm(emit_r1(kc, OP_SEL_I, rd, ra, ng, 0, PIPE_GEN), im, pr)
-
-static sk_opp finish_shfl_op(sk_opp op, uint32_t lane, int32_t lane_is_reg)
-{
-    op->c = lane;
-    if (lane_is_reg)
-        OP_ADD_RD(op, lane);
-    return op;
-}
-#define emit_shfl(kc, k, rd, ra, ln, is_r) \
-    finish_shfl_op(emit_r1(kc, k, rd, ra, 0, 1, PIPE_GEN), ln, is_r)
+#define emit_sel_i(kc, rd, ra, im, pr, ng) EALU0(kc, OP_SEL_I, rd, ra, pr, 0u, im, ng, 0, 1, PIPE_GEN)
+#define emit_shfl(kc, k, rd, ra, ln, is_r) EALU0(kc, k, rd, ra, ln, 0u, 0u, 0, 1, (is_r) ? 2 : 1, PIPE_GEN)
 
 static sk_opp emit_iadd64(sk_kcp kc, sk_cvlp d, sk_cvlp lhs, sk_cvlp rhs, int32_t flags)
 {
