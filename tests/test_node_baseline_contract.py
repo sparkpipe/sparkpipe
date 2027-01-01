@@ -53,13 +53,14 @@ class NodeBaselineContractTest(unittest.TestCase):
         self.assertEqual(MODULE.EARLYOOM_DEFAULT,f'EARLYOOM_ARGS="{MODULE.EARLYOOM_ARGS}"\n')
 
     def test_factory_boot_units_are_masked_including_the_boot_splash_wait(self) -> None:
-        for unit in ("plymouth-quit-wait.service","srp_daemon.service","srptools.service","nvidia-spark-run-apt-upgrade-once.service","cloud-init.service","nvidia-spark-mlnx-firmware-manager.service"):
+        for unit in ("plymouth-quit-wait.service","srp_daemon.service","srptools.service","nvidia-spark-run-apt-upgrade-once.service","cloud-init.service","nvidia-spark-mlnx-firmware-manager.service","upower.service"):
             self.assertIn(unit,MODULE.OPTIONAL_BOOT_UNITS)
         commands = []
         with mock.patch.object(MODULE,"has_configured_remote_storage",return_value=[]), \
                 mock.patch.object(MODULE,"atomic_write"), \
                 mock.patch.object(MODULE,"run",side_effect=lambda argv,**_kwargs: commands.append(argv)):
             MODULE.decouple_optional_boot_work()
+        self.assertIn(["systemctl","disable","--now","upower.service"],commands)
         self.assertEqual([argv[2] for argv in commands if argv[:2] == ["systemctl","mask"]],list(MODULE.OPTIONAL_BOOT_UNITS))
         with mock.patch.object(MODULE,"has_configured_remote_storage",return_value=["iscsi"]):
             with self.assertRaises(MODULE.BrickproofError):
@@ -387,14 +388,36 @@ class NodeBaselineContractTest(unittest.TestCase):
                 with self.subTest(roots=roots),self.assertRaises(MODULE.BrickproofError):
                     MODULE.install_node_layout("spark3",roots,home)
 
-    def test_time_sync_follows_only_the_hub_and_apply_heals_a_fallback(self) -> None:
-        config = (ROOT / "tools" / "devcycle" / "fleet" / "timesyncd-sparkpipe-hub.conf").read_text()
-        servers = [line.split("=",1)[1].split() for line in config.splitlines() if line.startswith("NTP=")]
-        self.assertEqual(servers,[list(MODULE.NTP_SERVERS)])
-        for server,restarted in (("ntp.ubuntu.com",True),("",True),("192.168.50.4",False),("10.10.250.2",False)):
-            with self.subTest(server=server),mock.patch.object(MODULE,"command",return_value=server),mock.patch.object(MODULE,"run") as run:
-                self.assertEqual(MODULE.heal_time_sync(),restarted)
-                self.assertEqual(run.call_args_list,[mock.call(["systemctl","restart","systemd-timesyncd.service"])] if restarted else [])
+    def test_time_sync_enforces_chrony_without_rtcsync_stops_timesyncd_and_sets_sta_unsync(self) -> None:
+        self.assertNotIn("/etc/systemd/timesyncd.conf.d/sparkpipe-hub.conf",MODULE.ASSET_SOURCES)
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            chrony_conf = root / "chrony.conf"
+            conf_dir = root / "conf.d"
+            conf_dir.mkdir()
+            dropin = root / "sparkpipe-hub.conf"
+            dropin.write_text("[Time]\nNTP=192.168.50.4\n")
+            chrony_conf.write_text("pool ntp.ubuntu.com iburst\nrtcsync\nmakestep 1 3\n")
+            with mock.patch.object(MODULE,"is_enabled",side_effect=lambda unit: "enabled" if unit == "systemd-timesyncd.service" else "disabled"), \
+                    mock.patch.object(MODULE,"command",return_value="active"), \
+                    mock.patch.object(MODULE,"service_value",return_value="inactive"), \
+                    mock.patch.object(MODULE,"ensure_kernel_timex_sta_unsync",return_value=True), \
+                    mock.patch.object(MODULE,"run") as run:
+                self.assertTrue(MODULE.heal_time_sync(chrony_conf,conf_dir,dropin))
+            self.assertFalse(dropin.exists())
+            self.assertFalse(MODULE.chrony_has_rtcsync(chrony_conf.read_text()))
+            self.assertEqual([call.args[0] for call in run.call_args_list],[
+                ["systemctl","disable","--now","systemd-timesyncd.service"],
+                ["systemctl","enable","chrony.service"],
+                ["systemctl","restart","chrony.service"],
+            ])
+            with mock.patch.object(MODULE,"is_enabled",side_effect=lambda unit: "enabled" if unit == "chrony.service" else "disabled"), \
+                    mock.patch.object(MODULE,"command",return_value="inactive"), \
+                    mock.patch.object(MODULE,"service_value",return_value="active"), \
+                    mock.patch.object(MODULE,"ensure_kernel_timex_sta_unsync",return_value=False), \
+                    mock.patch.object(MODULE,"run") as run:
+                self.assertFalse(MODULE.heal_time_sync(chrony_conf,conf_dir,dropin))
+            run.assert_not_called()
 
     def test_emergency_probe_falls_back_to_the_node_lan_address(self) -> None:
         targets = []
