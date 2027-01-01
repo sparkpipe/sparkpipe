@@ -69,136 +69,155 @@ enum {
     ISA_LDG256_POL_STRONG_SYS = 0x08135900u
 };
 
-uint32_t isa_f32_bits(double);
-uint64_t isa_ctrl_bits(uint32_t, int32_t, uint32_t, uint32_t, uint32_t, uint32_t);
-Skl2Insn isa_encode_nop(uint32_t, int32_t, uint32_t);
-Skl2Insn isa_encode_exit(uint32_t, int32_t, uint32_t, int32_t, uint32_t);
-Skl2Insn isa_encode_bra(int64_t, uint32_t, int32_t, uint32_t, int32_t, uint32_t);
-Skl2Insn isa_encode_bra_u(int64_t, uint32_t, int32_t, uint32_t, int32_t, uint32_t);
-Skl2Insn isa_encode_bar_sync(uint32_t, uint32_t, uint32_t);
-Skl2Insn isa_encode_warpsync_all(uint32_t, uint32_t);
-Skl2Insn isa_encode_bssy(int64_t, uint32_t, uint32_t, uint32_t);
-Skl2Insn isa_encode_bsync(uint32_t, uint32_t, uint32_t);
-Skl2Insn isa_encode_acqbulk(uint32_t, uint32_t);
-Skl2Insn isa_encode_preexit(uint32_t, uint32_t);
-Skl2Insn isa_encode_s2r(uint32_t, uint32_t, uint32_t, uint32_t, uint32_t);
-Skl2Insn isa_encode_s2ur(uint32_t, uint32_t, uint32_t, uint32_t, uint32_t);
-Skl2Insn isa_encode_ldc(uint32_t, uint32_t, uint32_t, uint32_t, uint32_t, uint32_t, uint32_t, uint32_t);
-Skl2Insn isa_encode_ldcu(uint32_t, uint32_t, uint32_t, uint32_t, uint32_t, uint32_t);
-Skl2Insn isa_encode_mov_r(uint32_t, uint32_t, uint32_t, int32_t, uint32_t, uint32_t);
-Skl2Insn isa_encode_mov_i(uint32_t, uint32_t, uint32_t, int32_t, uint32_t, uint32_t);
-Skl2Insn isa_encode_mov_u(uint32_t, uint32_t, uint32_t, int32_t, uint32_t, uint32_t);
-Skl2Insn isa_encode_cs2r(uint32_t, uint32_t, uint32_t, uint32_t);
-Skl2Insn isa_encode_vote_any(uint32_t, uint32_t, int32_t, uint32_t, uint32_t);
-Skl2Insn isa_encode_popc(uint32_t, uint32_t, uint32_t, uint32_t, uint32_t);
-Skl2Insn isa_encode_brev(uint32_t, uint32_t, uint32_t, uint32_t, uint32_t);
-Skl2Insn isa_encode_flo_u32_sh(uint32_t, uint32_t, uint32_t, uint32_t, uint32_t);
-Skl2Insn isa_encode_nanosleep(uint32_t, uint32_t, uint32_t);
-Skl2Insn isa_encode_umov_i(uint32_t, uint32_t, uint32_t, uint32_t);
-Skl2Insn isa_encode_umov_r(uint32_t, uint32_t, uint32_t, uint32_t);
-Skl2Insn isa_encode_r2ur(uint32_t, uint32_t, uint32_t, int32_t, uint32_t, uint32_t);
-Skl2Insn isa_encode_ulea_shl(uint32_t, uint32_t, uint32_t, uint32_t, uint32_t, uint32_t);
-Skl2Insn isa_encode_uiadd3_r(uint32_t, uint32_t, uint32_t, uint32_t, int32_t, int32_t, uint32_t, int32_t,
-    uint32_t, uint32_t);
-Skl2Insn isa_encode_uiadd3_i(uint32_t, uint32_t, uint32_t, uint32_t, int32_t, uint32_t, int32_t, uint32_t,
-    uint32_t);
-Skl2Insn isa_encode_uimad_r(uint32_t, uint32_t, uint32_t, uint32_t, uint32_t, uint32_t);
-Skl2Insn isa_encode_uimad_i(uint32_t, uint32_t, uint32_t, uint32_t, uint32_t, uint32_t);
-Skl2Insn isa_encode_ushf_l_i(uint32_t, uint32_t, uint32_t, uint32_t, uint32_t, uint32_t);
-Skl2Insn isa_encode_ushf_r_i(uint32_t, uint32_t, uint32_t, int32_t, uint32_t, uint32_t);
-Skl2Insn isa_encode_ulop3_r(uint32_t, uint32_t, uint32_t, uint32_t, uint32_t, uint32_t, uint32_t);
-Skl2Insn isa_encode_ulop3_i(uint32_t, uint32_t, uint32_t, uint32_t, uint32_t, uint32_t, uint32_t);
-Skl2Insn isa_encode_uisetp_r(uint32_t, uint32_t, uint32_t, uint32_t, int32_t, uint32_t, uint32_t);
-Skl2Insn isa_encode_uisetp_i(uint32_t, uint32_t, uint32_t, uint32_t, int32_t, uint32_t, uint32_t);
-Skl2Insn isa_encode_iadd3_r(uint32_t, uint32_t, uint32_t, uint32_t, int32_t, int32_t, uint32_t, int32_t,
-    uint32_t, uint32_t, uint32_t);
-Skl2Insn isa_encode_iadd3_i(uint32_t, uint32_t, uint32_t, uint32_t, int32_t, uint32_t, int32_t, uint32_t,
-    uint32_t, uint32_t);
-Skl2Insn isa_encode_iadd64(uint32_t, uint32_t, uint32_t, int32_t, int32_t, uint32_t, uint32_t);
-Skl2Insn isa_encode_i2fp_u32(uint32_t, uint32_t, uint32_t, uint32_t);
-Skl2Insn isa_encode_imad_i(uint32_t, uint32_t, uint32_t, uint32_t, uint32_t, uint32_t, uint32_t);
-Skl2Insn isa_encode_imad_r(uint32_t, uint32_t, uint32_t, uint32_t, uint32_t, uint32_t, uint32_t);
-Skl2Insn isa_encode_imad_wide_i(uint32_t, uint32_t, uint32_t, uint32_t, uint32_t, uint32_t, uint32_t);
-Skl2Insn isa_encode_imad_wide_r(uint32_t, uint32_t, uint32_t, uint32_t, uint32_t, uint32_t, uint32_t);
-Skl2Insn isa_encode_shf_r_u32_hi_i(uint32_t, uint32_t, uint32_t, uint32_t, uint32_t, int32_t, uint32_t);
-Skl2Insn isa_encode_shf_r_u32_hi_r(uint32_t, uint32_t, uint32_t, uint32_t, uint32_t, int32_t, uint32_t);
-Skl2Insn isa_encode_shf_l_i(uint32_t, uint32_t, uint32_t, uint32_t, int32_t, uint32_t, uint32_t, uint32_t);
-Skl2Insn isa_encode_shf_l_r(uint32_t, uint32_t, uint32_t, uint32_t, uint32_t, uint32_t, uint32_t);
-Skl2Insn isa_encode_lop3_i(uint32_t, uint32_t, uint32_t, uint32_t, uint32_t, uint32_t, uint32_t, uint32_t,
-    uint32_t);
-Skl2Insn isa_encode_lop3_r(uint32_t, uint32_t, uint32_t, uint32_t, uint32_t, uint32_t, uint32_t, uint32_t,
-    uint32_t);
-Skl2Insn isa_encode_prmt_i(uint32_t, uint32_t, uint32_t, uint32_t, uint32_t, uint32_t, uint32_t);
-Skl2Insn isa_encode_hadd2_f32_half(uint32_t, uint32_t, int32_t, uint32_t, uint32_t, uint32_t);
-Skl2Insn isa_encode_isetp_r(uint32_t, uint32_t, uint32_t, uint32_t, int32_t, uint32_t, uint32_t, uint32_t);
-Skl2Insn isa_encode_isetp_i(uint32_t, uint32_t, uint32_t, uint32_t, int32_t, uint32_t, uint32_t, uint32_t);
-Skl2Insn isa_encode_fsetp_r(uint32_t, uint32_t, uint32_t, uint32_t, uint32_t, uint32_t, uint32_t);
-Skl2Insn isa_encode_fsetp_i(uint32_t, uint32_t, double, uint32_t, uint32_t, uint32_t, uint32_t);
-Skl2Insn isa_encode_sel_i(uint32_t, uint32_t, uint32_t, uint32_t, int32_t, uint32_t, uint32_t, uint32_t);
-Skl2Insn isa_encode_sel_r(uint32_t, uint32_t, uint32_t, uint32_t, int32_t, uint32_t, uint32_t, uint32_t);
-Skl2Insn isa_encode_ffma_r(uint32_t, uint32_t, uint32_t, uint32_t, uint32_t, int32_t, uint32_t, uint32_t, uint32_t);
-Skl2Insn isa_encode_ffma_i(uint32_t, uint32_t, double, uint32_t, uint32_t, int32_t, uint32_t, uint32_t, uint32_t);
-Skl2Insn isa_encode_fadd_r(uint32_t, uint32_t, uint32_t, int32_t, int32_t, int32_t, uint32_t, int32_t, uint32_t,
-    uint32_t, uint32_t);
-Skl2Insn isa_encode_fadd_i(uint32_t, uint32_t, double, int32_t, uint32_t, int32_t, uint32_t, uint32_t, uint32_t);
-Skl2Insn isa_encode_fmul_r(uint32_t, uint32_t, uint32_t, uint32_t, int32_t, uint32_t, uint32_t, uint32_t);
-Skl2Insn isa_encode_fmul_i(uint32_t, uint32_t, double, uint32_t, int32_t, int32_t, uint32_t, uint32_t, uint32_t);
-Skl2Insn isa_encode_fmnmx_r(uint32_t, uint32_t, uint32_t, int32_t, int32_t, int32_t, uint32_t, uint32_t, uint32_t);
-Skl2Insn isa_encode_mufu(uint32_t, uint32_t, uint32_t, uint32_t, uint32_t, uint32_t);
-Skl2Insn isa_encode_f2fp_bf16_pack(uint32_t, uint32_t, uint32_t, uint32_t, uint32_t, uint32_t);
-Skl2Insn isa_encode_f2fp_e4m3_pack(uint32_t, uint32_t, uint32_t, uint32_t, uint32_t, uint32_t);
-Skl2Insn isa_encode_f2fp_e2m1_pack(uint32_t, uint32_t, uint32_t, uint32_t, uint32_t, uint32_t);
-Skl2Insn isa_encode_f2fp_e2m1_unpack(uint32_t, uint32_t, uint32_t, uint32_t, uint32_t);
-Skl2Insn isa_encode_f2fp_e4m3_unpack(uint32_t, uint32_t, int32_t, uint32_t, uint32_t, uint32_t);
-Skl2Insn isa_encode_hmul2_bf16_i(uint32_t, uint32_t, uint32_t, uint32_t, uint32_t, uint32_t);
-Skl2Insn isa_encode_hmul2_bf16_r(uint32_t, uint32_t, uint32_t, uint32_t, uint32_t, uint32_t);
-Skl2Insn isa_encode_shfl_bfly(uint32_t, uint32_t, uint32_t, uint32_t, uint32_t, uint32_t, uint32_t);
-Skl2Insn isa_encode_shfl_down(uint32_t, uint32_t, uint32_t, uint32_t, uint32_t, uint32_t, uint32_t);
-Skl2Insn isa_encode_shfl_up(uint32_t, uint32_t, uint32_t, uint32_t, uint32_t, uint32_t, uint32_t);
-Skl2Insn isa_encode_shfl_idx(uint32_t, uint32_t, uint32_t, uint32_t, uint32_t, uint32_t, uint32_t);
-Skl2Insn isa_encode_ldg(uint32_t, uint32_t, uint32_t, uint32_t, uint32_t, int32_t, uint32_t, int32_t, uint32_t,
-    uint32_t, uint32_t, uint32_t);
-Skl2Insn isa_encode_ldg256(uint32_t, uint32_t, uint32_t, uint32_t, uint32_t, uint32_t, int32_t, uint32_t,
-    uint32_t, uint32_t, uint32_t);
-Skl2Insn isa_encode_stg(uint32_t, uint32_t, uint32_t, uint32_t, uint32_t, int32_t, uint32_t, int32_t, uint32_t,
-    uint32_t, uint32_t);
-Skl2Insn isa_encode_stg256(uint32_t, uint32_t, uint32_t, uint32_t, int32_t, uint32_t, int32_t, uint32_t,
-    uint32_t, uint32_t);
-Skl2Insn isa_encode_lds_w(uint32_t, uint32_t, uint32_t, int32_t, uint32_t, uint32_t, uint32_t, uint32_t, uint32_t);
-Skl2Insn isa_encode_sts(uint32_t, uint32_t, int32_t, uint32_t, int32_t, int32_t, int32_t, uint32_t, uint32_t,
-    uint32_t, uint32_t);
-Skl2Insn isa_encode_ldsm_x4(uint32_t, uint32_t, int32_t, int32_t, uint32_t, uint32_t, uint32_t, uint32_t);
-Skl2Insn isa_encode_ldsm_x2(uint32_t, uint32_t, int32_t, uint32_t, uint32_t, uint32_t, uint32_t);
-Skl2Insn isa_encode_hmma_16816_f32_bf16(uint32_t, uint32_t, uint32_t, uint32_t, int32_t, uint32_t, uint32_t);
-Skl2Insn isa_encode_qmma_sf(uint32_t, uint32_t, uint32_t, uint32_t, uint32_t, uint32_t, uint32_t, int32_t,
-    uint32_t, uint32_t);
-Skl2Insn isa_encode_omma_sf_mxf4(uint32_t, uint32_t, uint32_t, uint32_t, uint32_t, uint32_t, uint32_t, uint32_t,
-    uint32_t);
-Skl2Insn isa_encode_ld_generic_32(uint32_t, uint32_t, uint32_t, uint32_t, uint32_t, uint32_t, uint32_t);
-Skl2Insn isa_encode_ldgsts128(uint32_t, uint32_t, uint32_t, int32_t, uint32_t, int32_t, uint32_t, uint32_t,
-    uint32_t, uint32_t);
-Skl2Insn isa_encode_ldgsts32(uint32_t, uint32_t, uint32_t, int32_t, uint32_t, int32_t, uint32_t, uint32_t,
-    uint32_t, uint32_t);
-Skl2Insn isa_encode_ldgdepbar(uint32_t, uint32_t, uint32_t);
-Skl2Insn isa_encode_depbar_le(uint32_t, uint32_t, uint32_t);
-Skl2Insn isa_encode_membar(uint32_t, uint32_t, uint32_t);
-Skl2Insn isa_encode_errbar(uint32_t, uint32_t);
-Skl2Insn isa_encode_cgaerrbar(uint32_t, uint32_t);
-Skl2Insn isa_encode_cctl_ivall(uint32_t, uint32_t);
-Skl2Insn isa_encode_ucgabar_arv(uint32_t, uint32_t);
-Skl2Insn isa_encode_ucgabar_wait(uint32_t, uint32_t);
-Skl2Insn isa_encode_atomg_u32(uint32_t, uint32_t, uint32_t, uint32_t, uint32_t, uint32_t, int32_t, uint32_t,
-    uint32_t, uint32_t, uint32_t);
-Skl2Insn isa_encode_atomg_cas_u64(uint32_t, uint32_t, uint32_t, uint32_t, int32_t, uint32_t, int32_t, uint32_t,
-    uint32_t, uint32_t, uint32_t);
-Skl2Insn isa_encode_atomg_fp_add(uint32_t, uint32_t, uint32_t, uint32_t, int32_t, uint32_t, int32_t, uint32_t,
-    uint32_t, uint32_t, uint32_t);
-Skl2Insn isa_encode_redg_fp_add(uint32_t, uint32_t, uint32_t, int32_t, uint32_t, int32_t, uint32_t, uint32_t,
-    uint32_t);
-Skl2Insn isa_encode_utmaldg_2d(uint32_t, uint32_t, uint32_t, int32_t, uint32_t, uint32_t, uint32_t);
-Skl2Insn isa_encode_syncs_exch64(uint32_t, uint32_t, uint32_t, uint32_t, uint32_t);
-Skl2Insn isa_encode_syncs_arrive_tx(uint32_t, uint32_t, uint32_t, int32_t, uint32_t, uint32_t, uint32_t);
-Skl2Insn isa_encode_syncs_trywait(uint32_t, uint32_t, uint32_t, uint32_t, uint32_t, uint32_t, uint32_t);
+typedef struct RegSet {
+    uint64_t w[4];
+} RegSet;
 
+typedef enum PipeKind {
+    PIPE_GEN = 0,
+    PIPE_FP32,
+    PIPE_INT64,
+    PIPE_LOP3,
+    PIPE_MMA
+} PipeKind;
 
+typedef enum OpKind {
+    OP_LABEL = 0,
+    OP_NOP,
+    OP_EXIT,
+    OP_BRA,
+    OP_BAR_SYNC,
+    OP_WARPSYNC_ALL,
+    OP_BSSY,
+    OP_BSYNC,
+    OP_ACQBULK,
+    OP_PREEXIT,
+    OP_S2R,
+    OP_S2UR,
+    OP_LDC,
+    OP_LDCU,
+    OP_MOV_R,
+    OP_MOV_I,
+    OP_MOV_U,
+    OP_CS2R_GT,
+    OP_VOTE_ANY,
+    OP_POPC,
+    OP_BREV,
+    OP_FLO_U32_SH,
+    OP_NANOSLEEP,
+    OP_UMOV_I,
+    OP_ULEA_SHL,
+    OP_IADD3_R,
+    OP_IADD3_I,
+    OP_IADD64,
+    OP_IMAD_I,
+    OP_IMAD_R,
+    OP_IMAD_WIDE_I,
+    OP_IMAD_WIDE_R,
+    OP_SHF_R_I,
+    OP_SHF_R_R,
+    OP_SHF_L_I,
+    OP_SHF_L_R,
+    OP_LOP3_I,
+    OP_LOP3_R,
+    OP_PRMT_I,
+    OP_ISETP_R,
+    OP_ISETP_I,
+    OP_FSETP_R,
+    OP_FSETP_I,
+    OP_SEL_I,
+    OP_SEL_R,
+    OP_I2FP_U32,
+    OP_FFMA_R,
+    OP_FFMA_I,
+    OP_FADD_R,
+    OP_FADD_I,
+    OP_FMUL_R,
+    OP_FMUL_I,
+    OP_FMNMX_R,
+    OP_MUFU,
+    OP_F2FP_BF16_PACK,
+    OP_F2FP_E4M3_PACK,
+    OP_F2FP_E2M1_UNPACK,
+    OP_F2FP_E4M3_UNPACK,
+    OP_HADD2_F32_HALF,
+    OP_HMUL2_BF16_I,
+    OP_HMUL2_BF16_R,
+    OP_SHFL_BFLY,
+    OP_SHFL_DOWN,
+    OP_SHFL_UP,
+    OP_SHFL_IDX,
+    OP_LDG,
+    OP_LDG256,
+    OP_STG,
+    OP_STG256,
+    OP_LDS_W,
+    OP_STS,
+    OP_LDSM_X4,
+    OP_LDSM_X2,
+    OP_HMMA,
+    OP_QMMA_SF,
+    OP_OMMA_SF,
+    OP_LDGSTS128,
+    OP_LDGSTS32,
+    OP_LDGDEPBAR,
+    OP_DEPBAR_LE,
+    OP_MEMBAR,
+    OP_ERRBAR,
+    OP_CGAERRBAR,
+    OP_UCGABAR_ARV,
+    OP_UCGABAR_WAIT,
+    OP_LD_GEN32,
+    OP_CCTL_IVALL,
+    OP_ATOMG_U32,
+    OP_ATOMG_CAS_U64,
+    OP_UMOV_R,
+    OP_R2UR,
+    OP_UIADD3_R,
+    OP_UIADD3_I,
+    OP_UIMAD_R,
+    OP_UIMAD_I,
+    OP_USHF_L_I,
+    OP_USHF_R_I,
+    OP_ULOP3_R,
+    OP_ULOP3_I,
+    OP_UISETP_R,
+    OP_UISETP_I,
+    OP_F2FP_E2M1_PACK,
+    OP_ATOMG_FP,
+    OP_REDG_FP,
+    OP_UTMALDG_2D,
+    OP_SYNCS_EXCH64,
+    OP_SYNCS_ARRIVE_TX,
+    OP_SYNCS_TRYWAIT
+} OpKind;
+
+typedef struct CodeOp {
+    OpKind kind;
+    PipeKind pipe;
+    int8_t forced_wr;
+    int32_t offset, flags, pred_neg;
+    double fval;
+    uint32_t a, b, c, d, e, f, imm, pred, batch_id;
+    RegSet reads, writes, mem_addr_reads;
+    uint64_t ureads, uwrites;
+    sk_ch *label, *target_label;
+    uint8_t preads, pwrites, var_lat, is_branch, is_exit, is_bar, is_store,
+        need_rd, min_stall, fixed_lat, forced_wait, wr, rd, wait, stall, yield_flag;
+} CodeOp;
+
+uint32_t isa_f32_bits(double value);
+Skl2Insn isa_nop_pad(void);
+Skl2Insn isa_bra_self(void);
+Skl2Insn isa_encode_op(const CodeOp *op, int64_t delta, uint32_t reuse);
+
+typedef CodeOp *sk_opp;
+typedef const CodeOp *sk_copp;
+typedef CodeOp **sk_oppp;
+typedef CodeOp *sk_opp;
+typedef const CodeOp *sk_copp;
+typedef CodeOp **sk_oppp;
+typedef CodeOp *sk_opp;
+typedef const CodeOp *sk_copp;
+typedef CodeOp **sk_oppp;
 #endif

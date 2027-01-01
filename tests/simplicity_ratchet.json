@@ -1,76 +1,58 @@
 {
-  "limits": {
-    "max_nesting": 3,
-    "max_cognitive": 15,
-    "max_params": 5,
-    "max_bool_ops": 3,
-    "max_ternary_depth": 1,
-    "assign_in_cond": 0,
-    "goto_count": 0
-  },
   "files": {
-    "skl2/compiler_c/sklc_codegen.c": {
-      "max_nesting": 7,
-      "max_cognitive": 340,
-      "max_params": 16,
-      "max_bool_ops": 13,
-      "max_ternary_depth": 3,
-      "assign_in_cond": 18,
-      "goto_count": 1
-    },
-    "skl2/compiler_c/sklc_isa_sm121.c": {
-      "max_nesting": 1,
-      "max_cognitive": 4,
-      "max_params": 12,
-      "max_bool_ops": 1,
-      "max_ternary_depth": 1,
-      "assign_in_cond": 0,
-      "goto_count": 0
-    },
     "skl2/kernels/attention.skl2": {
-      "max_nesting": 5,
-      "max_cognitive": 56,
-      "max_params": 52,
-      "max_bool_ops": 5,
-      "max_ternary_depth": 2,
       "assign_in_cond": 0,
-      "goto_count": 0
+      "goto_count": 0,
+      "max_bool_ops": 5,
+      "max_cognitive": 56,
+      "max_nesting": 5,
+      "max_params": 52,
+      "max_ternary_depth": 2
     },
     "skl2/kernels/norm_rope.skl2": {
-      "max_nesting": 4,
-      "max_cognitive": 21,
-      "max_params": 23,
-      "max_bool_ops": 2,
-      "max_ternary_depth": 2,
       "assign_in_cond": 0,
-      "goto_count": 0
+      "goto_count": 0,
+      "max_bool_ops": 2,
+      "max_cognitive": 21,
+      "max_nesting": 4,
+      "max_params": 23,
+      "max_ternary_depth": 2
     },
     "skl2/kernels/recurrent.skl2": {
-      "max_nesting": 5,
-      "max_cognitive": 28,
-      "max_params": 29,
-      "max_bool_ops": 2,
-      "max_ternary_depth": 2,
       "assign_in_cond": 0,
-      "goto_count": 0
+      "goto_count": 0,
+      "max_bool_ops": 2,
+      "max_cognitive": 28,
+      "max_nesting": 5,
+      "max_params": 29,
+      "max_ternary_depth": 2
     },
     "skl2/stdlib/math.skl2": {
-      "max_nesting": 5,
-      "max_cognitive": 30,
-      "max_params": 28,
-      "max_bool_ops": 4,
-      "max_ternary_depth": 2,
       "assign_in_cond": 0,
-      "goto_count": 0
+      "goto_count": 0,
+      "max_bool_ops": 4,
+      "max_cognitive": 30,
+      "max_nesting": 5,
+      "max_params": 28,
+      "max_ternary_depth": 2
     },
     "skl2/stdlib/mma.skl2": {
-      "max_nesting": 4,
-      "max_cognitive": 44,
-      "max_params": 26,
-      "max_bool_ops": 3,
-      "max_ternary_depth": 2,
       "assign_in_cond": 0,
-      "goto_count": 0
+      "goto_count": 0,
+      "max_bool_ops": 3,
+      "max_cognitive": 44,
+      "max_nesting": 4,
+      "max_params": 26,
+      "max_ternary_depth": 2
     }
+  },
+  "limits": {
+    "assign_in_cond": 0,
+    "goto_count": 0,
+    "max_bool_ops": 3,
+    "max_cognitive": 15,
+    "max_nesting": 3,
+    "max_params": 5,
+    "max_ternary_depth": 1
   }
 }

@@ -1,10 +1,9 @@
-#ifndef SKLC_CG_STMT_H
-#define SKLC_CG_STMT_H
+#pragma once
 
 typedef struct {
     int32_t iv_clean, known_cond, raw_wu, wuni, lwdiv;
     uint32_t bar, saved_tlt, saved_ltd;
-    sk_ch *lbl_reconv;
+    sk_cstr lbl_reconv;
 } CgLoopCtx;
 
 static uint32_t cg_clamp_tlin(int64_t ts) {
@@ -15,7 +14,7 @@ static uint32_t cg_clamp_tlin(int64_t ts) {
     return (uint32_t)ts;
 }
 
-static int32_t cg_ur_extra(const Skl2Expr *init_expr, uint8_t unr) {
+static int32_t cg_ur_extra(sk_cexp init_expr, uint8_t unr) {
     if (unr <= 1u)
         return 4;
     if (init_expr && init_expr->kind == EXPR_TERNARY)
@@ -23,15 +22,15 @@ static int32_t cg_ur_extra(const Skl2Expr *init_expr, uint8_t unr) {
     return 9;
 }
 
-static int32_t cg_ur_try_alloc(KernelCompiler *kc, const Skl2Expr *init_expr, uint8_t unr) {
-    int32_t avail = (int32_t)__builtin_popcountll(~kc->ur_used & 0x7FFFFFFFFFFFFE00ull);
-    int32_t need = (int32_t)unr + cg_ur_extra(init_expr, unr);
+static int32_t cg_ur_try_alloc(sk_kcp kc, sk_cexp init_expr, uint8_t unr) {
+    int32_t avail = (int32_t)__builtin_popcountll(~kc->ur_used & 0x7FFFFFFFFFFFFE00ull),
+        need = (int32_t)unr + cg_ur_extra(init_expr, unr);
     if (avail < need)
         return -1;
     return (int32_t)kc_alloc_ur(kc, unr, unr, 9u, 0);
 }
 
-static void cg_ur_trim_reserve(KernelCompiler *kc, uint8_t unr) {
+static void cg_ur_trim_reserve(sk_kcp kc, uint8_t unr) {
     if (kc->ur_reserve <= kc->ur_scratch)
         return;
     if (kc->ur_reserve > kc->ur_scratch + unr)
@@ -40,7 +39,7 @@ static void cg_ur_trim_reserve(KernelCompiler *kc, uint8_t unr) {
     }
 }
 
-static int32_t cg_loop_div_enter(KernelCompiler *kc, const Skl2Expr *cond, sk_ch *lbl_end, CgLoopCtx *lc) {
+static int32_t cg_loop_div_enter(sk_kcp kc, sk_cexp cond, sk_cstr lbl_end, CgLoopCtx *lc) {
     int32_t pre = 0;
     lc->bar = 0u;
     lc->lbl_reconv = NULL;
@@ -58,7 +57,7 @@ static int32_t cg_loop_div_enter(KernelCompiler *kc, const Skl2Expr *cond, sk_ch
     return pre;
 }
 
-static void cg_loop_div_leave(KernelCompiler *kc, sk_ch *lbl_end, const CgLoopCtx *lc) {
+static void cg_loop_div_leave(sk_kcp kc, sk_cstr lbl_end, const CgLoopCtx *lc) {
     if (lc->lwdiv)
         kc->wdiv_depth--;
     if (!lc->raw_wu)
@@ -69,70 +68,66 @@ static void cg_loop_div_leave(KernelCompiler *kc, sk_ch *lbl_end, const CgLoopCt
     }
 }
 
-static void cg_stmt_shared(KernelCompiler *kc, const Skl2Stmt *st) {
+static void cg_stmt_shared(sk_kcp kc, sk_cstp st) {
     int64_t cnt = const_int(kc, st->e1, "shared array size");
     uint32_t eb, align, off;
     SmemEntry *se;
-    if (cnt <= 0) {
+    if (cnt <= 0)
         SKL2_CFAIL(kc, "E_SHARED", kc->cur_line,
                   "shared array '%s' size must be positive (got %" PRId64 ")", st->name, cnt);
-    }
     eb = 4u * (uint32_t)type_regs(st->vtype);
     align = (eb > 4u) ? eb : 4u;
     off = (kc->smem_bytes + align - 1u) / align * align;
-    if (off > 131072u || (uint64_t)cnt > (131072ull - (uint64_t)off) / (uint64_t)eb) {
+    if (off > 131072u || (uint64_t)cnt > (131072ull - (uint64_t)off) / (uint64_t)eb)
         SKL2_CFAIL(kc, "E_SHARED", kc->cur_line,
                   "static shared memory exceeds 131072 bytes at '%s'", st->name);
-    }
-    if (kc->smem.len >= 63u) {
+    if (kc->smem.len >= 63u)
         SKL2_CFAIL(kc, "E_COMPLEXITY", kc->cur_line,
                   "shared symbol count exceeds 63 at '%s'", st->name);
-    }
     se = ARENA_NEW(kc->a, SmemEntry);
     se->offset = off;
     se->vtype = st->vtype;
     se->elem_bytes = eb;
     se->count = (uint32_t)cnt;
     se->sym_id = (uint32_t)(kc->smem.len + 1u);
-    skl2_map_set(&kc->smem, st->name, se);
+    SK_MS(kc->smem, st->name, se);
     kc->smem_bytes = off + (uint32_t)cnt * eb;
 }
 
-static void cg_stmt_return(KernelCompiler *kc) {
+static void cg_stmt_return(sk_kcp kc) {
     if (kc->div_depth > 0u || kc->wdiv_depth > 0u)
         kc->cta_ret_div = 1u;
     if (kc->div_depth > 0u)
         kc->warp_ret_div = 1u;
-    if (kc->has_preexit && kc->bssy_depth == 0u) {
-        emit_bra(kc, kc->epilogue_label, ISA_PT, 0);
+    if (kc->has_preexit && !kc->bssy_depth) {
+        EBRA0(kc, kc->epilogue_label, ISA_PT);
         return;
     }
     if (kc->has_preexit)
-        emit_bar_op(kc, OP_PREEXIT, 0u, 8u, 0u);
+        EBAR0(kc, OP_PREEXIT, 0u, 8u);
     emit_op(kc, OP_EXIT)->is_exit = 1u;
 }
 
-static void cg_stmt_unroll(KernelCompiler *kc, const Skl2Stmt *st) {
+static void cg_stmt_unroll(sk_kcp kc, sk_cstp st) {
     int64_t sv = const_int(kc, st->e1, "unroll start"), ev = const_int(kc, st->e2, "unroll end");
     int32_t had;
-    void *old;
-    if (ev > sv && (uint64_t)ev - (uint64_t)sv > 256ull) {
+    sk_vp old;
+    if (ev > sv && (uint64_t)ev - (uint64_t)sv > 256ull)
         SKL2_CFAIL(kc, "E_COMPLEXITY", kc->cur_line, "unroll trip count exceeds max 256");
-    }
-    had = skl2_map_has(&kc->consts, st->name);
-    old = skl2_map_get(&kc->consts, st->name);
+    had = SK_MH(kc->consts, st->name);
+    old = SK_MG(kc->consts, st->name);
     for (int64_t iv = sv; iv < ev; ++iv) {
-        Skl2MetaVal *mv;
+        sk_mvp mv;
         kc->unrolled_stmts += st->body.len;
         if (kc->unrolled_stmts > 16384u)
             SKL2_CFAIL(kc, "E_COMPLEXITY", kc->cur_line, "unrolled statement count exceeds 16384");
         mv = ARENA_NEW(kc->a, Skl2MetaVal);
         mv->kind = META_INT;
         mv->ival = iv;
-        skl2_map_set(&kc->consts, st->name, mv);
+        SK_MS(kc->consts, st->name, mv);
         push_scope(kc);
         for (size_t i = 0u; i < st->body.len; ++i) {
-            const Skl2Stmt *ust = st->body.items[i];
+            sk_cstp ust = st->body.items[i];
             if (ust->kind == STMT_DECL) {
                 kc->cur_stmts = &st->body;
                 kc->cur_stmt_idx = i;
@@ -144,12 +139,12 @@ static void cg_stmt_unroll(KernelCompiler *kc, const Skl2Stmt *st) {
         pop_scope(kc);
     }
     if (had)
-        skl2_map_set(&kc->consts, st->name, old); else {
+        SK_MS(kc->consts, st->name, old); else {
         skl2_map_del(&kc->consts, st->name);
     }
 }
 
-static int32_t cg_decl_alloc_ur(KernelCompiler *kc, const Skl2Stmt *st, uint8_t unr, int32_t is_immut) {
+static int32_t cg_decl_alloc_ur(sk_kcp kc, sk_cstp st, uint8_t unr, int32_t is_immut) {
     int32_t want_ur = can_promote_ureg_decl(kc, st, is_immut), dir_ur = -1, ur_slot = -1;
     if (want_ur && is_immut && st->e1)
         dir_ur = (int32_t)try_direct_uni_ur(kc, st->e1, unr, 1);
@@ -162,53 +157,49 @@ static int32_t cg_decl_alloc_ur(KernelCompiler *kc, const Skl2Stmt *st, uint8_t 
     return ur_slot;
 }
 
-static int32_t cg_decl_is_sr(KernelCompiler *kc, const Skl2Stmt *st) {
+static int32_t cg_decl_is_sr(sk_kcp kc, sk_cstp st) {
     int32_t is_sr_u32 = 0, allow_name = 0;
-    if (st->e1->kind == EXPR_CALL && is_sr_call(st->e1->sval)) {
-        is_sr_u32 = (skl2_streq(st->vtype, "u32")) ? 1 : 0;
-    }
+    if (st->e1->kind == EXPR_CALL && is_sr_call(st->e1->sval))
+        is_sr_u32 = (SK_VTU32(st)) ? 1 : 0;
     if (!is_sr_u32)
         return 0;
-    if (kc->kdef->regs < 56u || skl2_streq(st->e1->sval, "tid_x")) {
+    if (kc->kdef->regs < 56u || SK_SVEQ(st->e1, "tid_x"))
         allow_name = 1;
-    } else if (skl2_pipe_has("|lane_id|warp_id|", st->e1->sval)) {
+    else if (skl2_pipe_has("|lane_id|warp_id|", st->e1->sval))
         allow_name = 1;
-    }
     return allow_name;
 }
 
-static void cg_set_u32_immut(KernelCompiler *kc, const Skl2Expr *e, Val *v, uint32_t ws) {
+static void cg_set_u32_immut(sk_kcp kc, sk_cexp e, sk_vlp v, uint32_t ws) {
     int32_t tsh = 0;
     int64_t ts = expr_tlin_stride(kc, e, &tsh);
     if (tsh == 2)
         tsh = (int32_t)(2u + ((++kc->tsh_seq) % 253u));
-    if (expr_is_tidx(kc, e)) {
+    if (expr_is_tidx(kc, e))
         v->is_tidx = 1u;
-    }
     v->xtid_base = expr_xtid_base(kc, e);
-    if (expr_is_wid(kc, e)) {
+    if (expr_is_wid(kc, e))
         v->is_wid = 1u;
-    }
     v->wslice_s = ws;
     v->tlin_s = cg_clamp_tlin(ts);
     v->tlin_sh = (uint8_t)tsh;
     v->pp_id = expr_pp_id(kc, e);
 }
 
-static void cg_decl_alias_meta(KernelCompiler *kc, const Skl2Stmt *st, Val *av) {
+static void cg_decl_alias_meta(sk_kcp kc, sk_cstp st, sk_vlp av) {
     if (kc->aliased_mut)
         av->is_mut_alias = 1u;
     if (expr_is_warp_uniform(kc, st->e1)) {
         av->is_wuni = 1u;
         av->wuni_mask = ~0u;
-    } else if (av->nregs == 1u && !skl2_streq(av->vtype, "f32")) {
+    } else if (av->nregs == 1u && !SK_VTF32(av)) {
         av->wuni_mask = expr_wuni_mask(kc, st->e1);
     }
     if (expr_is_warp_divergent_id(kc, st->e1)) {
         av->is_wdiv = 1u;
         av->is_lane = 0u;
     }
-    if (skl2_streq(av->vtype, "u32")) {
+    if (SK_VTU32(av)) {
         av->inv_max = ~expr_max_u32(kc, st->e1);
         cg_set_u32_immut(kc, st->e1, av, expr_wslice_stride(kc, st->e1));
     }
@@ -216,20 +207,20 @@ static void cg_decl_alias_meta(KernelCompiler *kc, const Skl2Stmt *st, Val *av) 
     bind_var(kc, st->name, av);
 }
 
-static void cg_decl_cval(KernelCompiler *kc, const Skl2Stmt *st, Val *v) {
+static void cg_decl_cval(sk_kcp kc, sk_cstp st, sk_vlp v) {
     Skl2MetaVal cv;
     int32_t is_i32;
     if (v->nregs != 1u || !try_val_num(kc, st->e1, &cv))
         return;
-    if (skl2_streq(v->vtype, "f32") && cv.kind == META_FLOAT) {
+    if (SK_VTF32(v) && cv.kind == META_FLOAT) {
         v->has_cval = 1u;
         v->cval.kind = META_FLOAT;
         v->cval.fval = (double)(float)cv.fval;
         return;
     }
-    if (skl2_streq(v->vtype, "f32") || cv.kind != META_INT || is_wide_int(&cv))
+    if (SK_VTF32(v) || cv.kind != META_INT || is_wide_int(&cv))
         return;
-    is_i32 = (skl2_streq(v->vtype, "i32")) ? 1 : 0;
+    is_i32 = (SK_VTI32(v)) ? 1 : 0;
     v->has_cval = 1u;
     v->cval.kind = META_INT;
     v->cval.is_u64 = 0u;
@@ -237,23 +228,21 @@ static void cg_decl_cval(KernelCompiler *kc, const Skl2Stmt *st, Val *v) {
     v->cval.ival = is_i32 ? (int64_t)(int32_t)(uint32_t)cv.ival : (int64_t)(uint32_t)cv.ival;
 }
 
-static int32_t cg_vtype_sgn(sk_ch *vt) {
-    if (skl2_streq(vt, "i32"))
+static int32_t cg_vtype_sgn(sk_cstr vt) {
+    if (SK_ISI32(vt))
         return 1;
     return (skl2_streq(vt, "u32")) ? 0 : -1;
 }
 
-static void cg_decl_eval(KernelCompiler *kc, const Skl2Stmt *st, Val *v, int32_t is_immut) {
-    int32_t e_wd = expr_is_warp_divergent_id(kc, st->e1);
-    int32_t e_wu = (kc->div_depth == 0u && expr_is_warp_uniform(kc, st->e1)) ? 1 : 0;
-    int32_t e_ln = ((is_immut || kc->div_depth == 0u) && !e_wd) ? 1 : 0;
-    uint32_t e_wm = 0u, e_sm = expr_smem_sym(kc, st->e1);
-    uint32_t e_ws = (is_immut || kc->div_depth == 0u) ? expr_wslice_stride(kc, st->e1) : 0u;
-    uint32_t e_mx = expr_max_u32(kc, st->e1);
+static void cg_decl_eval(sk_kcp kc, sk_cstp st, sk_vlp v, int32_t is_immut) {
+    int32_t e_wd = expr_is_warp_divergent_id(kc, st->e1),
+        e_wu = (!kc->div_depth && expr_is_warp_uniform(kc, st->e1)) ? 1 : 0,
+        e_ln = ((is_immut || !kc->div_depth) && !e_wd) ? 1 : 0;
+    uint32_t e_wm = 0u, e_sm = expr_smem_sym(kc, st->e1),
+        e_ws = (is_immut || !kc->div_depth) ? expr_wslice_stride(kc, st->e1) : 0u, e_mx = expr_max_u32(kc, st->e1);
     int32_t prev_cs = kc->ctx_sgn;
-    if (kc->div_depth == 0u && v->nregs == 1u && !skl2_streq(st->vtype, "f32")) {
+    if (!kc->div_depth && v->nregs == 1u && !SK_VTF32(st))
         e_wm = expr_wuni_mask(kc, st->e1);
-    }
     kc->ctx_sgn = cg_vtype_sgn(st->vtype);
     push_temps(kc);
     eval_into(kc, st->e1, v);
@@ -263,7 +252,7 @@ static void cg_decl_eval(KernelCompiler *kc, const Skl2Stmt *st, Val *v, int32_t
     v->is_lane = (uint8_t)(e_ln ? 1u : 0u);
     v->is_wdiv = (uint8_t)(e_wd ? 1u : 0u);
     v->smem_sym = (uint8_t)e_sm;
-    if (skl2_streq(v->vtype, "u32")) {
+    if (SK_VTU32(v)) {
         v->inv_max = ~e_mx;
         if (is_immut)
             cg_set_u32_immut(kc, st->e1, v, e_ws);
@@ -273,11 +262,11 @@ static void cg_decl_eval(KernelCompiler *kc, const Skl2Stmt *st, Val *v, int32_t
     kc->ctx_sgn = prev_cs;
 }
 
-static void cg_stmt_decl(KernelCompiler *kc, const Skl2Stmt *st) {
-    int32_t is_immut = (st->e1 && !skl2_map_has(&kc->assigned_vars, st->name)) ? 1 : 0;
+static void cg_stmt_decl(sk_kcp kc, sk_cstp st) {
+    int32_t is_immut = (st->e1 && !SK_MH(kc->assigned_vars, st->name)) ? 1 : 0;
     uint8_t unr = type_regs(st->vtype);
     int32_t ur_slot = cg_decl_alloc_ur(kc, st, unr, is_immut);
-    Val *v = NULL;
+    sk_vlp v = NULL;
     if (ur_slot < 0 && is_immut && cg_decl_is_sr(kc, st)) {
         kc->cur_stmts = NULL;
         check_arity(kc, st->e1->sval, st->e1->arg_count);
@@ -285,7 +274,7 @@ static void cg_stmt_decl(KernelCompiler *kc, const Skl2Stmt *st) {
         return;
     }
     if (ur_slot < 0 && is_immut) {
-        Val *av;
+        sk_vlp av;
         kc->aliased_mut = 0u;
         av = try_alias_immut(kc, st->e1, st->vtype);
         kc->cur_stmts = NULL;
@@ -314,15 +303,15 @@ static void cg_stmt_decl(KernelCompiler *kc, const Skl2Stmt *st) {
     bind_var(kc, st->name, v);
 }
 
-static int32_t cg_for_init_cv(KernelCompiler *kc, const Skl2Stmt *st, Val *ivar, int32_t *cond_true) {
+static int32_t cg_for_init_cv(sk_kcp kc, sk_cstp st, sk_vlp ivar, sk_i32p cond_true) {
     Skl2MetaVal init_cv, cond_cv;
     int32_t known_cond = 0, is_i32;
     *cond_true = 0;
-    if (ivar->nregs != 1u || skl2_streq(ivar->vtype, "f32"))
+    if (ivar->nregs != 1u || SK_VTF32(ivar))
         return 0;
     if (!try_val_int(kc, st->e1, &init_cv) || is_wide_int(&init_cv))
         return 0;
-    is_i32 = (skl2_streq(ivar->vtype, "i32")) ? 1 : 0;
+    is_i32 = (SK_VTI32(ivar)) ? 1 : 0;
     ivar->has_cval = 1u;
     ivar->cval.kind = META_INT;
     ivar->cval.explicit_u = (uint8_t)(is_i32 ? 0u : 1u);
@@ -335,14 +324,13 @@ static int32_t cg_for_init_cv(KernelCompiler *kc, const Skl2Stmt *st, Val *ivar,
     return known_cond;
 }
 
-static void cg_for_iv_step(KernelCompiler *kc, const Skl2Stmt *st, Val *ivar, int32_t init_ti, int32_t init_wi) {
+static void cg_for_iv_step(sk_kcp kc, sk_cstp st, sk_vlp ivar, int32_t init_ti, int32_t init_wi) {
     Skl2MetaVal step_cv;
-    if (!skl2_streq(st->step->op, "+=") || !try_val_int(kc, st->step->e2, &step_cv) || step_cv.ival <= 0)
+    if (!E_OPEQ(st->step, "+=") || !try_val_int(kc, st->step->e2, &step_cv) || step_cv.ival <= 0)
         return;
     ivar->inv_max = for_iv_inv_max(kc, st, 1);
-    if (init_ti && (uint64_t)step_cv.ival % kc->kdef->block == 0u) {
+    if (init_ti && (uint64_t)step_cv.ival % kc->kdef->block == 0u)
         ivar->is_tidx = 1u;
-    }
     uint32_t nwarps = kc->kdef->block >> 5u;
     if (init_wi && nwarps > 0u && (uint64_t)step_cv.ival % nwarps == 0u) {
         ivar->is_wid = 1u;
@@ -350,28 +338,27 @@ static void cg_for_iv_step(KernelCompiler *kc, const Skl2Stmt *st, Val *ivar, in
     }
 }
 
-static void cg_for_iv_props(KernelCompiler *kc, const Skl2Stmt *st, Val *ivar, int32_t iv_clean) {
-    int32_t u32_top = (kc->div_depth == 0u && skl2_streq(st->vtype, "u32")) ? 1 : 0;
-    int32_t init_wu = (kc->div_depth == 0u && expr_is_warp_uniform(kc, st->e1)) ? 1 : 0;
-    int32_t init_ti = (u32_top && expr_is_tidx(kc, st->e1)) ? 1 : 0;
-    int32_t init_wi = (u32_top && expr_is_wid(kc, st->e1)) ? 1 : 0;
+static void cg_for_iv_props(sk_kcp kc, sk_cstp st, sk_vlp ivar, int32_t iv_clean) {
+    int32_t u32_top = (!kc->div_depth && SK_VTU32(st)) ? 1 : 0,
+        init_wu = (!kc->div_depth && expr_is_warp_uniform(kc, st->e1)) ? 1 : 0,
+        init_ti = (u32_top && expr_is_tidx(kc, st->e1)) ? 1 : 0,
+        init_wi = (u32_top && expr_is_wid(kc, st->e1)) ? 1 : 0;
     if (iv_clean && init_wu)
         ivar->is_wuni = 1u;
-    if (iv_clean && !expr_is_warp_divergent_id(kc, st->e1)) {
+    if (iv_clean && !expr_is_warp_divergent_id(kc, st->e1))
         ivar->is_lane = 1u;
-    } else
+    else
         ivar->is_wdiv = 1u;
     if (iv_clean)
         cg_for_iv_step(kc, st, ivar, init_ti, init_wi);
 }
 
-static int32_t cg_for_alloc_ur(KernelCompiler *kc, const Skl2Stmt *st, Val *ivar, const CgLoopCtx *lc) {
-    int32_t ok_meta = (lc->raw_wu && lc->iv_clean && !kc->warp_ret_div) ? 1 : 0;
-    int32_t ok_stor = (st->storage && skl2_streq(st->storage, "ureg")) ? 1 : 0;
-    int32_t ok_type = (skl2_pipe_has("|u32|i32|", st->vtype)) ? 1 : 0, ur_iv = -1;
-    if (skl2_streq(st->vtype, "u64")) {
+static int32_t cg_for_alloc_ur(sk_kcp kc, sk_cstp st, sk_vlp ivar, const CgLoopCtx *lc) {
+    int32_t ok_meta = (lc->raw_wu && lc->iv_clean && !kc->warp_ret_div) ? 1 : 0,
+        ok_stor = (st->storage && skl2_streq(st->storage, "ureg")) ? 1 : 0,
+        ok_type = (skl2_pipe_has("|u32|i32|", st->vtype)) ? 1 : 0, ur_iv = -1;
+    if (SK_VTU64(st))
         ok_type = 1;
-    }
     if (ok_meta && ok_stor && ok_type)
         ur_iv = cg_ur_try_alloc(kc, st->e1, ivar->nregs);
     if (ur_iv >= 0)
@@ -379,23 +366,22 @@ static int32_t cg_for_alloc_ur(KernelCompiler *kc, const Skl2Stmt *st, Val *ivar
     return ur_iv;
 }
 
-static void cg_for_emit_loop(KernelCompiler *kc, const Skl2Stmt *st, CgLoopCtx *lc) {
+static void cg_for_emit_loop(sk_kcp kc, sk_cstp st, CgLoopCtx *lc) {
     Skl2MetaVal step_cv;
-    Val *brk_v = NULL;
+    sk_vlp brk_v = NULL;
     sk_ch *lbl_head = new_label(kc, "LOOP"), *lbl_end = new_label(kc, "ENDLOOP"), *saved_ivn = kc->for_iv_name;
-    const Skl2Expr *saved_ivi = kc->for_iv_init;
+    sk_cexp saved_ivi = kc->for_iv_init;
     int32_t pre_f, pos_step = 0;
-    if (kc->single_lane_depth == 0u && stmts_have_nested_break(&st->body, 0)) {
-        brk_v = alloc_val(kc, "u32", 0, NULL);
-        emit_mov_i(kc, brk_v->regs[0], 0u);
+    if (!kc->single_lane_depth && stmts_have_nested_break(&st->body, 0)) {
+        brk_v = AVAL0(kc, "u32", 0);
+        emit_mov_i(kc, VR0(brk_v), 0u);
     }
     pre_f = cg_loop_div_enter(kc, st->e2, lbl_end, lc);
     if (!lc->known_cond && !pre_f)
         emit_branch_cond(kc, st->e2, lbl_end, 0);
     emit_label(kc, lbl_head);
-    if (lc->iv_clean && skl2_streq(st->step->op, "+=")) {
+    if (lc->iv_clean && E_OPEQ(st->step, "+="))
         pos_step = (try_val_int(kc, st->step->e2, &step_cv) && step_cv.ival > 0) ? 1 : 0;
-    }
     kc->for_iv_name = pos_step ? st->name : NULL;
     kc->for_iv_init = st->e1;
     push_cond_bounds(kc, st->e2);
@@ -406,87 +392,83 @@ static void cg_for_emit_loop(KernelCompiler *kc, const Skl2Stmt *st, CgLoopCtx *
     kc->lt_depth = lc->saved_ltd;
     push_temps(kc);
     compile_stmt(kc, st->step);
-    pop_temps(kc, NULL);
+    POPT0(kc);
     emit_branch_cond(kc, st->e2, lbl_head, 1);
     cg_loop_div_leave(kc, lbl_end, lc);
 }
 
-static int32_t cg_for_is_iv_clean(const Skl2Stmt *st) {
+static int32_t cg_for_is_iv_clean(sk_cstp st) {
     Skl2Map bmut = {0};
     int32_t clean = 0;
     collect_assigned_stmts(&st->body, &bmut);
-    if (!skl2_map_has(&bmut, st->name) && st->step && st->step->kind == STMT_ASSIGN) {
-        if (st->step->e1->kind == EXPR_IDENT && skl2_streq(st->step->e1->sval, st->name)) {
+    if (!SK_MH(bmut, st->name) && st->step && st->step->kind == STMT_ASSIGN) {
+        if (st->step->e1->kind == EXPR_IDENT && SK_SVEQ(st->step->e1, st->name))
             clean = 1;
-        }
     }
-    skl2_map_free(&bmut);
+    SK_MF(bmut);
     return clean;
 }
 
-static void cg_for_analyze_div(KernelCompiler *kc, const Skl2Stmt *st, Val *ivar, CgLoopCtx *lc) {
+static void cg_for_analyze_div(sk_kcp kc, sk_cstp st, sk_vlp ivar, CgLoopCtx *lc) {
     int32_t ldiv = 0, lwdiv = 0;
     lc->iv_clean = cg_for_is_iv_clean(st);
     cg_for_iv_props(kc, st, ivar, lc->iv_clean);
     refine_loop_mut(kc, st->e2, 0, &st->body, st->step, lc->iv_clean ? st->name : NULL, &ldiv, &lwdiv);
     if (lc->iv_clean && st->step->e2) {
-        if (!expr_is_warp_uniform(kc, st->step->e2)) {
+        if (!expr_is_warp_uniform(kc, st->step->e2))
             ivar->is_wuni = 0u;
-        }
         if (expr_is_warp_divergent_id(kc, st->step->e2)) {
             ivar->is_wdiv = 1u;
             ivar->is_lane = 0u;
         }
     }
-    if (!ivar->is_wuni || !expr_is_warp_uniform(kc, st->e2)) {
+    if (!ivar->is_wuni || !expr_is_warp_uniform(kc, st->e2))
         ldiv = 1;
-    }
-    if (ivar->is_wdiv || expr_is_warp_divergent_id(kc, st->e2)) {
+    if (ivar->is_wdiv || expr_is_warp_divergent_id(kc, st->e2))
         lwdiv = 1;
-    }
-    lc->raw_wu = (kc->div_depth == 0u && !ldiv) ? 1 : 0;
+    lc->raw_wu = (!kc->div_depth && !ldiv) ? 1 : 0;
     lc->wuni = (lc->raw_wu || kc->single_lane_depth > 0u) ? 1 : 0;
     lc->lwdiv = lwdiv;
 }
 
-static void cg_hoist_sr_item(KernelCompiler *kc, sk_ct5 *sr, sk_ch *nm, uint8_t kd, uint32_t id) {
-    if (skl2_map_has(sr, nm) && !skl2_map_has(&kc->cached_sr, nm) && kc_get_uni(kc, kd, id, 1u) < 0) {
-        (void)get_sr(kc, nm, NULL);
-    }
-}
 
-static void cg_prehoist_overflow_sr(KernelCompiler *kc, const Skl2Stmt *st) {
-    static sk_ch *const nms[7] = {"ctaid_x", "ctaid_y", "ctaid_z", "ntid_x", "ntid_y", "grid_x", "grid_y"};
+static void cg_prehoist_overflow_sr(sk_kcp kc, sk_cstp st) {
+    static sk_cstr const nms[7] = {"ctaid_x", "ctaid_y", "ctaid_z", "ntid_x", "ntid_y", "grid_x", "grid_y"};
     static sk_cu32 ids[7] = {
         ISA_SR_CTAID_X, ISA_SR_CTAID_Y, ISA_SR_CTAID_Z,
         ISA_C0_NTID_X, ISA_C0_NTID_Y, ISA_C0_NCTAID_X, ISA_C0_NCTAID_Y};
     int32_t ur_free = (int32_t)__builtin_popcountll(~kc->ur_used & 0x7FFFFFFFFFFFFE00ull);
     Skl2Map uid, usr;
     int32_t div_if = (st->kind == STMT_IF && !expr_is_warp_uniform(kc, st->e1)) ? 1 : 0;
-    if (kc->bssy_depth != 0u || kc->div_depth != 0u || ur_free > (div_if ? 24 : 2))
+    if (kc->bssy_depth || kc->div_depth || ur_free > (div_if ? 24 : 2))
         return;
     skl2_map_init(&uid);
     skl2_map_init(&usr);
     collect_stmt_uses(st, &uid, &usr);
     for (uint32_t idx = 0u; idx < 7u; ++idx)
-        cg_hoist_sr_item(kc, &usr, nms[idx], (idx < 3u) ? 2u : 1u, ids[idx]);
-    skl2_map_free(&uid);
-    skl2_map_free(&usr);
+        {
+            uint8_t in_kd_ = (idx < 3u) ? 2u : 1u;
+            if (skl2_map_has((&usr), (nms[idx])) && !SK_MH(kc->cached_sr, (nms[idx])) && kc_get_uni(kc,
+                in_kd_, (ids[idx]), 1u) < 0)
+                get_sr(kc, (nms[idx]), NULL);
+        }
+    SK_MF(uid);
+    SK_MF(usr);
 }
 
-static void cg_stmt_for(KernelCompiler *kc, const Skl2Stmt *st) {
+static void cg_stmt_for(sk_kcp kc, sk_cstp st) {
     cg_prehoist_overflow_sr(kc, st);
     CgLoopCtx lc = {0};
     int32_t cond_true = 0;
     push_scope(kc);
-    Val *ivar = ARENA_NEW(kc->a, Val);
+    sk_vlp ivar = ARENA_NEW(kc->a, Val);
     ivar->vtype = st->vtype;
     ivar->nregs = type_regs(st->vtype);
     bind_var(kc, st->name, ivar);
     lc.known_cond = cg_for_init_cv(kc, st, ivar, &cond_true);
     if (lc.known_cond && !cond_true) {
-        Val *gv = alloc_val(kc, st->vtype, 0, NULL);
-        memcpy(ivar->regs, gv->regs, sizeof(ivar->regs));
+        sk_vlp gv = AVAL0(kc, st->vtype, 0);
+        memcpy(ivar->regs, gv->regs, sizeof ivar->regs);
         push_temps(kc);
         eval_into(kc, st->e1, ivar);
         pop_temps(kc, ivar);
@@ -502,8 +484,8 @@ static void cg_stmt_for(KernelCompiler *kc, const Skl2Stmt *st) {
             ivar->regs[k] = ISA_RZ;
         }
     } else {
-        Val *gv = alloc_val(kc, st->vtype, 0, NULL);
-        memcpy(ivar->regs, gv->regs, sizeof(ivar->regs));
+        sk_vlp gv = AVAL0(kc, st->vtype, 0);
+        memcpy(ivar->regs, gv->regs, sizeof ivar->regs);
     }
     push_temps(kc);
     eval_into(kc, st->e1, ivar);
@@ -512,26 +494,26 @@ static void cg_stmt_for(KernelCompiler *kc, const Skl2Stmt *st) {
     pop_scope(kc);
 }
 
-static void cg_stmt_while(KernelCompiler *kc, const Skl2Stmt *st) {
+static void cg_stmt_while(sk_kcp kc, sk_cstp st) {
     cg_prehoist_overflow_sr(kc, st);
     Skl2MetaVal cv, vcv;
     CgLoopCtx lc = {0};
-    int32_t has_cv = skl2_try_eval_meta(kc->a, st->e1, &kc->consts, &cv);
-    int32_t dead_cv = (has_cv && !meta_truthy(&cv)) ? 1 : 0;
-    int32_t dead_vcv = (!has_cv && try_val_num(kc, st->e1, &vcv) && !meta_truthy(&vcv)) ? 1 : 0;
-    int32_t ldiv = 0, lwdiv = 0, pre_w;
-    Val *brk_v = NULL;
+    int32_t has_cv = skl2_try_eval_meta(kc->a, st->e1, &kc->consts, &cv),
+        dead_cv = (has_cv && !meta_truthy(&cv)) ? 1 : 0,
+        dead_vcv = (!has_cv && try_val_num(kc, st->e1, &vcv) && !meta_truthy(&vcv)) ? 1 : 0,
+        ldiv = 0, lwdiv = 0, pre_w;
+    sk_vlp brk_v = NULL;
     sk_ch *lbl_head, *lbl_end;
     if (dead_cv || dead_vcv)
         return;
     refine_loop_mut(kc, st->e1, has_cv, &st->body, NULL, NULL, &ldiv, &lwdiv);
     lc.known_cond = has_cv;
-    lc.raw_wu = (kc->div_depth == 0u && !ldiv) ? 1 : 0;
+    lc.raw_wu = (!kc->div_depth && !ldiv) ? 1 : 0;
     lc.wuni = (lc.raw_wu || kc->single_lane_depth > 0u) ? 1 : 0;
     lc.lwdiv = lwdiv;
-    if (kc->single_lane_depth == 0u && stmts_have_nested_break(&st->body, 0)) {
-        brk_v = alloc_val(kc, "u32", 0, NULL);
-        emit_mov_i(kc, brk_v->regs[0], 0u);
+    if (!kc->single_lane_depth && stmts_have_nested_break(&st->body, 0)) {
+        brk_v = AVAL0(kc, "u32", 0);
+        emit_mov_i(kc, VR0(brk_v), 0u);
     }
     lbl_head = new_label(kc, "WLOOP");
     lbl_end = new_label(kc, "WEND");
@@ -545,42 +527,31 @@ static void cg_stmt_while(KernelCompiler *kc, const Skl2Stmt *st) {
     kc->tid_lt = lc.saved_tlt;
     kc->lt_depth = lc.saved_ltd;
     if (has_cv)
-        emit_bra(kc, lbl_head, ISA_PT, 0); else {
+        EBRA0(kc, lbl_head, ISA_PT); else {
         emit_branch_cond(kc, st->e1, lbl_head, 1);
     }
     cg_loop_div_leave(kc, lbl_end, &lc);
 }
 
-static void cg_stmt_break(KernelCompiler *kc) {
+static void cg_stmt_break(sk_kcp kc) {
     size_t ld;
     check_break_valid(kc);
     ld = kc->loop_depth - 1u;
     if (kc->bssy_depth == kc->loop_bssy_base[ld]) {
-        emit_bra(kc, kc->loop_end_stack[ld], ISA_PT, 0);
+        EBRA0(kc, kc->loop_end_stack[ld], ISA_PT);
         return;
     }
     kc->loop_used_brk[ld] = 1u;
     for (uint32_t b = kc->loop_bssy_base[ld]; b < kc->bssy_depth; ++b)
         kc->bssy_has_brk[b] = 1u;
     emit_mov_i(kc, kc->loop_brk_reg[ld], 1u);
-    emit_bra(kc, kc->bssy_end_lbl[kc->bssy_depth - 1u], ISA_PT, 0);
-}
-
-static void cg_stmt_if(KernelCompiler *kc, const Skl2Stmt *st) {
-    Skl2MetaVal cv;
-    if (try_val_num(kc, st->e1, &cv)) {
-        push_scope(kc);
-        compile_scoped_stmts(kc, meta_truthy(&cv) ? &st->body : &st->else_body);
-        pop_scope(kc);
-        return;
-    }
-    cg_prehoist_overflow_sr(kc, st);
-    compile_runtime_if(kc, st->e1, &st->body, &st->else_body);
+    EBRA0(kc, kc->bssy_end_lbl[kc->bssy_depth - 1u], ISA_PT);
 }
 
 
 
-static void compile_stmt(KernelCompiler *kc, const Skl2Stmt *st) {
+
+static void compile_stmt(sk_kcp kc, sk_cstp st) {
     if (st->line > 0)
         kc->cur_line = st->line;
     switch (st->kind) {
@@ -599,17 +570,27 @@ static void compile_stmt(KernelCompiler *kc, const Skl2Stmt *st) {
     case STMT_ASSIGN:
         push_temps(kc);
         compile_assign(kc, st->op, st->e1, st->e2);
-        pop_temps(kc, NULL);
+        POPT0(kc);
         break;
     case STMT_EXPR:
         push_temps(kc);
         kc->void_call = (uint8_t)(st->e1->kind == EXPR_CALL);
-        (void)eval_expr(kc, st->e1, NULL);
+        EV0(kc, st->e1);
         kc->void_call = 0u;
-        pop_temps(kc, NULL);
+        POPT0(kc);
         break;
     case STMT_IF:
-        cg_stmt_if(kc, st);
+        {
+            Skl2MetaVal cv;
+            if (try_val_num(kc, st->e1, &cv)) {
+                push_scope(kc);
+                compile_scoped_stmts(kc, meta_truthy(&cv) ? &st->body : &st->else_body);
+                pop_scope(kc);
+            } else {
+                cg_prehoist_overflow_sr(kc, st);
+                compile_runtime_if(kc, st->e1, &st->body, &st->else_body);
+            }
+        }
         break;
     case STMT_PIPELINE_FOR:
         {
@@ -636,4 +617,3 @@ if (!can_pipeline_loop(st->vtype, st->name, st->e2, st->step, &st->body)) {
     }
 }
 
-#endif
