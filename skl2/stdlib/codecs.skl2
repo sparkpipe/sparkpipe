@@ -307,3 +307,10 @@ codec NVFP4_UE4M3 {
     reg f32x4 v_ = cvt_e4m3x4_f32x4(w);
     out_p = pack_u32x2(pack_bf16x2(v_.x, v_.y), pack_bf16x2(v_.z, v_.w));
 }
+@export macro lds_u32_wide(addr, out_w) {
+    reg u32 s_ = addr >> 2 & 3;
+    reg u32x4 v_ = lds128_addr(addr & 0xFFFFFFF0);
+    reg u32 lo_ = (s_ & 1) != 0 ? v_.y : v_.x;
+    reg u32 hi_ = (s_ & 1) != 0 ? v_.w : v_.z;
+    out_w = (s_ & 2) != 0 ? hi_ : lo_;
+}

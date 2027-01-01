@@ -42,12 +42,16 @@ macro moemma_cell_inc(x) {
 macro moemma_cell_load_wsm(IS_W1, w_smem, crd, sw, wlh) {
     reg u32 grp_ = crd[3] >> 2;
     reg u32 l_sub_ = (crd[3] & 3) >> 1;
+    reg u32 g_hi_ = grp_ >> 2;
     unroll (cell_ = 0..2) {
         reg u32 cb_ = crd[1] * 544 + (IS_W1 == 1 ? ((cell_ << 2) + crd[2]) * 68 : ((crd[2] << 1) + cell_) * 68);
+        reg u32x4 sv_ = lds128(w_smem, cb_ + 64);
+        sw[cell_ * 2] = g_hi_ ? sv_.y : sv_.x;
+        sw[cell_ * 2 + 1] = g_hi_ ? sv_.w : sv_.z;
         unroll (h_ = 0..2) {
-            sw[cell_ * 2 + h_] = lds32(w_smem, cb_ + 64 + (h_ << 1) + (grp_ >> 2));
-            wlh[cell_ * 2 + h_] = lds32(w_smem, cb_ + (h_ << 5) + (grp_ << 2) + l_sub_);
-            wlh[4 + cell_ * 2 + h_] = lds32(w_smem, cb_ + (h_ << 5) + (grp_ << 2) + 2 + l_sub_);
+            reg u32x4 wv_ = lds128(w_smem, cb_ + (h_ << 5) + (grp_ << 2));
+            wlh[cell_ * 2 + h_] = l_sub_ ? wv_.y : wv_.x;
+            wlh[4 + cell_ * 2 + h_] = l_sub_ ? wv_.w : wv_.z;
         }
     }
 }
@@ -59,7 +63,7 @@ macro moemma_cell_consume(CFG, w_smem, crd, acc) {
     reg u32 sa_[CFG & 15];
     unroll (m_ = 0..CFG & 15) {
         af_[m_] = ldsm_x4(sb0_ + ((m_ << 4) + a_r0_ << 5) + ((crd.w >> 4 ^ a_r0_ >> 2 & 1) << 4));
-        sa_[m_] = lds32_addr(sb0_ + (CFG & 15) * 512 + ((m_ << 4) + grp_ + ((crd.w & 1) << 3) << 2));
+        sa_[m_] = lds32_addr(sb0_ + (CFG & 15) * 512 + (((m_ << 4) + grp_ + ((crd.w & 1) << 3)) << 2));
     }
     reg u32x4 sw_;
     reg u32x8 wlh_;
@@ -104,13 +108,16 @@ macro moemma_cell_qmma_run(CFG, w_smem, ptrs, crd, acc) {
         moemma_cell_load_w(CFG >> 4 & 1, pack_u32x4(crd[8], ps_, tid_x(), crd[9]), ptrs);
         moemma_cell_quant_a(CFG & 15, a_src0_, a_ok_, crd[7] + ps_ * ((CFG & 15) * 576), ps_);
     }
+    reg u32 tid_ = tid_x();
+    ureg u32 wid_ = warp_id();
+    reg u32 lane_ = lane_id();
     ureg u32 sc_ = 0;
     ureg u32 sp_ = 2;
     ureg u32 kt_ = 0;
     while (kt_ + 2 < crd[3]) {
         wait_depbar(1);
-        moemma_cell_load_w(CFG >> 4 & 1, pack_u32x4(crd[8], sp_, tid_x(), crd[9]), ptrs);
-        moemma_cell_consume(CFG, w_smem, pack_u32x4(crd[7], sc_, warp_id(), lane_id()), acc);
+        moemma_cell_load_w(CFG >> 4 & 1, pack_u32x4(crd[8], sp_, tid_, crd[9]), ptrs);
+        moemma_cell_consume(CFG, w_smem, pack_u32x4(crd[7], sc_, wid_, lane_), acc);
         moemma_cell_quant_a(CFG & 15, a_src0_, a_ok_, crd[7] + sp_ * ((CFG & 15) * 576), kt_ + 2);
         moemma_cell_inc(sp_);
         moemma_cell_inc(sc_);

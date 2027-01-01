@@ -48,10 +48,12 @@ macro moemma_fp_b_mma(CFG, w01, sc, a_reg, part) {
 }
 macro moemma_fp_lds_pair(NF, bo, sh, w01) {
     w01[2 * NF] = sh;
+    reg u32 h2_ = bo & 4;
+    reg u32 ba_ = bo ^ h2_;
     unroll (j_ = 0..NF) {
-        reg u32 ad_ = bo + (j_ << 10);
-        w01[j_] = lds32_addr(ad_);
-        w01[NF + j_] = lds32_addr(ad_ + 8);
+        reg u32x4 v_ = lds128_addr(ba_ + (j_ << 10));
+        w01[j_] = h2_ ? v_.y : v_.x;
+        w01[NF + j_] = h2_ ? v_.w : v_.z;
     }
 }
 @export macro moemma_fp_ks_step(CFG, crd, sc01, acc0, acc1) {

@@ -246,13 +246,13 @@ macro moemma_mimo_dec_sg(CFG, sc13, crd, b0_lh, b1_lh) {
     reg u32 crd_5 = crd[5];
     unroll (j = 0..CFG >> 16 & 15) {
         reg u32 wr0 = crd[1] * (CFG >> 6 & 63) + (j << 3) + crd[2];
-        reg u32x4 w0v = dyn_lds128(crd[0] + ((CFG & 63) << 8) + (wr0 << 6) + ((crd_5 ^ wr0 >> 1 & 3) << 4) >> 2);
+        reg u32x4 w0v = dyn_lds128(crd[0] + ((CFG & 15) << 12) + (wr0 << 6) + ((crd_5 ^ wr0 >> 1 & 3) << 4) >> 2);
         reg u32x2 lh0[2];
         moemma_mimo_decode_word(w0v, pack_u32x2(crd[3] << 3, sc13[j] >> (crd_5 << 3) & 255), lh0);
         b0_lh[j * 2] = lh0[0];
         b0_lh[j * 2 + 1] = lh0[1];
         if constexpr ((CFG >> 12 & 3) == 1) {
-            reg u32x4 w1v = dyn_lds128(crd[0] + ((CFG & 63) << 8) + (64 + wr0 << 6) + ((crd_5 ^ 64 + wr0 >> 1
+            reg u32x4 w1v = dyn_lds128(crd[0] + ((CFG & 15) << 12) + (64 + wr0 << 6) + ((crd_5 ^ 64 + wr0 >> 1
                 & 3) << 4) >> 2);
             reg u32x2 lh1[2];
             moemma_mimo_decode_word(w1v, pack_u32x2(crd[3] << 3, sc13[(CFG >> 16 & 15) + j] >> (crd_5 << 3)
@@ -351,7 +351,7 @@ macro moemma_mimo_kstep(CFG, all_p, crd, acc0, acc1) {
     lin_set_quad(kc, crd[0], crd[8], crd[9], crd[10]);
     kc[4] = crd[18];
     moemma_mimo_k_body((CFG >> 14 & 15) << 20 | (CFG >> 10 & 15) << 16 | (CFG & 3) << 12 | (CFG >> 18 & 63)
-        << 6 | (CFG >> 24 & 15) << 4, sc13, kc, acc0, acc1);
+        << 6 | (CFG >> 24 & 15), sc13, kc, acc0, acc1);
 }
 macro moemma_mimo_kloop(CFG, all_p, crd, acc0, acc1) {
     reg u32 stb = ((CFG >> 24 & 15) << 4) * 256 + 8192;

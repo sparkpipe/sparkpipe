@@ -60,53 +60,38 @@ instantiate mx_gemm_small_tpl<16, 32, 1, 2, 2, 1, 80> as d41_mx_gemm_small_16x32
     TILE_M, TILE_N, WARPS_M, WARPS_N, REGS>(
     blob[296, 8] desc, u16* out_bf16, u32 rows, u32 in_dim, u32 out_dim, u32 out_stride) {
     acqbulk();
-    if constexpr (TILE_N == 128 || TILE_M == TILE_N || TILE_N == 32) {
-        ureg u32 row_tiles = (rows + TILE_M - 1) >>
-            ((TILE_M == 128) ? 7 : ((TILE_M == 64) ? 6 : ((TILE_M == 32) ? 5 : 4)));
-        ureg u32 neuron_tiles = (out_dim + TILE_N - 1) >> ((TILE_N == 128) ? 7 : ((TILE_N == 64) ? 6 : 5));
-        ureg u32 group_tiles = row_tiles * neuron_tiles;
-        ureg u32 total_tiles = group_tiles * shfl_idx(param_u32(desc, 288), 0);
-        ureg u32 pcfg[9];
-        lin_set_quad(pcfg, dyn_smem_base(), in_dim >> 7, warp_id() >> ((WARPS_N == 4) ? 2 : 1),
-            warp_id() & (WARPS_N - 1));
-        pcfg[6] = rows;
-        pcfg[7] = out_dim;
-        pcfg[8] = in_dim;
-         
-        for (ureg u32 whole = ctaid_x(); whole < total_tiles; whole += grid_x()) {
-            ureg u64 ptrs[4];
-            lin_set_quad(ptrs, 0, 0, 0, 0);
-            ureg u32 out_col = 0;
-            pcfg[4] = 0;
-            pcfg[5] = 0;
-            if (grid_x() != 0) {
-                reg u64 p_r[4];
-                reg u32 pos_r[3];
-                reg u32 tcfg[5];
-                lin_set_quad(tcfg, whole, group_tiles, row_tiles, neuron_tiles);
-                tcfg[4] = param_u32(desc, 288);
-                mx_dense_sel_tile((TILE_M << 8) | TILE_N, desc, tcfg, p_r, pos_r);
-                lin_set_quad(ptrs, shfl_idx_u64(p_r[0], 0), shfl_idx_u64(p_r[1], 0), shfl_idx_u64(p_r[2], 0),
-                    shfl_idx_u64(p_r[3], 0));
-                out_col = shfl_idx(pos_r[0], 0);
-                pcfg[4] = shfl_idx(pos_r[1], 0);
-                pcfg[5] = shfl_idx(pos_r[2], 0);
-            }
-            reg f32x4 total[(TILE_M / (WARPS_M * 16)) * (TILE_N / (WARPS_N * 8))];
-            mx_gemm_k_pipe((TILE_M << 16) | (TILE_N << 8) | (WARPS_M << 4) | WARPS_N, 3, pcfg, ptrs, total);
-            reg u32 scfg[8];
-            lin_set_quad(scfg, rows, out_dim, out_stride, out_col);
-            mx_set_oct(scfg, pcfg[4], pcfg[5], pcfg[2], pcfg[3]);
-            mx_small_store(((TILE_M / (WARPS_M * 16)) << 24) | ((TILE_N / (WARPS_N * 8)) << 20) |
-                ((TILE_M / WARPS_M) << 8) | (TILE_N / WARPS_N), out_bf16, scfg, total);
-            if (whole + grid_x() < total_tiles) {
-                barrier();
-            }
+    ureg u32 row_tiles = (rows + TILE_M - 1) >>
+        ((TILE_M == 128) ? 7 : ((TILE_M == 64) ? 6 : ((TILE_M == 32) ? 5 : 4)));
+    ureg u32 neuron_tiles = (out_dim + TILE_N - 1) >> ((TILE_N == 128) ? 7 : ((TILE_N == 64) ? 6 : 5));
+    ureg u32 grp_cnt = param_u32(desc, 288);
+    ureg u32 group_tiles = row_tiles * neuron_tiles;
+    ureg u32 total_tiles = group_tiles * grp_cnt;
+    ureg u32 gx = grid_x();
+    ureg u32 pcfg[9];
+    lin_set_quad(pcfg, dyn_smem_base(), in_dim >> 7, warp_id() >> ((WARPS_N == 4) ? 2 : 1),
+        warp_id() & (WARPS_N - 1));
+    pcfg[6] = rows;
+    pcfg[7] = out_dim;
+    pcfg[8] = in_dim;
+    for (ureg u32 whole = ctaid_x(); whole < total_tiles; whole += gx) {
+        ureg u64 ptrs[4];
+        ureg u32 pos_u[3];
+        ureg u32 tcfg[5];
+        lin_set_quad(tcfg, whole, group_tiles, row_tiles, neuron_tiles);
+        tcfg[4] = grp_cnt;
+        mx_dense_sel_tile((TILE_M << 8) | TILE_N, desc, tcfg, ptrs, pos_u);
+        pcfg[4] = pos_u[1];
+        pcfg[5] = pos_u[2];
+        reg f32x4 total[(TILE_M / (WARPS_M * 16)) * (TILE_N / (WARPS_N * 8))];
+        mx_gemm_k_pipe((TILE_M << 16) | (TILE_N << 8) | (WARPS_M << 4) | WARPS_N, 3, pcfg, ptrs, total);
+        reg u32 scfg[8];
+        lin_set_quad(scfg, rows, out_dim, out_stride, pos_u[0]);
+        set_mid_quad(scfg, pcfg[4], pcfg[5], pcfg[2], pcfg[3]);
+        mx_small_store(((TILE_M / (WARPS_M * 16)) << 24) | ((TILE_N / (WARPS_N * 8)) << 20) |
+            ((TILE_M / WARPS_M) << 8) | (TILE_N / WARPS_N), out_bf16, scfg, total);
+        if (whole + gx < total_tiles) {
+            barrier();
         }
-    } else {
-        reg u32 dcfg[4];
-        lin_set_quad(dcfg, rows, in_dim, out_dim, out_stride);
-        mx_dense_run_reg((TILE_M << 16) | (TILE_N << 8) | (WARPS_M << 4) | WARPS_N, desc, out_bf16, dcfg);
     }
     preexit();
 }
@@ -487,6 +472,8 @@ instantiate cell_mx_direct_tpl<2, 1, 3, 1, 96> as d41_cell_mx_w2act_c1s3;
         ucfg[15] = 0;
         ucfg[16] = out_dim;
         ucfg[17] = shfl_idx(gm[3], 0);
+        ureg u64 optrs[4];
+        lin_set_quad(optrs, output_bf16, output_rows, mapped_output, route_source_token);
         for (ureg u32 first = start + slot * (32 * WARP_CHUNKS); first < end; first += slots * (32 * WARP_CHUNKS)) {
             ureg u32 count = (end - first < 32 * WARP_CHUNKS) ? (end - first) : (32 * WARP_CHUNKS);
             ucfg[3] = first;
@@ -495,8 +482,6 @@ instantiate cell_mx_direct_tpl<2, 1, 3, 1, 96> as d41_cell_mx_w2act_c1s3;
             reg f32x4 acc[WARP_CHUNKS * 4];
             cell_mx_tile_init((3 << 8) | (WARP_CHUNKS << 4) | 3, ucfg, tcfg, route_source_token, acc);
             cell_mx_k_main((3 << 8) | (WARP_CHUNKS << 4) | 3, ucfg, tcfg, all_ptrs, acc);
-            reg u64 optrs[4];
-            lin_set_quad(optrs, output_bf16, output_rows, mapped_output, route_source_token);
             cell_mx_store_kcfg((3 << 8) | (WARP_CHUNKS << 4) | 3, ucfg, optrs, acc);
             if (first + slots * (32 * WARP_CHUNKS) < end) {
                 barrier();
