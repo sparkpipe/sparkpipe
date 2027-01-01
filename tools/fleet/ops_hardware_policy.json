@@ -11,13 +11,16 @@
     ],
     "nvme_composite_guard_c": 70.0,
     "nvme_wctemp_emergency_stop_c": 83.0,
-    "nvme_cctemp_critical_c": 85.0
+    "nvme_cctemp_critical_c": 85.0,
+    "gb10_hysteresis_recover_c": 88.0
   },
   "clocks_and_resources": {
-    "spark_gpu_clock_cap_mhz": 2200,
+    "spark_gpu_clock_cap_mhz": 2000,
     "static_hugepages_1g_count": 104,
     "disk_utilization_ceiling_pct": 85.0,
-    "grace_arm_cpu_cores": 20
+    "grace_arm_cpu_cores": 20,
+    "dual_slot_weight_flip_max_ms": 1800,
+    "mcp_max_digest_bytes": 960
   },
   "electrical": {
     "dc_spark_breaker_ceiling_kw": 120.0,
@@ -119,7 +122,21 @@
       "0xb",
       "fleet11",
       "fleet_11"
-    ]
+    ],
+    "m5_ultra_partition": {
+      "skl2_metal_only_nodes": [
+        "m5u0",
+        "m5u1"
+      ],
+      "plane_c_formal_only_nodes": [
+        "m5u2",
+        "m5u3",
+        "m5u4",
+        "m5u5",
+        "m5u6",
+        "m5u7"
+      ]
+    }
   },
   "spine_100g_services": {
     "quad5090-1": {
