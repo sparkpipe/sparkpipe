@@ -17,7 +17,7 @@ instantiate moemma_qwen_bf_tpl<1, 16, 64, 128, 1, 2, 1, 4, 128> as moe_bf16_mma_
 instantiate moemma_qwen_bf_tpl<1, 32, 64, 256, 2, 2, 1, 5, 128> as moe_bf16_mma_w1w3_32x64;
 instantiate moemma_qwen_bf_tpl<1, 64, 64, 256, 2, 2, 0, 6, 168> as moe_bf16_mma_w1w3_64x64;
 instantiate moemma_qwen_bf_tpl<0, 16, 64, 128, 1, 3, 1, 4, 112> as moe_bf16_mma_w2_16x64;
-instantiate moemma_qwen_bf_tpl<0, 32, 64, 256, 2, 3, 1, 5, 112> as moe_bf16_mma_w2_32x64;
+instantiate moemma_qwen_bf_tpl<0, 32, 64, 256, 2, 2, 1, 5, 112> as moe_bf16_mma_w2_32x64;
 instantiate moemma_qwen_bf_tpl<0, 64, 128, 256, 2, 2, 0, 6, 168> as moe_bf16_mma_w2_64x128;
 instantiate moemma_gfn_bf_up_tpl<1, 0, 16, 128, 1, 4, 128> as g5n_moe_mma_w1_act_bf16_m16;
 instantiate moemma_gfn_bf_up_tpl<1, 0, 32, 256, 2, 5, 128> as g5n_moe_mma_w1_act_bf16_m32;

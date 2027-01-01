@@ -52,21 +52,16 @@ macro idx_wscore_qmma(USE_SMEM_Q, s_q, q0, qcfg, acc) {
 macro idx_wscore_kstep(USE_SMEM_Q, s_q, q_kslot, hk_cfg, acc) {
     reg u32 lane = hk_cfg.z;
     reg u32 half_ = lane & 1;
-    reg u32 hi2_ = lane & 2;
+    reg u32x4 lc_ = pack_u32x4(0, half_, lane & 2, 1);
     for (ureg u32 st = 0; st < 8; st += 2) {
-        reg u32x4 vk0;
-        reg u32x4 vk1;
-        zero_vec128(vk0);
-        zero_vec128(vk1);
-        if (hk_cfg.y != 0) {
-            vk0 = ldg128_stream(ptr_add(q_kslot[1], (st << 4) + (half_ << 3), 2));
-            vk1 = ldg128_stream(ptr_add(q_kslot[1], ((st + 1) << 4) + (half_ << 3), 2));
-        }
-        reg u32x4 lc_ = pack_u32x4(0, half_, hi2_, 1);
+        reg u32x4 vk0 = ldg128_stream(ptr_add(q_kslot[1], (st << 4) + (half_ << 3), 2));
+        reg u32x4 vk1 = ldg128_stream(ptr_add(q_kslot[1], ((st + 1) << 4) + (half_ << 3), 2));
         reg u32x2 bv0;
         reg u32x2 bv1;
         idx_unpack_bf(vk0, lc_, bv0);
         idx_unpack_bf(vk1, lc_, bv1);
+        bv0 = pack_u32x2(bv0.x & hk_cfg.y, bv0.y & hk_cfg.y);
+        bv1 = pack_u32x2(bv1.x & hk_cfg.y, bv1.y & hk_cfg.y);
         unroll (ht = 0..2) {
             idx_wscore_qmma(USE_SMEM_Q, s_q, q_kslot[0],
                 pack_u32x4(hk_cfg.x + ht, (st << 8) | lane, bv0.x, bv0.y), acc[ht]);
@@ -75,12 +70,19 @@ macro idx_wscore_kstep(USE_SMEM_Q, s_q, q_kslot, hk_cfg, acc) {
         }
     }
 }
-macro idx_wscore_emit(scores, ucfg, written, lh) {
-    reg f32 qks = u32_as_f32(ucfg[11]);
-    reg u32x4 rcfg;
-    skinny_set_cr3(rcfg, ucfg[9], ucfg[10], written);
-    idx_d41_store(scores, rcfg, written < ucfg[8] ? f32_as_u32(lh.x * qks) : 0xFF800000, written + 1 < ucfg[8]
-        ? f32_as_u32(lh.y * qks) : 0xFF800000);
+macro idx_wscore_emit(scores, ucfg, lane, lh) {
+    unroll (sh = 0..3) {
+        lh.x += shfl_xor(lh.x, 4 << sh);
+        lh.y += shfl_xor(lh.y, 4 << sh);
+    }
+    if (lane >> 2 == 0) {
+        reg u32 written = ucfg[6] + ((lane & 3) << 1);
+        reg f32 qks = u32_as_f32(ucfg[11]);
+        reg u32x4 rcfg;
+        skinny_set_cr3(rcfg, ucfg[9], ucfg[10], written);
+        idx_d41_store(scores, rcfg, written < ucfg[8] ? f32_as_u32(lh.x * qks) : 0xFF800000, written + 1 < ucfg[8]
+            ? f32_as_u32(lh.y * qks) : 0xFF800000);
+    }
 }
 macro idx_wscore_tile(HT_MODE, s_q, index_view, uptrs, ucfg) {
     reg u32 lane = lane_id();
@@ -96,12 +98,13 @@ macro idx_wscore_tile(HT_MODE, s_q, index_view, uptrs, ucfg) {
     reg f32x2 lh;
     set_pair(lh, 0.0f, 0.0f);
     reg u64 q_kslot[2];
-    set_pair(q_kslot, uptrs[0], kslot);
+    set_pair(q_kslot, uptrs[0], kok ? kslot : uptrs[0]);
+    reg u32 kmask = kok ? 0xFFFFFFFF : 0;
     for (ureg u32 hb = 0; hb < (HT_MODE & 6); hb += 2) {
         reg f32x4 acc[2];
         clear_fvec(acc[0]);
         clear_fvec(acc[1]);
-        idx_wscore_kstep(HT_MODE & 1, s_q, q_kslot, pack_u32x4(hb, kok, lane, 0), acc);
+        idx_wscore_kstep(HT_MODE & 1, s_q, q_kslot, pack_u32x4(hb, kmask, lane, 0), acc);
         unroll (ht_a = 0..2) {
             reg u32 wi_ = (ucfg[9] * (HT_MODE & 6) + hb + ht_a << 4) + grp;
             reg f32 w0;
@@ -112,13 +115,7 @@ macro idx_wscore_tile(HT_MODE, s_q, index_view, uptrs, ucfg) {
             lh.y = fma(w1, maxf(acc[ht_a][3], 0.0f), fma(w0, maxf(acc[ht_a][1], 0.0f), lh.y));
         }
     }
-    unroll (sh = 0..3) {
-        lh.x += shfl_xor(lh.x, 4 << sh);
-        lh.y += shfl_xor(lh.y, 4 << sh);
-    }
-    if (grp == 0) {
-        idx_wscore_emit(uptrs[2], ucfg, ucfg[6] + ((lane & 3) << 1), lh);
-    }
+    idx_wscore_emit(uptrs[2], ucfg, lane, lh);
 }
 @pdl @concept(attention) template kernel[IDX_BLK256, REGS] glm52_index_score_skip_tpl<HEAD_TILES, ROWS_PER_BLK,
     REGS>(u32* index_query, f32* head_weight, blob[56, 8] index_view, u32* seq_of_row,
@@ -232,43 +229,28 @@ macro idx_unpack_any(IS_FP8, v_in, lane, out_p) {
         idx_unpack_bf(v_in, lc_, out_p);
     }
 }
-macro idx_score_step_one(FP_FAST, q_ks, kok, st_ln, acc) {
-    reg u32 esh_ = (FP_FAST >> 1) == 1 ? 1 : 2;
-    reg u32 off_ = (st_ln.x << 4) + ((FP_FAST >> 1) == 1 ? 0 : ((st_ln.y & 1) << 3));
-    reg u32x4 vk_;
-    zero_vec128(vk_);
-    if constexpr ((FP_FAST & 1) == 1) {
-        vk_ = ldg128_persist(ptr_add(q_ks[0], off_, esh_));
-    } else if (kok) {
-        vk_ = ldg128_persist(ptr_add(q_ks[0], off_, esh_));
-    }
-    reg u32x4 va_ = ldg128_persist(ptr_add(q_ks[1], off_, esh_));
+macro idx_score_mma_one(IS_FP8, q_ks, o_km_ln, acc) {
+    reg u32x4 vk_ = ldg128_persist(ptr_add(q_ks[0], o_km_ln.x, 2 - IS_FP8));
+    reg u32x4 va_ = ldg128_persist(ptr_add(q_ks[1], o_km_ln.x, 2 - IS_FP8));
     reg u32x2 bv_;
-    idx_unpack_any(FP_FAST >> 1, vk_, st_ln.y, bv_);
-    reg u32x4 vb_ = ldg128_persist(ptr_add(q_ks[2], off_, esh_));
+    idx_unpack_any(IS_FP8, vk_, o_km_ln.z, bv_);
+    reg u32x4 vb_ = ldg128_persist(ptr_add(q_ks[2], o_km_ln.x, 2 - IS_FP8));
     reg u32x2 a1_;
     reg u32x2 a2_;
-    idx_unpack_any(FP_FAST >> 1, va_, st_ln.y, a1_);
-    idx_unpack_any(FP_FAST >> 1, vb_, st_ln.y, a2_);
-    mma_acc(pack_u32x4(a1_.x, a2_.x, a1_.y, a2_.y), bv_, acc);
+    idx_unpack_any(IS_FP8, va_, o_km_ln.z, a1_);
+    idx_unpack_any(IS_FP8, vb_, o_km_ln.z, a2_);
+    mma_acc(pack_u32x4(a1_.x, a2_.x, a1_.y, a2_.y), pack_u32x2(bv_.x & o_km_ln.y, bv_.y & o_km_ln.y), acc);
 }
-macro idx_score_pair_fast(IS_FP8, q_ks, st, lane, acc) {
-    unroll (u_ = 0..2) {
-        idx_score_step_one((IS_FP8 << 1) | 1, q_ks, 1, pack_u32x2(st + u_, lane), acc);
-    }
-}
-macro idx_score_htile(IS_FP8, steps_u, q_ks, kok_ln, acc) {
-    ureg u32 all_ok = ballot(kok_ln.x == 0) == 0 ? 1 : 0;
+macro idx_score_htile(IS_FP8, steps_u, q_ks, km_ln, acc) {
+    reg u32 lb_ = IS_FP8 == 1 ? 0 : ((km_ln.y & 1) << 3);
     ureg u32 st_ = 0;
-    if (all_ok) {
-        while (st_ + 1 < steps_u) {
-            idx_score_pair_fast(IS_FP8, q_ks, st_, kok_ln.y, acc);
-            st_ += 2;
-        }
+    while (st_ + 1 < steps_u) {
+        idx_score_mma_one(IS_FP8, q_ks, pack_u32x4((st_ << 4) + lb_, km_ln.x, km_ln.y, 0), acc);
+        idx_score_mma_one(IS_FP8, q_ks, pack_u32x4(((st_ + 1) << 4) + lb_, km_ln.x, km_ln.y, 0), acc);
+        st_ += 2;
     }
-    while (st_ < steps_u) {
-        idx_score_step_one(IS_FP8 << 1, q_ks, kok_ln.x, pack_u32x2(st_, kok_ln.y), acc);
-        st_ += 1;
+    if (st_ < steps_u) {
+        idx_score_mma_one(IS_FP8, q_ks, pack_u32x4((st_ << 4) + lb_, km_ln.x, km_ln.y, 0), acc);
     }
 }
 macro idx_score_eval(FP_RW, kslot, ptrs, ucfg, out_lh) {
@@ -279,13 +261,14 @@ macro idx_score_eval(FP_RW, kslot, ptrs, ucfg, out_lh) {
     reg u32 kok_ = (kslot.x | kslot.y) != 0 ? 1 : 0;
     reg u32 grp = lane_ >> 2;
     reg u64 q_ks[3];
-    q_ks[0] = kslot;
+    q_ks[0] = kok_ ? kslot : ptrs[2];
+    reg u32x2 km_ln = pack_u32x2(kok_ ? 0xFFFFFFFF : 0, lane_);
     for (ureg u32 ht_ = 0; ht_ < htiles_; ht_ += 1) {
         reg f32x4 acc_;
         clear_uvec(1, acc_);
         q_ks[1] = ptr_add(ptrs[2], ((ht_ << 4) + grp) * ucfg[7], FP_RW >> 2 == 1 ? 1 : 2);
         q_ks[2] = ptr_add(q_ks[1], ucfg[7] << 3, FP_RW >> 2 == 1 ? 1 : 2);
-        idx_score_htile(FP_RW >> 2, steps_, q_ks, pack_u32x2(kok_, lane_), acc_);
+        idx_score_htile(FP_RW >> 2, steps_, q_ks, km_ln, acc_);
         idx_score_head_acc(FP_RW & 3, acc_, ptrs[3], ucfg[10] * ucfg[6] + (ht_ << 4) + grp, out_lh);
     }
     unroll (sh = 0..3) {

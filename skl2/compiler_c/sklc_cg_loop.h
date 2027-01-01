@@ -118,12 +118,11 @@ static int32_t op_reuse_slots(sk_copp op, uint32_t s[3])
 
 static int32_t is_zero_gpr_uni_mov(sk_copp m)
 {
-    OpKind kind_ = m->kind;
-    if (m->var_lat || m->pred != ISA_PT)
+    if (m->is_branch || m->is_exit || m->is_bar)
         return 0;
-    if (kind_ == OP_MOV_U || kind_ == OP_MOV_I || is_prol_uni_op(kind_))
-        return 1;
-    return kind_ == OP_UISETP_R || kind_ == OP_UISETP_I;
+    if (m->pipe == PIPE_MMA || m->var_lat || m->rd < SKL2_BAR_COUNT)
+        return 0;
+    return rset_empty(&m->reads) && rset_empty(&m->mem_addr_reads);
 }
 
 static uint32_t perm_lop3_lut(uint32_t lut, int32_t p0, int32_t p1, int32_t p2)
@@ -418,7 +417,7 @@ static void sched_track_issued_reuse(SchedQueueCtx *q, sk_copp op, sk_i32p uni_g
         q->has_ls = 1;
         *uni_gap = 0;
         q->last_wr = op->writes;
-    } else if (q->has_ls && is_zero_gpr_uni_mov(op) && ++(*uni_gap) <= 6) {
+    } else if (q->has_ls && is_zero_gpr_uni_mov(op) && ++(*uni_gap) <= 12) {
         RS_OR(q->last_wr, op->writes);
     }
     else

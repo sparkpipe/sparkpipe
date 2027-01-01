@@ -638,7 +638,7 @@ static void scan_reuse_lookahead(sk_oppp ops, size_t len, size_t i, ReuseLookahe
     uint32_t sc[3];
     memset(rl, 0, sizeof *rl);
     rl->clob = ops[i]->writes;
-    for (size_t j = i + 1u; j < len && j <= i + 12u; ++j) {
+    for (size_t j = i + 1u; j < len && j <= i + 18u; ++j) {
         sk_opp m = ops[j];
         if (m->kind == OP_LABEL || is_reuse_fence_op(m))
             break;

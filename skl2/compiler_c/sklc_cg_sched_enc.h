@@ -504,20 +504,27 @@ static void sched_record_bar_issue(sk_copp op, SchedIssueCtx *ic)
     }
 }
 
-static void sched_record_op_issue(sk_copp op, int32_t op_i32, SchedIssueCtx *ic)
+static void sched_record_ur_issue(sk_copp op, int32_t cur_cycle_, int32_t r_war, SchedIssueCtx *ic)
 {
-    int32_t cur_cycle_ = ic->cur_cycle, mma_war = op->kind == OP_HMMA ? 10 : 18,
-        r_war = op->pipe == PIPE_MMA ? mma_war : 6;
-    sched_record_gpr_issue(op, op_i32, r_war, ic);
     for (uint32_t u = 0u; u < 64u; ++u) {
         if ((op->uwrites & (1ull << u)) != 0u) {
             ic->ss.ready_ur_has[u] = 1;
             ic->ss.ready_ur_cyc[u] = cur_cycle_;
             ic->ss.ready_ur_lat[u] = (int32_t)op->fixed_lat;
+            if (op->fixed_lat > 6u)
+                ic->ss.war_ready_ur[u] = imax(ic->ss.war_ready_ur[u], cur_cycle_ + (int32_t)op->fixed_lat);
         }
         if ((op->ureads & (1ull << u)) != 0u)
             ic->ss.war_ready_ur[u] = imax(ic->ss.war_ready_ur[u], cur_cycle_ + r_war);
     }
+}
+
+static void sched_record_op_issue(sk_copp op, int32_t op_i32, SchedIssueCtx *ic)
+{
+    int32_t cur_cycle_ = ic->cur_cycle, mma_war = op->kind == OP_HMMA ? 10 : 18,
+        r_war = op->pipe == PIPE_MMA ? mma_war : 6;
+    sched_record_gpr_issue(op, op_i32, r_war, ic);
+    sched_record_ur_issue(op, cur_cycle_, r_war, ic);
     int32_t p_war = op->var_lat || !rset_empty(&op->mem_addr_reads);
     for (uint32_t p = 0u; p < SKL2_PRED_LIMIT; ++p) {
         if ((op->pwrites & (1u << p)) != 0u)
