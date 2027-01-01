@@ -2,7 +2,7 @@
 
 #include "sparkpipe/spark_stage_runner_model.h"
 
-#if defined(LING31_FLASH) || defined(LINGSANTE31_FLASH) || defined(LINGSANTE31_FLASH_MXFP4)
+#if defined(LING33_FLASH) || defined(LING31_FLASH) || defined(LINGSANTE31_FLASH) || defined(LINGSANTE31_FLASH_MXFP4)
 #define SPARK_LING3_STAGE_HIDDEN 4096u
 #define SPARK_LING3_STAGE_LAYERS 72u
 #define SPARK_LING3_STAGE_PERIOD 8u

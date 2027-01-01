@@ -480,11 +480,12 @@ macro mesh_warp_poll_hit(tail_p, mbox_p, mb_idx, tag_v, st_io) {
 }
 
 macro mesh_warp_poll_loop(WAIT_ALL, pctx, tail_p, mbox_p, st_io) {
+    reg u32 wp_mb_ = u64_lo(st_io[2]);
     set_trio_at(4, st_io, 0, 0, 0);
     st_io[2] = 0;
     reg u32 wp_sp_ = 0;
     while (1) {
-        mesh_warp_poll_hit(tail_p, mbox_p, (u64_lo(st_io[2])), pctx[3], st_io);
+        mesh_warp_poll_hit(tail_p, mbox_p, wp_mb_, pctx[3], st_io);
         if constexpr (WAIT_ALL != 0) {
             if (ballot(st_io[0]) == 0) {
                 break;

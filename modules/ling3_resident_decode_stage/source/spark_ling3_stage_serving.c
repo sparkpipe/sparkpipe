@@ -36,6 +36,9 @@ L3_SERVE("lingsante-3.1-air-vl-mxfp4", "be6dd27338cd", "lingsante31_air_mxfp4",
 #elif defined(LINGSANTE31_AIR_BF16)
 L3_SERVE("lingsante-3.1-air-vl", "1f398c937d60", "lingsante31_air_bf16",
 	SPARK_WEIGHT_CODEC_BF16, SPARK_WEIGHT_CODEC_BF16)
+#elif defined(LING33_FLASH)
+L3_SERVE("inclusionAI/Ling-3.3-flash", "5c2161c2c80b", "ling33_flash",
+	SPARK_WEIGHT_CODEC_FP8_E4M3, SPARK_WEIGHT_CODEC_FP8_E4M3)
 #elif defined(LING31_FLASH)
 L3_SERVE("inclusionAI/Ling-3.1-flash-1019", "2109a6863fb14361eecc346ef98b3db88b8cdaee", "ling31_flash",
 	SPARK_WEIGHT_CODEC_FP8_E4M3, SPARK_WEIGHT_CODEC_FP8_E4M3)
