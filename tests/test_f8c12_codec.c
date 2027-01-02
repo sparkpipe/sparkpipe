@@ -1,4 +1,5 @@
 #include <assert.h>
+#include <math.h>
 #include <stdint.h>
 #include <stdlib.h>
 #include <string.h>
@@ -212,6 +213,140 @@ static void SparkTestErrorHandling(void)
 	assert(SparkF8c12Decode(buf, written, out, 5u, &decoded) == SPARK_STATUS_PARSE_ERROR);
 }
 
+
+static uint32_t SparkTestLcgNext(uint32_t *state)
+{
+	*state = (*state) * 1664525u + 1013904223u;
+	return *state;
+}
+
+static float SparkTestBf16ToF32(uint16_t h)
+{
+	union {
+		uint32_t u;
+		float f;
+	} v;
+	v.u = ((uint32_t)h) << 16;
+	return v.f;
+}
+
+static uint16_t SparkTestF32ToBf16(float x)
+{
+	union {
+		uint32_t u;
+		float f;
+	} v;
+	v.f = x;
+	if ((v.u & 0x7FFFFFFFu) > 0x7F800000u)
+		return (uint16_t)(((v.u >> 16) | 0x0040u) & 0xFFFFu);
+	return (uint16_t)(((v.u + 0x7FFFu + ((v.u >> 16) & 1u)) >> 16) & 0xFFFFu);
+}
+
+static void SparkTestFlatRoundtrip4099(void)
+{
+	enum { kCount = 4099 };
+	uint32_t rng = 20261227u;
+	uint16_t raw[kCount];
+	uint16_t out[kCount];
+	SparkF8c12Plan plan;
+	uint8_t *enc;
+	uint64_t written = 0u, decoded = 0u;
+	for (uint32_t i = 0u; i < kCount; i++) {
+		if (i % 400u == 0u) {
+			raw[i] = (uint16_t)(SparkTestLcgNext(&rng) >> 16);
+		} else {
+			uint32_t s = (SparkTestLcgNext(&rng) >> 31) & 1u;
+			uint32_t pair = 56u + ((SparkTestLcgNext(&rng) >> 16) & 7u);
+			uint32_t low = (SparkTestLcgNext(&rng) >> 16) & 255u;
+			raw[i] = (uint16_t)((s << 15) | (pair << 8) | low);
+		}
+	}
+	assert(SparkF8c12PlanEncode(raw, kCount, &plan) == SPARK_STATUS_OK);
+	enc = (uint8_t *)malloc((size_t)plan.encoded_bytes);
+	assert(enc != 0);
+	assert(SparkF8c12Encode(raw, kCount, enc, plan.encoded_bytes, &written) == SPARK_STATUS_OK);
+	assert(written == plan.encoded_bytes);
+	assert(SparkF8c12Decode(enc, written, out, kCount, &decoded) == SPARK_STATUS_OK);
+	assert(decoded == kCount);
+	assert(memcmp(raw, out, sizeof(raw)) == 0);
+	free(enc);
+}
+
+static void SparkTestStripedGatherRows(void)
+{
+	enum { kRows = 16, kCols = 257, kPicks = 5 };
+	static const uint32_t kPickIdx[kPicks] = {13u, 0u, 7u, 15u, 2u};
+	uint32_t rng = 20261228u;
+	uint16_t mat[kRows * kCols];
+	uint16_t row_out[kCols];
+	SparkF8c12StripedPlan splan;
+	uint8_t *senc;
+	uint64_t swritten = 0u;
+	for (uint32_t r = 0u; r < kRows; r++) {
+		uint32_t base = 50u + (r % 16u);
+		for (uint32_t c = 0u; c < kCols; c++) {
+			if ((r * kCols + c) % 300u == 0u) {
+				mat[r * kCols + c] = (uint16_t)(SparkTestLcgNext(&rng) >> 16);
+			} else {
+				uint32_t s = (SparkTestLcgNext(&rng) >> 31) & 1u;
+				uint32_t pair = base + ((SparkTestLcgNext(&rng) >> 16) & 7u);
+				uint32_t low = (SparkTestLcgNext(&rng) >> 16) & 255u;
+				mat[r * kCols + c] = (uint16_t)((s << 15) | (pair << 8) | low);
+			}
+		}
+	}
+	assert(SparkF8c12StripedPlanEncode(mat, kRows, kCols, &splan) == SPARK_STATUS_OK);
+	senc = (uint8_t *)malloc((size_t)splan.encoded_bytes);
+	assert(senc != 0);
+	assert(SparkF8c12StripedEncode(mat, kRows, kCols, senc, splan.encoded_bytes, &swritten) == SPARK_STATUS_OK);
+	assert(swritten == splan.encoded_bytes);
+	for (uint32_t p_i = 0u; p_i < kPicks; p_i++) {
+		uint32_t r = kPickIdx[p_i];
+		assert(SparkF8c12StripedDecodeRow(senc, swritten, r, row_out, kCols) == SPARK_STATUS_OK);
+		assert(memcmp(row_out, &mat[r * kCols], kCols * sizeof(uint16_t)) == 0);
+	}
+	free(senc);
+}
+
+static void SparkTestStripedGemvB1(void)
+{
+	enum { kRows = 12, kCols = 128 };
+	uint32_t rng = 20261229u;
+	uint16_t w_mat[kRows * kCols];
+	uint16_t x_vec[kCols];
+	uint16_t row_dec[kCols];
+	SparkF8c12StripedPlan gplan;
+	uint8_t *genc;
+	uint64_t written = 0u;
+	for (uint32_t r = 0u; r < kRows; r++) {
+		for (uint32_t c = 0u; c < kCols; c++) {
+			float v = ((float)(int32_t)((SparkTestLcgNext(&rng) >> 16) % 2001u) - 1000.0f) * 0.0001f;
+			if ((r * kCols + c) % 250u == 0u)
+				v = (r & 1u) ? -4.0f : 4.0f;
+			w_mat[r * kCols + c] = SparkTestF32ToBf16(v);
+		}
+	}
+	for (uint32_t c = 0u; c < kCols; c++) {
+		float v = ((float)(int32_t)((SparkTestLcgNext(&rng) >> 16) % 2001u) - 1000.0f) * 0.001f;
+		x_vec[c] = SparkTestF32ToBf16(v);
+	}
+	assert(SparkF8c12StripedPlanEncode(w_mat, kRows, kCols, &gplan) == SPARK_STATUS_OK);
+	genc = (uint8_t *)malloc((size_t)gplan.encoded_bytes);
+	assert(genc != 0);
+	assert(SparkF8c12StripedEncode(w_mat, kRows, kCols, genc, gplan.encoded_bytes, &written) == SPARK_STATUS_OK);
+	assert(written == gplan.encoded_bytes);
+	for (uint32_t r = 0u; r < kRows; r++) {
+		float ref = 0.0f, got = 0.0f;
+		assert(SparkF8c12StripedDecodeRow(genc, written, r, row_dec, kCols) == SPARK_STATUS_OK);
+		for (uint32_t c = 0u; c < kCols; c++) {
+			ref += SparkTestBf16ToF32(w_mat[r * kCols + c]) * SparkTestBf16ToF32(x_vec[c]);
+			got += SparkTestBf16ToF32(row_dec[c]) * SparkTestBf16ToF32(x_vec[c]);
+		}
+		assert(SparkTestF32ToBf16(got) == SparkTestF32ToBf16(ref));
+	}
+	free(genc);
+}
+
 int main(void)
 {
 	SparkTestBitfieldLayout();
@@ -220,5 +355,8 @@ int main(void)
 	SparkTestRealisticWeightDistribution();
 	SparkTestStripedEmbeddingsAndKvPages();
 	SparkTestErrorHandling();
+	SparkTestFlatRoundtrip4099();
+	SparkTestStripedGatherRows();
+	SparkTestStripedGemvB1();
 	return 0;
 }
