@@ -424,6 +424,7 @@ TEST_NAMES += test_stage_kv_shared_prefix
 TEST_NAMES += test_device_contract test_device_instance test_device_shared_memory
 endif
 TEST_NAMES += test_device_serving_runner test_device_collective_tb5 test_waveb_collectives
+TEST_NAMES += test_metal_all56_stages
 TEST_NAMES += test_skl2_bundle test_skl2_train_bridge test_device_nvrm test_nvrm_cubin test_nvrm_qmd test_nvrm_submit test_nvrm_open_order test_nvrm_register test_nvrm_gpu_front test_nvrm_wait test_nvrm_fault
 
 TEST_BINARIES := $(addprefix build/,$(TEST_NAMES))
@@ -440,7 +441,6 @@ PYTHON_TESTS := \
 	tests/test_dynamic_mcp_fleet_router.py \
 	tests/test_dsv41_tp4_rollout.py tests/test_phase2_quant_sota_harness.py tests/test_phase2_fleet_unpin_prep.py \
 	tests/test_http_server_backlog.py \
-	tests/test_metal_all56_stages.py \
 	tests/test_metal_to_rais_jsonl.py \
 	tests/test_tb5_rdma_wave.py \
 	tests/test_stray_fixture_processes.py \
@@ -2554,6 +2554,9 @@ build/weightd_warm: tools/weightd_warm.c $(DEVICE_NVRM_INPUTS) $(RUNTIME_LIBRARY
 
 build/test_model_api_tools: tests/test_model_api_tools.c $(wildcard node/model_api_*.h) $(RUNTIME_LIBRARY) $(MODEL_COMMON_LIBRARY) $(CORE_LIBRARY) | build
 	$(CC) $(CPPFLAGS) $(CFLAGS) tests/test_model_api_tools.c $(RUNTIME_LIBRARY) $(MODEL_COMMON_LIBRARY) $(CORE_LIBRARY) $(LDFLAGS) $(LDLIBS) -lpthread -lm -o $@
+
+build/test_metal_all56_stages: tests/test_metal_all56_stages.c tools/token_prompts.c src/spark_speculation_lookup_draft.c src/spark_speculation_frame.c src/spark_speculation_tree_frame.c src/spark_sha256.c runtime/named_pack.c runtime/json.c runtime/filesystem.c inference/runner/device_stage_model.c inference/runner/device_ops.c inference/runner/device_layers.c inference/runner/device_indexer.c $(ALL_METAL_DEVICE_OBJECTS) $(DEVICE_HOST_SOURCES) tools/metal_stage_run.c $(wildcard tools/metal_stage_run*.h) | build
+	$(CC) $(CFLAGS) -fsanitize=address,undefined -I. -Iinclude -Isrc -Imodel-families/common/include $(ALL_METAL_DEVICE_INCLUDE_FLAGS) $(filter-out tools/metal_stage_run.c,$(filter %.c %.o,$^)) $(LDLIBS) -lm -ldl -pthread -o $@
 
 build/obj/runtime/model_batch_engine.o: runtime/model_batch_engine.c runtime/model_batch_engine_types.h runtime/model_batch_engine_complete.h runtime/model_batch_engine_setup.h runtime/model_batch_engine_select.h runtime/model_batch_engine_lanes.h runtime/model_batch_engine_draft.h runtime/model_batch_engine_batch.h
 
