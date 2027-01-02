@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 import hashlib
+import json
 from pathlib import Path
 import sys
 import tempfile
@@ -14,8 +15,10 @@ from tools.serving.phase2_quant_sota_harness import (
     FRONTIER_CUDA_BASELINES,
     FRONTIER_MODELS,
     METAL_SOTA_BASELINES,
+    PENDING_OPEN_WEIGHTS,
     build_endpoint,
     evaluate_sota_gate,
+    main as harness_main,
     resolve_live_model_id,
     verify_pack_directory,
 )
@@ -32,15 +35,19 @@ class Phase2QuantSotaHarnessTests(unittest.TestCase):
             "ling-3.3-flash",
             "river-decider-v0",
             "river-1-base",
-            "kimi-3.2-flash",
         }
-        self.assertTrue(expected_frontier.issubset(set(FRONTIER_MODELS)))
+        self.assertEqual(set(FRONTIER_MODELS), expected_frontier)
         for model in expected_frontier:
             self.assertEqual(set(FRONTIER_CUDA_BASELINES[model]), all_tiers)
             self.assertEqual(set(METAL_SOTA_BASELINES[model]), all_tiers)
+            self.assertTrue(FRONTIER_MODELS[model]["open_weights_available"])
         self.assertTrue(FRONTIER_MODELS["river-1-base"]["no_distill_centaur"])
         self.assertFalse(FRONTIER_MODELS["river-decider-v0"]["no_distill_centaur"])
-        self.assertFalse(FRONTIER_MODELS["kimi-3.2-flash"]["open_weights_available"])
+        self.assertIn("kimi-3.2-flash", PENDING_OPEN_WEIGHTS)
+        self.assertNotIn("kimi-3.2-flash", FRONTIER_MODELS)
+        self.assertFalse(PENDING_OPEN_WEIGHTS["kimi-3.2-flash"]["open_weights_available"])
+        self.assertIsNone(PENDING_OPEN_WEIGHTS["kimi-3.2-flash"]["cuda"])
+        self.assertIsNone(PENDING_OPEN_WEIGHTS["kimi-3.2-flash"]["metal"])
         ep = build_endpoint("127.0.0.1", 8933, "/v1/models")
         self.assertTrue(ep.endswith(":8933/v1/models"))
         self.assertEqual(resolve_live_model_id("glm-5.4", "NVFP4"), "glm-5.4")
@@ -60,6 +67,41 @@ class Phase2QuantSotaHarnessTests(unittest.TestCase):
         metal_rec = evaluate_sota_gate("river-decider-v0", "NVFP4", "m5u0:8933", 55.5, True, backend="metal")
         self.assertTrue(metal_rec.passes_plus10_gate)
         self.assertGreaterEqual(metal_rec.delta_pct, 10.0)
+        metal_fp8_rec = evaluate_sota_gate("river-decider-v0", "FP8", "m5u0:8933", 30.87, True, backend="metal")
+        self.assertTrue(metal_fp8_rec.passes_plus10_gate)
+
+    def test_unknown_model_and_pending_weights_fail_closed(self) -> None:
+        with self.assertRaises(ValueError):
+            evaluate_sota_gate("kimi-3.2-flash", "NVFP4", "local:8933", 150.0, True)
+        with self.assertRaises(ValueError):
+            evaluate_sota_gate("nonexistent-model", "FP8", "local:8933", 100.0, True)
+        with self.assertRaises(ValueError):
+            evaluate_sota_gate("glm-5.4", "INT2", "local:8933", 100.0, True)
+        old_argv = sys.argv
+        try:
+            sys.argv = ["phase2_quant_sota_harness.py", "--models", "nonexistent-model"]
+            with self.assertRaises(SystemExit) as cm:
+                harness_main()
+            self.assertNotEqual(cm.exception.code, 0)
+        finally:
+            sys.argv = old_argv
+
+    def test_river_decider_v0_tp_contract_matches_c11(self) -> None:
+        contract = json.loads((ROOT / "model_contracts/river_decider_v0_authoritative.json").read_text())
+        binding = contract["driver_binding"]
+        self.assertEqual(binding["c11_symbol"], "SparkRiver27bDeviceStageModelAt")
+        self.assertEqual(binding["supported_tp_degrees"], [1, 2, 4, 8])
+        src = (ROOT / "model-families/qwen38/device/qwen38_device_stage.c").read_text()
+        self.assertIn("QD_27B_MODEL(SparkRiver27bDeviceStageModelAt, river27b, \"sparkpipe_river_decider_v0_device\", \"river-decider-v0\")", src)
+        self.assertIn("SDS_DEFINE_TP1_ALIAS(SparkRiver27bDeviceStageModel, SparkRiver27bDeviceStageModelAt)", src)
+        self.assertIn("QD_DENSE_VARIANT((tag_s), 1u,", src)
+        self.assertIn("QD_DENSE_VARIANT((tag_s), 2u,", src)
+        self.assertIn("QD_DENSE_VARIANT((tag_s), 4u,", src)
+        self.assertIn("QD_DENSE_VARIANT((tag_s), 8u,", src)
+        hdr = (ROOT / "tools/metal_stage_run_session.h").read_text()
+        idx_qwen = hdr.index("SparkQwen38_27bDeviceStageModelAt")
+        idx_river = hdr.index("SparkRiver27bDeviceStageModelAt")
+        self.assertGreater(idx_river, idx_qwen)
 
     def test_verify_pack_directory_sha256_and_part_exclusion(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:

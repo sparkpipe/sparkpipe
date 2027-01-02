@@ -1,6 +1,6 @@
 {
   "schema": "sparkpipe.frontier_sota_baselines.v2",
-  "updated_utc": "2027-01-02T01:58:00Z",
+  "updated_utc": "2027-01-02T03:54:00Z",
   "owner_role": "intel",
   "phase2_default_models": [
     "glm-5.4",
@@ -281,7 +281,7 @@
       "license": "Apache-2.0",
       "no_distill_centaur": false,
       "open_weights_available": true,
-      "staging_status": "C11_DRIVER_READY_STAGE_27GB_FP8_TO_QUAD5090_1",
+      "staging_status": "RAW_11_SHARDS_STAGED_51GIB_C11_DRIVER_READY",
       "architecture": "Qwen3.8-27B GatedDeltaNet 3:1 hybrid dense 64L H=5120 single-token option classifier",
       "context_tokens": 262144,
       "kv_policy": "soft_last_fleet_affinity",
@@ -336,12 +336,12 @@
           "engine": "MLX / omlx Q4 1x M5 Ultra (50 tok/s decode, 1800 tok/s prefill @ 8K)"
         },
         "FP8": {
-          "b1_tok_s": 32.0,
-          "b8_tok_s": 122.0,
+          "b1_tok_s": 26.0,
+          "b8_tok_s": 102.0,
           "ttft_4k_ms": 68.0,
-          "tpot_b1_ms": 31.25,
+          "tpot_b1_ms": 38.46,
           "rais": 65.0,
-          "engine": "MLX / llama.cpp Q8_0 1x M5 Ultra"
+          "engine": "MLX Q8_0 1x M5 Ultra (SparkPipe Metal PR #3285 measured 30.66-30.87 tok/s decode, 1423.51 tok/s prefill_1024)"
         },
         "L12p1": {
           "b1_tok_s": 35.0,
@@ -368,7 +368,11 @@
       "license": "River-1 Permissive Model License (downstream 'River' naming clause -> no_distill_centaur=true)",
       "no_distill_centaur": true,
       "open_weights_available": true,
-      "staging_status": "MANIFEST_READY_STAGE_VIA_CEPH_DS4WARM_5P47TIB_NET_FREE",
+      "staging_status": "C11_DRIVER_READY_STAGE_2TB_COMPACT_FIRST_THEN_5TB_FULL_VIA_FLEET0",
+      "pack_variants": {
+        "compact_2tb": "NVFP4_MXFP8_TP16_2TB",
+        "full_5tb": "BF16_TP32_5TB"
+      },
       "architecture": "River1ForCausalLM (62L: 46 local 2048-SWA GQA + 16 global dc=512 Projected-MLA NoPE+SSMax+XSA, 2.66T neural + 234.98B L1/L30 Engram, 52.8B active, 1536E top-16 8192->4096 Latent MoE, 4-stream DS-mHC, BOS=128000)",
       "context_tokens": 1048576,
       "kv_policy": "global_compact_mla",
@@ -447,7 +451,9 @@
           "engine": "Out-of-core paged BF16 8x M5 Ultra"
         }
       }
-    },
+    }
+  },
+  "pending_open_weights": {
     "kimi-3.2-flash": {
       "upstream_repo": "moonshotai/Kimi-K3.2-Flash",
       "release_date": "2026-12-22",
@@ -467,74 +473,8 @@
         "L12p1": "/srv/models/kimi_k32_flash.l12p1.tp16",
         "BF16": "/srv/models/kimi_k32_flash.bf16.tp16"
       },
-      "cuda": {
-        "NVFP4": {
-          "b1_tok_s": 118.0,
-          "b8_tok_s": 650.0,
-          "ttft_4k_ms": 92.0,
-          "tpot_b1_ms": 8.47,
-          "rais": 74.0,
-          "engine": "Projected SGLang / vLLM NVFP4 TP8 (anchored on K3.1-Pro -> Flash scaling; update at HF weight drop)"
-        },
-        "FP8": {
-          "b1_tok_s": 86.0,
-          "b8_tok_s": 495.0,
-          "ttft_4k_ms": 120.0,
-          "tpot_b1_ms": 11.63,
-          "rais": 71.5,
-          "engine": "Projected SGLang / vLLM FP8 TP16"
-        },
-        "L12p1": {
-          "b1_tok_s": 96.0,
-          "b8_tok_s": 550.0,
-          "ttft_4k_ms": 106.0,
-          "tpot_b1_ms": 10.42,
-          "rais": 73.0,
-          "engine": "Projected CUDA F8C12 lossless TP16"
-        },
-        "BF16": {
-          "b1_tok_s": 44.0,
-          "b8_tok_s": 260.0,
-          "ttft_4k_ms": 230.0,
-          "tpot_b1_ms": 22.73,
-          "rais": 66.0,
-          "engine": "Projected vLLM BF16 TP16"
-        }
-      },
-      "metal": {
-        "NVFP4": {
-          "b1_tok_s": 55.0,
-          "b8_tok_s": 205.0,
-          "ttft_4k_ms": 180.0,
-          "tpot_b1_ms": 18.18,
-          "rais": 68.5,
-          "engine": "Projected MLX 4-bit 2x-4x M5 Ultra"
-        },
-        "FP8": {
-          "b1_tok_s": 37.0,
-          "b8_tok_s": 140.0,
-          "ttft_4k_ms": 265.0,
-          "tpot_b1_ms": 27.03,
-          "rais": 65.5,
-          "engine": "Projected MLX / llama.cpp Q8_0 4x M5 Ultra"
-        },
-        "L12p1": {
-          "b1_tok_s": 41.0,
-          "b8_tok_s": 155.0,
-          "ttft_4k_ms": 240.0,
-          "tpot_b1_ms": 24.39,
-          "rais": 67.0,
-          "engine": "Projected MLX Metal 12-bit 4x M5 Ultra"
-        },
-        "BF16": {
-          "b1_tok_s": 20.0,
-          "b8_tok_s": 76.0,
-          "ttft_4k_ms": 470.0,
-          "tpot_b1_ms": 50.0,
-          "rais": 61.0,
-          "engine": "Projected MLX BF16 8x M5 Ultra"
-        }
-      }
+      "cuda": null,
+      "metal": null
     }
   },
   "additional_staged_candidates": [
