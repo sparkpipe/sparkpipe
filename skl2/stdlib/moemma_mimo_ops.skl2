@@ -354,9 +354,9 @@ macro moemma_mimo_kstep(CFG, all_p, crd, acc0, acc1) {
         << 6 | (CFG >> 24 & 15), sc13, kc, acc0, acc1);
 }
 macro moemma_mimo_kloop(CFG, all_p, crd, acc0, acc1) {
-    reg u32 stb = ((CFG >> 24 & 15) << 4) * 256 + 8192;
-    reg u32 save0 = crd[0];
-    reg u32 save1 = crd[1];
+    ureg u32 stb = ((CFG >> 24 & 15) << 4) * 256 + 8192;
+    ureg u32 save0 = shfl_idx(crd[0], 0);
+    ureg u32 save1 = shfl_idx(crd[1], 0);
     reg u32x8 ic;
     lin_set_quad(ic, 0, crd[14], crd[15], crd[11]);
     ic[4] = crd[12];
@@ -364,8 +364,8 @@ macro moemma_mimo_kloop(CFG, all_p, crd, acc0, acc1) {
     if (crd[17] > 0) {
         moemma_mimo_issue_k((CFG >> 6 & 15) << 8 | (CFG >> 24 & 15) << 4, all_p, ic);
     }
-    reg u32 sp_off = stb;
-    reg u32 sc_off = 0;
+    ureg u32 sp_off = stb;
+    ureg u32 sc_off = 0;
     ureg u32 kt = 0;
     while (kt + 1 < crd[17]) {
         ic.x = sp_off;

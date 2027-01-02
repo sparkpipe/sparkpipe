@@ -87,11 +87,18 @@ macro moemma_fp_wide_ks(CFG, off_w, acc) {
     unroll (i_ = 0..CFG >> 4 & 15) {
         a_reg_[i_] = ldsm_x4(off_w.x + (off_w.y + (i_ << 12) ^ off_w.w << 5));
     }
-    reg f32 dmy_[1];
-    dmy_[0] = 1.0f;
-    reg u32 w01_[2 * (CFG & 15) + 1];
-    moemma_fp_lds_pair(CFG & 15, off_w.z, off_w[4], w01_);
-    moemma_fp_b_mma(CFG, w01_, dmy_, a_reg_, acc);
+    unroll (blk_ = 0..(CFG & 15) / 4) {
+        reg u32 w01_[9];
+        moemma_fp_lds_pair(4, off_w.z + (blk_ << 12), off_w[4], w01_);
+        unroll (j_ = 0..4) {
+            reg u32x2 bf_;
+            deq_bf16(w01_[8] == 0 ? prmt_i(w01_[j_], w01_[4 + j_], 0x5410) : prmt_i(w01_[j_], w01_[4 + j_], 0x7632),
+                bf_);
+            unroll (i_ = 0..CFG >> 4 & 15) {
+                mma_acc(a_reg_[i_], bf_, acc[i_ * (CFG & 15) + blk_ * 4 + j_]);
+            }
+        }
+    }
 }
 macro moemma_fp_single_mma(CFG, crd, acc) {
     reg u32 ar0_ = crd.y + (crd.w & 15);
