@@ -378,7 +378,7 @@ TOOL_NAMES := sparkpipe_module_publish sparkpipe_model_compile sparkpipe_driver_
 
 TOOL_BINARIES := $(addprefix build/,$(TOOL_NAMES))
 
-TEST_NAMES := test_status test_score_dump_keys test_launch test_arena test_model_serving_adapter test_model_resident_deployment test_model_resident_ipc test_model_resident_deadline test_model_resident_adapter_budget test_model_resident_session test_model_pipeline_client test_model_batch_engine_mock test_model_batch_engine_mock_debug test_model_pipeline_client_mock test_tp_device_collective_mock test_upload_ordering test_tp_mesh_pipeline_boundaries test_tp_chain_graph test_pass_plan test_tp_allreduce_fuzz test_steploop_admission test_model_api_text test_system_loopback test_child_guard test_tokenizer_sidecar test_pipeline_runtime test_serving_fault_fuzz test_kv_lane_fuzz test_kv_shared_index test_kv_page_cache_lru test_model_resident_end_to_end test_model_resident_reconnect test_json test_quant_arm test_hidden_transport test_hidden_transport_rdma test_hidden_transport_rdma_control test_draft_bridge test_draft_server test_tap_stream_reader test_row_layout_round_span test_fabric_topology test_release test_serving_cache_admission test_kda_reference test_gdn_reference test_numerical_metrics test_kv_cache test_kv_state_retention test_kv_snapshot test_huge_pages test_kv_page_layout test_k3_kv_cache test_k3_llm_defines test_k3_run_equivalence test_k3_attach_contract test_k3_pool_sizing test_k3_pack_bind test_k3_serving_adapter test_kv_model_table test_gemm_tile_k_fallback test_serial_tp_replay test_rope_plan test_glm52_stagepack test_tokenizer test_model_description test_stage_module_claims test_weightd test_weightd_lease test_weightd_pool_bytes test_weightd_working_set test_weightd_held_pack test_draftd_engine test_weightd_lease_sets test_weightd_dense_manifest test_weightd_churn test_weightd_expert_stress test_glm5_next_index_cp_math test_weightd_worker test_weightd_direct \
+TEST_NAMES := test_status test_score_dump_keys test_launch test_arena test_model_serving_adapter test_model_resident_deployment test_model_resident_ipc test_model_resident_deadline test_model_resident_adapter_budget test_model_resident_session test_model_pipeline_client test_model_batch_engine_mock test_model_batch_engine_mock_debug test_model_pipeline_client_mock test_tp_device_collective_mock test_upload_ordering test_tp_mesh_pipeline_boundaries test_tp_chain_graph test_pass_plan test_tp_allreduce_fuzz test_steploop_admission test_model_api_text test_system_loopback test_child_guard test_tokenizer_sidecar test_pipeline_runtime test_serving_fault_fuzz test_kv_lane_fuzz test_kv_shared_index test_kv_page_cache_lru test_model_resident_end_to_end test_model_resident_reconnect test_json test_quant_arm test_hidden_transport test_hidden_transport_rdma test_hidden_transport_rdma_control test_draft_bridge test_draft_server test_tap_stream_reader test_row_layout_round_span test_fabric_topology test_release test_serving_cache_admission test_kda_reference test_gdn_reference test_numerical_metrics test_kv_cache test_kv_state_retention test_kv_snapshot test_huge_pages test_kv_page_layout test_k3_kv_cache test_k3_llm_defines test_k3_run_equivalence test_k3_attach_contract test_k3_pool_sizing test_k3_pack_bind test_k3_serving_adapter test_kv_model_table test_gemm_tile_k_fallback test_serial_tp_replay test_rope_plan test_glm52_stagepack test_tokenizer test_model_description test_stage_module_claims test_weightd test_weightd_lease test_weightd_pool_bytes test_weightd_working_set test_weightd_held_pack test_draftd_engine test_weightd_lease_sets test_weightd_dense_manifest test_weightd_churn test_weightd_expert_stress test_glm5_next_index_cp_math test_weightd_worker test_weightd_direct test_metal_suite \
     test_cuda_arg_validation \
     test_weightd_fd_frames \
     test_weightd_attach \
@@ -477,9 +477,6 @@ PYTHON_TESTS := \
 	tests/test_launch_path.py \
 	tests/test_gpu_api.py \
 	tests/test_upload_ordering_sites.py \
-	tests/test_device_contract_metal.py \
-	tests/test_metal_kernels.py \
-	tests/test_metal_bf16_convert.py \
 	tests/test_dry_law.py \
 	tests/test_no_symlinks.py \
 	tests/test_name_lengths.py \
@@ -1436,8 +1433,12 @@ DEVICE_OPS_SOURCES := inference/runner/device_ops.c inference/runner/device_inde
 DEVICE_OPS_HEADERS := inference/runner/device_ops.h inference/runner/device_indexer.h inference/kernels/metal/kernel_params.h
 
 .PHONY: test-metal-kernels
-test-metal-kernels: build/test_metal_kernels
-	python3 tests/test_metal_kernels.py
+build/test_device_ops_it03: tests/test_device_ops_it03.c inference/runner/device_ops.c inference/runner/device_indexer.c src/spark_status.c | build
+	$(CC) $(CPPFLAGS) $(CFLAGS) -fsanitize=address,undefined -D_GNU_SOURCE -I. -Iinclude -Isrc $^ -ldl -lm -pthread -o $@
+build/test_metal_suite: tests/test_metal_suite.c build/test_device_ops_it03 | build
+	$(CC) $(CPPFLAGS) $(CFLAGS) tests/test_metal_suite.c -o $@
+test-metal-kernels: build/test_metal_suite build/test_metal_bf16_convert build/test_device_contract_metal build/test_metal_kernels
+	./build/test_metal_suite
 
 $(DEVICE_RUNTIME_DIR)/NormSkl2.skl2bin: build/skl2c skl2/stdlib/concepts.skl2 skl2/kernels/head.skl2 skl2/kernels/hyperconn.skl2 skl2/kernels/norm_rope.skl2 | $(DEVICE_RUNTIME_DIR)
 	build/skl2c --arch metal4.0 --primitive std.norm_rope@latest --emit-bundle $@ $(filter skl2/%.skl2,$^)
