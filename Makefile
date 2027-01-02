@@ -426,12 +426,13 @@ endif
 TEST_NAMES += test_device_serving_runner test_device_collective_tb5 test_waveb_collectives
 TEST_NAMES += test_skl2_bundle test_skl2_train_bridge test_device_nvrm test_nvrm_cubin test_nvrm_qmd test_nvrm_submit test_nvrm_open_order test_nvrm_register test_nvrm_gpu_front test_nvrm_wait test_nvrm_fault
 
+MCT := test_hidden_transport_rdma_source test_tp_reduce_host test_kv_snapshot_law test_kv_binding_async_source test_grouped_moe_source_contracts test_k3_kv_geometry
+TEST_NAMES += $(MCT) test_reg04_program_64k_bank
 TEST_BINARIES := $(addprefix build/,$(TEST_NAMES))
 SHELL_TESTS := \
 	tests/fuzz_system_loopback.sh \
 	tests/test_deploy_restart_scope.sh
 PYTHON_TESTS := \
-	tests/test_reg04_program_64k_bank.py \
 	tests/test_skl2_six_pillars_gate.py \
 	tests/test_skl2_order_reductions_cpu.py \
 	tests/test_tool_mediator_pillars.py tests/test_shadow_manager_tp4_t13.py \
@@ -446,8 +447,6 @@ PYTHON_TESTS := \
 	tests/test_stray_fixture_processes.py \
 	tests/test_fixture_reaping.py \
 	tests/test_child_guard_inherited_signals.py \
-	tests/test_kv_binding_async_source.py \
-	tests/test_kv_snapshot_law.py \
 	tests/test_metal_stage_run_inputs.py \
 	tests/test_weightd_supervised.py \
 	tests/test_weightd_supervision.py \
@@ -514,13 +513,10 @@ PYTHON_TESTS := \
 	tests/test_nemotron_sigma_skl2_cpu.py tests/test_hy4_flash_pack.py tests/test_beam_pack.py tests/test_keye_vl_pack.py tests/test_lingsante_dropins_pack.py \
 	tests/test_sparkpipe_fsck_health_automount.py \
 	tests/test_gemm_k_alignment.py \
-	tests/test_grouped_moe_source_contracts.py \
-	tests/test_hidden_transport_rdma_source.py \
 	tests/test_k3_driver_contracts.py \
 	tests/test_k3_device_combine.py \
 	tests/test_k3_stage_ordering.py \
 	tests/test_k3_head_rank_host.py \
-	tests/test_k3_kv_geometry.py \
 	tests/test_k3_layer_host.py \
 	tests/test_k3_quant_recipe.py \
 	tests/test_k3_slice_host.py \
@@ -529,7 +525,6 @@ PYTHON_TESTS := \
 	tests/test_kda_bf16_state.py \
 	tests/test_kda_decay.py \
 	tests/test_kda_host.py \
-	tests/test_tp_reduce_host.py \
 	tests/test_hc_post_host.py \
 	tests/test_bf16_rms_host.py \
 	tests/test_bf16_conv_host.py \
@@ -2532,6 +2527,10 @@ tree_summary:
 
 clean:
 	rm -rf build
+$(MCT:%=build/%): build/%: tests/%.c | build
+	$(CC) $(CFLAGS) $(CORE_INCLUDE_FLAGS) -Itests/host_c $< -lm -o $@
+build/test_reg04_program_64k_bank: tests/test_reg04_program_64k_bank.c runtime/device/program.c | build
+	$(CC) $(CFLAGS) $(CORE_INCLUDE_FLAGS) $^ -o $@
 
 -include $(ALL_HOST_OBJECTS:.o=.d) $(TEST_SUPPORT_OBJECT:.o=.d) \
     $(TEST_MODULE_DEPENDENCIES) $(STAGE_RUNNER_OBJECT:.o=.d) \
