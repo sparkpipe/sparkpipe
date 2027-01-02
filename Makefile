@@ -375,7 +375,7 @@ STAGE_RUNNER_BINARIES := $(FLEET_TP_SERVING_ADAPTERS) $(RTX5090_TP1_SERVING_ADAP
 	build/libqwen38_27b_tp1_serving_adapter.$(SHARED_LIBRARY_EXT) build/libqwen38_27b_bf16_tp1_serving_adapter.$(SHARED_LIBRARY_EXT) \
 	build/libdsv41_flash_tp4_serving_adapter.$(SHARED_LIBRARY_EXT) build/libdsv41_flash_rows16_serving_adapter.$(SHARED_LIBRARY_EXT)
 
-TOOL_NAMES := sparkpipe_module_publish sparkpipe_model_compile sparkpipe_driver_inspect sparkpipe_model_residentd sparkpipe_model_batch sparkpipe_model_api sparkpipe_tokenize_prompt sparkpipe_nfc sparkpipe_split sparkpipe_release_manager sparkpipe_registrar sparkpipe_weightd sparkpipe_weightsd sparkpipe_mesh_status sparkpipe_draftd sparkpipe_cli sparkpipe_telemetryd sparkpipe_pack sparkpipe_audit
+TOOL_NAMES := sparkpipe_module_publish sparkpipe_model_compile sparkpipe_driver_inspect sparkpipe_model_residentd sparkpipe_model_batch sparkpipe_model_api sparkpipe_tokenize_prompt sparkpipe_nfc sparkpipe_split sparkpipe_release_manager sparkpipe_registrar sparkpipe_weightd sparkpipe_weightsd sparkpipe_mesh_status sparkpipe_draftd sparkpipe_cli sparkpipe_telemetryd sparkpipe_pack sparkpipe_audit sparkpipe_sota_harness
 
 TOOL_BINARIES := $(addprefix build/,$(TOOL_NAMES))
 
@@ -395,6 +395,7 @@ TEST_NAMES := test_status test_score_dump_keys test_launch test_arena test_model
     test_weight_stream_links \
     test_module_library \
     test_speculation_lookup_draft \
+    test_phase2_quant_sota_harness \
     test_wave10a_surgical \
     test_wave10d_rw01_06_11 \
     test_weightd_pacer \
@@ -436,7 +437,7 @@ PYTHON_TESTS := \
 	tests/test_invariant_link_audit.py \
 	tests/test_dsv41_mediator_mcp.py \
 	tests/test_dynamic_mcp_fleet_router.py \
-	tests/test_dsv41_tp4_rollout.py tests/test_phase2_quant_sota_harness.py tests/test_phase2_fleet_unpin_prep.py \
+	tests/test_dsv41_tp4_rollout.py tests/test_phase2_fleet_unpin_prep.py \
 	tests/test_http_server_backlog.py \
 	tests/test_metal_all56_stages.py \
 	tests/test_metal_to_rais_jsonl.py \
@@ -859,6 +860,12 @@ build/sparkpipe_pack: tools/sparkpipe_pack.c $(wildcard tools/sparkpipe_pack*.h)
 
 build/sparkpipe_audit: tools/sparkpipe_audit.c $(wildcard tools/sparkpipe_audit_*.h) | build
 	$(CC) $(CFLAGS) tools/sparkpipe_audit.c -o $@
+
+build/sparkpipe_sota_harness: tools/sparkpipe_sota_harness.c tools/sparkpipe_sota_harness.h tools/sparkpipe_cli_http.h $(RUNTIME_LIBRARY) $(CORE_LIBRARY) | build
+	$(CC) $(CORE_INCLUDE_FLAGS) $(CFLAGS) tools/sparkpipe_sota_harness.c $(RUNTIME_LIBRARY) $(CORE_LIBRARY) $(LDFLAGS) $(LDLIBS) -lm -o $@
+
+build/test_phase2_quant_sota_harness: tests/test_phase2_quant_sota_harness.c tools/sparkpipe_sota_harness.h tools/sparkpipe_cli_http.h $(RUNTIME_LIBRARY) $(CORE_LIBRARY) | build
+	$(CC) $(CORE_INCLUDE_FLAGS) $(CFLAGS) tests/test_phase2_quant_sota_harness.c $(RUNTIME_LIBRARY) $(CORE_LIBRARY) $(LDFLAGS) $(LDLIBS) -lm -o $@
 
 build/sparkpipe_cli: tools/sparkpipe_cli.c tools/sparkpipe_cli_http.h src/spark_sha256.c include/sparkpipe/spark_sha256.h | build
 	$(CC) $(CFLAGS) -Iinclude tools/sparkpipe_cli.c src/spark_sha256.c -pthread -o $@
