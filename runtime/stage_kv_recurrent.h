@@ -685,7 +685,7 @@ static SparkStatus KvSelectReadyRestores(SparkStageKvBinding *b, const uint32_t 
 	return SPARK_STATUS_OK;
 }
 
-static SparkStatus KvRecRestoreImpl(SparkStageKvBinding *b, const uint32_t *resident_slots,
+SparkStatus SparkStageKvBindingRecurrentRestore(SparkStageKvBinding *b, const uint32_t *resident_slots,
 	uint32_t lane_count, SparkDeviceQueue *queue)
 {
 	if ( !b || !resident_slots || !b->mutex_initialized )
@@ -713,7 +713,7 @@ static SparkStatus KvRecRestoreImpl(SparkStageKvBinding *b, const uint32_t *resi
 	SPARK_RETURN(st);
 }
 
-static uint32_t KvResetIsNewImpl(SparkStageKvBinding *binding, uint64_t generation)
+uint32_t SparkStageKvBindingResetIsNew(SparkStageKvBinding *binding, uint64_t generation)
 {
 	uint64_t held = 0u;
 	if ( !binding || !binding->mutex_initialized )
@@ -724,7 +724,7 @@ static uint32_t KvResetIsNewImpl(SparkStageKvBinding *binding, uint64_t generati
 	return fresh;
 }
 
-static void KvTakeRecCountersImpl(SparkStageKvBinding *binding, SparkStageKvRecurrentCounters *counters)
+void SparkStageKvBindingTakeRecurrentCounters(SparkStageKvBinding *binding, SparkStageKvRecurrentCounters *counters)
 {
 	if ( !counters )
 		return;

@@ -42,6 +42,7 @@ ARCH_TUNE_FLAGS ?=
 endif
 CFLAGS += $(ARCH_TUNE_FLAGS)
 ifeq ($(UNAME_S),Darwin)
+CFLAGS += -D_DARWIN_C_SOURCE -Wno-deprecated-declarations
 SHARED_LIBRARY_FLAGS ?= -dynamiclib
 SHARED_LIBRARY_EXT ?= dylib
 else
@@ -1136,8 +1137,13 @@ build/sparkpipe_split: tools/sparkpipe_split.c $(COMMON_LIBRARY) | build
 build/sparkpipe_release_manager: deployment/tools/sparkpipe_release_manager.c $(COMMON_LIBRARY) | build
 	$(CC) $(CPPFLAGS) $(CFLAGS) $< $(COMMON_LIBRARY) $(LDFLAGS) $(LDLIBS) -o $@
 
+ifeq ($(UNAME_S),Darwin)
+build/sparkpipe_model_residentd: node/model_residentd.c $(wildcard node/model_residentd_*.h) node/weightd_spawn.c node/weightd_spawn.h runtime/model_resident_socket.h $(RUNTIME_LIBRARY) $(MODEL_COMMON_LIBRARY) $(CORE_LIBRARY) $(DEVICE_METAL_LIBRARY) | build
+	$(CC) $(MODEL_COMMON_INCLUDE_FLAGS) $(CFLAGS) node/model_residentd.c node/weightd_spawn.c $(RUNTIME_LIBRARY) $(MODEL_COMMON_LIBRARY) $(CORE_LIBRARY) $(LDFLAGS) $(LDLIBS) -L$(DEVICE_RUNTIME_DIR) -lsparkpipe_device_metal $(DEVICE_RPATH_FLAGS) -o $@
+else
 build/sparkpipe_model_residentd: node/model_residentd.c $(wildcard node/model_residentd_*.h) node/weightd_spawn.c node/weightd_spawn.h runtime/model_resident_socket.h $(RUNTIME_LIBRARY) $(MODEL_COMMON_LIBRARY) $(CORE_LIBRARY) $(DEVICE_NVRM_LIBRARY) | build
 	$(CC) $(MODEL_COMMON_INCLUDE_FLAGS) $(NVRM_COMPILE_FLAGS) $(CFLAGS) node/model_residentd.c node/weightd_spawn.c $(RUNTIME_LIBRARY) $(MODEL_COMMON_LIBRARY) $(CORE_LIBRARY) $(LDFLAGS) $(LDLIBS) $(NVRM_DEVICE_LINK) -o $@
+endif
 
 build/test_sparkpipe_model_residentd: node/model_residentd.c $(wildcard node/model_residentd_*.h) node/weightd_spawn.c node/weightd_spawn.h runtime/model_resident_socket.h $(DEVICE_CUDA_STUB_TEST_SOURCES) $(SPARKPIPE_TEST_CUDA_STUB_SOURCE) $(RUNTIME_LIBRARY) $(MODEL_COMMON_LIBRARY) $(CORE_LIBRARY) | build
 	$(CC) $(MODEL_COMMON_INCLUDE_FLAGS) $(CUDA_STUB_INCLUDE_FLAGS) $(CFLAGS) node/model_residentd.c node/weightd_spawn.c $(DEVICE_CUDA_STUB_TEST_SOURCES) $(SPARKPIPE_TEST_CUDA_STUB_SOURCE) $(RUNTIME_LIBRARY) $(MODEL_COMMON_LIBRARY) $(CORE_LIBRARY) $(LDFLAGS) $(LDLIBS) -o $@
@@ -1153,7 +1159,7 @@ build/sparkpipe_registrar: tools/sparkpipe_registrar.c | build
 	$(CC) $(CFLAGS) -D_POSIX_C_SOURCE=200809L -D_DEFAULT_SOURCE tools/sparkpipe_registrar.c $(LDFLAGS) -o $@
 
 build/sparkpipe_model_api: node/model_api.c $(wildcard node/model_api_*.h) $(RUNTIME_LIBRARY) $(MODEL_COMMON_LIBRARY) $(CORE_LIBRARY) | build
-	$(CC) $(MODEL_COMMON_INCLUDE_FLAGS) $(CFLAGS) -DSPARK_BUILD_COMMIT=\"$(SPARK_BUILD_COMMIT)\" -DSPARK_BUILD_BACKEND=\"$(SPARKPIPE_DEVICE)\" -DSPARK_BUILD_KERNEL_PROVIDER=\"$(SPARK_BUILD_KERNEL_PROVIDER)\" node/model_api.c $(RUNTIME_LIBRARY) $(MODEL_COMMON_LIBRARY) $(CORE_LIBRARY) $(LDFLAGS) $(LDLIBS) -lpthread -o $@
+	$(CC) $(MODEL_COMMON_INCLUDE_FLAGS) $(CFLAGS) -DSPARK_BUILD_COMMIT=\"$(SPARK_BUILD_COMMIT)\" -DSPARK_BUILD_BACKEND=\"$(if $(filter Darwin,$(UNAME_S)),metal,$(SPARKPIPE_DEVICE))\" -DSPARK_BUILD_KERNEL_PROVIDER=\"$(SPARK_BUILD_KERNEL_PROVIDER)\" node/model_api.c $(RUNTIME_LIBRARY) $(MODEL_COMMON_LIBRARY) $(CORE_LIBRARY) $(LDFLAGS) $(LDLIBS) -lpthread -o $@
 
 $(HIDDEN_TRANSPORT_SPARK_HOST_RDMA): ring/transport/rdma.c ring/transport/rdma_control.c include/sparkpipe/spark_hidden_transport.h include/sparkpipe/spark_hidden_transport_rdma_control.h include/sparkpipe/spark_weightd.h $(RUNTIME_LIBRARY) $(COMMON_LIBRARY) $(DEVICE_NVRM_LIBRARY) | build
 	@if [ ! -f "/usr/include/infiniband/verbs.h" ]; then \
@@ -1391,9 +1397,9 @@ test-nvrm-gpu: nvrm-gpu-present $(NVRM_GPU_TEST_BINARIES) build/nvrm_first_light
 test-nvrm: $(NVRM_TEST_BINARIES)
 	@set -e; for test_binary in $(NVRM_TEST_BINARIES); do echo "RUN $$test_binary"; ./$$test_binary; done
 
-$(DEVICE_METAL_LIBRARY): $(DEVICE_CORE_SOURCES) src/spark_sha256.c runtime/device/metal/device_metal.m $(DEVICE_HEADERS) | build
+$(DEVICE_METAL_LIBRARY): $(DEVICE_CORE_SOURCES) src/spark_sha256.c runtime/device/metal/device_metal.m runtime/device/metal/spark_gpu_metal.c $(DEVICE_HEADERS) | build
 	@mkdir -p $(dir $@)
-	@if [ "$(UNAME_S)" = Darwin ]; then $(CC) $(CORE_INCLUDE_FLAGS) $(CFLAGS) -fobjc-arc -fPIC $(SHARED_LIBRARY_FLAGS) $(DEVICE_LIBRARY_NAME_FLAGS) $(DEVICE_CORE_SOURCES) src/spark_sha256.c runtime/device/metal/device_metal.m -framework Metal -framework Foundation -framework IOKit -framework CoreGraphics $(LDLIBS) -o $@; else echo "SKIP $(notdir $@) (not Darwin)"; fi
+	@if [ "$(UNAME_S)" = Darwin ]; then $(CC) $(CORE_INCLUDE_FLAGS) $(CFLAGS) -fobjc-arc -fPIC $(SHARED_LIBRARY_FLAGS) $(DEVICE_LIBRARY_NAME_FLAGS) $(DEVICE_CORE_SOURCES) src/spark_sha256.c runtime/device/metal/device_metal.m runtime/device/metal/spark_gpu_metal.c -framework Metal -framework Foundation -framework IOKit -framework CoreGraphics $(LDLIBS) -o $@; else echo "SKIP $(notdir $@) (not Darwin)"; fi
 
 ifneq ($(METAL_TOOLCHAIN),)
 build/metal/%.air: %.metal $(METAL_KERNEL_INCLUDES) | build

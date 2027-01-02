@@ -13,7 +13,7 @@ static void KvFinishWaitDone(void *context, SparkStatus status)
 	pthread_mutex_unlock(&waiter->mutex);
 }
 
-static SparkStatus KvFinishWaitImpl(SparkStageKvBinding *binding, uint32_t dispatch_slot,
+SparkStatus SparkStageKvBindingFinishWait(SparkStageKvBinding *binding, uint32_t dispatch_slot,
 	const SparkStageKvBindingCompletion *completion)
 {
 	if ( !completion || completion->finished_function )
@@ -71,7 +71,7 @@ static SparkStatus KvApplyCompletion(SparkStageKvBinding *b,
 	return res;
 }
 
-static uint32_t KvResidentCountImpl(const SparkStageKvBinding *binding)
+uint32_t SparkStageKvBindingResidentCount(const SparkStageKvBinding *binding)
 {
 	uint32_t count = 0u;
 	if ( !binding || !binding->lane_bound )
@@ -142,7 +142,7 @@ static void *KvBindCompletionMain(void *context)
 	return 0;
 }
 
-static SparkStatus KvHoldSavesImpl(SparkStageKvBinding *binding, uint32_t hold)
+SparkStatus SparkStageKvBindingHoldSaves(SparkStageKvBinding *binding, uint32_t hold)
 {
 	uint64_t held = 0u;
 	if ( !binding )
@@ -216,7 +216,7 @@ static void *KvBindSaveMain(void *context)
 	return 0;
 }
 
-static SparkStatus KvFenceExecImpl(SparkStageKvBinding *binding, SparkDeviceQueue *queue)
+SparkStatus SparkStageKvBindingFenceExecution(SparkStageKvBinding *binding, SparkDeviceQueue *queue)
 {
 	if ( !binding || !binding->copier_initialized )
 		SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
@@ -334,7 +334,7 @@ static SparkStatus KvSaveAllLoop(SparkStageKvBinding *b, uint64_t deadline_ns,
 	return st;
 }
 
-static SparkStatus KvSaveAllImpl(SparkStageKvBinding *b, uint64_t deadline_ns,
+SparkStatus SparkStageKvBindingSaveAll(SparkStageKvBinding *b, uint64_t deadline_ns,
 	uint32_t *saved_out, uint32_t *unsaved_out, uint32_t *ineligible_out)
 {
 	if ( !b || !b->mutex_initialized || !b->page_cache.snapshot )
@@ -428,7 +428,7 @@ static void KvFillSnapCounters(SparkStageKvBinding *b, const SparkKvPageCacheSna
 	c->attached = 1u;
 }
 
-static void KvStoreCountersImpl(SparkStageKvBinding *binding, SparkModelDriverKvStoreCounters *counters)
+void SparkStageKvBindingKvStoreCounters(SparkStageKvBinding *binding, SparkModelDriverKvStoreCounters *counters)
 {
 	if ( !counters )
 		return;
@@ -442,7 +442,7 @@ static void KvStoreCountersImpl(SparkStageKvBinding *binding, SparkModelDriverKv
 	pthread_mutex_unlock(&binding->mutex);
 }
 
-static SparkStatus KvSampleCountersImpl(SparkStageKvBinding *binding, SparkStageKvBindingCounters *counters)
+SparkStatus SparkStageKvBindingSampleCounters(SparkStageKvBinding *binding, SparkStageKvBindingCounters *counters)
 {
 	if ( !binding || !counters || !binding->sync_initialized )
 		SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);

@@ -160,8 +160,11 @@ static SparkStatus KvBindOpenStore(SparkStageKvBinding *binding, const SparkStag
 			binding->ledger.file->quota_bytes, binding->ledger.path, binding->snapshot_page_file_bytes);
 		SPARK_FAIL(SPARK_STATUS_CAPACITY_EXCEEDED);
 	}
+	uint64_t qbytes = binding->snapshot_page_file_bytes * SPARK_STAGE_KV_SNAPSHOT_QUEUE_PAGES;
+	if (qbytes > 0x80000000ULL && binding->snapshot_page_file_bytes <= 0x40000000ULL)
+		qbytes = (0x80000000ULL / binding->snapshot_page_file_bytes) * binding->snapshot_page_file_bytes;
 	SparkStatus status = SparkKvSnapshotStoreOpen(&binding->snapshot_store, cfg->snapshot_directory,
-		&binding->ledger, binding->snapshot_page_file_bytes * SPARK_STAGE_KV_SNAPSHOT_QUEUE_PAGES);
+		&binding->ledger, qbytes);
 	if ( status )
 		memset(&binding->snapshot_store, 0, sizeof(binding->snapshot_store));
 	if ( status == SPARK_STATUS_BUSY ) {

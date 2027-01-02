@@ -389,9 +389,9 @@ static SparkStatus kvc_spill_victim(SparkKvCacheArena *arena, SparkKvCacheBlock 
 	if (st == SPARK_STATUS_IO_ERROR) {
 		blk->flags |= SPARK_KV_CACHE_BLOCK_FLAG_PARK_FAILED;
 		arena->park_failure_count += 1u;
-		fprintf(stderr, "KV-PARK-FAILED page=%u generation=%lu failures=%lu\n",
-			blk->logical_block_index, (uint64_t)blk->generation,
-			(uint64_t)arena->park_failure_count);
+		fprintf(stderr, "KV-PARK-FAILED page=%u generation=%llu failures=%llu\n",
+			blk->logical_block_index, (unsigned long long)blk->generation,
+			(unsigned long long)arena->park_failure_count);
 		return st;
 	}
 	if (st == SPARK_STATUS_CAPACITY_EXCEEDED) {
@@ -457,9 +457,9 @@ static uint32_t kvc_park_failed_cnt(const SparkKvCacheArena *arena)
 static void kvc_note_park_stall(SparkKvCacheArena *arena, const SparkKvCacheBlock *victim)
 {
 	arena->park_stall_count += 1u;
-	fprintf(stderr, "KV-PARK-STALLED page=%u park_failed=%u stalls=%lu\n",
+	fprintf(stderr, "KV-PARK-STALLED page=%u park_failed=%u stalls=%llu\n",
 		victim->logical_block_index, kvc_park_failed_cnt(arena),
-		(uint64_t)arena->park_stall_count);
+		(unsigned long long)arena->park_stall_count);
 	if (arena->park_degraded == 0u) {
 		arena->park_degraded = 1u;
 		arena->park_degraded_count += 1u;

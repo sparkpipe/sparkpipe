@@ -21,7 +21,9 @@ void SparkTpRegLaunchers(const SparkTpMeshLaunchers *l)
 
 #undef SparkTpDeviceCollectiveRegisterLaunchers
 void SparkTpDeviceCollectiveRegisterLaunchers(const SparkTpMeshLaunchers *l)
-    __attribute__((alias("SparkTpRegLaunchers")));
+{
+    SparkTpRegLaunchers(l);
+}
 #define SparkTpDeviceCollectiveRegisterLaunchers SparkTpRegLaunchers
 
 SparkStatus SparkTpApplyTopo(
