@@ -1,4 +1,5 @@
 #include "spark_fleet_pillars.h"
+#include <string.h>
 
 static int32_t is_lower_hex_n(const char *s, size_t expected_len) {
     size_t i;
@@ -246,6 +247,7 @@ int32_t fleet_thermal_governor_step(
     if (sample == NULL || out == NULL || prev_state > SP_THERM_HARD_CUTOFF) {
         return SP_FLEET_ERR_ARG;
     }
+    memset(out, 0, sizeof(*out));
     if (sample->gpu_clock_cap_mhz < SP_SPARK_GPU_CLOCK_MIN_MHZ ||
         sample->gpu_clock_cap_mhz > SP_SPARK_GPU_CLOCK_CAP_MHZ) {
         return SP_FLEET_ERR_THERMAL;
