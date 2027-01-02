@@ -613,7 +613,7 @@ instantiate d41_exchange_slots_tpl<16, 4> as d41_exchange_slots_r16_e384;
 instantiate d41_engram_slots_tpl<4> as d41_engram_slots_r4;
 instantiate d41_engram_slots_tpl<16> as d41_engram_slots_r16;
 
-@pdl @concept(route_topk) template kernel[RQ_BLOCK, 104] d41_topk_exact_tpl<MODE>(
+@pdl @concept(route_topk) template kernel[RQ_BLOCK, 40] d41_topk_exact_tpl<MODE>(
     f32* scores, if (MODE < 3) f32* values, if (MODE < 3) u32* positions,
     if (MODE < 3) u32 n, if (MODE < 3) u32 k, if (MODE < 3) u32 chunk,
     if (MODE < 3) u32 max_chunks, if (MODE < 3) u32* out_indices,
@@ -624,11 +624,11 @@ instantiate d41_engram_slots_tpl<16> as d41_engram_slots_r16;
     u32 dense_limit, if (MODE < 3) u32 pool_stride) {
     shared u32 s_mem[(MODE == 3) ? 4136 : 4132];
     acqbulk();
-    reg u64 rptrs[3];
+    ureg u64 rptrs[3];
     skinny_set_cr3(rptrs, seq, len, bound);
-    reg u64 mptrs[3];
+    ureg u64 mptrs[3];
     mptrs[0] = scores;
-    reg u32 mcfg[6];
+    ureg u32 mcfg[6];
     if constexpr (MODE == 3) {
         mptrs[1] = candidates;
         mptrs[2] = error;

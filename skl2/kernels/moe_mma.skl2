@@ -46,7 +46,7 @@ instantiate moemma_fp_up_tpl<2, 32, 1, 5, 128> as ling_moe_mma_w1w3_fp8_m32;
 instantiate moemma_fp_up_tpl<2, 64, 1, 6, 128> as ling_moe_mma_w1w3_fp8_m64;
 instantiate moemma_gfn_down_tpl<1, FP8_E4M3, 16, 1, 4, 112> as g5n_moe_mma_w2_k128_fp8_m16;
 instantiate moemma_gfn_down_tpl<1, FP8_E4M3, 32, 2, 5, 128> as g5n_moe_mma_w2_k128_fp8_m32;
-instantiate moemma_gfn_down_tpl<1, FP8_E4M3, 64, 4, 6, 128> as g5n_moe_mma_w2_k128_fp8_m64;
+instantiate moemma_gfn_down_tpl<1, FP8_E4M3, 64, 4, 6, 80> as g5n_moe_mma_w2_k128_fp8_m64;
 instantiate moemma_gfn_down_tpl<1, FP8_E4M3, 128, 4, 7, 192> as g5n_moe_mma_w2_k128_fp8_m128;
 instantiate moemma_gfn_down_tpl<1, BF16, 16, 1, 4, 112> as g5n_moe_mma_w2_k128_bf16_m16;
 instantiate moemma_gfn_down_tpl<1, BF16, 32, 2, 5, 64> as g5n_moe_mma_w2_k128_bf16_m32;
@@ -54,7 +54,7 @@ instantiate moemma_gfn_down_tpl<1, BF16, 64, 4, 6, 128> as g5n_moe_mma_w2_k128_b
 instantiate moemma_gfn_down_tpl<1, BF16, 128, 4, 7, 176> as g5n_moe_mma_w2_k128_bf16_m128;
 instantiate moemma_gfn_down_tpl<0, FP8_E4M3, 16, 1, 4, 112> as glm52_moe_mma_w2_k128_fp8_m16;
 instantiate moemma_gfn_down_tpl<0, FP8_E4M3, 32, 2, 5, 128> as glm52_moe_mma_w2_k128_fp8_m32;
-instantiate moemma_gfn_down_tpl<0, FP8_E4M3, 64, 4, 6, 128> as glm52_moe_mma_w2_k128_fp8_m64;
+instantiate moemma_gfn_down_tpl<0, FP8_E4M3, 64, 4, 6, 80> as glm52_moe_mma_w2_k128_fp8_m64;
 instantiate moemma_gfn_down_tpl<0, BF16, 16, 1, 4, 112> as glm52_moe_mma_w2_k128_bf16_m16;
 instantiate moemma_gfn_down_tpl<0, BF16, 32, 2, 5, 64> as glm52_moe_mma_w2_k128_bf16_m32;
 instantiate moemma_gfn_down_tpl<0, BF16, 64, 4, 6, 128> as glm52_moe_mma_w2_k128_bf16_m64;
@@ -163,7 +163,7 @@ instantiate moemma_mimo_skinny_tpl<1> as mimo_moe_fast_w1w3_silu_128;
 instantiate moemma_mimo_skinny_tpl<0> as mimo_moe_fast_w2_128;
 instantiate moemma_mimo_skinny_tpl<2> as ergo_moe_fast_up_relu2_128;
 instantiate moemma_mimo_small_fin_tpl<0> as mimo_moe_small_w2_finalize_128;
-instantiate moemma_mimo_exp_mma_tpl<16, 64, 8, 16, 8, 1, 1, 1, 0, 1, 128,
+instantiate moemma_mimo_exp_mma_tpl<16, 64, 8, 16, 8, 1, 1, 1, 0, 1, 64,
     18891841> as mimo_mxfp4_experts_m1_w13_256;
 instantiate moemma_mimo_exp_mma_tpl<16, 128, 8, 16, 16, 1, 2, 1, 1, 0, 128,
     20990032> as mimo_mxfp4_experts_m1_w2_256;

@@ -770,7 +770,7 @@ macro rq_topk_chunk_short(row_ptr, val_out, pos_out, scfg) {
     ureg u32 row_idx = ctaid_y();
     ureg u32 cid = ctaid_x();
     ureg u32 first = cid * kcfg[2];
-    reg u32 acfg_[4];
+    ureg u32 acfg_[4];
     lin_set_quad(acfg_, row_idx, kcfg[0], kcfg[4], kcfg[5]);
     reg u32 eff_r;
     reg u32 skip_r;
@@ -784,13 +784,13 @@ macro rq_topk_chunk_short(row_ptr, val_out, pos_out, scfg) {
         ureg u64 pos_out = ptr_add(ptrs[2], row_idx * kcfg[3] + cid, kcfg[1] << 2);
         ureg u64 val_out = ptr_add(ptrs[1], row_idx * kcfg[3] + cid, kcfg[1] << 2);
         if (length <= kcfg[1]) {
-            reg u32 scfg_[3];
+            ureg u32 scfg_[3];
             skinny_set_cr3(scfg_, length, kcfg[1], first);
             rq_topk_chunk_short(row_ptr, val_out, pos_out, scfg_);
         } else {
-            reg u64 optrs_[4];
+            ureg u64 optrs_[4];
             lin_set_quad(optrs_, pos_out, val_out, pos_out, row_ptr);
-            reg u32 rcfg_[3];
+            ureg u32 rcfg_[3];
             skinny_set_cr3(rcfg_, length, kcfg[1], first);
             rq_topk_run(1, row_ptr, optrs_, rcfg_, s_mem);
         }
@@ -840,9 +840,9 @@ macro rq_idx_sel_short(row_scores, out, lcfg) {
             sts32(s_mem, 4134, lcfg[2]);
         }
         barrier();
-        reg u64 optrs_[4];
+        ureg u64 optrs_[4];
         lin_set_quad(optrs_, out, out, out, row_scores);
-        reg u32 rcfg_[3];
+        ureg u32 rcfg_[3];
         skinny_set_cr3(rcfg_, local, lcfg[4], 0);
         rq_topk_run(3, row_scores, optrs_, rcfg_, s_mem);
     }
