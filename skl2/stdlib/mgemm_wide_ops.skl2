@@ -150,6 +150,11 @@ macro mgemm_tail_sync(dr_) {
     dr_ += 1;
     barrier();
 }
+macro mgemm_tail_finish(dr_) {
+    if (dr_ < 2) {
+        depbar_le(0);
+    }
+}
 macro mgemm_qmma_wide_loop(CODEC, w_sb, m_cfg, u_lp, acc) {
     reg u32 lane = lane_id();
     reg u32x8 ab_l;
@@ -178,7 +183,7 @@ macro mgemm_qmma_wide_loop(CODEC, w_sb, m_cfg, u_lp, acc) {
         }
         qmma_adv_stage(3, CODEC == 2 ? 33792 : 25600, sc_);
     }
-    depbar_le(0);
+    mgemm_tail_finish(dr_);
 }
 @export macro mgemm_qmma_wide_run(CODEC, ptrs, dims, wmn, acc) {
     reg u32x8 m_;
