@@ -457,38 +457,38 @@ macro conv_tap_ring(IDX, SPAN, tap, out_f) {
     out_f = bf16_lo(tap[IDX >= SPAN ? IDX - SPAN : IDX]);
 }
 
-macro conv_serial_fast_d1(CFG, all_p, st, tw, tap) {
-    reg u32 wb_ = (CFG >> 8 & 1) == 1 ? st[2] : st[3];
-    while (st[6] + 3 < st[5]) {
+macro conv_serial_fast_d1(CFG, all_p, ch_r, st, tw, tap) {
+    ureg u32 wb_ = (CFG >> 8 & 1) == 1 ? st[1] : st[2];
+    while (st[5] + 3 < st[4]) {
         reg u32 r_[4];
         reg u32 x_[7];
         x_[0] = tap[1];
         x_[1] = tap[2];
         x_[2] = tap[3];
         unroll (u_ = 0..4) {
-            conv_sri_row(st[0], all_p[0], st[6] + u_, r_[u_]);
-            x_[3 + u_] = ldg16_stream(ptr_add(ptr_add(all_p[1], r_[u_], st[3]), st[1], 2));
+            conv_sri_row(st[0], all_p[0], st[5] + u_, r_[u_]);
+            x_[3 + u_] = ldg16_stream(ptr_add(ptr_add(all_p[1], r_[u_], st[2]), ch_r, 2));
             conv_serial_emit(CFG, pack_f32x4(bf16_lo(x_[u_]), bf16_lo(x_[u_ + 1]),
-                bf16_lo(x_[u_ + 2]), bf16_lo(x_[u_ + 3])), tw, all_p, pack_u32x4(r_[u_], st[1], wb_, st[4]));
+                bf16_lo(x_[u_ + 2]), bf16_lo(x_[u_ + 3])), tw, all_p, pack_u32x4(r_[u_], ch_r, wb_, st[3]));
         }
         tap[0] = x_[3];
         tap[1] = x_[4];
         tap[2] = x_[5];
         tap[3] = x_[6];
-        st[6] += 4;
+        st[5] += 4;
     }
 }
 
-macro conv_serial_fast(CFG, all_p, st, tw, tap) {
+macro conv_serial_fast(CFG, all_p, ch_r, st, tw, tap) {
     if constexpr ((CFG >> 1 & 15) == 1) {
-        conv_serial_fast_d1(CFG, all_p, st, tw, tap);
+        conv_serial_fast_d1(CFG, all_p, ch_r, st, tw, tap);
     } else {
-        reg u32 wb_ = (CFG >> 8 & 1) == 1 ? st[2] : st[3];
-        while (st[6] + 3 * (CFG >> 1 & 15) < st[5]) {
+        ureg u32 wb_ = (CFG >> 8 & 1) == 1 ? st[1] : st[2];
+        while (st[5] + 3 * (CFG >> 1 & 15) < st[4]) {
             unroll (s = 0..3 * (CFG >> 1 & 15) + 1) {
                 reg u32 rw_;
-                conv_sri_row(st[0], all_p[0], st[6] + s, rw_);
-                tap[s] = ldg16_stream(ptr_add(ptr_add(all_p[1], rw_, st[3]), st[1], 2));
+                conv_sri_row(st[0], all_p[0], st[5] + s, rw_);
+                tap[s] = ldg16_stream(ptr_add(ptr_add(all_p[1], rw_, st[2]), ch_r, 2));
                 reg f32 tf0 = 0.0f;
                 reg f32 tf1 = 0.0f;
                 reg f32 tf2 = 0.0f;
@@ -496,9 +496,9 @@ macro conv_serial_fast(CFG, all_p, st, tw, tap) {
                 conv_tap_ring(s + 1 + (CFG >> 1 & 15), 3 * (CFG >> 1 & 15) + 1, tap, tf1);
                 conv_tap_ring(s + 1 + 2 * (CFG >> 1 & 15), 3 * (CFG >> 1 & 15) + 1, tap, tf2);
                 conv_serial_emit(CFG, pack_f32x4(tf0, tf1, tf2, bf16_lo(tap[s])),
-                    tw, all_p, pack_u32x4(rw_, st[1], wb_, st[4]));
+                    tw, all_p, pack_u32x4(rw_, ch_r, wb_, st[3]));
             }
-            st[6] += 3 * (CFG >> 1 & 15) + 1;
+            st[5] += 3 * (CFG >> 1 & 15) + 1;
         }
     }
 }
@@ -511,14 +511,14 @@ macro conv_serial_fast(CFG, all_p, st, tw, tap) {
     if (SPLIT_OUT == 1) u16* value, if (MULTI_S == 0) u32 channels_in, if (SPLIT_OUT == 1) u32 width,
     u32 sequences, u32 commit, if (SPLIT_OUT == 1) u32 rounded_sum, u32* sequence_row_indices,
     u32* parent_rows) {
-    reg u32 channels = 0;
-    reg u64 win_p = 0;
-    reg u64 in_p = 0;
-    reg u64 w_p = 0;
-    reg u64 out_p = 0;
+    ureg u32 channels = 0;
+    ureg u64 win_p = 0;
+    ureg u64 in_p = 0;
+    ureg u64 w_p = 0;
+    ureg u64 out_p = 0;
     if constexpr (MULTI_S == 1) {
-        reg u32 s_ = ctaid_z();
-        reg u32 s8_ = s_ << 3;
+        ureg u32 s_ = ctaid_z();
+        ureg u32 s8_ = s_ << 3;
         win_p = param_u64(streams, s8_);
         in_p = param_u64(streams, 24 + s8_);
         w_p = param_u64(streams, 48 + s8_);
@@ -533,7 +533,7 @@ macro conv_serial_fast(CFG, all_p, st, tw, tap) {
             out_p = output_bf16;
         }
     }
-    reg u32 seq = ctaid_x();
+    ureg u32 seq = ctaid_x();
     reg u32 ch = ctaid_y() * BLOCK_CONV + tid_x();
     if (seq >= sequences || ctaid_y() * BLOCK_CONV >= channels || ch >= channels) {
         acqbulk();
@@ -542,41 +542,40 @@ macro conv_serial_fast(CFG, all_p, st, tw, tap) {
     }
     reg f32 tw[4];
     reg u32 tap[3 * DIL + 1];
-    reg u64 lptrs[5];
+    ureg u64 lptrs[5];
     lin_set_quad(lptrs, w_p, sequence_row_begin, sequence_row_count, win_p);
     lptrs[4] = state_index;
     reg u32 sc_c[5];
     lin_set_quad(sc_c, seq, ch, channels, 0);
     sc_c[4] = 0;
     conv_serial_load_st(W_F32 << 8 | DIL, lptrs, sc_c, tw, tap);
-    reg u64 slot = lptrs[4];
+    ureg u64 slot = lptrs[4];
     ureg u32 has_sri = sequence_row_indices[0] | sequence_row_indices[1];
     ureg u32 has_par = parent_rows[0] | parent_rows[1];
-    reg u32 ch_bytes = channels << 1;
-    reg u64 all_p[5];
+    ureg u32 ch_bytes = channels << 1;
+    ureg u64 all_p[5];
     lin_set_quad(all_p, sequence_row_indices, in_p, out_p, 0);
     all_p[4] = 0;
-    reg u32 st[7];
-    lin_set_quad(st, has_sri, ch, 0, ch_bytes);
-    st[4] = 0;
+    ureg u32 st[6];
+    lin_set_quad(st, has_sri, 0, ch_bytes, 0);
     if constexpr (SPLIT_OUT == 1) {
         all_p[2] = query;
         all_p[3] = key;
         all_p[4] = value;
-        st[2] = width;
-        st[4] = rounded_sum;
+        st[1] = width;
+        st[3] = rounded_sum;
     }
-    st[5] = sc_c[4];
-    st[6] = sc_c[3];
+    st[4] = sc_c[4];
+    st[5] = sc_c[3];
     if (has_par == 0) {
-        conv_serial_fast(SPLIT_OUT << 8 | DIL << 1 | W_F32, all_p, st, tw, tap);
+        conv_serial_fast(SPLIT_OUT << 8 | DIL << 1 | W_F32, all_p, ch, st, tw, tap);
     }
-    reg u32 wb_ = SPLIT_OUT == 1 ? st[2] : ch_bytes;
-    reg u64 par_p[3];
+    ureg u32 wb_ = SPLIT_OUT == 1 ? st[1] : ch_bytes;
+    ureg u64 par_p[3];
     skinny_set_cr3(par_p, in_p, parent_rows, slot);
-    while (st[6] < st[5]) {
+    while (st[5] < st[4]) {
         reg u32 row;
-        conv_sri_row(has_sri, sequence_row_indices, st[6], row);
+        conv_sri_row(has_sri, sequence_row_indices, st[5], row);
         if (has_par) {
             reg u32 am[2];
             set_pair(am, row, 3 * DIL + 1);
@@ -592,8 +591,8 @@ macro conv_serial_fast(CFG, all_p, st, tw, tap) {
         }
         conv_serial_emit(SPLIT_OUT << 8 | W_F32,
             pack_f32x4(bf16_lo(tap[0]), bf16_lo(tap[DIL]), bf16_lo(tap[2 * DIL]), bf16_lo(tap[3 * DIL])),
-            tw, all_p, pack_u32x4(row, ch, wb_, st[4]));
-        st[6] += 1;
+            tw, all_p, pack_u32x4(row, ch, wb_, st[3]));
+        st[5] += 1;
     }
     if (commit != 0 && has_par == 0) {
         if constexpr (DIL == 1) {

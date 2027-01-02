@@ -16,7 +16,7 @@ instantiate causal_conv_tiled_pdl<0, 0, 3, 40> as sh_causal_conv_tiled_4_d3_swis
 instantiate causal_conv_tiled_pdl<2, 0, 1, 40> as ling_kda_conv_split_tiled_256;
 instantiate causal_conv_serial_tpl<0, 0, 0, 1, 48> as causal_conv_serial_256_4_swish_bf16_pdl;
 instantiate causal_conv_serial_tpl<0, 0, 1, 1, 48> as sh_causal_conv_serial_4_swish_f32;
-instantiate causal_conv_serial_tpl<0, 0, 0, 3, 56> as sh_causal_conv_serial_4_d3_swish_bf16;
+instantiate causal_conv_serial_tpl<0, 0, 0, 3, 40> as sh_causal_conv_serial_4_d3_swish_bf16;
 instantiate causal_conv_serial_tpl<0, 1, 0, 1, 56> as ling_kda_conv_split_serial_256;
 instantiate causal_conv_serial_tpl<1, 0, 0, 1, 48> as sh_causal_conv_3s_serial_4_swish_bf16;
 instantiate causal_conv_serial_tpl<1, 0, 1, 1, 48> as sh_causal_conv_3s_serial_4_swish_f32;
