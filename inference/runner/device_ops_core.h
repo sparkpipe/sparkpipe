@@ -717,7 +717,6 @@ static SparkStatus OpsLinearScaleBlocks(SparkDeviceOps *o, SparkDeviceQueue *q, 
 		(N + OPS_GEMM_OUTPUTS - 1u) / OPS_GEMM_OUTPUTS, (p->rows + mr - 1u) / mr, 1u, 128u, sizeof(*p), p};
 	return OPS_RUN(o, q, mg, OPS_BND(t[0], OPS_R), OPS_BND(t[3], OPS_R), OPS_BND(t[2], OPS_R), OPS_BND(t[4], OPS_W));
 }
-
 static uint32_t OpsLinearScaleOk(const SparkGemvParams *p, uint32_t mx)
 {
 	const uint32_t K = p->input_dimension, N = p->output_dimension;
