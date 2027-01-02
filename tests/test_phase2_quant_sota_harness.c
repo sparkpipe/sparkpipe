@@ -116,6 +116,8 @@ static void test_pack_audit_and_completion_json(void)
     snprintf(partial, sizeof(partial), "%s/ling33_flash.fp8.tp16.rank1.sp.part.123", dir);
     snprintf(sidecar, sizeof(sidecar), "%s.sha256", shard);
     write_file_bytes(shard, payload, strlen(payload));
+    assert(!spark_sota_verify_pack_dir("ling-3.3-flash", "FP8", dir, false).ready);
+    assert(!spark_sota_verify_pack_dir("ling-3.3-flash", "FP8", dir, true).ready);
     write_file_bytes(partial, "incomplete", 10u);
     assert(!spark_sota_verify_pack_dir("ling-3.3-flash", "FP8", dir, true).ready);
     assert(SparkSha256File(shard, hex) == SPARK_STATUS_OK);

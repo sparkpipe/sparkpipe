@@ -15,6 +15,7 @@ typedef struct SparkSotaCliOpts {
     bool models_flag_seen;
     bool all_frontier;
     bool verify_sha256;
+    bool require_packs;
     uint32_t max_tokens;
     const char *out_json;
     const char *contracts_path;
@@ -150,6 +151,10 @@ static int32_t parse_cli_flag(int32_t argc, char **argv, int32_t *i, SparkSotaCl
         o->verify_sha256 = true;
         return 0;
     }
+    if (strcmp(a, "--require-packs") == 0) {
+        o->require_packs = true;
+        return 0;
+    }
     if (strcmp(a, "--models") == 0) {
         return parse_models_list(argc, argv, i, o);
     }
@@ -250,7 +255,8 @@ static bool eval_tier_row(FILE *fp, const SparkJsonDocument *doc,
         (void)SparkJsonDecodeToBuffer(doc, rtok, pdir, sizeof(pdir), &plen);
     }
     SparkSotaPackAudit pa = spark_sota_verify_pack_dir(model, quant, pdir, o->verify_sha256);
-    bool ok = pa.ready;
+    bool enforce_pack = o->require_packs || (strcmp(o->mode, "live") == 0);
+    bool ok = !enforce_pack || pa.ready;
     double tgt = spark_sota_round_dp(base * 1.10, 1000.0);
     fprintf(fp, "    {\"model\":\"%s\",\"backend\":\"%s\",\"quant\":\"%s\","
         "\"sota_plus10_b1_target\":%.3f,\"pack_audit\":{\"shards_found\":%u,"

@@ -232,9 +232,9 @@ static SparkSotaPackAudit spark_sota_verify_pack_dir(const char *model,
     }
     SparkSotaWalkState ws = { verify_hashes, false, &res };
     spark_sota_walk_dir(pack_dir, 0u, &ws);
-    bool hashes_ok = !verify_hashes ||
-        (res.sha256_sidecars == res.shards_found && res.sha256_verified == res.sha256_sidecars);
-    res.ready = (res.shards_found > 0u) && !ws.bad && hashes_ok;
+    bool sidecars_ok = (res.sha256_sidecars == res.shards_found);
+    bool hashes_ok = !verify_hashes || (res.sha256_verified == res.sha256_sidecars);
+    res.ready = (res.shards_found > 0u) && !ws.bad && sidecars_ok && hashes_ok;
     return res;
 }
 
