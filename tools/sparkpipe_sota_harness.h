@@ -154,7 +154,8 @@ static void spark_sota_audit_shard(const char *fpath, uint64_t fsize, SparkSotaW
         return;
     }
     char expected[128];
-    if (spark_sota_read_first_token(sidecar, expected, sizeof(expected)) != 0) {
+    if (spark_sota_read_first_token(sidecar, expected, sizeof(expected)) != 0 ||
+        !SparkSha256ValidHex(expected)) {
         ws->bad = true;
         return;
     }
@@ -163,13 +164,11 @@ static void spark_sota_audit_shard(const char *fpath, uint64_t fsize, SparkSotaW
         return;
     }
     char actual[SPARK_SHA256_HEX_BYTES];
-    if (SparkSha256File(fpath, actual) != SPARK_STATUS_OK) {
+    if (SparkSha256File(fpath, actual) != SPARK_STATUS_OK || strcmp(actual, expected) != 0) {
         ws->bad = true;
         return;
     }
-    if (strcmp(actual, expected) == 0) {
-        ws->res->sha256_verified += 1u;
-    }
+    ws->res->sha256_verified += 1u;
 }
 
 static void spark_sota_walk_dir(const char *dir_path, uint32_t depth, SparkSotaWalkState *ws);

@@ -51,7 +51,7 @@ macro idx_merge_hist_item(is_tie, item_pair, hcfg, mrg_sm) {
     }
 }
 macro idx_merge_hist_pass(is_tie, row_g, rank_stride, hcfg, mrg_sm) {
-    unroll (b_ = 0..16) {
+    for (u32 b_ = 0; b_ < 16; b_ += 1) {
         sts32(mrg_sm, (b_ << 8) + tid_x(), 0);
     }
     reg u32 tid = tid_x();

@@ -81,7 +81,7 @@ macro moe_col_fma(CH, CFG, sc_p, part, acc) {
         unroll (z = 0..CH) {
             clear_fvec(part[z]);
         }
-        unroll (step = 0..4) {
+        for (u32 step = 0; step < 4; step += 1) {
             moe_col_step(CH, step, mc * CH << 24 | CFG, ab_ln, part);
         }
         moe_col_fma(CH, mc * CH << 24 | CFG, sc_p, part, acc);
@@ -113,4 +113,25 @@ macro moe_col_fma(CH, CFG, sc_p, part, acc) {
         set_mid_quad(mx_o, ckt[0], ckt[1], ckt[2], ckt[3]);
         moe_mxfp8_acc(CFG & 0xFFFF, mx_o, scale, acc);
     }
+}
+@export macro stage_tail_sync(STG, dr) {
+    if constexpr (STG <= 2) {
+        depbar_le(0);
+    } else if constexpr (STG == 3) {
+        if (dr == 0) {
+            depbar_le(1);
+        } else {
+            depbar_le(0);
+        }
+    } else {
+        if (dr == 0) {
+            depbar_le(STG - 2);
+        } else if (dr == 1) {
+            depbar_le(STG - 3);
+        } else {
+            depbar_le(0);
+        }
+    }
+    dr += 1;
+    barrier();
 }

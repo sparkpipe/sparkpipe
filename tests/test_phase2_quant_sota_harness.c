@@ -128,6 +128,10 @@ static void test_pack_audit_and_completion_json(void)
     unlink(partial);
     write_file_bytes(sidecar, "   \n", 4u);
     assert(!spark_sota_verify_pack_dir("ling-3.3-flash", "FP8", dir, false).ready);
+    write_file_bytes(sidecar, "not-a-64-char-hex-digest  shard\n", 32u);
+    assert(!spark_sota_verify_pack_dir("ling-3.3-flash", "FP8", dir, false).ready);
+    write_file_bytes(sidecar, "0000000000000000000000000000000000000000000000000000000000000000  shard\n", 73u);
+    assert(!spark_sota_verify_pack_dir("ling-3.3-flash", "FP8", dir, true).ready);
     write_file_bytes(sidecar, sc_line, strlen(sc_line));
     SparkSotaPackAudit res = spark_sota_verify_pack_dir("ling-3.3-flash", "FP8", dir, true);
     assert(res.ready && res.shards_found == 1u && res.sha256_verified == 1u);
