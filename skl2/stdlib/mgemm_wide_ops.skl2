@@ -149,26 +149,21 @@ macro mgemm_qmma_wide_loop(CODEC, w_sb, m_cfg, u_lp, acc) {
     ab_l[4] = lane >> 4;
     ureg u32 sp_ = CODEC == 2 ? 67584 : 51200;
     ureg u32 sc_ = 0;
-    ureg u32 kt_ = 0;
-    while (kt_ + 2 < u_lp[0]) {
-        wait_depbar(1);
-        u_lp[5] = sp_;
-        u_lp[6] = kt_ + 2;
-        mgemm_qmma_iss_wgt(CODEC, w_sb, m_cfg, u_lp);
-        mgemm_qmma_stage(CODEC, sc_, ab_l, u_lp, acc);
-        mgemm_qmma_quant_act(CODEC, m_cfg, w_sb[2], u_lp);
-        qmma_adv_stage(3, CODEC == 2 ? 33792 : 25600, sp_);
-        qmma_adv_stage(3, CODEC == 2 ? 33792 : 25600, sc_);
-        kt_ += 1;
-    }
-    unroll (dr_ = 0..2) {
-        if (kt_ < u_lp[0]) {
-            depbar_le(1 - dr_);
+    for (ureg u32 kt_ = 0; kt_ < u_lp[0]; kt_ += 1) {
+        if (kt_ + 2 < u_lp[0]) {
+            depbar_le(1);
             barrier();
-            mgemm_qmma_stage(CODEC, sc_, ab_l, u_lp, acc);
-            qmma_adv_stage(3, CODEC == 2 ? 33792 : 25600, sc_);
-            kt_ += 1;
+            u_lp[5] = sp_;
+            u_lp[6] = kt_ + 2;
+            mgemm_qmma_iss_wgt(CODEC, w_sb, m_cfg, u_lp);
+            mgemm_qmma_quant_act(CODEC, m_cfg, w_sb[2], u_lp);
+            qmma_adv_stage(3, CODEC == 2 ? 33792 : 25600, sp_);
+        } else {
+            depbar_le(0);
+            barrier();
         }
+        mgemm_qmma_stage(CODEC, sc_, ab_l, u_lp, acc);
+        qmma_adv_stage(3, CODEC == 2 ? 33792 : 25600, sc_);
     }
     depbar_le(0);
 }
