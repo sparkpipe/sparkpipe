@@ -1437,7 +1437,7 @@ build/test_device_ops_it03: tests/test_device_ops_it03.c inference/runner/device
 	$(CC) $(CPPFLAGS) $(CFLAGS) -D_GNU_SOURCE -I. -Iinclude -Isrc $^ -ldl -lm -pthread -o $@
 build/test_metal_suite: tests/test_metal_suite.c build/test_device_ops_it03 | build
 	$(CC) $(CPPFLAGS) $(CFLAGS) tests/test_metal_suite.c -o $@
-test-metal-kernels: build/test_metal_suite build/test_metal_kernels
+test-metal-kernels: build/test_metal_suite build/test_metal_bf16_convert build/test_device_contract_metal build/test_metal_kernels
 	./build/test_metal_suite
 
 $(DEVICE_RUNTIME_DIR)/NormSkl2.skl2bin: build/skl2c skl2/stdlib/concepts.skl2 skl2/kernels/head.skl2 skl2/kernels/hyperconn.skl2 skl2/kernels/norm_rope.skl2 | $(DEVICE_RUNTIME_DIR)

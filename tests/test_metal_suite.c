@@ -128,8 +128,8 @@ int main(void)
 #else
 	if (!file_exists("build/test_metal_bf16_convert") || !file_exists("build/test_device_contract_metal")
 		|| !file_exists("build/test_metal_kernels")) {
-		printf("SKIP test_metal_suite (Metal 4.0 test binaries not built)\n");
-		return 0;
+		fprintf(stderr, "FAIL test_metal_suite: required Metal 4.0 test binaries missing\n");
+		return 1;
 	}
 	if (run_cmd_expect("build/test_metal_bf16_convert 2>&1",
 			"PASS the shared bf16 conversion", "PASS the shared FP8 and FP4 decoders") != 0)
