@@ -1,4 +1,5 @@
 #include "skl2_common.h"
+#include "sparkpipe/spark_skl2_bundle.h"
 
 typedef struct MslSmemSym {
     sk_ch *vtype;
@@ -20,7 +21,7 @@ typedef struct MslCtx {
     size_t scope_depth;
     Skl2Map smem, param_types, blob_offsets;
     uint32_t smem_bytes, dyn_base, var_seq;
-    int32_t uses_smem, uses_dyn_smem, cur_line;
+    int32_t uses_smem, uses_dyn_smem, use_spill, cur_line;
     Skl2Buf *out;
 } MslCtx;
 typedef MslCtx *sk_mslctx_p;
@@ -355,20 +356,28 @@ static sk_cstr msl_emit_expr(sk_mslctx_p mc, sk_cexp e, sk_cstrp out_vt) {
     return "0u";
 }
 
+static int32_t msl_is_vec_bitcast(sk_cstr dst_vt, sk_cstr rvt) {
+    static const struct {
+        sk_ch *dst, *src;
+    } kPairs[] = {
+        {"u32x2", "f32x2"}, {"f32x2", "u32x2"},
+        {"u32x4", "f32x4"}, {"f32x4", "u32x4"}
+    };
+    for (size_t i = 0u; i < ARRAY_LEN(kPairs); ++i) {
+        if (skl2_streq(dst_vt, kPairs[i].dst) && skl2_streq(rvt, kPairs[i].src))
+            return 1;
+    }
+    return 0;
+}
+
 static sk_cstr msl_cast_to(sk_mslctx_p mc, sk_cexp rhs, sk_cstr dst_vt) {
     if (SK_ISU64(dst_vt))
         return msl_as_u64(mc, rhs);
     sk_ch *rvt = NULL, *rc = msl_emit_expr(mc, rhs, &rvt);
     if (skl2_streq(dst_vt, rvt))
         return rc;
-    if (skl2_streq(dst_vt, "u32x4") && skl2_streq(rvt, "f32x4"))
-        return SKL2_ASPF(mc, "skl2_as_u32x4(%s)", rc);
-    if (skl2_streq(dst_vt, "f32x4") && skl2_streq(rvt, "u32x4"))
-        return SKL2_ASPF(mc, "skl2_as_f32x4(%s)", rc);
-    if (skl2_streq(dst_vt, "u32x2") && skl2_streq(rvt, "f32x2"))
-        return SKL2_ASPF(mc, "skl2_as_u32x2(%s)", rc);
-    if (skl2_streq(dst_vt, "f32x2") && skl2_streq(rvt, "u32x2"))
-        return SKL2_ASPF(mc, "skl2_as_f32x2(%s)", rc);
+    if (msl_is_vec_bitcast(dst_vt, rvt))
+        return SKL2_ASPF(mc, "skl2_as_%s(%s)", dst_vt, rc);
     return SKL2_ASPF(mc, "static_cast<%s>(%s)", msl_type_name(dst_vt), rc);
 }
 
@@ -529,12 +538,10 @@ static void msl_emit_param_load(sk_bfp b, sk_clparp lp, sk_cpmp pm) {
         return;
     sk_ch *vt = lp->is_ptr ? "u64" : lp->type, *mt = msl_type_name(vt);
     uint32_t off = pm->offset;
-    if (skl2_streq(vt, "u8")) {
-        skl2_buf_printf(b, "    uint p_%s = uint(*reinterpret_cast<constant uchar *>(_pbuf + %uu)); (void)p_%s;\n",
-            name_, off, name_);
-    } else if (skl2_streq(vt, "u16")) {
-        skl2_buf_printf(b, "    uint p_%s = uint(*reinterpret_cast<constant ushort *>(_pbuf + %uu)); (void)p_%s;\n",
-            name_, off, name_);
+    if (skl2_pipe_has("|u8|u16|", vt)) {
+        sk_cstr ct = skl2_streq(vt, "u8") ? "uchar" : "ushort";
+        skl2_buf_printf(b, "    uint p_%s = uint(*reinterpret_cast<constant %s *>(_pbuf + %uu)); (void)p_%s;\n",
+            name_, ct, off, name_);
     } else if (SK_ISU64(vt)) {
         skl2_buf_printf(b,
             "    ulong p_%s = ulong(*reinterpret_cast<constant uint *>(_pbuf + %uu)) | "
@@ -630,13 +637,15 @@ static void msl_emit_kernel(const MslProgJob *job, sk_clkp kdef, sk_ckip img) {
     msl_init_kern_ctx(&mc, job, kdef, img);
     msl_collect_stmts(&mc, &kdef->body);
     mc.dyn_base = (mc.smem_bytes + 15u) & ~15u;
-    int32_t use_spill = mc.dyn_base > 24576u;
-    msl_emit_kern_sig(&mc, use_spill, out);
+    uint32_t smem_cap = mc.uses_dyn_smem
+        ? SPARK_SKL2_METAL_DYN_SMEM_SPILL : SPARK_SKL2_METAL_STATIC_SMEM_MAX;
+    mc.use_spill = mc.dyn_base > smem_cap;
+    msl_emit_kern_sig(&mc, mc.use_spill, out);
     {
 if (!(mc).uses_dyn_smem) {
         skl2_buf_puts(out, "    threadgroup uchar *_smem_d = nullptr;\n");
     }
-    if (use_spill) {
+    if (mc.use_spill) {
         skl2_buf_puts(out, "    threadgroup uchar *_smem_s = nullptr;\n");
         skl2_buf_printf(out,
             "    device uchar *_smem_ovf = _smem_spill + "
@@ -671,20 +680,7 @@ sk_kipp sklc_compile_metal_program(sk_arp a, sk_erp err, sk_clprp prog,
     sk_bfp out_msl, sk_szp out_count) {
     *out_count = 0u;
     sk_kipp images = prog->kernel_count > 0u ? sklc_compile_program(a, err, prog, 0, out_count) : NULL;
-    msl_pre_types(out_msl);
-    msl_pre_bf_pack(out_msl);
-    msl_pre_fp_conv(out_msl);
-    msl_pre_fp_vec(out_msl);
-    msl_pre_math_ops(out_msl);
-    msl_pre_gmem_ld(out_msl);
-    msl_pre_gmem_st(out_msl);
-    msl_pre_smem_ops(out_msl);
-    msl_pre_async_ops(out_msl);
-    msl_pre_hmma_ops(out_msl);
-    msl_pre_qmma_ops(out_msl);
-    msl_pre_omma_ops(out_msl);
-    msl_pre_atom_ops(out_msl);
-    msl_pre_tail_ops(out_msl);
+    msl_emit_preamble(out_msl);
     MslProgJob job = { a, err, prog, out_msl };
     for (size_t i = 0u; i < prog->kernel_count; ++i)
         msl_emit_kernel(&job, prog->kernels[i], images[i]);

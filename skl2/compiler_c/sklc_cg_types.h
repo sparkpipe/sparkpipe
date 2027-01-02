@@ -45,10 +45,10 @@ static void rset_or_lane(RegSet *dst, const RegSet *src, uint8_t step_l, uint8_t
     uint64_t m = ~0ull;
     if (step_l != 1u) {
         uint64_t base = step_l == 2u ? 0x5555555555555555ull : 0x1111111111111111ull;
-        m = base << off;
+        m = base << (off & 63u);
     }
     for (int32_t k = 0; k < 4; ++k) {
-        uint64_t km = k == 3 ? (m & ~(1ull << 63u)) : m;
+        uint64_t km = k == 3 ? m & 0x7fffffffffffffffULL : m;
         dst->w[k] |= src->w[k] & km;
     }
 }
@@ -56,9 +56,9 @@ static void rset_or_lane(RegSet *dst, const RegSet *src, uint8_t step_l, uint8_t
 static int32_t rset_max_reg(const RegSet *s)
 {
     for (int32_t k = 3; k >= 0; --k) {
-        uint64_t u = k == 3 ? (s->w[3] & ~(1ull << 63u)) : s->w[k];
+        uint64_t u = k == 3 ? (s->w[3] & 0x7fffffffffffffffULL) : s->w[k];
         if (u)
-            return (k << 6) + 63 - __builtin_clzll(u);
+            return k * 64 + 63 - __builtin_clzll(u);
     }
     return -1;
 }
@@ -479,7 +479,8 @@ static sk_cstr const kArity1[] = {
     "cos_ftz", "expf_fast", "silu", "u32_to_f32", "u32_as_f32", "f32_as_u32", "bf16_lo", "bf16_to_f32",
     "bf16_hi", "f32_to_bf16", "cvt_e2m1x2_f32x2", "cvt_f32x4_e2m1x4", "cvt_e4m3x4_f32x4",
     "cvt_e4m3x4_bf16x4", "e4m3_to_f32", "ue4m3_to_f32", "ue8m0_to_f32", "pow2_ceil_e8m0_bits",
-    "warp_sum", "warp_max", "oct_sum", "oct_max", "quad_max", "quad_sum"
+    "warp_sum", "warp_max", "oct_sum", "oct_max", "quad_max", "quad_sum",
+    "warp_sum_u32", "warp_max_u32", "warp_min_u32", "warp_or_u32", "warp_and_u32"
 };
 
 static sk_cstr const kArity2[] = {

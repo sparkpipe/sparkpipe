@@ -31,7 +31,9 @@ static sk_cstr msl_call_sr_sync(MslCtx *mc, sk_cstr name, sk_cstrp out_vt) {
     if (skl2_pipe_has("|barrier|cluster_sync|", name))
         return "(threadgroup_barrier(mem_flags::mem_device | mem_flags::mem_threadgroup), 0u)";
     if (skl2_streq(name, "warpsync"))
-        return "(simdgroup_barrier(mem_flags::mem_device | mem_flags::mem_threadgroup), 0u)";
+        return mc->use_spill
+            ? "(simdgroup_barrier(mem_flags::mem_device | mem_flags::mem_threadgroup), 0u)"
+            : "(simdgroup_barrier(mem_flags::mem_threadgroup), 0u)";
     if (skl2_pipe_has("|membar_sys|membar_all_sys|membar_all_gpu|membar_gpu|", name))
         return "(atomic_thread_fence(mem_flags::mem_device | mem_flags::mem_threadgroup, "
             "memory_order_seq_cst, thread_scope_device), 0u)";
@@ -207,23 +209,15 @@ static sk_cstr msl_smem_sym_st(MslCtx *mc, sk_cmslcall_p cl, sk_cstrp out_vt) {
 static sk_cstr msl_smem_dyn(MslCtx *mc, sk_cmslcall_p cl, sk_cstrp out_vt) {
     sk_cstr name_ = cl->name;
     if (msl_has_prefix(name_, "dyn_lds")) {
-        sk_cstr it = NULL, ic = msl_emit_expr(mc, EA0(cl), &it);
+        sk_cstr it = NULL, fn = msl_find_3tup(mc->a,
+            "dyn_lds128|skl2_smem_ld128|u32x4;dyn_lds128_f32|skl2_smem_ld128_f32|f32x4;"
+            "dyn_lds32_f32|skl2_smem_ld32_f32|f32;", name_, out_vt);
+        if (!fn) {
+            *out_vt = "u32";
+            fn = "skl2_smem_ld32";
+        }
         uint32_t eb = skl2_streq(name_, "dyn_lds32_bf32") ? 1u : 4u;
-        sk_cstr off = SKL2_ASPF(mc, "(_dyn_base + uint(%s) * %uu)", ic, eb);
-        if (skl2_streq(name_, "dyn_lds128")) {
-            *out_vt = "u32x4";
-            return SKL2_ASPF(mc, "skl2_smem_ld128(_sm, %s)", off);
-        }
-        if (skl2_streq(name_, "dyn_lds128_f32")) {
-            *out_vt = "f32x4";
-            return SKL2_ASPF(mc, "skl2_smem_ld128_f32(_sm, %s)", off);
-        }
-        if (skl2_streq(name_, "dyn_lds32_f32")) {
-            *out_vt = "f32";
-            return SKL2_ASPF(mc, "skl2_smem_ld32_f32(_sm, %s)", off);
-        }
-        *out_vt = "u32";
-        return SKL2_ASPF(mc, "skl2_smem_ld32(_sm, %s)", off);
+        return SKL2_ASPF(mc, "%s(_sm, (_dyn_base + uint(%s) * %uu))", fn, msl_emit_expr(mc, EA0(cl), &it), eb);
     }
     if (skl2_pipe_has("|dyn_sts32|dyn_sts128|", name_)) {
         sk_cstr it = NULL;
@@ -358,26 +352,37 @@ static sk_cstr msl_call_async_mma(MslCtx *mc, sk_cmslcall_p cl, sk_cstrp out_vt)
     return msl_call_ldsm_mma(mc, cl, out_vt);
 }
 
-static sk_cstr msl_shfl_fn_name(sk_cstr name) {
-    if (skl2_streq(name, "shfl_xor"))
-        return "simd_shuffle_xor";
-    if (skl2_streq(name, "shfl_down"))
-        return "simd_shuffle_down";
-    if (skl2_streq(name, "shfl_up"))
-        return "simd_shuffle_up";
-    return skl2_streq(name, "shfl_idx") ? "simd_shuffle" : NULL;
+static sk_cstr msl_shfl_fn_name(sk_arp a, sk_cstr name) {
+    sk_cstr vt = NULL;
+    return msl_find_3tup(a,
+        "shfl_xor|simd_shuffle_xor|u;shfl_down|simd_shuffle_down|u;shfl_up|simd_shuffle_up|u;shfl_idx|simd_shuffle|u;",
+        name, &vt);
 }
 
 
 
+static sk_cstr msl_call_warp_u32(MslCtx *mc, sk_cmslcall_p cl, sk_cstrp out_vt) {
+    sk_ch *vt = NULL, *t0 = NULL;
+    sk_cstr fn = msl_find_3tup(mc->a,
+        "warp_sum_u32|simd_sum|u32;warp_max_u32|simd_max|u32;warp_min_u32|simd_min|u32;"
+        "warp_or_u32|simd_or|u32;warp_and_u32|simd_and|u32;", cl->name, &vt);
+    if (!fn)
+        return NULL;
+    *out_vt = vt;
+    return SKL2_ASPF(mc, "%s(uint(%s))", fn, msl_emit_expr(mc, EA0(cl), &t0));
+}
+
 static sk_cstr msl_call_simd_ops(MslCtx *mc, sk_cmslcall_p cl, sk_cstrp out_vt) {
+    sk_cstr wu = msl_call_warp_u32(mc, cl, out_vt);
+    if (wu)
+        return wu;
     sk_cstr name_ = cl->name, t0_ = NULL;
     sk_ch *t0 = NULL, *t1 = NULL;
     if (skl2_streq(name_, "ballot")) {
         *out_vt = "u32";
         return SKL2_ASPF(mc, "simd_or(%s ? (1u << _lane) : 0u)", msl_cond(mc, EA0(cl)));
     }
-    sk_cstr sfn = msl_shfl_fn_name(name_);
+    sk_cstr sfn = msl_shfl_fn_name(mc->a, name_);
     if (sfn) {
         sk_cstr vc = msl_emit_expr(mc, EA0(cl), &t0), ac = msl_emit_expr(mc, EA1(cl), &t1);
         *out_vt = t0;
@@ -418,21 +423,12 @@ static sk_cstr msl_call_simd_atom(MslCtx *mc, sk_cmslcall_p cl, sk_cstrp out_vt)
         return SKL2_ASPF(mc, "skl2_%s(%s, uint(%s))", name_,
             msl_as_u64(mc, EA0(cl)), msl_emit_expr(mc, EA1(cl), &t1));
     }
-    if (skl2_streq(name_, "atomg_add_f32")) {
-        *out_vt = "f32";
-        return SKL2_ASPF(mc, "skl2_atomg_add_f32(%s, (float)(%s))",
-            msl_as_u64(mc, EA0(cl)), msl_emit_expr(mc, EA1(cl), &t1));
-    }
-    if (skl2_streq(name_, "redg_add_f32")) {
-        *out_vt = "u32";
-        return SKL2_ASPF(mc, "(skl2_atomg_add_f32(%s, (float)(%s)), 0u)",
-            msl_as_u64(mc, EA0(cl)), msl_emit_expr(mc, EA1(cl), &t1));
-    }
-    if (skl2_streq(name_, "redg_add_bf16x2")) {
-        *out_vt = "u32";
-        return SKL2_ASPF(mc, "(skl2_atomg_add_bf16x2(%s, uint(%s)), 0u)",
-            msl_as_u64(mc, EA0(cl)), msl_emit_expr(mc, EA1(cl), &t1));
-    }
+    sk_cstr atpl = msl_find_3tup(mc->a,
+        "atomg_add_f32|skl2_atomg_add_f32(%s, (float)(%s))|f32;"
+        "redg_add_f32|(skl2_atomg_add_f32(%s, (float)(%s)), 0u)|u32;"
+        "redg_add_bf16x2|(skl2_atomg_add_bf16x2(%s, uint(%s)), 0u)|u32;", name_, out_vt);
+    if (atpl)
+        return SKL2_ASPF(mc, atpl, msl_as_u64(mc, EA0(cl)), msl_emit_expr(mc, EA1(cl), &t1));
     if (skl2_pipe_has("|atomg_add_u64|atomg_max_u64|", name_)) {
         *out_vt = "u64";
         return SKL2_ASPF(mc, "skl2_%s(%s, %s)", name_,
@@ -464,18 +460,11 @@ static sk_cstr msl_alu_unary_math(MslCtx *mc, sk_cmslcall_p cl, sk_cstrp out_vt)
 
 static sk_cstr msl_alu_unary(MslCtx *mc, sk_cmslcall_p cl, sk_cstrp out_vt) {
     sk_cstr name_ = cl->name;
-    if (skl2_streq(name_, "u64_lo")) {
-        *out_vt = "u32";
-        return SKL2_ASPF(mc, "static_cast<uint>((%s) & 0xFFFFFFFFul)", msl_as_u64(mc, EA0(cl)));
-    }
-    if (skl2_streq(name_, "u64_hi")) {
-        *out_vt = "u32";
-        return SKL2_ASPF(mc, "static_cast<uint>((%s) >> 32u)", msl_as_u64(mc, EA0(cl)));
-    }
-    if (skl2_streq(name_, "bswap64")) {
-        *out_vt = "u64";
-        return SKL2_ASPF(mc, "skl2_bswap64(%s)", msl_as_u64(mc, EA0(cl)));
-    }
+    sk_cstr u64t = msl_find_3tup(mc->a,
+        "u64_lo|static_cast<uint>((%s) & 0xFFFFFFFFul)|u32;"
+        "u64_hi|static_cast<uint>((%s) >> 32u)|u32;bswap64|skl2_bswap64(%s)|u64;", name_, out_vt);
+    if (u64t)
+        return SKL2_ASPF(mc, u64t, msl_as_u64(mc, EA0(cl)));
     sk_cstr r = msl_alu_unary_math(mc, cl, out_vt);
     if (r)
         return r;

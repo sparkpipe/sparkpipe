@@ -50,13 +50,37 @@ static inline float4 SparkNormGainRounded4(float4 v, float4 w)
 	return SparkRoundBf16x4(v) * w;
 }
 
-static inline float SparkGroupSum(float value, threadgroup float *scratch, uint lane, uint simd, uint simds)
+static inline ulong SparkSimdShuffleXorU64(ulong value, ushort mask)
+{
+	const uint2 bits = as_type<uint2>(value);
+	return as_type<ulong>(uint2(simd_shuffle_xor(bits.x, mask), simd_shuffle_xor(bits.y, mask)));
+}
+
+static inline ulong SparkSimdMaxU64(ulong value)
+{
+	for ( ushort mask = 16u; mask > 0u; mask >>= 1u )
+	{
+		const ulong other = SparkSimdShuffleXorU64(value, mask);
+		value = other > value ? other : value;
+	}
+	return value;
+}
+
+static inline ulong SparkSimdSumU64(ulong value)
+{
+	for ( ushort mask = 16u; mask > 0u; mask >>= 1u )
+		value += SparkSimdShuffleXorU64(value, mask);
+	return value;
+}
+
+template <typename T>
+static inline T SparkGroupSum(T value, threadgroup T *scratch, uint lane, uint simd, uint simds)
 {
 	value = simd_sum(value);
 	if ( lane == 0u )
 		scratch[simd] = value;
 	threadgroup_barrier(mem_flags::mem_threadgroup);
-	float total = lane < simds ? scratch[lane] : 0.0f;
+	T total = lane < simds ? scratch[lane] : T(0.0f);
 	total = simd_sum(total);
 	threadgroup_barrier(mem_flags::mem_threadgroup);
 	return total;
@@ -70,6 +94,28 @@ static inline float SparkGroupMax(float value, threadgroup float *scratch, uint 
 	threadgroup_barrier(mem_flags::mem_threadgroup);
 	float total = lane < simds ? scratch[lane] : -INFINITY;
 	total = simd_max(total);
+	threadgroup_barrier(mem_flags::mem_threadgroup);
+	return total;
+}
+
+static inline ulong SparkGroupMaxU64(ulong value, threadgroup ulong *scratch, uint lane, uint simd, uint simds)
+{
+	value = SparkSimdMaxU64(value);
+	if ( lane == 0u )
+		scratch[simd] = value;
+	threadgroup_barrier(mem_flags::mem_threadgroup);
+	const ulong total = SparkSimdMaxU64(lane < simds ? scratch[lane] : 0ul);
+	threadgroup_barrier(mem_flags::mem_threadgroup);
+	return total;
+}
+
+static inline ulong SparkGroupSumU64(ulong value, threadgroup ulong *scratch, uint lane, uint simd, uint simds)
+{
+	value = SparkSimdSumU64(value);
+	if ( lane == 0u )
+		scratch[simd] = value;
+	threadgroup_barrier(mem_flags::mem_threadgroup);
+	const ulong total = SparkSimdSumU64(lane < simds ? scratch[lane] : 0ul);
 	threadgroup_barrier(mem_flags::mem_threadgroup);
 	return total;
 }

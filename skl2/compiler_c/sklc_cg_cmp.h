@@ -182,8 +182,48 @@ static sk_vlp eval_shfl_idx_call(sk_kcp kc, sk_cstr name, sk_cexpp args, sk_vlp 
     return d;
 }
 
+static void emit_warp_u32_step(sk_kcp kc, uint32_t mode, uint32_t rd, uint32_t tmp)
+{
+    if (mode == 0u) {
+        emit_r3(kc, OP_IADD3_R, rd, rd, tmp, ISA_RZ, 0, PIPE_GEN);
+        return;
+    }
+    if (mode >= 3u) {
+        emit_lop3_r(kc, rd, rd, tmp, ISA_RZ, mode == 3u ? 0xFCu : 0xC0u);
+        return;
+    }
+    uint32_t pr = 1u + (kc->ifconv_pred++ % 6u);
+    emit_setp_r(kc, OP_ISETP_R, pr, tmp, rd, mode == 1u ? ISA_CMP_GT : ISA_CMP_LT, 1);
+    emit_sel_r(kc, rd, tmp, rd, pr);
+}
+
+static sk_vlp eval_warp_u32(sk_kcp kc, sk_cstr name, sk_cexpp args, sk_vlp hint)
+{
+    static sk_cstr const kNames[5] = {
+        "warp_sum_u32", "warp_max_u32", "warp_min_u32", "warp_or_u32", "warp_and_u32"
+    };
+    static sk_cu32 kWM[5] = { 16u, 8u, 4u, 2u, 1u };
+    for (uint32_t m = 0u; m < 5u; ++m) {
+        if (!skl2_streq(name, kNames[m]))
+            continue;
+        uint32_t vr = eval_u32_int(kc, args[0], name), tmp = TMP_U32(kc);
+        sk_vlp d = DST01(kc, "u32", hint);
+        if (VR0(d) != vr)
+            emit_mov_r(kc, VR0(d), vr);
+        for (size_t i = 0u; i < 5u; ++i) {
+            emit_shfl(kc, OP_SHFL_BFLY, tmp, VR0(d), kWM[i], 0);
+            emit_warp_u32_step(kc, m, VR0(d), tmp);
+        }
+        return d;
+    }
+    return NULL;
+}
+
 static sk_vlp eval_warp_reduce_call(sk_kcp kc, sk_cstr name, sk_cexpp args, sk_vlp hint)
 {
+    sk_vlp wu = eval_warp_u32(kc, name, args, hint);
+    if (wu)
+        return wu;
     static const struct {
         sk_cstr n;
         size_t start;

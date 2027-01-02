@@ -1451,6 +1451,31 @@ SparkStatus SparkDeviceBackendKernelShortName(SparkDeviceLibrary *library, const
 	return(SparkDeviceRecordError(SPARK_STATUS_UNSUPPORTED,"kernel_create",0,0,"the Metal backend takes kernel names of at most 64 bytes"));
 }
 
+static SparkStatus MetalAttachSkl2Manifest(SparkDeviceKernel *kernel, MetalKernelRecord *krec,
+	const MetalManifestKernel *mk, const char *name)
+{
+	uint32_t dyn_base = (mk->smem_bytes + 15u) & ~15u;
+	uint32_t smem_cap = kernel->info.static_shared_bytes == 0u
+		? SPARK_SKL2_METAL_DYN_SMEM_SPILL : SPARK_SKL2_METAL_STATIC_SMEM_MAX;
+	krec->is_skl2 = 1u;
+	krec->spill_bytes = dyn_base > smem_cap ? dyn_base : 0u;
+	if ( mk->param_count != 0u )
+	{
+		krec->params = (SparkDeviceParameter *)calloc(mk->param_count,sizeof(*krec->params));
+		if ( krec->params == 0 )
+		{
+			MetalReleaseObject(&krec->pipeline);
+			free(krec);
+			return(SparkDeviceRecordError(SPARK_STATUS_CAPACITY_EXCEEDED,"kernel_create",name,ENOMEM,"out of host memory"));
+		}
+		memcpy(krec->params,mk->params,(size_t)mk->param_count * sizeof(*krec->params));
+	}
+	kernel->info.parameter_count = mk->param_count;
+	kernel->info.parameter_bytes = mk->param_bytes;
+	kernel->info.parameters = krec->params;
+	return(SPARK_STATUS_OK);
+}
+
 SparkStatus SparkDeviceBackendKernelCreate(SparkDeviceKernel *kernel, const char *name)
 {
 	MetalLibraryRecord *lib_rec = (MetalLibraryRecord *)kernel->library->backend;
@@ -1491,23 +1516,9 @@ SparkStatus SparkDeviceBackendKernelCreate(SparkDeviceKernel *kernel, const char
 	}
 	if ( mk != 0 )
 	{
-		uint32_t dyn_base = (mk->smem_bytes + 15u) & ~15u;
-		krec->is_skl2 = 1u;
-		krec->spill_bytes = dyn_base > 24576u ? dyn_base : 0u;
-		if ( mk->param_count != 0u )
-		{
-			krec->params = (SparkDeviceParameter *)calloc(mk->param_count,sizeof(*krec->params));
-			if ( krec->params == 0 )
-			{
-				MetalReleaseObject(&krec->pipeline);
-				free(krec);
-				return(SparkDeviceRecordError(SPARK_STATUS_CAPACITY_EXCEEDED,"kernel_create",name,ENOMEM,"out of host memory"));
-			}
-			memcpy(krec->params,mk->params,(size_t)mk->param_count * sizeof(*krec->params));
-		}
-		kernel->info.parameter_count = mk->param_count;
-		kernel->info.parameter_bytes = mk->param_bytes;
-		kernel->info.parameters = krec->params;
+		SparkStatus mst = MetalAttachSkl2Manifest(kernel,krec,mk,name);
+		if ( mst != SPARK_STATUS_OK )
+			return(mst);
 	}
 	kernel->backend = krec;
 	return(SPARK_STATUS_OK);
@@ -1614,7 +1625,7 @@ SparkStatus SparkDeviceBackendKernelLaunch(SparkDeviceQueue *queue, const SparkD
 		{
 			if ( launch->shared_bytes != 0u )
 				[encoder setThreadgroupMemoryLength:(launch->shared_bytes + 15u) / 16u * 16u atIndex:0];
-			else if ( krec->is_skl2 != 0u && kernel->info.static_shared_bytes < 32768u )
+			else if ( krec->is_skl2 != 0u && kernel->info.static_shared_bytes < SPARK_SKL2_METAL_STATIC_SMEM_MAX )
 				[encoder setThreadgroupMemoryLength:16u atIndex:0];
 			[encoder dispatchThreadgroups:MTLSizeMake(launch->groups.x,launch->groups.y,launch->groups.z)
 				threadsPerThreadgroup:MTLSizeMake(launch->threads.x,launch->threads.y,launch->threads.z)];

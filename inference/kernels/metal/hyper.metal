@@ -1,16 +1,5 @@
 #include "inference/kernels/metal/common.metal"
 
-static inline float3 SparkHyperGroupSum3(float3 value, threadgroup float3 *scratch, uint lane, uint simd, uint simds)
-{
-	value = simd_sum(value);
-	if ( lane == 0u )
-		scratch[simd] = value;
-	threadgroup_barrier(mem_flags::mem_threadgroup);
-	const float3 total = simd_sum(lane < simds ? scratch[lane] : float3(0.0f));
-	threadgroup_barrier(mem_flags::mem_threadgroup);
-	return total;
-}
-
 kernel void spark_hyper_expand(constant SparkHyperParams &p [[buffer(0)]], device const ushort *hidden [[buffer(1)]],
 	device ushort *streams [[buffer(2)]], uint2 group [[threadgroup_position_in_grid]], uint tid [[thread_index_in_threadgroup]],
 	uint2 group_size [[threads_per_threadgroup]])
@@ -814,7 +803,7 @@ kernel void spark_stream_key_gate(constant SparkGateParams &p [[buffer(0)]], dev
 		key_square = fma(k, k, key_square);
 		acc = fma(x * weight, k, acc);
 	}
-	const float3 totals = SparkHyperGroupSum3(float3(h_square, key_square, acc), scratch, lane, simd, simds);
+	const float3 totals = SparkGroupSum(float3(h_square, key_square, acc), scratch, lane, simd, simds);
 	const float gate = SparkMathSignedSqrtGate(totals.z, totals.x, totals.y, p.width, p.epsilon, p.floor);
 	if ( vec <= 4u * threads )
 	{

@@ -1,0 +1,2 @@
++3922
+perf(skl2-metal): 32768B AGX static-SMEM ceiling (-47 spills), branchless E2M1 ALU unpack, simdgroup u32 warp reductions, DRY Metal SparkGroupSum + 1-barrier Hadamard-128, and 80-core AGX split-K int8/FP8/4-bit absorbed-MLA skl2 shaders.
