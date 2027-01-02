@@ -425,6 +425,7 @@ TEST_NAMES += test_device_contract test_device_instance test_device_shared_memor
 endif
 TEST_NAMES += test_device_serving_runner test_device_collective_tb5 test_waveb_collectives
 TEST_NAMES += test_skl2_bundle test_skl2_train_bridge test_device_nvrm test_nvrm_cubin test_nvrm_qmd test_nvrm_submit test_nvrm_open_order test_nvrm_register test_nvrm_gpu_front test_nvrm_wait test_nvrm_fault
+TEST_NAMES += test_device_flavours test_device_link_flags test_no_weight_links test_no_symlinks test_model_driver_contracts
 
 TEST_BINARIES := $(addprefix build/,$(TEST_NAMES))
 SHELL_TESTS := \
@@ -481,10 +482,8 @@ PYTHON_TESTS := \
 	tests/test_metal_kernels.py \
 	tests/test_metal_bf16_convert.py \
 	tests/test_dry_law.py \
-	tests/test_no_symlinks.py \
 	tests/test_name_lengths.py \
 	tests/test_ci_lanes.py tests/test_zero_cuda_deployment_gate.py \
-	tests/test_no_weight_links.py \
 	tests/test_device_stage_tables.py \
 	tests/test_geometry_required_switches.py \
 	tests/test_graph_ignores_gather.py \
@@ -494,8 +493,6 @@ PYTHON_TESTS := \
 	tests/test_ci_supply_chain.py \
 	tests/test_cuda_gate_toolkit.py \
 	tests/test_third_party_notices.py \
-	tests/test_device_flavours.py \
-	tests/test_device_link_flags.py \
 	tests/test_nvrm_kernel_manifest.py \
 	tests/test_nvrm_gpu_gate.py \
 	tests/test_nvrm_kernel_log.py \
@@ -549,7 +546,6 @@ PYTHON_TESTS := \
 	tests/test_model_serving_architecture.py \
 	tests/test_mla_absorption.py \
 	tests/test_mla_host.py \
-	tests/test_model_driver_contracts.py \
 	tests/test_model_families.py \
 	tests/test_must_work_targets.py \
 	tests/test_package_manifest.py \
@@ -777,9 +773,9 @@ architecture_audit: audit-boundaries
 
 non_glm_model_driver_contracts:
 
-model_driver_contracts: build/test_model_description build/test_stage_module_claims non_glm_model_driver_contracts
+model_driver_contracts: build/test_model_description build/test_stage_module_claims build/test_model_driver_contracts non_glm_model_driver_contracts
 	./build/test_stage_module_claims
-	python3 tests/test_model_driver_contracts.py
+	./build/test_model_driver_contracts
 
 MODEL_COMMON_LINK_TARGETS := \
     build/sparkpipe_tokenize_prompt \
@@ -867,6 +863,10 @@ build/test_river_launch_configs: tests/test_river_launch_configs.c tools/sparkpi
 
 build/test_river1_base_driver: tests/test_river1_base_driver.c model-families/river1/device/river1_device_stage.c model-families/river1/include/sparkpipe/spark_river1_device_stage.h | build
 	$(CC) $(CORE_INCLUDE_FLAGS) -Imodel-families/common/include -Imodel-families/river1/include $(CFLAGS) tests/test_river1_base_driver.c model-families/river1/device/river1_device_stage.c -lm -o $@
+
+INTEL_C11_GUARD_TESTS := build/test_device_flavours build/test_device_link_flags build/test_no_weight_links build/test_no_symlinks build/test_model_driver_contracts
+$(INTEL_C11_GUARD_TESTS): build/test_%: tests/test_%.c tests/guard_test_util.h | build
+	$(CC) $(CFLAGS) $< -o $@
 
 build/test_glm54_loop106_adapter: tests/test_glm54_loop106_adapter.c $(RUNTIME_LIBRARY) $(CORE_LIBRARY) | build
 	$(CC) $(CORE_INCLUDE_FLAGS) $(CFLAGS) tests/test_glm54_loop106_adapter.c $(RUNTIME_LIBRARY) $(CORE_LIBRARY) $(LDFLAGS) $(LDLIBS) -o $@
