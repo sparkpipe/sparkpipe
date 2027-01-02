@@ -310,11 +310,11 @@ static int32_t run_matrix(const SparkJsonDocument *doc, const SparkSotaCliOpts *
             all_ok = eval_tier_row(out, doc, o, names[i], k_tiers[t]) && all_ok;
         }
     }
-    fprintf(out, "\n]}\n");
-    if (out != stdout) {
-        fclose(out);
+    bool write_ok = fprintf(out, "\n]}\n") >= 0 && fflush(out) == 0 && ferror(out) == 0;
+    if (out != stdout && fclose(out) != 0) {
+        write_ok = false;
     }
-    return all_ok ? 0 : 1;
+    return (all_ok && write_ok) ? 0 : 1;
 }
 
 int main(int argc, char **argv)
