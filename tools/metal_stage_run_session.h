@@ -34,6 +34,7 @@
 #include "sparkpipe/spark_nemotron_h_device_stage.h"
 #include "sparkpipe/spark_qwen38_device_stage.h"
 #include "sparkpipe/spark_raon1_device_stage.h"
+#include "sparkpipe/spark_river1_device_stage.h"
 #include "sparkpipe/spark_speculation_frame.h"
 #include "sparkpipe/spark_speculation_lookup_draft.h"
 #include "sparkpipe/spark_speculation_tree_frame.h"
@@ -151,7 +152,7 @@ typedef const SparkStageRunnerModelInterface *(*RunModelAt)(uint32_t tp_degree);
 	SparkDaisyrose27bDeviceStageModel, SparkMimo26DistillQwen9bDeviceStageModel,
 	SparkGemma4_26bDeviceStageModel, SparkGemma4_31bDeviceStageModel,
 	SparkMuseGlimmerDeviceStageModel, SparkQwen38FlashDeviceStageModel, SparkQwen35_4bDeviceStageModel,
-	SparkQwen35_2bDeviceStageModel, SparkRiver27bDeviceStageModel };
+	SparkQwen35_2bDeviceStageModel };
 	static const RunModelAt run_models_at[] = { SparkQwen38_27bDeviceStageModelAt,
 	SparkDaisyrose27bDeviceStageModelAt,
 	SparkMimo26DistillQwen9bDeviceStageModelAt, SparkQwen38FlashDeviceStageModelAt,
@@ -179,7 +180,8 @@ typedef const SparkStageRunnerModelInterface *(*RunModelAt)(uint32_t tp_degree);
 	SparkErnie55FlashDeviceStageModelAt, SparkRaon1MiniDeviceStageModelAt, SparkRaon1NanoDeviceStageModelAt,
 	SparkNemotron35SuperVlDeviceStageModelAt, SparkNemotron3NanoOmniDeviceStageModelAt,
 	SparkInkling2SmallDeviceStageModelAt, SparkInkling2MiniDeviceStageModelAt,
-	SparkLongcatFlashOmniDeviceStageModelAt, SparkRiver27bDeviceStageModelAt };
+	SparkLongcatFlashOmniDeviceStageModelAt, SparkRiverDeviceStageModelAt,
+	SparkRiver27bDeviceStageModelAt };
 
 typedef struct RunOutputVocabulary
 {

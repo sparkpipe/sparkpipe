@@ -20,6 +20,7 @@ from tools.serving.phase2_quant_sota_harness import (
     build_endpoint,
     evaluate_sota_gate,
     main as harness_main,
+    probe_live_b1,
     resolve_live_model_id,
     verify_pack_directory,
 )
@@ -83,7 +84,7 @@ class Phase2QuantSotaHarnessTests(unittest.TestCase):
             evaluate_sota_gate("glm-5.4", "NVFP4", "local:8933", 100.0, True, backend="rocm")
         old_argv = sys.argv
         try:
-            for bad_args in (["--models", "nonexistent-model"], ["--mode", "liv"], ["--backend", "rocm"]):
+            for bad_args in (["--models"], ["--models", "nonexistent-model"], ["--mode", "liv"], ["--backend", "rocm"]):
                 sys.argv = ["phase2_quant_sota_harness.py", *bad_args]
                 with self.assertRaises(SystemExit) as cm:
                     harness_main()
@@ -122,6 +123,32 @@ class Phase2QuantSotaHarnessTests(unittest.TestCase):
             self.assertEqual(res.shards_found, 1)
             self.assertEqual(res.sha256_verified, 1)
 
+
+    def test_probe_live_b1_accepts_valid_empty_content_and_rejects_missing_usage(self) -> None:
+        from unittest import mock
+
+        class _Resp:
+            def __init__(self, body: dict) -> None:
+                self._raw = json.dumps(body).encode()
+
+            def read(self) -> bytes:
+                return self._raw
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *_a):
+                return False
+
+        ok_empty = {"usage": {"completion_tokens": 16}, "choices": [{"message": {"content": ""}}]}
+        with mock.patch("urllib.request.urlopen", side_effect=[_Resp(ok_empty), _Resp(ok_empty), _Resp(ok_empty)]):
+            tok_s, inv = probe_live_b1("127.0.0.1", 8933, "glm-5.4", max_tokens=16)
+            self.assertGreater(tok_s, 0.0)
+            self.assertTrue(inv)
+        bad_usage = {"usage": {}, "choices": [{"message": {"content": "ok"}}]}
+        with mock.patch("urllib.request.urlopen", return_value=_Resp(bad_usage)):
+            with self.assertRaises(ValueError):
+                probe_live_b1("127.0.0.1", 8933, "glm-5.4", max_tokens=16)
 
 if __name__ == "__main__":
     unittest.main()

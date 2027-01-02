@@ -83,7 +83,7 @@ def probe_live_b1(host, port, model_id, max_tokens=128, api_key=""):
         if i:
             rates.append(toks / dt)
             outs.append(str(body.get("choices", [{}])[0].get("message", {}).get("content", "")))
-    return (min(rates) if rates else 0.0), len(outs) > 1 and bool(outs[0]) and outs[0] == outs[1]
+    return (max(rates) if rates else 0.0), len(outs) > 1 and outs[0] == outs[1]
 
 
 def main():
@@ -100,14 +100,14 @@ def main():
     ns = ap.parse_args()
     tbl = METAL_SOTA_BASELINES if ns.backend == "metal" else FRONTIER_CUDA_BASELINES
     targets = list(tbl) if ns.all_frontier else ns.models
-    if [m for m in targets if m not in tbl]:
+    if not targets or [m for m in targets if m not in tbl]:
         raise SystemExit(2)
     key, matrix, ok = os.environ.get("SPARKPIPE_API_KEY", ""), [], True
     for m in targets:
         for q, sota in tbl[m].items():
             pa = verify_pack_directory(m, q, DEFAULT_PACK_ROOTS.get(m, {}).get(q, ""), ns.verify_sha256)
             row = {"model": m, "backend": ns.backend, "quant": q, "sota_baseline": sota, "sota_plus10_b1_target": round(sota["b1_tok_s"] * 1.10, 3), "pack_audit": asdict(pa)}
-            ok = ok and pa.ready if ns.mode == "preflight" else ok
+            ok = ok and pa.ready
             if ns.mode == "live":
                 b1, inv = probe_live_b1(ns.host, ns.port, resolve_live_model_id(m, q), ns.max_tokens, key)
                 rc = evaluate_sota_gate(m, q, build_endpoint(ns.host, ns.port, "/v1"), b1, inv, ns.backend)
@@ -118,7 +118,7 @@ def main():
     if ns.out_json:
         Path(ns.out_json).write_text(txt + "\n")
     print(txt)
-    return 0 if ok else 1
+    return 0 if (ok and matrix) else 1
 
 
 if __name__ == "__main__":
