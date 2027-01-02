@@ -180,7 +180,8 @@ typedef const SparkStageRunnerModelInterface *(*RunModelAt)(uint32_t tp_degree);
 	SparkErnie55FlashDeviceStageModelAt, SparkRaon1MiniDeviceStageModelAt, SparkRaon1NanoDeviceStageModelAt,
 	SparkNemotron35SuperVlDeviceStageModelAt, SparkNemotron3NanoOmniDeviceStageModelAt,
 	SparkInkling2SmallDeviceStageModelAt, SparkInkling2MiniDeviceStageModelAt,
-	SparkLongcatFlashOmniDeviceStageModelAt, SparkRiverDeviceStageModelAt };
+	SparkLongcatFlashOmniDeviceStageModelAt, SparkRiverDeviceStageModelAt,
+	SparkRiver27bDeviceStageModelAt };
 
 typedef struct RunOutputVocabulary
 {
@@ -189,7 +190,8 @@ typedef struct RunOutputVocabulary
 } RunOutputVocabulary;
 
 	static const RunOutputVocabulary run_output_vocabularies[] = { { "qwen3.8-27b", 248077u },
-	{ "daisyrose-27b", 248077u }, { "mimo-v2.6-distill-qwen-9b", 248077u },
+	{ "daisyrose-27b", 248077u },
+	{ "mimo-v2.6-distill-qwen-9b", 248077u },
 	{ "qwen3.8-flash", 248077u }, { "qwen4-35b-a3b", 248077u }, { "qwen3.8-max", 248077u },
 	{ "intern-s2-397b", 251392u },
 	{ "qwen3.5-4b", 248070u }, { "qwen3.5-2b", 248070u }, { "gemma4-26b-a4b", 262144u },
@@ -212,7 +214,8 @@ typedef struct RunOutputVocabulary
 	{ "muse-spark", 202048u }, { "minimax-m3.1-flash", 200064u }, { "step-5-preview", 128896u },
 	{ "ernie-5.5-flash", 201216u }, { "raon-1-mini", 259840u }, { "raon-1-nano", 259840u },
 	{ "nemotron-3.5-super-vl", 131072u }, { "nemotron-3-nano-omni", 131072u },
-	{ "inkling-2-small", 201024u }, { "inkling-2-mini", 201024u }, { "longcat-flash-omni", 131072u } };
+	{ "inkling-2-small", 201024u }, { "inkling-2-mini", 201024u },
+	{ "longcat-flash-omni", 131072u }, { "river-decider-v0", 248077u } };
 
 static const char *RunModelCanonical(const char *name)
 {

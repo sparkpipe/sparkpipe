@@ -1,0 +1,38 @@
+{
+  "schema_version": 1,
+  "family": "river1",
+  "model_id": "riverai-org/River-1-Base",
+  "source_revision": "5cda25dec1406aad29c73dbe2c087a0ec05225ba",
+  "release_date": "2026-12-31",
+  "architecture": "River1ForCausalLM",
+  "license": {
+    "name": "River-1 Permissive Model License",
+    "downstream_naming_clause": "Any distributed or hosted derivative, fine-tuned, quantized, or distilled model MUST include 'River' in its model name.",
+    "no_distill_centaur": true
+  },
+  "model": {
+    "hidden_dimension": 8192,
+    "latent_moe_dimension": 4096,
+    "layer_count": 62,
+    "local_swa_layers": 46,
+    "local_swa_window_tokens": 2048,
+    "global_projected_mla_layers": 16,
+    "projected_mla_kv_bytes_per_token_fp8": 576,
+    "vocabulary_size": 128256,
+    "mandatory_prefix_bos_token_id": 128000,
+    "maximum_context_tokens": 1048576,
+    "attention_head_count": 64,
+    "head_dimension": 128,
+    "hyper_connection_streams": 4,
+    "shortconv_taps": 4,
+    "routed_expert_count": 1536,
+    "routed_top_k": 16,
+    "engram_layers": [
+      1,
+      30
+    ],
+    "engram_parameters_billion": 234.98,
+    "neural_parameters_trillion": 2.66,
+    "active_parameters_billion": 52.8
+  }
+}

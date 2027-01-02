@@ -679,26 +679,26 @@ static const QdVariant qd_2b = QD_DENSE_VARIANT(
 	static const QdVariant qd_##id[4] = QD_DENSE_TP4(tag_s, h, l, gv, hd, kv, t); \
 	SPARK_DEVICE_STAGE_DEFINE_TP4(fn, Qd, id, tag_s, name_s, &qd_spec, qd_##id, \
 		SparkDeviceStageClose, QdStep, QdKeepRows, QdBindDevice)
-QD_DENSE_MODEL(SparkQwen38_27bDeviceStageModelAt, 27b, "sparkpipe_qwen38_27b_device", "qwen3.8-27b",
-	SPARK_QWEN38_27B_STAGE_HIDDEN, 64u, 48u, 24u, SPARK_QWEN38_27B_STAGE_KV_HEADS, 0u)
-QD_DENSE_MODEL(SparkDaisyrose27bDeviceStageModelAt, daisyrose, "sparkpipe_daisyrose_27b_device", "daisyrose-27b",
-	SPARK_QWEN38_27B_STAGE_HIDDEN, 64u, 48u, 24u, SPARK_QWEN38_27B_STAGE_KV_HEADS, 0u)
+#define QD_27B_MODEL(fn, id, tag_s, name_s) \
+	QD_DENSE_MODEL(fn, id, tag_s, name_s, SPARK_QWEN38_27B_STAGE_HIDDEN, 64u, 48u, 24u, \
+		SPARK_QWEN38_27B_STAGE_KV_HEADS, 0u)
+#define QD_VAR_MODEL(fn, id, tag_s, name_s, vm) \
+	SDS_DEFINE_TP4_VAR(fn, Qd, id, tag_s, name_s, qd_spec, QdVariant, vm, QdStep, QdKeepRows, QdBindDevice)
+QD_27B_MODEL(SparkQwen38_27bDeviceStageModelAt, 27b, "sparkpipe_qwen38_27b_device", "qwen3.8-27b")
+QD_27B_MODEL(SparkDaisyrose27bDeviceStageModelAt, daisyrose, "sparkpipe_daisyrose_27b_device", "daisyrose-27b")
+QD_27B_MODEL(SparkRiver27bDeviceStageModelAt, river27b, "sparkpipe_river_decider_v0_device", "river-decider-v0")
 QD_DENSE_MODEL(SparkMimo26DistillQwen9bDeviceStageModelAt, distill9b, "sparkpipe_mimo26_distill_qwen_9b_device",
 	"mimo-v2.6-distill-qwen-9b", 4096u, 32u, 32u, 16u, 4u, 0u)
-SDS_DEFINE_TP4_VAR(SparkQwen38FlashDeviceStageModelAt, Qd, flash,
-	"sparkpipe_qwen38_flash_device", "qwen3.8-flash", qd_spec, QdVariant, QD_FLASH_VARIANT,
-	QdStep, QdKeepRows, QdBindDevice)
-SDS_DEFINE_TP4_VAR(SparkQwen4_35bDeviceStageModelAt, Qd, qwen4_35b,
-	"sparkpipe_qwen4_35b_device", "qwen4-35b-a3b", qd_spec, QdVariant, QD_QWEN4_35B_VARIANT,
-	QdStep, QdKeepRows, QdBindDevice)
-SDS_DEFINE_TP4_VAR(SparkQwen38MaxDeviceStageModelAt, Qd, max,
-	"sparkpipe_qwen38_max_device", "qwen3.8-max", qd_spec, QdVariant, QD_MAX_VARIANT,
-	QdStep, QdKeepRows, QdBindDevice)
-SDS_DEFINE_TP4_VAR(SparkInternS2_397bDeviceStageModelAt, Qd, intern_s2,
-	"sparkpipe_intern_s2_397b_device", "intern-s2-397b", qd_spec, QdVariant, QD_INTERN_S2_VARIANT,
-	QdStep, QdKeepRows, QdBindDevice)
+QD_VAR_MODEL(SparkQwen38FlashDeviceStageModelAt, flash, "sparkpipe_qwen38_flash_device", "qwen3.8-flash",
+	QD_FLASH_VARIANT)
+QD_VAR_MODEL(SparkQwen4_35bDeviceStageModelAt, qwen4_35b, "sparkpipe_qwen4_35b_device", "qwen4-35b-a3b",
+	QD_QWEN4_35B_VARIANT)
+QD_VAR_MODEL(SparkQwen38MaxDeviceStageModelAt, max, "sparkpipe_qwen38_max_device", "qwen3.8-max", QD_MAX_VARIANT)
+QD_VAR_MODEL(SparkInternS2_397bDeviceStageModelAt, intern_s2, "sparkpipe_intern_s2_397b_device", "intern-s2-397b",
+	QD_INTERN_S2_VARIANT)
 SDS_DEFINE_TP1_ALIAS(SparkQwen38_27bDeviceStageModel, SparkQwen38_27bDeviceStageModelAt)
 SDS_DEFINE_TP1_ALIAS(SparkDaisyrose27bDeviceStageModel, SparkDaisyrose27bDeviceStageModelAt)
+SDS_DEFINE_TP1_ALIAS(SparkRiver27bDeviceStageModel, SparkRiver27bDeviceStageModelAt)
 SDS_DEFINE_TP1_ALIAS(SparkMimo26DistillQwen9bDeviceStageModel, SparkMimo26DistillQwen9bDeviceStageModelAt)
 SDS_DEFINE_TP1_ALIAS(SparkQwen38FlashDeviceStageModel, SparkQwen38FlashDeviceStageModelAt)
 

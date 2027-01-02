@@ -374,7 +374,7 @@ STAGE_RUNNER_BINARIES := $(FLEET_TP_SERVING_ADAPTERS) $(RTX5090_TP1_SERVING_ADAP
 	build/libqwen38_27b_tp1_serving_adapter.$(SHARED_LIBRARY_EXT) build/libqwen38_27b_bf16_tp1_serving_adapter.$(SHARED_LIBRARY_EXT) \
 	build/libdsv41_flash_tp4_serving_adapter.$(SHARED_LIBRARY_EXT) build/libdsv41_flash_rows16_serving_adapter.$(SHARED_LIBRARY_EXT)
 
-TOOL_NAMES := sparkpipe_module_publish sparkpipe_model_compile sparkpipe_driver_inspect sparkpipe_model_residentd sparkpipe_model_batch sparkpipe_model_api sparkpipe_tokenize_prompt sparkpipe_nfc sparkpipe_split sparkpipe_release_manager sparkpipe_registrar sparkpipe_weightd sparkpipe_weightsd sparkpipe_mesh_status sparkpipe_draftd sparkpipe_cli sparkpipe_telemetryd sparkpipe_pack sparkpipe_audit sparkpipe_river_launch
+TOOL_NAMES := sparkpipe_module_publish sparkpipe_model_compile sparkpipe_driver_inspect sparkpipe_model_residentd sparkpipe_model_batch sparkpipe_model_api sparkpipe_tokenize_prompt sparkpipe_nfc sparkpipe_split sparkpipe_release_manager sparkpipe_registrar sparkpipe_weightd sparkpipe_weightsd sparkpipe_mesh_status sparkpipe_draftd sparkpipe_cli sparkpipe_telemetryd sparkpipe_pack sparkpipe_audit sparkpipe_river_launch sparkpipe_sota_harness
 
 TOOL_BINARIES := $(addprefix build/,$(TOOL_NAMES))
 
@@ -397,6 +397,7 @@ TEST_NAMES := test_status test_score_dump_keys test_launch test_arena test_model
     test_river_launch_configs \
     test_river1_base_driver \
     test_glm54_loop106_adapter \
+    test_phase2_quant_sota_harness \
     test_wave10a_surgical \
     test_wave10d_rw01_06_11 \
     test_weightd_pacer \
@@ -438,7 +439,7 @@ PYTHON_TESTS := \
 	tests/test_invariant_link_audit.py \
 	tests/test_dsv41_mediator_mcp.py \
 	tests/test_dynamic_mcp_fleet_router.py \
-	tests/test_dsv41_tp4_rollout.py tests/test_phase2_quant_sota_harness.py tests/test_phase2_fleet_unpin_prep.py \
+	tests/test_dsv41_tp4_rollout.py tests/test_phase2_fleet_unpin_prep.py \
 	tests/test_http_server_backlog.py \
 	tests/test_metal_all56_stages.py \
 	tests/test_metal_to_rais_jsonl.py \
@@ -861,6 +862,12 @@ build/sparkpipe_audit: tools/sparkpipe_audit.c $(wildcard tools/sparkpipe_audit_
 
 build/sparkpipe_river_launch: tools/sparkpipe_river_launch.c tools/sparkpipe_river_launch.h $(RUNTIME_LIBRARY) $(CORE_LIBRARY) | build
 	$(CC) $(CORE_INCLUDE_FLAGS) $(CFLAGS) tools/sparkpipe_river_launch.c $(RUNTIME_LIBRARY) $(CORE_LIBRARY) $(LDFLAGS) $(LDLIBS) -lm -o $@
+
+build/sparkpipe_sota_harness: tools/sparkpipe_sota_harness.c tools/sparkpipe_sota_harness.h tools/sparkpipe_cli_http.h $(RUNTIME_LIBRARY) $(CORE_LIBRARY) | build
+	$(CC) $(CORE_INCLUDE_FLAGS) $(CFLAGS) tools/sparkpipe_sota_harness.c $(RUNTIME_LIBRARY) $(CORE_LIBRARY) $(LDFLAGS) $(LDLIBS) -lm -o $@
+
+build/test_phase2_quant_sota_harness: tests/test_phase2_quant_sota_harness.c tools/sparkpipe_sota_harness.h tools/sparkpipe_cli_http.h $(RUNTIME_LIBRARY) $(CORE_LIBRARY) | build
+	$(CC) $(CORE_INCLUDE_FLAGS) $(CFLAGS) tests/test_phase2_quant_sota_harness.c $(RUNTIME_LIBRARY) $(CORE_LIBRARY) $(LDFLAGS) $(LDLIBS) -lm -o $@
 
 build/test_river_launch_configs: tests/test_river_launch_configs.c tools/sparkpipe_river_launch.h $(RUNTIME_LIBRARY) $(CORE_LIBRARY) | build
 	$(CC) $(CORE_INCLUDE_FLAGS) $(CFLAGS) tests/test_river_launch_configs.c $(RUNTIME_LIBRARY) $(CORE_LIBRARY) $(LDFLAGS) $(LDLIBS) -lm -o $@
@@ -1803,12 +1810,20 @@ $(SKL2_RAON1_EMBEDDED): $(SKL2_COMPILER_DEPS) skl2/models/families.skl2 skl2/ker
 
 ADAPTER_COMMON_DEPS := include/sparkpipe/spark_stage_runner.h include/sparkpipe/spark_stage_runner_model.h include/sparkpipe/spark_stage_serving_adapter.h $(CUDA_HEADER_DEPS) $(RUNTIME_LIBRARY) $(MODEL_COMMON_LIBRARY) $(CORE_LIBRARY) $(DEVICE_NVRM_LIBRARY) $(STAGE_RUNNER_OBJECT)
 
+RIVER_DECIDER_V0_CONTRACT := model_contracts/river_decider_v0_authoritative.json
+RIVER_DECIDER_V0_CONTRACT_SHA256 ?= $(call sha256_file,$(RIVER_DECIDER_V0_CONTRACT))
 QWEN38_27B_ADAPTER_DEPS := $(QWEN38_27B_TP16_SOURCES) $(QWEN38_27B_TP16_CONTRACT) $(DAISYROSE_27B_TP16_CONTRACT) $(QWEN35_2B_CONTRACT) $(QWEN35_4B_CONTRACT) $(MIMO26_DISTILL_9B_CONTRACT) $(SKL2_QWEN38_EMBEDDED) modules/qwen38_27b_resident_decode_stage/include/sparkpipe/spark_qwen38_27b_stage_model.h model-families/qwen38/source/qwen38_hybrid_stage.h model-families/qwen38/include/sparkpipe/spark_qwen38_family.h $(ADAPTER_COMMON_DEPS) | build
 
 define QWEN38_27B_LINK
 	$(call adapter_module,$(5) -DQWEN38_27B_LINEAR_CODEC=$(1) -DQWEN38_27B_TP_DEGREE=$(2) -DQWEN38_27B_ADAPTER_ID=\"$(3)\" -DQWEN38_27B_MODULE_TAG=\"$(4)\" -DQWEN38_27B_CONTRACT_SHA256=\"$(if $(6),$(6),$(QWEN38_27B_TP16_CONTRACT_SHA256))\" -I. -Ibuild -Iinclude -Isrc -Imodules/qwen38_27b_resident_decode_stage/include -Imodel-families/qwen38/source -Imodel-families/qwen38/include -Imodel-families/common/include $(SHARED_LIBRARY_FLAGS) $(QWEN38_27B_TP16_SOURCES) $(STAGE_RUNNER_OBJECT) runtime/json.c runtime/filesystem.c src/spark_status.c $(ADAPTER_LIBRARIES) $(CORE_LIBRARY) $(LDFLAGS) -ldl $(ADAPTER_DEVICE_LINK))
 endef
 
+build/libriver_decider_v0_fp8_tp%_serving_adapter.$(SHARED_LIBRARY_EXT): $(QWEN38_27B_ADAPTER_DEPS)
+	$(call QWEN38_27B_LINK,SPARK_WEIGHT_CODEC_FP8_E4M3,$*u,river_decider_v0_fp8-tp$*,$(if $(filter 16,$*),river_decider_v0_fp8_stage,river_decider_v0_fp8_tp$*_stage),-DRIVER_DECIDER_V0=1,$(RIVER_DECIDER_V0_CONTRACT_SHA256))
+build/libriver_decider_v0_bf16_tp%_serving_adapter.$(SHARED_LIBRARY_EXT): $(QWEN38_27B_ADAPTER_DEPS)
+	$(call QWEN38_27B_LINK,SPARK_WEIGHT_CODEC_BF16,$*u,river_decider_v0_bf16-tp$*,$(if $(filter 16,$*),river_decider_v0_bf16_stage,river_decider_v0_bf16_tp$*_stage),-DRIVER_DECIDER_V0=1,$(RIVER_DECIDER_V0_CONTRACT_SHA256))
+build/libriver_decider_v0_nvfp4_tp%_serving_adapter.$(SHARED_LIBRARY_EXT): $(QWEN38_27B_ADAPTER_DEPS)
+	$(call QWEN38_27B_LINK,SPARK_WEIGHT_CODEC_NVFP4_E2M1,$*u,river_decider_v0_nvfp4-tp$*,river_decider_v0_nvfp4_tp$*_stage,-DRIVER_DECIDER_V0=1,$(RIVER_DECIDER_V0_CONTRACT_SHA256))
 build/libqwen38_27b_tp%_serving_adapter.$(SHARED_LIBRARY_EXT): $(QWEN38_27B_ADAPTER_DEPS)
 	$(call QWEN38_27B_LINK,SPARK_WEIGHT_CODEC_FP8_E4M3,$*u,qwen38_27b-tp$*,$(if $(filter 16,$*),qwen38_27b_fp8_stage,qwen38_27b_fp8_tp$*_stage))
 build/libqwen38_27b_bf16_tp%_serving_adapter.$(SHARED_LIBRARY_EXT): $(QWEN38_27B_ADAPTER_DEPS)

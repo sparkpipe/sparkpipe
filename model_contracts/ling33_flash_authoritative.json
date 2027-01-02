@@ -1,0 +1,39 @@
+{
+  "schema_version": 1,
+  "family": "ling",
+  "model_id": "inclusionAI/Ling-3.3-flash",
+  "architecture": "BailingMoeV3VLForConditionalGeneration",
+  "text_architecture": "bailing_hybrid",
+  "release_date": "2026-12-24",
+  "license": {
+    "spdx": "MIT",
+    "no_distill_centaur": false
+  },
+  "sources": {
+    "fp8_config_sha256": "07e5ab0eed549ee4bb9187ab0abb7e16e205b9ceb536d321abd2f97995095d11",
+    "verified_tp16_fp8_pack": "/srv/models/ling33_flash.fp8.tp16",
+    "verified_dspark_pack": "/srv/models/ling33dspark.bf16.tp1",
+    "rank_shards": 16,
+    "rank_shard_bytes": 37065798784
+  },
+  "model": {
+    "hidden_dimension": 4096,
+    "layer_count": 72,
+    "vocabulary_size": 157184,
+    "maximum_context_tokens": 1048576,
+    "attention_head_count": 64,
+    "kv_lora_rank": 512,
+    "q_lora_rank": 1536,
+    "qk_nope_head_dimension": 128,
+    "qk_rope_head_dimension": 64,
+    "v_head_dimension": 128,
+    "dense_intermediate_dimension": 10240,
+    "moe_expert_count": 512,
+    "moe_top_k": 8,
+    "moe_intermediate_dimension": 1280,
+    "dsa_index_topk": 2048,
+    "eos_token_id": 156895,
+    "total_parameters": 564465283888,
+    "active_parameters_billion": 25.0
+  }
+}
