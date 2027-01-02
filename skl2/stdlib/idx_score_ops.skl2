@@ -98,7 +98,7 @@ macro idx_wscore_tile(HT_MODE, s_q, index_view, uptrs, ucfg) {
         clear_fvec(acc[0]);
         clear_fvec(acc[1]);
         idx_wscore_kstep(HT_MODE & 1, s_q, q_kslot, pack_u32x4(hb, kmask, lane, 0), acc);
-        reg u32 wi_base = (ucfg[9] * (HT_MODE & 6) + hb << 4) + grp;
+        reg u32 wi_base = ((ucfg[9] * (HT_MODE & 6) + hb) << 4) + grp;
         unroll (ht_a = 0..2) {
             reg u32 wi_ = wi_base + (ht_a << 4);
             reg f32 w0;

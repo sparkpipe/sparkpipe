@@ -49,7 +49,8 @@ macro mgemm_hy_kloop(CFG, a_row, u_wsa, lcfg, acc) {
             ldgdepbar();
             qmma_s2(CFG >> 26, 1);
         } else {
-            wait_depbar(0);
+            depbar_le(0);
+            barrier();
         }
         mgemm_hy_mma_acc(CFG & 0x1FFFFFF, pack_u32x2(sc_, kt), u_wsa[1], lcfg, acc);
         qmma_adv_stage(CFG >> 26, sb, sc_);
