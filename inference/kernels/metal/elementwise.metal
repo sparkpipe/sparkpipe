@@ -1385,18 +1385,6 @@ kernel void spark_compressed_positions(constant SparkCompressParams &p [[buffer(
 	last[row] = (position + 1u) / p.ratio - 1u;
 }
 
-static inline float4 SparkGroupSum4(float4 value, threadgroup float4 *scratch, uint lane, uint simd, uint simds)
-{
-	value = simd_sum(value);
-	if ( lane == 0u )
-		scratch[simd] = value;
-	threadgroup_barrier(mem_flags::mem_threadgroup);
-	float4 total = lane < simds ? scratch[lane] : float4(0.0f);
-	total = simd_sum(total);
-	threadgroup_barrier(mem_flags::mem_threadgroup);
-	return total;
-}
-
 kernel void spark_poly_norm_mul(constant SparkPolyNormParams &p [[buffer(0)]], device const ushort *gate_up [[buffer(1)]],
 	device const float *params [[buffer(2)]], device const uint *param_of_row [[buffer(3)]], device ushort *output [[buffer(4)]],
 	uint row [[threadgroup_position_in_grid]], uint tid [[thread_index_in_threadgroup]], uint threads [[threads_per_threadgroup]],
@@ -1468,7 +1456,7 @@ kernel void spark_poly_norm_mul(constant SparkPolyNormParams &p [[buffer(0)]], d
 			sums.z += g3 * g3;
 		}
 	}
-	sums = SparkGroupSum4(sums, scratch, lane, simd, simds);
+	sums = SparkGroupSum(sums, scratch, lane, simd, simds);
 	const float count = float(p.width);
 	const float d1 = sqrt(sums.x / count + p.epsilon), d2 = sqrt(sums.y / count + p.epsilon), d3 = sqrt(sums.z / count + p.epsilon);
 	device const float *w = params + 4ul * index;
@@ -1646,19 +1634,22 @@ kernel void spark_kv_compress_window(constant SparkCompressParams &p [[buffer(0)
 	}
 }
 kernel void spark_hadamard_128(constant SparkScaleParams &p [[buffer(0)]], device ushort *data [[buffer(1)]],
-	uint row [[threadgroup_position_in_grid]], uint tid [[thread_index_in_threadgroup]])
+	uint row [[threadgroup_position_in_grid]], uint tid [[thread_index_in_threadgroup]], uint lane [[thread_index_in_simdgroup]])
 {
 	threadgroup float buf[128];
 	if ( (ulong)row >= p.count || tid >= 128u ) return;
 	const ulong at = (ulong)row * 128u + tid;
-	buf[tid] = SparkMathBf16ToFloat(data[at]);
-	threadgroup_barrier(mem_flags::mem_threadgroup);
-	for ( uint s = 1u; s < 128u; s <<= 1u )
+	float v = SparkMathBf16ToFloat(data[at]);
+	for ( ushort s = 1u; s < 32u; s <<= 1u )
 	{
-		const float a = buf[tid], b = buf[tid ^ s];
-		threadgroup_barrier(mem_flags::mem_threadgroup);
-		buf[tid] = (tid & s) == 0u ? (a + b) : (b - a);
-		threadgroup_barrier(mem_flags::mem_threadgroup);
+		const float b = simd_shuffle_xor(v, s);
+		v = (lane & uint(s)) == 0u ? (v + b) : (b - v);
 	}
-	data[at] = SparkMathFloatToBf16(buf[tid] * p.scale);
+	buf[tid] = v;
+	threadgroup_barrier(mem_flags::mem_threadgroup);
+	const float b32 = buf[tid ^ 32u], b64 = buf[tid ^ 64u], b96 = buf[tid ^ 96u];
+	const float u0 = (tid & 32u) == 0u ? (v + b32) : (b32 - v);
+	const float u1 = (tid & 32u) == 0u ? (b64 + b96) : (b96 - b64);
+	v = (tid & 64u) == 0u ? (u0 + u1) : (u1 - u0);
+	data[at] = SparkMathFloatToBf16(v * p.scale);
 }

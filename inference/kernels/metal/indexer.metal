@@ -38,18 +38,6 @@ static inline void SparkTopkHistAdd(threadgroup atomic_uint *histogram, bool act
 		atomic_fetch_add_explicit(&histogram[bucket], 1u, memory_order_relaxed);
 }
 
-static inline float2 SparkIndexerGroupSum2(float2 value, threadgroup float2 *scratch, uint lane, uint simd, uint simds)
-{
-	value = simd_sum(value);
-	if ( lane == 0u )
-		scratch[simd] = value;
-	threadgroup_barrier(mem_flags::mem_threadgroup);
-	float2 total = lane < simds ? scratch[lane] : float2(0.0f);
-	total = simd_sum(total);
-	threadgroup_barrier(mem_flags::mem_threadgroup);
-	return total;
-}
-
 static inline bool SparkIndexerSlot(constant SparkIndexerParams &p, device const uint *page_table, uint sequence, uint position,
 	device atomic_uint *error, uint row, thread ulong &slot)
 {
@@ -146,7 +134,7 @@ kernel void spark_indexer_store_keys(constant SparkIndexerParams &p [[buffer(0)]
 		const float value = tid < D ? SparkMathBf16ToFloat(x[tid]) : 0.0f;
 		if ( p.key_norm != SPARK_INDEXER_NORM_KERNEL_NONE )
 		{
-			const float2 totals = SparkIndexerGroupSum2(float2(value, value * value), scratch, lane, simd, simds);
+			const float2 totals = SparkGroupSum(float2(value, value * value), scratch, lane, simd, simds);
 			const float count = float(D);
 			const float mean = p.key_norm == SPARK_INDEXER_NORM_KERNEL_LAYER ? totals.x / count : 0.0f;
 			const float inverse = p.key_norm == SPARK_INDEXER_NORM_KERNEL_LAYER ? SparkMathLayerNormInverse(totals.x, totals.y, count, p.key_norm_epsilon) :
@@ -169,7 +157,7 @@ kernel void spark_indexer_store_keys(constant SparkIndexerParams &p [[buffer(0)]
 			const float value = SparkMathBf16ToFloat(x[i]);
 			totals += float2(value, value * value);
 		}
-		totals = SparkIndexerGroupSum2(totals, scratch, lane, simd, simds);
+		totals = SparkGroupSum(totals, scratch, lane, simd, simds);
 		const float count = float(D);
 		const float mean = p.key_norm == SPARK_INDEXER_NORM_KERNEL_LAYER ? totals.x / count : 0.0f;
 		const float inverse = p.key_norm == SPARK_INDEXER_NORM_KERNEL_LAYER ? SparkMathLayerNormInverse(totals.x, totals.y, count, p.key_norm_epsilon) :
@@ -558,7 +546,7 @@ kernel void spark_indexer_score_pooled(constant SparkIndexerParams &p [[buffer(0
 			pool_key[d] = v;
 			totals += float2(v, v * v);
 		}
-		totals = SparkIndexerGroupSum2(totals, norm_scratch, lane, simd, simds);
+		totals = SparkGroupSum(totals, norm_scratch, lane, simd, simds);
 		const float count = float(D);
 		const float mean = p.key_norm == SPARK_INDEXER_NORM_KERNEL_LAYER ? totals.x / count : 0.0f;
 		const float inv = p.key_norm == SPARK_INDEXER_NORM_KERNEL_LAYER ?

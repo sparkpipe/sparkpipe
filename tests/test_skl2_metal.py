@@ -134,7 +134,7 @@ class TestSkl2Metal(unittest.TestCase):
         self.assertGreater(len(long_name), 64)
         sample_skl2 = """
 kernel[64, 32] test_k(global u32* dst_ptr, global u32* src_ptr, u32 scale_bits, blob[16, 4] meta) {
-    shared u32 big_tile[8192];
+    shared u32 big_tile[8200];
     reg u32 tid = tid_x();
     sts32(big_tile, tid, ldg32_stream(ptr_add(src_ptr, tid, 4)) + param_u32(meta, 4));
     barrier();
@@ -185,7 +185,7 @@ kernel[64, 32] test_k(global u32* dst_ptr, global u32* src_ptr, u32 scale_bits, 
                 manifest_txt = f.read()
             self.assertIn("flags --arch metal4.0", manifest_txt)
             self.assertIn(f"kernel {long_name} short ", manifest_txt)
-            self.assertIn("smem 32768", manifest_txt)
+            self.assertIn("smem 32800", manifest_txt)
             with open(msl_p, "r", encoding="utf-8") as f:
                 msl_txt = f.read()
             self.assertIn("device uchar *_smem_spill [[buffer(1)]]", msl_txt)

@@ -24,71 +24,24 @@ struct SparkSampleScratch
 	uint simds;
 };
 
-static inline ulong SparkSimdShuffleXorU64(ulong value, ushort mask)
-{
-	const uint2 bits = as_type<uint2>(value);
-	return as_type<ulong>(uint2(simd_shuffle_xor(bits.x, mask), simd_shuffle_xor(bits.y, mask)));
-}
-
-static inline ulong SparkSimdMaxU64(ulong value)
-{
-	for ( ushort mask = 16u; mask > 0u; mask >>= 1u )
-	{
-		const ulong other = SparkSimdShuffleXorU64(value, mask);
-		value = other > value ? other : value;
-	}
-	return value;
-}
-
-static inline ulong SparkSimdSumU64(ulong value)
-{
-	for ( ushort mask = 16u; mask > 0u; mask >>= 1u )
-		value += SparkSimdShuffleXorU64(value, mask);
-	return value;
-}
-
 static inline float SparkSampleMax(thread const SparkSampleScratch &s, float value)
 {
-	value = simd_max(value);
-	if ( s.lane == 0u )
-		s.values[s.simd] = value;
-	threadgroup_barrier(mem_flags::mem_threadgroup);
-	const float result = simd_max(s.lane < s.simds ? s.values[s.lane] : -INFINITY);
-	threadgroup_barrier(mem_flags::mem_threadgroup);
-	return result;
+	return SparkGroupMax(value, s.values, s.lane, s.simd, s.simds);
 }
 
 static inline float SparkSampleSum(thread const SparkSampleScratch &s, float value)
 {
-	value = simd_sum(value);
-	if ( s.lane == 0u )
-		s.values[s.simd] = value;
-	threadgroup_barrier(mem_flags::mem_threadgroup);
-	const float result = simd_sum(s.lane < s.simds ? s.values[s.lane] : 0.0f);
-	threadgroup_barrier(mem_flags::mem_threadgroup);
-	return result;
+	return SparkGroupSum(value, s.values, s.lane, s.simd, s.simds);
 }
 
 static inline ulong SparkSampleMaxKey(thread const SparkSampleScratch &s, ulong key)
 {
-	key = SparkSimdMaxU64(key);
-	if ( s.lane == 0u )
-		s.keys[s.simd] = key;
-	threadgroup_barrier(mem_flags::mem_threadgroup);
-	const ulong result = SparkSimdMaxU64(s.lane < s.simds ? s.keys[s.lane] : 0ul);
-	threadgroup_barrier(mem_flags::mem_threadgroup);
-	return result;
+	return SparkGroupMaxU64(key, s.keys, s.lane, s.simd, s.simds);
 }
 
 static inline ulong SparkSampleSumKey(thread const SparkSampleScratch &s, ulong value)
 {
-	value = SparkSimdSumU64(value);
-	if ( s.lane == 0u )
-		s.keys[s.simd] = value;
-	threadgroup_barrier(mem_flags::mem_threadgroup);
-	const ulong result = SparkSimdSumU64(s.lane < s.simds ? s.keys[s.lane] : 0ul);
-	threadgroup_barrier(mem_flags::mem_threadgroup);
-	return result;
+	return SparkGroupSumU64(value, s.keys, s.lane, s.simd, s.simds);
 }
 
 static inline ulong SparkSampleBest4(ulong best, float4 x, uint base)

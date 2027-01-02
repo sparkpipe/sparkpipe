@@ -4,18 +4,6 @@
 #define SPARK_DELTA_COLUMNS 16u
 #define SPARK_DELTA_COLS_PER_SIMD 4u
 
-static inline float2 SparkGroupSum2(float2 value, threadgroup float2 *scratch, uint lane, uint simd, uint simds)
-{
-	value = simd_sum(value);
-	if ( lane == 0u )
-		scratch[simd] = value;
-	threadgroup_barrier(mem_flags::mem_threadgroup);
-	float2 total = lane < simds ? scratch[lane] : float2(0.0f);
-	total = simd_sum(total);
-	threadgroup_barrier(mem_flags::mem_threadgroup);
-	return total;
-}
-
 kernel void spark_causal_conv_silu(constant SparkConvParams &p [[buffer(0)]], device ushort *window [[buffer(1)]],
 	device const uint *state_index [[buffer(2)]], device const uint *row_begin [[buffer(3)]], device const ushort *input [[buffer(4)]],
 	device const ushort *weight [[buffer(5)]], device ushort *output [[buffer(6)]], device const uint *parent_rows [[buffer(7)]],
@@ -199,7 +187,7 @@ static inline void SparkDeltaNormalize(constant SparkDeltaParams &p, device cons
 		float k = tid < D ? SparkMathBf16ToFloat(row_mix[p.key_offset + head * D + tid]) : 0.0f;
 		if ( p.prenorm_epsilon != 0.0f )
 		{
-			const float2 s0 = SparkGroupSum2(float2(q * q, k * k), scratch, lane, simd, simds);
+			const float2 s0 = SparkGroupSum(float2(q * q, k * k), scratch, lane, simd, simds);
 			const float q_first = rsqrt(s0.x + p.prenorm_epsilon), k_first = rsqrt(s0.y + p.prenorm_epsilon);
 			if ( tid < D )
 			{
@@ -207,7 +195,7 @@ static inline void SparkDeltaNormalize(constant SparkDeltaParams &p, device cons
 				k = SparkMathRoundBf16(k * k_first);
 			}
 		}
-		const float2 s1 = SparkGroupSum2(float2(q * q, k * k), scratch, lane, simd, simds);
+		const float2 s1 = SparkGroupSum(float2(q * q, k * k), scratch, lane, simd, simds);
 		const float q_scale = rsqrt(s1.x + p.epsilon) * rsqrt(float(D)), k_scale = rsqrt(s1.y + p.epsilon);
 		if ( tid < D )
 		{
@@ -226,7 +214,7 @@ static inline void SparkDeltaNormalize(constant SparkDeltaParams &p, device cons
 			const float k = SparkMathBf16ToFloat(row_mix[p.key_offset + head * D + i]);
 			sums += float2(q * q, k * k);
 		}
-		sums = SparkGroupSum2(sums, scratch, lane, simd, simds);
+		sums = SparkGroupSum(sums, scratch, lane, simd, simds);
 		q_first = rsqrt(sums.x + p.prenorm_epsilon);
 		k_first = rsqrt(sums.y + p.prenorm_epsilon);
 		sums = float2(0.0f);
@@ -237,7 +225,7 @@ static inline void SparkDeltaNormalize(constant SparkDeltaParams &p, device cons
 		const float k = SparkDeltaPrenormed(p, SparkMathBf16ToFloat(row_mix[p.key_offset + head * D + i]), k_first);
 		sums += float2(q * q, k * k);
 	}
-	sums = SparkGroupSum2(sums, scratch, lane, simd, simds);
+	sums = SparkGroupSum(sums, scratch, lane, simd, simds);
 	const float q_scale = rsqrt(sums.x + p.epsilon) * rsqrt(float(D)), k_scale = rsqrt(sums.y + p.epsilon);
 	for ( uint i = tid; i < D; i += threads )
 	{
