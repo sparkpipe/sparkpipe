@@ -1,0 +1,31 @@
+{
+  "schema_version": 1,
+  "family": "qwen38",
+  "model_id": "riverai-org/river-decider-v0",
+  "release_date": "2027-01-01",
+  "architecture": "Qwen3_5ForConditionalGeneration (Qwen3.8-27B GatedDeltaNet 3:1 hybrid dense 64L single-token option classifier)",
+  "license": {
+    "spdx": "Apache-2.0",
+    "no_distill_centaur": false
+  },
+  "driver_binding": {
+    "c11_symbol": "SparkRiver27bDeviceStageModelAt",
+    "weightd_model": "river-decider-v0",
+    "device_tag": "sparkpipe_river_decider_v0_device",
+    "supported_tp_degrees": [
+      1,
+      2,
+      4,
+      8
+    ]
+  },
+  "model": {
+    "hidden_dimension": 5120,
+    "layer_count": 64,
+    "dense_intermediate_dimension": 17408,
+    "vocabulary_size": 248320,
+    "output_vocabulary_size": 248077,
+    "maximum_context_tokens": 262144,
+    "rms_norm_epsilon": 1e-06
+  }
+}

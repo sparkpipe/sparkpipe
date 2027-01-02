@@ -148,12 +148,13 @@ typedef const SparkStageRunnerModelInterface *(*RunModelGetter)(void);
 typedef const SparkStageRunnerModelInterface *(*RunModelAt)(uint32_t tp_degree);
 
 	static const RunModelGetter run_models[] = { SparkQwen38_27bDeviceStageModel,
-	SparkDaisyrose27bDeviceStageModel, SparkMimo26DistillQwen9bDeviceStageModel,
+	SparkDaisyrose27bDeviceStageModel, SparkRiver27bDeviceStageModel,
+	SparkMimo26DistillQwen9bDeviceStageModel,
 	SparkGemma4_26bDeviceStageModel, SparkGemma4_31bDeviceStageModel,
 	SparkMuseGlimmerDeviceStageModel, SparkQwen38FlashDeviceStageModel, SparkQwen35_4bDeviceStageModel,
 	SparkQwen35_2bDeviceStageModel };
 	static const RunModelAt run_models_at[] = { SparkQwen38_27bDeviceStageModelAt,
-	SparkDaisyrose27bDeviceStageModelAt,
+	SparkDaisyrose27bDeviceStageModelAt, SparkRiver27bDeviceStageModelAt,
 	SparkMimo26DistillQwen9bDeviceStageModelAt, SparkQwen38FlashDeviceStageModelAt,
 	SparkGemma4_26bDeviceStageModelAt, SparkGemma4_31bDeviceStageModelAt, SparkGemma4_12bDeviceStageModelAt,
 	SparkGemma4_E4bDeviceStageModelAt, SparkMuseGlimmerDeviceStageModelAt, SparkLagunaDeviceStageModelAt,
@@ -188,7 +189,8 @@ typedef struct RunOutputVocabulary
 } RunOutputVocabulary;
 
 	static const RunOutputVocabulary run_output_vocabularies[] = { { "qwen3.8-27b", 248077u },
-	{ "daisyrose-27b", 248077u }, { "mimo-v2.6-distill-qwen-9b", 248077u },
+	{ "daisyrose-27b", 248077u }, { "river-decider-v0", 248077u },
+	{ "mimo-v2.6-distill-qwen-9b", 248077u },
 	{ "qwen3.8-flash", 248077u }, { "qwen4-35b-a3b", 248077u }, { "qwen3.8-max", 248077u },
 	{ "intern-s2-397b", 251392u },
 	{ "qwen3.5-4b", 248070u }, { "qwen3.5-2b", 248070u }, { "gemma4-26b-a4b", 262144u },

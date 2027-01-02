@@ -24,6 +24,9 @@
 	SPARK_STAGE_COLLECTIVE_WIDTH_FN(Qwen27bCollectiveSeqs, 512u * ((q) + (kv)), h) \
 	Q27_EXP(mid, prog, h, l)
 
+#define Q27_STD(mid, prog) \
+	Q27_SERVE(SPARK_QWEN38_27B_STAGE_HIDDEN, 64u, 24u, SPARK_QWEN38_27B_STAGE_KV_HEADS, mid, prog)
+
 #if defined(QWEN35_2B)
 Q27_SERVE(2048u, 24u, 8u, 2u, "Qwen/Qwen3.5-2B", "qwen35_2b")
 #elif defined(QWEN35_4B)
@@ -31,7 +34,9 @@ Q27_SERVE(2560u, 32u, 16u, 4u, "Qwen/Qwen3.5-4B", "qwen35_4b")
 #elif defined(MIMO26_DISTILL_QWEN_9B)
 Q27_SERVE(4096u, 32u, 16u, 4u, "XiaomiMiMo/MiMo-V2.6-Distill-Qwen-9B", "mimo26_distill_qwen_9b")
 #elif defined(DAISYROSE_27B)
-Q27_SERVE(SPARK_QWEN38_27B_STAGE_HIDDEN, 64u, 24u, SPARK_QWEN38_27B_STAGE_KV_HEADS, "daisyrose-27b", "daisyrose_27b")
+Q27_STD("daisyrose-27b", "daisyrose_27b")
+#elif defined(RIVER_DECIDER_V0)
+Q27_STD("river-decider-v0", "river_decider_v0")
 #else
-Q27_SERVE(SPARK_QWEN38_27B_STAGE_HIDDEN, 64u, 24u, SPARK_QWEN38_27B_STAGE_KV_HEADS, "Qwen/Qwen3.8-27B", "qwen38_27b")
+Q27_STD("Qwen/Qwen3.8-27B", "qwen38_27b")
 #endif

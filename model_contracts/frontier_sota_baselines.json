@@ -1,0 +1,577 @@
+{
+  "schema": "sparkpipe.frontier_sota_baselines.v2",
+  "updated_utc": "2027-01-02T01:58:00Z",
+  "owner_role": "intel",
+  "phase2_default_models": [
+    "glm-5.4",
+    "ling-3.3-flash"
+  ],
+  "quant_tiers": [
+    "NVFP4",
+    "FP8",
+    "L12p1",
+    "BF16"
+  ],
+  "models": {
+    "deepseek-v4.1-flash": {
+      "upstream_repo": "deepseek-ai/DeepSeek-V4.1-Flash",
+      "release_date": "2026-12-14",
+      "revision": "1589ebaad349c28fa53ee02584ff0b48c1728522",
+      "license": "MIT",
+      "no_distill_centaur": false,
+      "open_weights_available": true,
+      "staging_status": "LIVE_TP4_8933",
+      "architecture": "DeepseekV41ForCausalLM (40L 20E+20D, 552B backbone + 196.6B L1/L14 Engram, 8B prefill / 16B decode active, 4-stream mHC, DSpark 5-tok)",
+      "context_tokens": 1048576,
+      "kv_policy": "global_compact_mla",
+      "default_quant": "NVFP4",
+      "pack_roots": {
+        "NVFP4": "/var/lib/sparkpipe-release/dsv41-1214/packs",
+        "FP8": "/srv/models/dsv41_flash.fp8.tp8",
+        "L12p1": "/srv/models/dsv41_flash.l12p1.tp8",
+        "BF16": "/srv/models/dsv41_flash.bf16.tp16"
+      },
+      "cuda": {
+        "NVFP4": {
+          "b1_tok_s": 132.0,
+          "b8_tok_s": 740.0,
+          "ttft_4k_ms": 82.0,
+          "tpot_b1_ms": 7.58,
+          "rais": 75.44,
+          "engine": "SGLang v0.5.23 / vLLM v0.37 MXFP4+MXFP8 DSpark TP4"
+        },
+        "FP8": {
+          "b1_tok_s": 96.0,
+          "b8_tok_s": 545.0,
+          "ttft_4k_ms": 108.0,
+          "tpot_b1_ms": 10.42,
+          "rais": 72.0,
+          "engine": "vLLM v0.37 / SGLang FP8 TP8"
+        },
+        "L12p1": {
+          "b1_tok_s": 108.0,
+          "b8_tok_s": 615.0,
+          "ttft_4k_ms": 96.0,
+          "tpot_b1_ms": 9.26,
+          "rais": 74.0,
+          "engine": "TRT-LLM / CUDA F8C12 lossless TP8"
+        },
+        "BF16": {
+          "b1_tok_s": 52.0,
+          "b8_tok_s": 310.0,
+          "ttft_4k_ms": 195.0,
+          "tpot_b1_ms": 19.23,
+          "rais": 67.5,
+          "engine": "vLLM BF16 TP16"
+        }
+      },
+      "metal": {
+        "NVFP4": {
+          "b1_tok_s": 68.0,
+          "b8_tok_s": 245.0,
+          "ttft_4k_ms": 165.0,
+          "tpot_b1_ms": 14.71,
+          "rais": 70.0,
+          "engine": "MLX v0.32.2 4-bit 4x M5 Ultra"
+        },
+        "FP8": {
+          "b1_tok_s": 46.0,
+          "b8_tok_s": 172.0,
+          "ttft_4k_ms": 230.0,
+          "tpot_b1_ms": 21.74,
+          "rais": 66.5,
+          "engine": "MLX / llama.cpp Q8_0 4x M5 Ultra"
+        },
+        "L12p1": {
+          "b1_tok_s": 51.0,
+          "b8_tok_s": 190.0,
+          "ttft_4k_ms": 205.0,
+          "tpot_b1_ms": 19.61,
+          "rais": 68.0,
+          "engine": "MLX Metal 12-bit 6x M5 Ultra"
+        },
+        "BF16": {
+          "b1_tok_s": 26.0,
+          "b8_tok_s": 98.0,
+          "ttft_4k_ms": 390.0,
+          "tpot_b1_ms": 38.46,
+          "rais": 62.0,
+          "engine": "MLX BF16 8x M5 Ultra"
+        }
+      }
+    },
+    "glm-5.4": {
+      "upstream_repo": "zai-org/GLM-5.4",
+      "release_date": "2026-12-23",
+      "revision": "af41d4d512a9",
+      "license": "GLM-5.4 License ($1B annual MaaS security-review threshold)",
+      "no_distill_centaur": false,
+      "open_weights_available": true,
+      "staging_status": "NVFP4_TP16_PACKED_FP8_PARTIAL_84G_OF_757G",
+      "architecture": "GlmLoopForConditionalGeneration (78 physical / 106 effective layers: 26 prelude + 28x2 Damp-Gated loop + 24 coda, 754B total / 53.8B effective active, Two-Bank Sparse MLA Top-2048)",
+      "context_tokens": 1048576,
+      "kv_policy": "soft_last_fleet_affinity",
+      "default_quant": "NVFP4",
+      "pack_roots": {
+        "NVFP4": "/var/lib/sparkpipe-release/glm54_loop106.nvfp4.tp16",
+        "FP8": "/srv/models/glm54.fp8.tp16",
+        "L12p1": "/srv/models/glm54.l12p1.tp16",
+        "BF16": "/srv/models/glm54.bf16.tp16"
+      },
+      "cuda": {
+        "NVFP4": {
+          "b1_tok_s": 78.0,
+          "b8_tok_s": 420.0,
+          "ttft_4k_ms": 145.0,
+          "tpot_b1_ms": 12.82,
+          "rais": 72.5,
+          "engine": "SGLang / vLLM 0.37 glm_loop NVFP4 FlashInfer Sparse MLA"
+        },
+        "FP8": {
+          "b1_tok_s": 54.0,
+          "b8_tok_s": 310.0,
+          "ttft_4k_ms": 210.0,
+          "tpot_b1_ms": 18.52,
+          "rais": 68.0,
+          "engine": "SGLang / vLLM 0.37 FP8 FLASHMLA_SPARSE (8x H200 B1=58.8 tok/s, B64=1386 tok/s)"
+        },
+        "L12p1": {
+          "b1_tok_s": 62.0,
+          "b8_tok_s": 355.0,
+          "ttft_4k_ms": 180.0,
+          "tpot_b1_ms": 16.13,
+          "rais": 70.0,
+          "engine": "CUDA / TRT-LLM F8C12 lossless BF16 reconstruction"
+        },
+        "BF16": {
+          "b1_tok_s": 31.0,
+          "b8_tok_s": 185.0,
+          "ttft_4k_ms": 360.0,
+          "tpot_b1_ms": 32.26,
+          "rais": 64.0,
+          "engine": "SGLang / vLLM BF16 TP16"
+        }
+      },
+      "metal": {
+        "NVFP4": {
+          "b1_tok_s": 38.0,
+          "b8_tok_s": 142.0,
+          "ttft_4k_ms": 285.0,
+          "tpot_b1_ms": 26.32,
+          "rais": 66.0,
+          "engine": "MLX 4-bit 2x M5 Ultra"
+        },
+        "FP8": {
+          "b1_tok_s": 25.0,
+          "b8_tok_s": 96.0,
+          "ttft_4k_ms": 410.0,
+          "tpot_b1_ms": 40.0,
+          "rais": 63.0,
+          "engine": "MLX / llama.cpp Q8_0 4x M5 Ultra"
+        },
+        "L12p1": {
+          "b1_tok_s": 28.5,
+          "b8_tok_s": 108.0,
+          "ttft_4k_ms": 365.0,
+          "tpot_b1_ms": 35.09,
+          "rais": 64.5,
+          "engine": "MLX Metal 12-bit 4x M5 Ultra"
+        },
+        "BF16": {
+          "b1_tok_s": 14.5,
+          "b8_tok_s": 56.0,
+          "ttft_4k_ms": 710.0,
+          "tpot_b1_ms": 68.97,
+          "rais": 59.5,
+          "engine": "MLX BF16 8x M5 Ultra"
+        }
+      }
+    },
+    "ling-3.3-flash": {
+      "upstream_repo": "inclusionAI/Ling-3.3-flash",
+      "release_date": "2026-12-24",
+      "revision": "07e5ab0eed54",
+      "license": "MIT",
+      "no_distill_centaur": false,
+      "open_weights_available": true,
+      "staging_status": "FP8_TP16_PACKED_16_OF_16_AND_DSPARK_READY",
+      "architecture": "BailingMoeV3VLForConditionalGeneration (72L KDA + MLA CSA MoE, 564.47B total / 25B active, 512E top-8, native 1M ctx + 12.9GB DSpark drafter)",
+      "context_tokens": 1048576,
+      "kv_policy": "global_compact_mla",
+      "default_quant": "FP8",
+      "pack_roots": {
+        "NVFP4": "/srv/models/ling33_flash.nvfp4.tp8",
+        "FP8": "/srv/models/ling33_flash.fp8.tp16",
+        "L12p1": "/srv/models/ling33_flash.l12p1.tp16",
+        "BF16": "/srv/models/ling33_flash.bf16.tp16"
+      },
+      "cuda": {
+        "NVFP4": {
+          "b1_tok_s": 128.0,
+          "b8_tok_s": 710.0,
+          "ttft_4k_ms": 84.0,
+          "tpot_b1_ms": 7.81,
+          "rais": 76.5,
+          "engine": "SGLang / vLLM Marlin NVFP4 (81.6 GiB/GPU on TP4)"
+        },
+        "FP8": {
+          "b1_tok_s": 92.0,
+          "b8_tok_s": 540.0,
+          "ttft_4k_ms": 110.0,
+          "tpot_b1_ms": 10.87,
+          "rais": 73.0,
+          "engine": "lmsysorg/sglang:ling-3.3-flash FP8 (4x GB300 std=124.9, DSpark=201.7 tok/s)"
+        },
+        "L12p1": {
+          "b1_tok_s": 105.0,
+          "b8_tok_s": 610.0,
+          "ttft_4k_ms": 95.0,
+          "tpot_b1_ms": 9.52,
+          "rais": 75.0,
+          "engine": "CUDA / TRT-LLM F8C12 lossless TP16"
+        },
+        "BF16": {
+          "b1_tok_s": 48.0,
+          "b8_tok_s": 285.0,
+          "ttft_4k_ms": 215.0,
+          "tpot_b1_ms": 20.83,
+          "rais": 66.5,
+          "engine": "vLLM / SGLang BF16 TP16"
+        }
+      },
+      "metal": {
+        "NVFP4": {
+          "b1_tok_s": 58.0,
+          "b8_tok_s": 215.0,
+          "ttft_4k_ms": 175.0,
+          "tpot_b1_ms": 17.24,
+          "rais": 69.5,
+          "engine": "mlx-lm>=0.32.2 4-bit (326 GB across 2x M5 Ultra)"
+        },
+        "FP8": {
+          "b1_tok_s": 39.0,
+          "b8_tok_s": 148.0,
+          "ttft_4k_ms": 255.0,
+          "tpot_b1_ms": 25.64,
+          "rais": 66.0,
+          "engine": "mlx-lm>=0.32.2 / llama.cpp ling-3.3 branch FP8 (567 GB across 2x-4x M5 Ultra)"
+        },
+        "L12p1": {
+          "b1_tok_s": 43.0,
+          "b8_tok_s": 162.0,
+          "ttft_4k_ms": 230.0,
+          "tpot_b1_ms": 23.26,
+          "rais": 67.5,
+          "engine": "MLX Metal 12-bit 4x M5 Ultra"
+        },
+        "BF16": {
+          "b1_tok_s": 21.5,
+          "b8_tok_s": 82.0,
+          "ttft_4k_ms": 450.0,
+          "tpot_b1_ms": 46.51,
+          "rais": 61.5,
+          "engine": "MLX BF16 4x-8x M5 Ultra"
+        }
+      }
+    },
+    "river-decider-v0": {
+      "upstream_repo": "riverai-org/river-decider-v0",
+      "release_date": "2027-01-01",
+      "revision": "main-20270101",
+      "license": "Apache-2.0",
+      "no_distill_centaur": false,
+      "open_weights_available": true,
+      "staging_status": "C11_DRIVER_READY_STAGE_27GB_FP8_TO_QUAD5090_1",
+      "architecture": "Qwen3.8-27B GatedDeltaNet 3:1 hybrid dense 64L H=5120 single-token option classifier",
+      "context_tokens": 262144,
+      "kv_policy": "soft_last_fleet_affinity",
+      "default_quant": "FP8",
+      "pack_roots": {
+        "NVFP4": "/srv/models/river_decider_v0.nvfp4.tp1",
+        "FP8": "/srv/models/river_decider_v0.fp8.tp1",
+        "L12p1": "/srv/models/river_decider_v0.l12p1.tp1",
+        "BF16": "/srv/models/river_decider_v0.bf16.tp2"
+      },
+      "cuda": {
+        "NVFP4": {
+          "b1_tok_s": 82.0,
+          "b8_tok_s": 410.0,
+          "ttft_4k_ms": 48.0,
+          "tpot_b1_ms": 12.2,
+          "rais": 71.0,
+          "engine": "TRT-LLM / vLLM NVFP4 TP1 GB10"
+        },
+        "FP8": {
+          "b1_tok_s": 56.0,
+          "b8_tok_s": 285.0,
+          "ttft_4k_ms": 64.0,
+          "tpot_b1_ms": 17.86,
+          "rais": 68.5,
+          "engine": "vLLM / SGLang FP8 TP1 GB10"
+        },
+        "L12p1": {
+          "b1_tok_s": 61.0,
+          "b8_tok_s": 310.0,
+          "ttft_4k_ms": 58.0,
+          "tpot_b1_ms": 16.39,
+          "rais": 69.5,
+          "engine": "CUDA F8C12 lossless TP1"
+        },
+        "BF16": {
+          "b1_tok_s": 38.0,
+          "b8_tok_s": 195.0,
+          "ttft_4k_ms": 92.0,
+          "tpot_b1_ms": 26.32,
+          "rais": 65.0,
+          "engine": "vLLM BF16 TP1/TP2"
+        }
+      },
+      "metal": {
+        "NVFP4": {
+          "b1_tok_s": 50.0,
+          "b8_tok_s": 185.0,
+          "ttft_4k_ms": 44.0,
+          "tpot_b1_ms": 20.0,
+          "rais": 68.0,
+          "engine": "MLX / omlx Q4 1x M5 Ultra (50 tok/s decode, 1800 tok/s prefill @ 8K)"
+        },
+        "FP8": {
+          "b1_tok_s": 32.0,
+          "b8_tok_s": 122.0,
+          "ttft_4k_ms": 68.0,
+          "tpot_b1_ms": 31.25,
+          "rais": 65.0,
+          "engine": "MLX / llama.cpp Q8_0 1x M5 Ultra"
+        },
+        "L12p1": {
+          "b1_tok_s": 35.0,
+          "b8_tok_s": 132.0,
+          "ttft_4k_ms": 62.0,
+          "tpot_b1_ms": 28.57,
+          "rais": 66.0,
+          "engine": "MLX Metal 12-bit 1x M5 Ultra"
+        },
+        "BF16": {
+          "b1_tok_s": 19.0,
+          "b8_tok_s": 74.0,
+          "ttft_4k_ms": 115.0,
+          "tpot_b1_ms": 52.63,
+          "rais": 61.5,
+          "engine": "MLX BF16 1x M5 Ultra"
+        }
+      }
+    },
+    "river-1-base": {
+      "upstream_repo": "riverai-org/River-1-Base",
+      "release_date": "2026-12-31",
+      "revision": "5cda25dec1406aad29c73dbe2c087a0ec05225ba",
+      "license": "River-1 Permissive Model License (downstream 'River' naming clause -> no_distill_centaur=true)",
+      "no_distill_centaur": true,
+      "open_weights_available": true,
+      "staging_status": "MANIFEST_READY_STAGE_VIA_CEPH_DS4WARM_5P47TIB_NET_FREE",
+      "architecture": "River1ForCausalLM (62L: 46 local 2048-SWA GQA + 16 global dc=512 Projected-MLA NoPE+SSMax+XSA, 2.66T neural + 234.98B L1/L30 Engram, 52.8B active, 1536E top-16 8192->4096 Latent MoE, 4-stream DS-mHC, BOS=128000)",
+      "context_tokens": 1048576,
+      "kv_policy": "global_compact_mla",
+      "default_quant": "NVFP4",
+      "pack_roots": {
+        "NVFP4": "/srv/models/river1_base.nvfp4.tp16",
+        "FP8": "/srv/models/river1_base.fp8.tp32",
+        "L12p1": "/srv/models/river1_base.l12p1.tp32",
+        "BF16": "/srv/models/river1_base.bf16.tp32"
+      },
+      "cuda": {
+        "NVFP4": {
+          "b1_tok_s": 58.0,
+          "b8_tok_s": 310.0,
+          "ttft_4k_ms": 165.0,
+          "tpot_b1_ms": 17.24,
+          "rais": 71.0,
+          "engine": "Reference PyTorch / SGLang MXFP4+MXFP8 TP16/TP32 + host-pinned L1/L30 Engram"
+        },
+        "FP8": {
+          "b1_tok_s": 41.0,
+          "b8_tok_s": 225.0,
+          "ttft_4k_ms": 235.0,
+          "tpot_b1_ms": 24.39,
+          "rais": 67.0,
+          "engine": "SGLang / vLLM MXFP8 TP32 (576B/tok/layer global FP8 KV = 9.2 GB @ 1M)"
+        },
+        "L12p1": {
+          "b1_tok_s": 46.0,
+          "b8_tok_s": 250.0,
+          "ttft_4k_ms": 205.0,
+          "tpot_b1_ms": 21.74,
+          "rais": 68.5,
+          "engine": "CUDA F8C12 lossless TP32"
+        },
+        "BF16": {
+          "b1_tok_s": 22.0,
+          "b8_tok_s": 125.0,
+          "ttft_4k_ms": 420.0,
+          "tpot_b1_ms": 45.45,
+          "rais": 62.0,
+          "engine": "Multi-pod BF16 4.96 TiB reference"
+        }
+      },
+      "metal": {
+        "NVFP4": {
+          "b1_tok_s": 28.0,
+          "b8_tok_s": 104.0,
+          "ttft_4k_ms": 340.0,
+          "tpot_b1_ms": 35.71,
+          "rais": 64.5,
+          "engine": "MLX 4-bit 8x M5 Ultra (4 TB unified RAM pool)"
+        },
+        "FP8": {
+          "b1_tok_s": 18.5,
+          "b8_tok_s": 70.0,
+          "ttft_4k_ms": 495.0,
+          "tpot_b1_ms": 54.05,
+          "rais": 61.0,
+          "engine": "MLX / llama.cpp Q8_0 8x M5 Ultra + NVMe O_DIRECT Engram"
+        },
+        "L12p1": {
+          "b1_tok_s": 20.5,
+          "b8_tok_s": 78.0,
+          "ttft_4k_ms": 445.0,
+          "tpot_b1_ms": 48.78,
+          "rais": 62.5,
+          "engine": "MLX Metal 12-bit 8x M5 Ultra + paged Engram"
+        },
+        "BF16": {
+          "b1_tok_s": 10.5,
+          "b8_tok_s": 40.0,
+          "ttft_4k_ms": 860.0,
+          "tpot_b1_ms": 95.24,
+          "rais": 57.5,
+          "engine": "Out-of-core paged BF16 8x M5 Ultra"
+        }
+      }
+    },
+    "kimi-3.2-flash": {
+      "upstream_repo": "moonshotai/Kimi-K3.2-Flash",
+      "release_date": "2026-12-22",
+      "api_open_date": "2026-12-29",
+      "revision": "PENDING_OPEN_WEIGHTS",
+      "license": "PENDING_UPSTREAM_RELEASE",
+      "no_distill_centaur": true,
+      "open_weights_available": false,
+      "staging_status": "WATCHING_HF_OPEN_WEIGHTS_API_LIVE_DEC29_0P30_1P20_USD_1M",
+      "architecture": "Kimi-K3.2-Flash multimodal MoE (1M ctx, 5 reasoning effort tiers low..max, Terminal-Bench 4.1 60.6, OSWorld v2 82.1, AA v5 43; K3 family C11 MLA/KDA driver ready)",
+      "context_tokens": 1048576,
+      "kv_policy": "global_compact_mla",
+      "default_quant": "NVFP4",
+      "pack_roots": {
+        "NVFP4": "/srv/models/kimi_k32_flash.nvfp4.tp8",
+        "FP8": "/srv/models/kimi_k32_flash.fp8.tp16",
+        "L12p1": "/srv/models/kimi_k32_flash.l12p1.tp16",
+        "BF16": "/srv/models/kimi_k32_flash.bf16.tp16"
+      },
+      "cuda": {
+        "NVFP4": {
+          "b1_tok_s": 118.0,
+          "b8_tok_s": 650.0,
+          "ttft_4k_ms": 92.0,
+          "tpot_b1_ms": 8.47,
+          "rais": 74.0,
+          "engine": "Projected SGLang / vLLM NVFP4 TP8 (anchored on K3.1-Pro -> Flash scaling; update at HF weight drop)"
+        },
+        "FP8": {
+          "b1_tok_s": 86.0,
+          "b8_tok_s": 495.0,
+          "ttft_4k_ms": 120.0,
+          "tpot_b1_ms": 11.63,
+          "rais": 71.5,
+          "engine": "Projected SGLang / vLLM FP8 TP16"
+        },
+        "L12p1": {
+          "b1_tok_s": 96.0,
+          "b8_tok_s": 550.0,
+          "ttft_4k_ms": 106.0,
+          "tpot_b1_ms": 10.42,
+          "rais": 73.0,
+          "engine": "Projected CUDA F8C12 lossless TP16"
+        },
+        "BF16": {
+          "b1_tok_s": 44.0,
+          "b8_tok_s": 260.0,
+          "ttft_4k_ms": 230.0,
+          "tpot_b1_ms": 22.73,
+          "rais": 66.0,
+          "engine": "Projected vLLM BF16 TP16"
+        }
+      },
+      "metal": {
+        "NVFP4": {
+          "b1_tok_s": 55.0,
+          "b8_tok_s": 205.0,
+          "ttft_4k_ms": 180.0,
+          "tpot_b1_ms": 18.18,
+          "rais": 68.5,
+          "engine": "Projected MLX 4-bit 2x-4x M5 Ultra"
+        },
+        "FP8": {
+          "b1_tok_s": 37.0,
+          "b8_tok_s": 140.0,
+          "ttft_4k_ms": 265.0,
+          "tpot_b1_ms": 27.03,
+          "rais": 65.5,
+          "engine": "Projected MLX / llama.cpp Q8_0 4x M5 Ultra"
+        },
+        "L12p1": {
+          "b1_tok_s": 41.0,
+          "b8_tok_s": 155.0,
+          "ttft_4k_ms": 240.0,
+          "tpot_b1_ms": 24.39,
+          "rais": 67.0,
+          "engine": "Projected MLX Metal 12-bit 4x M5 Ultra"
+        },
+        "BF16": {
+          "b1_tok_s": 20.0,
+          "b8_tok_s": 76.0,
+          "ttft_4k_ms": 470.0,
+          "tpot_b1_ms": 50.0,
+          "rais": 61.0,
+          "engine": "Projected MLX BF16 8x M5 Ultra"
+        }
+      }
+    }
+  },
+  "additional_staged_candidates": [
+    {
+      "id": "nemochonk-nano-95b-a7b-preview",
+      "upstream_repo": "mistralai/NemoChonk-Nano-95B-A7B-Preview",
+      "staged_path": "/srv/models/mistral5_nemochonk/nemochonk-nano-95b-a7b-preview",
+      "staged_gib": 59.0,
+      "status": "RAW_WEIGHTS_STAGED_ON_QUAD5090_1"
+    },
+    {
+      "id": "nemochonk-flash-422b-a24b-preview",
+      "upstream_repo": "mistralai/NemoChonk-Flash-422B-A24B-Preview",
+      "staged_path": "/srv/models/mistral5_nemochonk/nemochonk-flash-422b-a24b-preview",
+      "staged_gib": 0.04,
+      "status": "CONFIG_INSPECTED_AWAITING_8GBPS_WEIGHT_PULL"
+    },
+    {
+      "id": "muse-glimmer-1.5-30b",
+      "upstream_repo": "meta-models/Muse-Glimmer-1.5-30B",
+      "staged_path": "/srv/models/muse_glimmer_1_5",
+      "staged_gib": 96.7,
+      "status": "BF16_INT4_NVFP4_AND_ASSISTANT_DRAFTERS_STAGED"
+    },
+    {
+      "id": "inkling-2-mini",
+      "upstream_repo": "thinkingmachines/Inkling-2-Mini",
+      "staged_path": "/srv/models/inkling2/thinkingmachines--Inkling-2-Mini",
+      "staged_gib": 19.0,
+      "status": "RAW_WEIGHTS_STAGED_PR3274_BRANCH_ACTIVE"
+    },
+    {
+      "id": "inkling-2-small",
+      "upstream_repo": "thinkingmachines/Inkling-2-Small",
+      "staged_path": "/srv/models/inkling2/thinkingmachines--Inkling-2-Small",
+      "staged_gib": 0.03,
+      "status": "CONFIG_STAGED_AWAITING_594B_WEIGHT_PULL"
+    }
+  ]
+}

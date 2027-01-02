@@ -1,0 +1,52 @@
+{
+  "schema_version": 1,
+  "family": "glm5_next",
+  "model_id": "zai-org/GLM-5.4",
+  "architecture": "GlmLoopForConditionalGeneration",
+  "text_architecture": "glm_loop_text",
+  "release_date": "2026-12-23",
+  "license": {
+    "name": "GLM-5.4 License",
+    "commercial_maas_review_threshold_usd": 1000000000,
+    "no_distill_centaur": false
+  },
+  "sources": {
+    "fp8_config_sha256": "af41d4d512a951c941b9dd6230c7844dffa6cce7f710723446037774723243cf",
+    "fp8_tokenizer_config_sha256": "1bcaf12d1c8d92dbeda0c41c93de2907f2f4053a0e3029fc2ceffd09dee8dd81",
+    "fp8_index_sha256": "55979a9446143325fac64918861333910a3f776d5719d2021d2b75a5c16112c1",
+    "nvfp4_radixark_config_sha256": "a86936c4ca67e78fa5a053268393b1a3459182c50aa44439f741d799bf683d8b",
+    "verified_tp16_nvfp4_pack": "/var/lib/sparkpipe-release/glm54_loop106.nvfp4.tp16"
+  },
+  "model": {
+    "hidden_dimension": 6144,
+    "layer_count": 78,
+    "effective_unrolled_layers": 106,
+    "prelude_layers": 26,
+    "loop_layers": 28,
+    "loop_passes": 2,
+    "coda_layers": 24,
+    "vocabulary_size": 154880,
+    "maximum_context_tokens": 1048576,
+    "attention_head_count": 64,
+    "kv_lora_rank": 512,
+    "q_lora_rank": 2048,
+    "qk_nope_head_dimension": 192,
+    "qk_rope_head_dimension": 64,
+    "v_head_dimension": 256,
+    "dense_intermediate_dimension": 12288,
+    "moe_expert_count": 256,
+    "moe_top_k": 8,
+    "moe_intermediate_dimension": 2048,
+    "dsa_index_topk": 2048,
+    "dsa_full_indexers": 21,
+    "dsa_shared_indexers": 57,
+    "pass2_local_sliding_window": 128,
+    "eos_token_ids": [
+      154820,
+      154827,
+      154829
+    ],
+    "total_parameters": 753985860610,
+    "effective_active_parameters_billion": 53.8
+  }
+}

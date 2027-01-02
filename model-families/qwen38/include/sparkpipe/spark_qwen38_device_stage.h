@@ -11,6 +11,8 @@ const SparkStageRunnerModelInterface *SparkQwen38_27bDeviceStageModel(void);
 const SparkStageRunnerModelInterface *SparkQwen38_27bDeviceStageModelAt(uint32_t tp_degree);
 const SparkStageRunnerModelInterface *SparkDaisyrose27bDeviceStageModel(void);
 const SparkStageRunnerModelInterface *SparkDaisyrose27bDeviceStageModelAt(uint32_t tp_degree);
+const SparkStageRunnerModelInterface *SparkRiver27bDeviceStageModel(void);
+const SparkStageRunnerModelInterface *SparkRiver27bDeviceStageModelAt(uint32_t tp_degree);
 const SparkStageRunnerModelInterface *SparkMimo26DistillQwen9bDeviceStageModel(void);
 const SparkStageRunnerModelInterface *SparkMimo26DistillQwen9bDeviceStageModelAt(uint32_t tp_degree);
 const SparkStageRunnerModelInterface *SparkQwen38FlashDeviceStageModel(void);

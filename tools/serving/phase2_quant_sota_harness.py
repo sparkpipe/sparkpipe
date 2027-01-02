@@ -3,25 +3,14 @@ import argparse, hashlib, json, os, time, urllib.request
 from dataclasses import asdict, dataclass
 from pathlib import Path
 
-COMMUNITY_SOTA_BASELINES = {
-    "glm-5.4": {
-        "NVFP4": {"b1_tok_s": 78.0, "b8_tok_s": 420.0, "ttft_4k_ms": 145.0, "rais": 72.5},
-        "FP8": {"b1_tok_s": 54.0, "b8_tok_s": 310.0, "ttft_4k_ms": 210.0, "rais": 68.0},
-        "L12p1": {"b1_tok_s": 62.0, "b8_tok_s": 355.0, "ttft_4k_ms": 180.0, "rais": 70.0},
-        "BF16": {"b1_tok_s": 31.0, "b8_tok_s": 185.0, "ttft_4k_ms": 360.0, "rais": 64.0},
-    },
-    "ling-3.3-flash": {
-        "FP8": {"b1_tok_s": 92.0, "b8_tok_s": 540.0, "ttft_4k_ms": 110.0, "rais": 73.0},
-        "L12p1": {"b1_tok_s": 105.0, "b8_tok_s": 610.0, "ttft_4k_ms": 95.0, "rais": 75.0},
-    },
-}
-
-DEFAULT_PACK_ROOTS = {
-    "glm-5.4": {"NVFP4": "/srv/models/glm54.nvfp4.tp16", "FP8": "/srv/models/glm54.fp8.tp16", "L12p1": "/srv/models/glm54.l12p1.tp16", "BF16": "/srv/models/glm54.bf16.tp16"},
-    "ling-3.3-flash": {"FP8": "/srv/models/ling33_flash.fp8.tp16", "L12p1": "/srv/models/ling33_flash.l12p1.tp16"},
-}
-
-DEFAULT_QUANT = {"glm-5.4": "NVFP4", "ling-3.3-flash": "FP8"}
+_REG = json.loads((Path(__file__).resolve().parents[2] / "model_contracts/frontier_sota_baselines.json").read_text())
+FRONTIER_MODELS = _REG["models"]
+PHASE2_DEFAULT_MODELS = tuple(_REG["phase2_default_models"])
+FRONTIER_CUDA_BASELINES = {m: d["cuda"] for m, d in FRONTIER_MODELS.items()}
+METAL_SOTA_BASELINES = {m: d["metal"] for m, d in FRONTIER_MODELS.items()}
+COMMUNITY_SOTA_BASELINES = {m: FRONTIER_CUDA_BASELINES[m] for m in PHASE2_DEFAULT_MODELS}
+DEFAULT_PACK_ROOTS = {m: d["pack_roots"] for m, d in FRONTIER_MODELS.items()}
+DEFAULT_QUANT = {m: d["default_quant"] for m, d in FRONTIER_MODELS.items()}
 
 
 @dataclass(frozen=True)
@@ -59,9 +48,9 @@ def resolve_live_model_id(model, quant):
 
 def verify_pack_directory(model, quant, pack_dir, verify_hashes=False):
     root = Path(pack_dir)
-    if not root.is_dir():
+    if not pack_dir or not root.is_dir():
         return PackAuditResult(model, quant, pack_dir, 0, 0, 0, 0, False)
-    shards = sorted(p for p in root.rglob("*.sp*") if p.is_file() and p.name.endswith((".sp", ".spstage", ".spengram")))
+    shards = sorted(p for p in root.rglob("*.sp*") if p.is_file() and ".part" not in p.name and p.name.endswith((".sp", ".spstage", ".spengram")))
     sc = ver = 0
     for s in shards:
         sf = Path(f"{s}.sha256")
@@ -76,8 +65,9 @@ def verify_pack_directory(model, quant, pack_dir, verify_hashes=False):
     return PackAuditResult(model, quant, pack_dir, len(shards), sum(p.stat().st_size for p in shards), sc, ver, bool(shards) and (not verify_hashes or ver == sc))
 
 
-def evaluate_sota_gate(model, quant, endpoint, b1_tok_s, bit_invariant):
-    base = COMMUNITY_SOTA_BASELINES[model][quant]["b1_tok_s"]
+def evaluate_sota_gate(model, quant, endpoint, b1_tok_s, bit_invariant, backend="cuda"):
+    tbl = METAL_SOTA_BASELINES if backend == "metal" else FRONTIER_CUDA_BASELINES
+    base = tbl[model][quant]["b1_tok_s"]
     tgt = round(base * 1.10, 3)
     return QuantBenchReceipt(model, quant, endpoint, round(b1_tok_s, 3), base, tgt, round(((b1_tok_s / base) - 1.0) * 100.0, 2) if base > 0 else 0.0, b1_tok_s >= tgt and bit_invariant, bit_invariant)
 
@@ -101,22 +91,25 @@ def probe_live_b1(host, port, model_id, max_tokens=128, api_key=""):
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--mode", choices=["preflight", "live"], default="preflight")
+    ap.add_argument("--backend", choices=["cuda", "metal"], default="cuda")
     ap.add_argument("--host", default="127.0.0.1")
     ap.add_argument("--port", type=int, default=8933)
-    ap.add_argument("--models", nargs="*", default=["glm-5.4", "ling-3.3-flash"])
+    ap.add_argument("--models", nargs="*", default=list(PHASE2_DEFAULT_MODELS))
+    ap.add_argument("--all-frontier", action="store_true")
     ap.add_argument("--verify-sha256", action="store_true")
     ap.add_argument("--max-tokens", type=int, default=128)
     ap.add_argument("--out-json", default="")
     ns = ap.parse_args()
+    tbl = METAL_SOTA_BASELINES if ns.backend == "metal" else FRONTIER_CUDA_BASELINES
     key, matrix = os.environ.get("SPARKPIPE_API_KEY", ""), []
-    for m in ns.models:
-        for q, sota in COMMUNITY_SOTA_BASELINES.get(m, {}).items():
-            row = {"model": m, "quant": q, "sota_baseline": sota, "sota_plus10_b1_target": round(sota["b1_tok_s"] * 1.10, 3), "pack_audit": asdict(verify_pack_directory(m, q, DEFAULT_PACK_ROOTS.get(m, {}).get(q, ""), ns.verify_sha256))}
+    for m in (list(FRONTIER_MODELS) if ns.all_frontier else ns.models):
+        for q, sota in tbl.get(m, {}).items():
+            row = {"model": m, "backend": ns.backend, "quant": q, "sota_baseline": sota, "sota_plus10_b1_target": round(sota["b1_tok_s"] * 1.10, 3), "pack_audit": asdict(verify_pack_directory(m, q, DEFAULT_PACK_ROOTS.get(m, {}).get(q, ""), ns.verify_sha256))}
             if ns.mode == "live":
                 b1, inv = probe_live_b1(ns.host, ns.port, resolve_live_model_id(m, q), ns.max_tokens, key)
-                row["live_receipt"] = asdict(evaluate_sota_gate(m, q, build_endpoint(ns.host, ns.port, "/v1"), b1, inv))
+                row["live_receipt"] = asdict(evaluate_sota_gate(m, q, build_endpoint(ns.host, ns.port, "/v1"), b1, inv, ns.backend))
             matrix.append(row)
-    txt = json.dumps({"mode": ns.mode, "host": ns.host, "port": ns.port, "matrix": matrix}, indent=2, sort_keys=True)
+    txt = json.dumps({"mode": ns.mode, "backend": ns.backend, "host": ns.host, "port": ns.port, "matrix": matrix}, indent=2, sort_keys=True)
     if ns.out_json:
         Path(ns.out_json).write_text(txt + "\n")
     print(txt)
