@@ -197,7 +197,7 @@ macro dsa_rms_inplace(ptrs, r_dim, eps, s_red, out_v) {
         if ((kv_all[0] | kv_all[1]) != 0 && pos < total_ctx) {
             has_all = 1;
         }
-        if (tid < 64) {
+        if (tid < (512 >> 3)) {
             kv_dual_stg(1, slot, ptr_add(kv_all, pos, 1024), pack_u32x4(has_slot, has_all, tid, 0), kv);
         }
     } else {

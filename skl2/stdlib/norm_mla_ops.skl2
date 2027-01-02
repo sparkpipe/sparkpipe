@@ -549,7 +549,7 @@ macro mimo_kv_store(IS_LOCAL, IS_V, ptrs, ucfg, v) {
     if (lane < lim_) {
         if (ucfg[4] != 0) {
             reg u32 s_off = IS_V == 1 ? (ucfg[5] + ucfg[3] * 16 + lane) : (ucfg[3] * 24 + lane);
-            stg_k(1, ptrs[1], s_off, v);
+            stg128(ptr_add(ptrs[1], s_off, 16), v);
         }
         if constexpr (IS_LOCAL == 1) {
             if (ucfg[8] != 0) {

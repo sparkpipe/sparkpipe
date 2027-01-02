@@ -175,7 +175,7 @@ macro g4_post_apply(NS, staged, ptrs, ucfg, smt) {
         reg u32 v_ = s_ * BLOCK_NR + tid_;
         if (v_ < vecs_) {
             g4_post_vec(staged[s_], p_p, pack_u32x2(v_, has_sc_), sm_);
-            stg_k(1, ptrs[0], v_, staged[s_]);
+            stg128(ptr_add(p_p[0], v_, 16), staged[s_]);
             if (has_next_ != 0) {
                 bf16x8_sumsq(staged[s_], total2_);
             }
