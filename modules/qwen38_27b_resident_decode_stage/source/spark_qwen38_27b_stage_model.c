@@ -26,6 +26,9 @@ Q27_STAGE(2560u, 32u, 32u, 16u, 4u, 1u, "sparkpipe_qwen35_4b", "qwen3.5-4b", "QW
 #elif defined(MIMO26_DISTILL_QWEN_9B)
 Q27_STAGE(4096u, 32u, 32u, 16u, 4u, 0u, "sparkpipe_mimo26_distill_qwen_9b", "mimo-v2.6-distill-qwen-9b",
 	"MIMO26_9B-STATE")
+#elif defined(RIVER_DECIDER_V0)
+Q27_STAGE(SPARK_QWEN38_27B_STAGE_HIDDEN, 64u, 48u, 24u, SPARK_QWEN38_27B_STAGE_KV_HEADS, 0u,
+	"sparkpipe_river_decider_v0", "river-decider-v0", "RIVER_DECIDER_V0-STATE")
 #else
 Q27_STAGE(SPARK_QWEN38_27B_STAGE_HIDDEN, 64u, 48u, 24u, SPARK_QWEN38_27B_STAGE_KV_HEADS, 0u,
 	"sparkpipe_qwen38_27b", "qwen3.8-27b", "QWEN38_27B-STATE")

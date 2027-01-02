@@ -150,5 +150,28 @@ class Phase2QuantSotaHarnessTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 probe_live_b1("127.0.0.1", 8933, "glm-5.4", max_tokens=16)
 
+
+    def test_pack_extension_and_river_decider_makefile(self):
+        with tempfile.TemporaryDirectory() as td:
+            p = Path(td) / "river_decider_v0.tp1.rank00.pack"
+            p.write_bytes(b"SPNP_TEST_PACK")
+            digest = hashlib.sha256(b"SPNP_TEST_PACK").hexdigest()
+            Path(f"{p}.sha256").write_text(f"{digest}  {p.name}\n")
+            Path(f"{p}.experts").write_bytes(b"\x00" * 16)
+            res = verify_pack_directory("river-decider-v0", "FP8", td, verify_hashes=True)
+            self.assertTrue(res.ready)
+            self.assertEqual(res.shards_found, 1)
+            self.assertEqual(res.sha256_verified, 1)
+        for target in (
+            "build/libriver_decider_v0_fp8_tp1_serving_adapter.so",
+            "build/libriver_decider_v0_bf16_tp2_serving_adapter.so",
+        ):
+            out = subprocess.check_output(
+                ["make", "-C", str(ROOT), "-n", "SHARED_LIBRARY_EXT=so", target],
+                text=True,
+            )
+            self.assertIn("-DRIVER_DECIDER_V0=1", out)
+
+
 if __name__ == "__main__":
     unittest.main()

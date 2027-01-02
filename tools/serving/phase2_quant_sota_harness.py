@@ -40,7 +40,7 @@ def verify_pack_directory(model, quant, pack_dir, verify_hashes=False):
     root = Path(pack_dir)
     if not pack_dir or not root.is_dir():
         return PackAuditResult(model, quant, pack_dir, 0, 0, 0, 0, False)
-    shards = sorted(p for p in root.rglob("*.sp*") if p.is_file() and ".part" not in p.name and p.name.endswith((".sp", ".spstage", ".spengram")))
+    shards = sorted(p for p in root.rglob("*") if p.is_file() and ".part" not in p.name and p.name.endswith((".sp", ".spstage", ".spengram", ".pack")))
     sc = ver = 0
     for s in shards:
         sf = Path(f"{s}.sha256")

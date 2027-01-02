@@ -129,14 +129,17 @@ RUNTIME_LIBRARY := build/libsparkpipe_runtime.a
 COMMON_LIBRARY := $(CORE_LIBRARY)
 LIBRARIES := $(CORE_LIBRARY) $(MODEL_COMMON_LIBRARY) $(COMPILER_LIBRARY) $(RUNTIME_LIBRARY) $(DEPLOYMENT_LIBRARY) $(GLM52_HOST_LIBRARY)
 
+define sha256_file
+$(shell if command -v sha256sum >/dev/null 2>&1; then sha256sum "$(1)"; else shasum -a 256 "$(1)"; fi | awk '{print $$1}')
+endef
 K3_TP16_SERVING_ADAPTER := build/libk3_tp16_serving_adapter.$(SHARED_LIBRARY_EXT)
 K31_PRO_TP16_SERVING_ADAPTER := build/libk31_pro_tp16_serving_adapter.$(SHARED_LIBRARY_EXT)
 K31_PRO_TP16_CONTRACT := model_contracts/k31_pro_authoritative.json
-K31_PRO_TP16_CONTRACT_SHA256 ?= $(shell if command -v sha256sum >/dev/null 2>&1; then sha256sum "$(K31_PRO_TP16_CONTRACT)"; else shasum -a 256 "$(K31_PRO_TP16_CONTRACT)"; fi | awk '{print $$1}')
+K31_PRO_TP16_CONTRACT_SHA256 ?= $(call sha256_file,$(K31_PRO_TP16_CONTRACT))
 QWEN38_27B_TP16_SERVING_ADAPTER := build/libqwen38_27b_tp16_serving_adapter.$(SHARED_LIBRARY_EXT)
 DSV41_FLASH_TP16_SERVING_ADAPTER := build/libdsv41_flash_tp16_serving_adapter.$(SHARED_LIBRARY_EXT)
 DSV41_FLASH_TP16_CONTRACT := model_contracts/dsv41_flash_authoritative.json
-DSV41_FLASH_TP16_CONTRACT_SHA256 ?= $(shell if command -v sha256sum >/dev/null 2>&1; then sha256sum "$(DSV41_FLASH_TP16_CONTRACT)"; else shasum -a 256 "$(DSV41_FLASH_TP16_CONTRACT)"; fi | awk '{print $$1}')
+DSV41_FLASH_TP16_CONTRACT_SHA256 ?= $(call sha256_file,$(DSV41_FLASH_TP16_CONTRACT))
 DSV41_FLASH_TP16_SOURCES := modules/dsv41_flash_resident_decode_stage/source/spark_dsv41_flash_stage_serving.c inference/runner/stage_serving_adapter.c
 QWEN38_27B_BF16_TP16_SERVING_ADAPTER := build/libqwen38_27b_bf16_tp16_serving_adapter.$(SHARED_LIBRARY_EXT)
 DAISYROSE_27B_FP8_TP16_SERVING_ADAPTER := build/libdaisyrose_27b_fp8_tp16_serving_adapter.$(SHARED_LIBRARY_EXT)
@@ -146,32 +149,31 @@ DAISYROSE_27B_TP16_CONTRACT := model_contracts/daisyrose_27b_authoritative.json
 QWEN35_2B_CONTRACT := model_contracts/qwen35_2b_authoritative.json
 QWEN35_4B_CONTRACT := model_contracts/qwen35_4b_authoritative.json
 MIMO26_DISTILL_9B_CONTRACT := model_contracts/mimo26_distill_qwen_9b_authoritative.json
-define sha256_file
-$(shell if command -v sha256sum >/dev/null 2>&1; then sha256sum "$(1)"; else shasum -a 256 "$(1)"; fi | awk '{print $$1}')
-endef
 QWEN38_27B_TP16_CONTRACT_SHA256 ?= $(call sha256_file,$(QWEN38_27B_TP16_CONTRACT))
 DAISYROSE_27B_TP16_CONTRACT_SHA256 ?= $(call sha256_file,$(DAISYROSE_27B_TP16_CONTRACT))
 QWEN35_2B_CONTRACT_SHA256 ?= $(call sha256_file,$(QWEN35_2B_CONTRACT))
 QWEN35_4B_CONTRACT_SHA256 ?= $(call sha256_file,$(QWEN35_4B_CONTRACT))
 MIMO26_DISTILL_9B_CONTRACT_SHA256 ?= $(call sha256_file,$(MIMO26_DISTILL_9B_CONTRACT))
+RIVER_DECIDER_V0_CONTRACT := model_contracts/river_decider_v0_authoritative.json
+RIVER_DECIDER_V0_CONTRACT_SHA256 ?= $(call sha256_file,$(RIVER_DECIDER_V0_CONTRACT))
 QWEN38_27B_TP16_SOURCES := modules/qwen38_27b_resident_decode_stage/source/spark_qwen38_27b_stage_serving.c inference/runner/stage_serving_adapter.c modules/qwen38_27b_resident_decode_stage/source/spark_qwen38_27b_stage_model.c
 QWEN38_MAX_TP16_SERVING_ADAPTER := build/libqwen38_max_tp16_serving_adapter.$(SHARED_LIBRARY_EXT)
 INTERN_S2_397B_BF16_TP16_SERVING_ADAPTER := build/libintern_s2_397b_bf16_tp16_serving_adapter.$(SHARED_LIBRARY_EXT)
 QWEN38_MAX_TP16_CONTRACT := model_contracts/qwen38_authoritative.json
 INTERN_S2_397B_TP16_CONTRACT := model_contracts/intern_s2_397b_authoritative.json
-QWEN38_MAX_TP16_CONTRACT_SHA256 ?= $(shell if command -v sha256sum >/dev/null 2>&1; then sha256sum "$(QWEN38_MAX_TP16_CONTRACT)"; else shasum -a 256 "$(QWEN38_MAX_TP16_CONTRACT)"; fi | awk '{print $$1}')
-INTERN_S2_397B_TP16_CONTRACT_SHA256 ?= $(shell if command -v sha256sum >/dev/null 2>&1; then sha256sum "$(INTERN_S2_397B_TP16_CONTRACT)"; else shasum -a 256 "$(INTERN_S2_397B_TP16_CONTRACT)"; fi | awk '{print $$1}')
+QWEN38_MAX_TP16_CONTRACT_SHA256 ?= $(call sha256_file,$(QWEN38_MAX_TP16_CONTRACT))
+INTERN_S2_397B_TP16_CONTRACT_SHA256 ?= $(call sha256_file,$(INTERN_S2_397B_TP16_CONTRACT))
 QWEN38_MAX_TP16_SOURCES := modules/qwen38_max_resident_decode_stage/source/spark_qwen38_max_stage_serving.c inference/runner/stage_serving_adapter.c modules/qwen38_max_resident_decode_stage/source/spark_qwen38_max_stage_model.c
 QWEN38_FLASH_TP16_SERVING_ADAPTER := build/libqwen38_flash_tp16_serving_adapter.$(SHARED_LIBRARY_EXT)
 QWEN38_FLASH_BF16_TP16_SERVING_ADAPTER := build/libqwen38_flash_bf16_tp16_serving_adapter.$(SHARED_LIBRARY_EXT)
 QWEN38_FLASH_TP16_CONTRACT := model_contracts/qwen4_flash_authoritative.json
-QWEN38_FLASH_TP16_CONTRACT_SHA256 ?= $(shell if command -v sha256sum >/dev/null 2>&1; then sha256sum "$(QWEN38_FLASH_TP16_CONTRACT)"; else shasum -a 256 "$(QWEN38_FLASH_TP16_CONTRACT)"; fi | awk '{print $$1}')
+QWEN38_FLASH_TP16_CONTRACT_SHA256 ?= $(call sha256_file,$(QWEN38_FLASH_TP16_CONTRACT))
 QWEN38_FLASH_TP16_SOURCES := modules/qwen38_flash_resident_decode_stage/source/spark_qwen38_flash_stage_serving.c inference/runner/stage_serving_adapter.c modules/qwen38_flash_resident_decode_stage/source/spark_qwen38_flash_stage_model.c
 QWEN4_35B_TP16_SERVING_ADAPTER := build/libqwen4_35b_tp16_serving_adapter.$(SHARED_LIBRARY_EXT)
 QWEN4_35B_BF16_TP16_SERVING_ADAPTER := build/libqwen4_35b_bf16_tp16_serving_adapter.$(SHARED_LIBRARY_EXT)
 QWEN4_35B_TP_SERVING_ADAPTERS := build/libqwen4_35b_tp1_serving_adapter.$(SHARED_LIBRARY_EXT) build/libqwen4_35b_bf16_tp1_serving_adapter.$(SHARED_LIBRARY_EXT) build/libqwen4_35b_tp4_serving_adapter.$(SHARED_LIBRARY_EXT) build/libqwen4_35b_bf16_tp4_serving_adapter.$(SHARED_LIBRARY_EXT)
 QWEN4_35B_TP16_CONTRACT := model_contracts/qwen4_35b_authoritative.json
-QWEN4_35B_TP16_CONTRACT_SHA256 ?= $(shell if command -v sha256sum >/dev/null 2>&1; then sha256sum "$(QWEN4_35B_TP16_CONTRACT)"; else shasum -a 256 "$(QWEN4_35B_TP16_CONTRACT)"; fi | awk '{print $$1}')
+QWEN4_35B_TP16_CONTRACT_SHA256 ?= $(call sha256_file,$(QWEN4_35B_TP16_CONTRACT))
 QWEN4_35B_TP16_SOURCES := modules/qwen4_35b_resident_decode_stage/source/spark_qwen4_35b_stage_serving.c inference/runner/stage_serving_adapter.c
 GEMMA4_31B_TP16_SERVING_ADAPTER := build/libgemma4_31b_tp16_serving_adapter.$(SHARED_LIBRARY_EXT)
 GEMMA4_31B_TP16_CONTRACT := model_contracts/gemma4_31b_authoritative.json
@@ -185,54 +187,54 @@ JOYAI_VL_CONTRACT_SHA256 ?= $(call sha256_file,$(JOYAI_VL_CONTRACT))
 GEMMA4_31B_TP16_SOURCES := modules/gemma4_31b_resident_decode_stage/source/spark_gemma4_31b_stage_serving.c inference/runner/stage_serving_adapter.c modules/gemma4_31b_resident_decode_stage/source/spark_gemma4_31b_stage_model.c
 GEMMA4_26B_TP16_SERVING_ADAPTER := build/libgemma4_26b_tp16_serving_adapter.$(SHARED_LIBRARY_EXT)
 GEMMA4_26B_TP16_CONTRACT := model_contracts/gemma4_26b_a4b_authoritative.json
-GEMMA4_26B_TP16_CONTRACT_SHA256 ?= $(shell if command -v sha256sum >/dev/null 2>&1; then sha256sum "$(GEMMA4_26B_TP16_CONTRACT)"; else shasum -a 256 "$(GEMMA4_26B_TP16_CONTRACT)"; fi | awk '{print $$1}')
+GEMMA4_26B_TP16_CONTRACT_SHA256 ?= $(call sha256_file,$(GEMMA4_26B_TP16_CONTRACT))
 GEMMA4_26B_TP16_SOURCES := modules/gemma4_26b_resident_decode_stage/source/spark_gemma4_26b_stage_serving.c inference/runner/stage_serving_adapter.c
 INKLING2_MINI_TP1_SERVING_ADAPTER := build/libinkling2_mini_tp1_serving_adapter.$(SHARED_LIBRARY_EXT)
 INKLING2_MINI_TP1_CONTRACT := model_contracts/inkling2_mini_authoritative.json
-INKLING2_MINI_TP1_CONTRACT_SHA256 ?= $(shell if command -v sha256sum >/dev/null 2>&1; then sha256sum "$(INKLING2_MINI_TP1_CONTRACT)"; else shasum -a 256 "$(INKLING2_MINI_TP1_CONTRACT)"; fi | awk '{print $$1}')
+INKLING2_MINI_TP1_CONTRACT_SHA256 ?= $(call sha256_file,$(INKLING2_MINI_TP1_CONTRACT))
 INKLING2_MINI_TP1_SOURCES := modules/inkling2_mini_resident_decode_stage/source/spark_inkling2_mini_stage_serving.c inference/runner/stage_serving_adapter.c modules/inkling2_mini_resident_decode_stage/source/spark_inkling2_mini_stage_model.c
 INKLING2_SMALL_TP16_SERVING_ADAPTER := build/libinkling2_small_tp16_serving_adapter.$(SHARED_LIBRARY_EXT)
 INKLING2_SMALL_TP16_CONTRACT := model_contracts/inkling2_small_authoritative.json
-INKLING2_SMALL_TP16_CONTRACT_SHA256 ?= $(shell if command -v sha256sum >/dev/null 2>&1; then sha256sum "$(INKLING2_SMALL_TP16_CONTRACT)"; else shasum -a 256 "$(INKLING2_SMALL_TP16_CONTRACT)"; fi | awk '{print $$1}')
+INKLING2_SMALL_TP16_CONTRACT_SHA256 ?= $(call sha256_file,$(INKLING2_SMALL_TP16_CONTRACT))
 INKLING2_SMALL_TP16_SOURCES := modules/inkling2_small_tp16_resident_decode_stage/source/spark_inkling2_small_tp16_stage_serving.c inference/runner/stage_serving_adapter.c modules/inkling2_small_tp16_resident_decode_stage/source/spark_inkling2_small_tp16_stage_model.c
 MISTRAL4_1T_NVFP4_TP16_SERVING_ADAPTER := build/libmistral4_1t_nvfp4_tp16_serving_adapter.$(SHARED_LIBRARY_EXT)
 MISTRAL4_1T_MXFP4_TP16_SERVING_ADAPTER := build/libmistral4_1t_mxfp4_tp16_serving_adapter.$(SHARED_LIBRARY_EXT)
 MISTRAL4_1T_CONTRACT := model_contracts/mistral4_1t_authoritative.json
-MISTRAL4_1T_CONTRACT_SHA256 ?= $(shell if command -v sha256sum >/dev/null 2>&1; then sha256sum "$(MISTRAL4_1T_CONTRACT)"; else shasum -a 256 "$(MISTRAL4_1T_CONTRACT)"; fi | awk '{print $$1}')
+MISTRAL4_1T_CONTRACT_SHA256 ?= $(call sha256_file,$(MISTRAL4_1T_CONTRACT))
 MISTRAL4_1T_TP16_SOURCES := modules/mistral4_tp16_resident_decode_stage/source/spark_mistral4_tp16_stage_serving.c inference/runner/stage_serving_adapter.c
 ERNIE55_FLASH_MXFP4_TP16_SERVING_ADAPTER := build/libernie55_flash_mxfp4_tp16_serving_adapter.$(SHARED_LIBRARY_EXT)
 ERNIE55_FLASH_FP8_TP16_SERVING_ADAPTER := build/libernie55_flash_fp8_tp16_serving_adapter.$(SHARED_LIBRARY_EXT)
 ERNIE55_FLASH_CONTRACT := model_contracts/ernie55_flash_authoritative.json
-ERNIE55_FLASH_CONTRACT_SHA256 ?= $(shell if command -v sha256sum >/dev/null 2>&1; then sha256sum "$(ERNIE55_FLASH_CONTRACT)"; else shasum -a 256 "$(ERNIE55_FLASH_CONTRACT)"; fi | awk '{print $$1}')
+ERNIE55_FLASH_CONTRACT_SHA256 ?= $(call sha256_file,$(ERNIE55_FLASH_CONTRACT))
 ERNIE55_FLASH_TP16_SOURCES := modules/ernie55_tp16_resident_decode_stage/source/spark_ernie55_tp16_stage_serving.c inference/runner/stage_serving_adapter.c
 GIGACHAT4_37B_FP8_TP16_SERVING_ADAPTER := build/libgigachat4_37b_fp8_tp16_serving_adapter.$(SHARED_LIBRARY_EXT)
 GIGACHAT4_37B_BF16_TP16_SERVING_ADAPTER := build/libgigachat4_37b_bf16_tp16_serving_adapter.$(SHARED_LIBRARY_EXT)
 GIGACHAT4_708B_FP8_TP16_SERVING_ADAPTER := build/libgigachat4_708b_fp8_tp16_serving_adapter.$(SHARED_LIBRARY_EXT)
 GIGACHAT4_37B_CONTRACT := model_contracts/gigachat4_37b_authoritative.json
 GIGACHAT4_708B_CONTRACT := model_contracts/gigachat4_708b_authoritative.json
-GIGACHAT4_37B_CONTRACT_SHA256 ?= $(shell if command -v sha256sum >/dev/null 2>&1; then sha256sum "$(GIGACHAT4_37B_CONTRACT)"; else shasum -a 256 "$(GIGACHAT4_37B_CONTRACT)"; fi | awk '{print $$1}')
-GIGACHAT4_708B_CONTRACT_SHA256 ?= $(shell if command -v sha256sum >/dev/null 2>&1; then sha256sum "$(GIGACHAT4_708B_CONTRACT)"; else shasum -a 256 "$(GIGACHAT4_708B_CONTRACT)"; fi | awk '{print $$1}')
+GIGACHAT4_37B_CONTRACT_SHA256 ?= $(call sha256_file,$(GIGACHAT4_37B_CONTRACT))
+GIGACHAT4_708B_CONTRACT_SHA256 ?= $(call sha256_file,$(GIGACHAT4_708B_CONTRACT))
 GIGACHAT4_TP16_SOURCES := modules/gigachat4_tp16_resident_decode_stage/source/spark_gigachat4_tp16_stage_serving.c inference/runner/stage_serving_adapter.c modules/gigachat4_tp16_resident_decode_stage/source/spark_gigachat4_tp16_stage_model.c
 BEAM_BF16_TP16_SERVING_ADAPTER := build/libbeam_bf16_tp16_serving_adapter.$(SHARED_LIBRARY_EXT)
 BEAM_FP8_TP16_SERVING_ADAPTER := build/libbeam_fp8_tp16_serving_adapter.$(SHARED_LIBRARY_EXT)
 BEAM_CONTRACT := model_contracts/beam_1_0_501b_authoritative.json
-BEAM_CONTRACT_SHA256 ?= $(shell if command -v sha256sum >/dev/null 2>&1; then sha256sum "$(BEAM_CONTRACT)"; else shasum -a 256 "$(BEAM_CONTRACT)"; fi | awk '{print $$1}')
+BEAM_CONTRACT_SHA256 ?= $(call sha256_file,$(BEAM_CONTRACT))
 BEAM_TP16_SOURCES := modules/beam_tp16_resident_decode_stage/source/spark_beam_tp16_stage_serving.c inference/runner/stage_serving_adapter.c
 KEYE_VL_TP16_SERVING_ADAPTER := build/libkeye_vl_tp16_serving_adapter.$(SHARED_LIBRARY_EXT)
 KEYE_VL_CONTRACT := model_contracts/keye_vl_671b_authoritative.json
-KEYE_VL_CONTRACT_SHA256 ?= $(shell if command -v sha256sum >/dev/null 2>&1; then sha256sum "$(KEYE_VL_CONTRACT)"; else shasum -a 256 "$(KEYE_VL_CONTRACT)"; fi | awk '{print $$1}')
+KEYE_VL_CONTRACT_SHA256 ?= $(call sha256_file,$(KEYE_VL_CONTRACT))
 KEYE_VL_TP16_SOURCES := modules/keye_vl_tp16_resident_decode_stage/source/spark_keye_vl_tp16_stage_serving.c inference/runner/stage_serving_adapter.c modules/keye_vl_tp16_resident_decode_stage/source/spark_keye_vl_tp16_stage_model.c
 MINIMAX_M31_FLASH_TP4_SERVING_ADAPTER := build/libminimax_m31_flash_tp4_serving_adapter.$(SHARED_LIBRARY_EXT)
 MINIMAX_M31_FLASH_TP8_SERVING_ADAPTER := build/libminimax_m31_flash_tp8_serving_adapter.$(SHARED_LIBRARY_EXT)
 MINIMAX_M31_FLASH_TP16_SERVING_ADAPTER := build/libminimax_m31_flash_tp16_serving_adapter.$(SHARED_LIBRARY_EXT)
 MINIMAX_M31_FLASH_CONTRACT := model_contracts/minimax_m31_flash_authoritative.json
-MINIMAX_M31_FLASH_CONTRACT_SHA256 ?= $(shell if command -v sha256sum >/dev/null 2>&1; then sha256sum "$(MINIMAX_M31_FLASH_CONTRACT)"; else shasum -a 256 "$(MINIMAX_M31_FLASH_CONTRACT)"; fi | awk '{print $$1}')
+MINIMAX_M31_FLASH_CONTRACT_SHA256 ?= $(call sha256_file,$(MINIMAX_M31_FLASH_CONTRACT))
 MINIMAX_M31_FLASH_SOURCES := modules/minimax_m31_flash_resident_decode_stage/source/spark_minimax_m31_flash_stage_serving.c inference/runner/stage_serving_adapter.c
 STEP5_PREVIEW_TP4_SERVING_ADAPTER := build/libstep5_preview_tp4_serving_adapter.$(SHARED_LIBRARY_EXT)
 STEP5_PREVIEW_TP8_SERVING_ADAPTER := build/libstep5_preview_tp8_serving_adapter.$(SHARED_LIBRARY_EXT)
 STEP5_PREVIEW_TP16_SERVING_ADAPTER := build/libstep5_preview_tp16_serving_adapter.$(SHARED_LIBRARY_EXT)
 STEP5_PREVIEW_CONTRACT := model_contracts/step5_preview_authoritative.json
-STEP5_PREVIEW_CONTRACT_SHA256 ?= $(shell if command -v sha256sum >/dev/null 2>&1; then sha256sum "$(STEP5_PREVIEW_CONTRACT)"; else shasum -a 256 "$(STEP5_PREVIEW_CONTRACT)"; fi | awk '{print $$1}')
+STEP5_PREVIEW_CONTRACT_SHA256 ?= $(call sha256_file,$(STEP5_PREVIEW_CONTRACT))
 STEP5_PREVIEW_SOURCES := modules/step5_preview_resident_decode_stage/source/spark_step5_preview_stage_serving.c inference/runner/stage_serving_adapter.c modules/step5_preview_resident_decode_stage/source/spark_step5_preview_stage_model.c
 NEMOTRON_H_TP1_SERVING_ADAPTER := build/libnemotron_h_tp1_serving_adapter.$(SHARED_LIBRARY_EXT)
 NEMOTRON_H_TP4_SERVING_ADAPTER := build/libnemotron_h_tp4_serving_adapter.$(SHARED_LIBRARY_EXT)
@@ -240,15 +242,15 @@ NEMOTRON_H_TP8_SERVING_ADAPTER := build/libnemotron_h_tp8_serving_adapter.$(SHAR
 NEMOTRON_H_TP16_SERVING_ADAPTER := build/libnemotron_h_tp16_serving_adapter.$(SHARED_LIBRARY_EXT)
 NEMOTRON_3_NANO_OMNI_TP16_SERVING_ADAPTER := build/libnemotron_3_nano_omni_tp16_serving_adapter.$(SHARED_LIBRARY_EXT)
 NEMOTRON_H_CONTRACT := model_contracts/nemotron_h_authoritative.json
-NEMOTRON_H_CONTRACT_SHA256 ?= $(shell if command -v sha256sum >/dev/null 2>&1; then sha256sum "$(NEMOTRON_H_CONTRACT)"; else shasum -a 256 "$(NEMOTRON_H_CONTRACT)"; fi | awk '{print $$1}')
+NEMOTRON_H_CONTRACT_SHA256 ?= $(call sha256_file,$(NEMOTRON_H_CONTRACT))
 NEMOTRON_H_SOURCES := modules/nemotron_h_resident_decode_stage/source/spark_nemotron_h_stage_serving.c inference/runner/stage_serving_adapter.c modules/nemotron_h_resident_decode_stage/source/spark_nemotron_h_stage_model.c
 RAON1_MINI_TP16_SERVING_ADAPTER := build/libraon1_mini_tp16_serving_adapter.$(SHARED_LIBRARY_EXT)
 RAON1_NANO_TP1_SERVING_ADAPTER := build/libraon1_nano_tp1_serving_adapter.$(SHARED_LIBRARY_EXT)
 RAON1_NANO_TP16_SERVING_ADAPTER := build/libraon1_nano_tp16_serving_adapter.$(SHARED_LIBRARY_EXT)
 RAON1_MINI_CONTRACT := model_contracts/raon1_mini_authoritative.json
-RAON1_MINI_CONTRACT_SHA256 ?= $(shell if command -v sha256sum >/dev/null 2>&1; then sha256sum "$(RAON1_MINI_CONTRACT)"; else shasum -a 256 "$(RAON1_MINI_CONTRACT)"; fi | awk '{print $$1}')
+RAON1_MINI_CONTRACT_SHA256 ?= $(call sha256_file,$(RAON1_MINI_CONTRACT))
 RAON1_NANO_CONTRACT := model_contracts/raon1_nano_authoritative.json
-RAON1_NANO_CONTRACT_SHA256 ?= $(shell if command -v sha256sum >/dev/null 2>&1; then sha256sum "$(RAON1_NANO_CONTRACT)"; else shasum -a 256 "$(RAON1_NANO_CONTRACT)"; fi | awk '{print $$1}')
+RAON1_NANO_CONTRACT_SHA256 ?= $(call sha256_file,$(RAON1_NANO_CONTRACT))
 RAON1_SOURCES := modules/raon1_resident_decode_stage/source/spark_raon1_stage_serving.c inference/runner/stage_serving_adapter.c
 LING3_FLASH_TP16_SERVING_ADAPTER := build/libling3_flash_tp16_serving_adapter.$(SHARED_LIBRARY_EXT)
 LING3_FIN_TP16_SERVING_ADAPTER := build/libling3_fin_tp16_serving_adapter.$(SHARED_LIBRARY_EXT)
@@ -263,10 +265,10 @@ LING3_FLASH_TP16_CONTRACT := model_contracts/ling_authoritative.json
 LING3_FIN_TP16_CONTRACT := model_contracts/lingfin_authoritative.json
 LINGSANTE31_FLASH_CONTRACT := model_contracts/lingsante_3_1_flash_authoritative.json
 LINGSANTE31_AIR_CONTRACT := model_contracts/lingsante_3_1_air_vl_authoritative.json
-LING3_FLASH_TP16_CONTRACT_SHA256 ?= $(shell if command -v sha256sum >/dev/null 2>&1; then sha256sum "$(LING3_FLASH_TP16_CONTRACT)"; else shasum -a 256 "$(LING3_FLASH_TP16_CONTRACT)"; fi | awk '{print $$1}')
-LING3_FIN_TP16_CONTRACT_SHA256 ?= $(shell if command -v sha256sum >/dev/null 2>&1; then sha256sum "$(LING3_FIN_TP16_CONTRACT)"; else shasum -a 256 "$(LING3_FIN_TP16_CONTRACT)"; fi | awk '{print $$1}')
-LINGSANTE31_FLASH_CONTRACT_SHA256 ?= $(shell if command -v sha256sum >/dev/null 2>&1; then sha256sum "$(LINGSANTE31_FLASH_CONTRACT)"; else shasum -a 256 "$(LINGSANTE31_FLASH_CONTRACT)"; fi | awk '{print $$1}')
-LINGSANTE31_AIR_CONTRACT_SHA256 ?= $(shell if command -v sha256sum >/dev/null 2>&1; then sha256sum "$(LINGSANTE31_AIR_CONTRACT)"; else shasum -a 256 "$(LINGSANTE31_AIR_CONTRACT)"; fi | awk '{print $$1}')
+LING3_FLASH_TP16_CONTRACT_SHA256 ?= $(call sha256_file,$(LING3_FLASH_TP16_CONTRACT))
+LING3_FIN_TP16_CONTRACT_SHA256 ?= $(call sha256_file,$(LING3_FIN_TP16_CONTRACT))
+LINGSANTE31_FLASH_CONTRACT_SHA256 ?= $(call sha256_file,$(LINGSANTE31_FLASH_CONTRACT))
+LINGSANTE31_AIR_CONTRACT_SHA256 ?= $(call sha256_file,$(LINGSANTE31_AIR_CONTRACT))
 LING3_TP16_SOURCES := modules/ling3_resident_decode_stage/source/spark_ling3_stage_serving.c inference/runner/stage_serving_adapter.c modules/ling3_resident_decode_stage/source/spark_ling3_stage_model.c
 HY4_TP16_SERVING_ADAPTER := build/libhy4_tp16_serving_adapter.$(SHARED_LIBRARY_EXT)
 HY4_FP8_TP16_SERVING_ADAPTER := build/libhy4_fp8_tp16_serving_adapter.$(SHARED_LIBRARY_EXT)
@@ -274,74 +276,73 @@ HY4_FLASH_FP8_TP16_SERVING_ADAPTER := build/libhy4_flash_fp8_tp16_serving_adapte
 HY4_FLASH_BF16_TP16_SERVING_ADAPTER := build/libhy4_flash_bf16_tp16_serving_adapter.$(SHARED_LIBRARY_EXT)
 HY4_TP16_CONTRACT := model_contracts/hy4_authoritative.json
 HY4_FLASH_TP16_CONTRACT := model_contracts/hy4_flash_authoritative.json
-HY4_TP16_CONTRACT_SHA256 ?= $(shell if command -v sha256sum >/dev/null 2>&1; then sha256sum "$(HY4_TP16_CONTRACT)"; else shasum -a 256 "$(HY4_TP16_CONTRACT)"; fi | awk '{print $$1}')
-HY4_FLASH_TP16_CONTRACT_SHA256 ?= $(shell if command -v sha256sum >/dev/null 2>&1; then sha256sum "$(HY4_FLASH_TP16_CONTRACT)"; else shasum -a 256 "$(HY4_FLASH_TP16_CONTRACT)"; fi | awk '{print $$1}')
+HY4_TP16_CONTRACT_SHA256 ?= $(call sha256_file,$(HY4_TP16_CONTRACT))
+HY4_FLASH_TP16_CONTRACT_SHA256 ?= $(call sha256_file,$(HY4_FLASH_TP16_CONTRACT))
 HY4_TP16_SOURCES := modules/hy4_tp16_resident_decode_stage/source/spark_hy4_tp16_stage_serving.c inference/runner/stage_serving_adapter.c modules/hy4_tp16_resident_decode_stage/source/spark_hy4_tp16_stage_model.c
 CONTRACT_REV = $(shell awk -F'"' '/"revision":/{print $$4; exit}' "$(1)")
-CONTRACT_SHA = $(shell if command -v sha256sum >/dev/null 2>&1; then sha256sum "$(1)"; else shasum -a 256 "$(1)"; fi | awk '{print $$1}')
 CONTRACT_MODEL_ID = $(shell awk -F'"' '/"source_model":/{f=1} f && /"id":/{print $$4; exit}' "$(1)")
 GLM53_FULL_TP16_SERVING_ADAPTER := build/libglm53_full_tp16_serving_adapter.$(SHARED_LIBRARY_EXT)
 GLM53_FULL_TP16_CONTRACT := examples/model_descriptions/glm52_resident_decode_stage_fp8_firmware.json
 GLM53_FULL_TP16_REVISION := $(call CONTRACT_REV,$(GLM53_FULL_TP16_CONTRACT))
-GLM53_FULL_TP16_CONTRACT_SHA256 := $(call CONTRACT_SHA,$(GLM53_FULL_TP16_CONTRACT))
+GLM53_FULL_TP16_CONTRACT_SHA256 := $(call sha256_file,$(GLM53_FULL_TP16_CONTRACT))
 GLM53_FULL_BF16_TP16_SERVING_ADAPTER := build/libglm53_full_bf16_tp16_serving_adapter.$(SHARED_LIBRARY_EXT)
 GLM53_FULL_BF16_TP16_CONTRACT := examples/model_descriptions/glm52_resident_decode_stage_bf16_firmware.json
 GLM53_FULL_BF16_TP16_REVISION := $(call CONTRACT_REV,$(GLM53_FULL_BF16_TP16_CONTRACT))
-GLM53_FULL_BF16_TP16_CONTRACT_SHA256 := $(call CONTRACT_SHA,$(GLM53_FULL_BF16_TP16_CONTRACT))
+GLM53_FULL_BF16_TP16_CONTRACT_SHA256 := $(call sha256_file,$(GLM53_FULL_BF16_TP16_CONTRACT))
 GLM53_FULL_BF16_TP16_MODEL_ID := $(call CONTRACT_MODEL_ID,$(GLM53_FULL_BF16_TP16_CONTRACT))
 GLM54_LOOP106_NVFP4_TP16_SERVING_ADAPTER := build/libglm54_loop106_nvfp4_tp16_serving_adapter.$(SHARED_LIBRARY_EXT)
 GLM54_LOOP106_NVFP4_TP16_CONTRACT := examples/model_descriptions/glm54_loop106_resident_decode_stage_nvfp4_firmware.json
 GLM54_LOOP106_NVFP4_TP16_REVISION := $(call CONTRACT_REV,$(GLM54_LOOP106_NVFP4_TP16_CONTRACT))
-GLM54_LOOP106_NVFP4_TP16_CONTRACT_SHA256 := $(call CONTRACT_SHA,$(GLM54_LOOP106_NVFP4_TP16_CONTRACT))
+GLM54_LOOP106_NVFP4_TP16_CONTRACT_SHA256 := $(call sha256_file,$(GLM54_LOOP106_NVFP4_TP16_CONTRACT))
 GLM54_LOOP106_NVFP4_TP16_MODEL_ID := $(call CONTRACT_MODEL_ID,$(GLM54_LOOP106_NVFP4_TP16_CONTRACT))
 GLM53_FULL_TP16_SOURCES := modules/glm53_full_tp16_resident_decode_stage/source/spark_glm53_full_tp16_stage_serving.c inference/runner/stage_serving_adapter.c modules/glm53_full_tp16_resident_decode_stage/source/spark_glm53_full_tp16_stage_model.c
 AXK2_TP16_SERVING_ADAPTER := build/libaxk2_tp16_serving_adapter.$(SHARED_LIBRARY_EXT)
 AXK2_TP16_CONTRACT := model_contracts/axk2_authoritative.json
-AXK2_TP16_CONTRACT_SHA256 ?= $(call CONTRACT_SHA,$(AXK2_TP16_CONTRACT))
+AXK2_TP16_CONTRACT_SHA256 ?= $(call sha256_file,$(AXK2_TP16_CONTRACT))
 AXK2_TP16_REVISION ?= $(shell awk -F'"' '/^ "revision":/{print $$4; exit}' "$(AXK2_TP16_CONTRACT)")
 AXK2_TP16_SOURCES := modules/axk2_tp16_resident_decode_stage/source/spark_axk2_tp16_stage_serving.c inference/runner/stage_serving_adapter.c modules/axk2_tp16_resident_decode_stage/source/spark_axk2_tp16_stage_model.c
 SOLAR_OPEN2_TP16_SERVING_ADAPTER := build/libsolar_open2_tp16_serving_adapter.$(SHARED_LIBRARY_EXT)
 SOLAR_OPEN2_TP16_CONTRACT := model_contracts/solar_open2_authoritative.json
-SOLAR_OPEN2_TP16_CONTRACT_SHA256 ?= $(call CONTRACT_SHA,$(SOLAR_OPEN2_TP16_CONTRACT))
+SOLAR_OPEN2_TP16_CONTRACT_SHA256 ?= $(call sha256_file,$(SOLAR_OPEN2_TP16_CONTRACT))
 SOLAR_OPEN2_TP16_SOURCES := modules/solar_open2_tp16_resident_decode_stage/source/spark_solar_open2_tp16_stage_serving.c inference/runner/stage_serving_adapter.c
 MUSE_TP16_SERVING_ADAPTER := build/libmuse_glimmer_tp16_serving_adapter.$(SHARED_LIBRARY_EXT)
 MUSE_TP16_CONTRACT := model_contracts/muse_glimmer_authoritative.json
-MUSE_TP16_CONTRACT_SHA256 ?= $(call CONTRACT_SHA,$(MUSE_TP16_CONTRACT))
+MUSE_TP16_CONTRACT_SHA256 ?= $(call sha256_file,$(MUSE_TP16_CONTRACT))
 MUSE_TP16_SOURCES := modules/muse_glimmer_tp16_resident_decode_stage/source/spark_muse_tp16_stage_serving.c inference/runner/stage_serving_adapter.c modules/muse_glimmer_tp16_resident_decode_stage/source/spark_muse_tp16_stage_model.c
 MUSE_SPARK_TP16_SERVING_ADAPTER := build/libmuse_spark_tp16_serving_adapter.$(SHARED_LIBRARY_EXT)
 MUSE_SPARK_TP16_CONTRACT := model_contracts/muse_spark_authoritative.json
-MUSE_SPARK_TP16_CONTRACT_SHA256 ?= $(call CONTRACT_SHA,$(MUSE_SPARK_TP16_CONTRACT))
+MUSE_SPARK_TP16_CONTRACT_SHA256 ?= $(call sha256_file,$(MUSE_SPARK_TP16_CONTRACT))
 MUSE_SPARK_TP16_SOURCES := modules/muse_spark_tp16_resident_decode_stage/source/spark_muse_spark_tp16_stage_serving.c inference/runner/stage_serving_adapter.c
 GLM53_FLASH_TP16_SERVING_ADAPTER := build/libglm53_flash_tp16_serving_adapter.$(SHARED_LIBRARY_EXT)
 GLM53_FLASH_TP_SERVING_ADAPTERS := build/libglm53_flash_tp1_serving_adapter.$(SHARED_LIBRARY_EXT) build/libglm53_flash_bf16_tp1_serving_adapter.$(SHARED_LIBRARY_EXT) build/libglm53_flash_tp4_serving_adapter.$(SHARED_LIBRARY_EXT) build/libglm53_flash_bf16_tp4_serving_adapter.$(SHARED_LIBRARY_EXT)
 MOTIF3_TP16_SERVING_ADAPTER := build/libmotif3_tp16_serving_adapter.$(SHARED_LIBRARY_EXT)
 MOTIF3_TP16_CONTRACT := model_contracts/motif3_authoritative.json
-MOTIF3_TP16_CONTRACT_SHA256 ?= $(shell if command -v sha256sum >/dev/null 2>&1; then sha256sum "$(MOTIF3_TP16_CONTRACT)"; else shasum -a 256 "$(MOTIF3_TP16_CONTRACT)"; fi | awk '{print $$1}')
+MOTIF3_TP16_CONTRACT_SHA256 ?= $(call sha256_file,$(MOTIF3_TP16_CONTRACT))
 MOTIF3_TP16_SOURCES := modules/motif3_tp16_resident_decode_stage/source/spark_motif3_tp16_stage_serving.c inference/runner/stage_serving_adapter.c
 GLM53_FLASH_TP16_CONTRACT := model_contracts/glm53_flash_authoritative.json
-GLM53_FLASH_TP16_CONTRACT_SHA256 ?= $(shell if command -v sha256sum >/dev/null 2>&1; then sha256sum "$(GLM53_FLASH_TP16_CONTRACT)"; else shasum -a 256 "$(GLM53_FLASH_TP16_CONTRACT)"; fi | awk '{print $$1}')
+GLM53_FLASH_TP16_CONTRACT_SHA256 ?= $(call sha256_file,$(GLM53_FLASH_TP16_CONTRACT))
 GLM53_FLASH_BF16_TP16_SERVING_ADAPTER := build/libglm53_flash_bf16_tp16_serving_adapter.$(SHARED_LIBRARY_EXT)
 SAGE21_FLASH_TP16_SERVING_ADAPTER := build/libsage21_flash_tp16_serving_adapter.$(SHARED_LIBRARY_EXT)
 GLM53_FLASH_TP16_SOURCES := modules/glm53_flash_tp16_resident_decode_stage/source/spark_glm53_flash_tp16_stage_serving.c inference/runner/stage_serving_adapter.c modules/glm53_flash_tp16_resident_decode_stage/source/spark_glm53_flash_tp16_stage_model.c
 LAGUNA_TP16_SERVING_ADAPTER := build/liblaguna_tp16_serving_adapter.$(SHARED_LIBRARY_EXT)
 LAGUNA_TP16_CONTRACT := model_contracts/laguna_authoritative.json
-LAGUNA_TP16_CONTRACT_SHA256 ?= $(shell if command -v sha256sum >/dev/null 2>&1; then sha256sum "$(LAGUNA_TP16_CONTRACT)"; else shasum -a 256 "$(LAGUNA_TP16_CONTRACT)"; fi | awk '{print $$1}')
+LAGUNA_TP16_CONTRACT_SHA256 ?= $(call sha256_file,$(LAGUNA_TP16_CONTRACT))
 LAGUNA_TP16_SOURCES := modules/laguna_tp16_resident_decode_stage/source/spark_laguna_tp16_stage_serving.c inference/runner/stage_serving_adapter.c modules/laguna_tp16_resident_decode_stage/source/spark_laguna_tp16_stage_model.c
 KEXAONE2_TP16_SERVING_ADAPTER := build/libkexaone2_tp16_serving_adapter.$(SHARED_LIBRARY_EXT)
 KEXAONE2_TP16_CONTRACT := model_contracts/kexaone2_authoritative.json
-KEXAONE2_TP16_CONTRACT_SHA256 ?= $(shell if command -v sha256sum >/dev/null 2>&1; then sha256sum "$(KEXAONE2_TP16_CONTRACT)"; else shasum -a 256 "$(KEXAONE2_TP16_CONTRACT)"; fi | awk '{print $$1}')
+KEXAONE2_TP16_CONTRACT_SHA256 ?= $(call sha256_file,$(KEXAONE2_TP16_CONTRACT))
 KEXAONE2_TP16_SOURCES := modules/kexaone2_tp16_resident_decode_stage/source/spark_kexaone2_tp16_stage_serving.c inference/runner/stage_serving_adapter.c modules/kexaone2_tp16_resident_decode_stage/source/spark_kexaone2_tp16_stage_model.c
 MIMO26_FLASH_TP16_SERVING_ADAPTER := build/libmimo26_flash_tp16_serving_adapter.$(SHARED_LIBRARY_EXT)
 MIMO26_FLASH_TP16_CONTRACT := model_contracts/mimo26_flash_authoritative.json
-MIMO26_FLASH_TP16_CONTRACT_SHA256 ?= $(shell if command -v sha256sum >/dev/null 2>&1; then sha256sum "$(MIMO26_FLASH_TP16_CONTRACT)"; else shasum -a 256 "$(MIMO26_FLASH_TP16_CONTRACT)"; fi | awk '{print $$1}')
+MIMO26_FLASH_TP16_CONTRACT_SHA256 ?= $(call sha256_file,$(MIMO26_FLASH_TP16_CONTRACT))
 MIMO26_FLASH_TP16_SOURCES := modules/mimo26_flash_tp16_resident_decode_stage/source/spark_mimo26_flash_tp16_stage_serving.c inference/runner/stage_serving_adapter.c modules/mimo26_flash_tp16_resident_decode_stage/source/spark_mimo26_flash_tp16_stage_model.c
 MIMO26_PRO_TP16_SERVING_ADAPTER := build/libmimo26_pro_tp16_serving_adapter.$(SHARED_LIBRARY_EXT)
 MIMO26_PRO_TP16_CONTRACT := model_contracts/mimo26_pro_authoritative.json
-MIMO26_PRO_TP16_CONTRACT_SHA256 ?= $(shell if command -v sha256sum >/dev/null 2>&1; then sha256sum "$(MIMO26_PRO_TP16_CONTRACT)"; else shasum -a 256 "$(MIMO26_PRO_TP16_CONTRACT)"; fi | awk '{print $$1}')
+MIMO26_PRO_TP16_CONTRACT_SHA256 ?= $(call sha256_file,$(MIMO26_PRO_TP16_CONTRACT))
 MIMO26_PRO_TP16_SOURCES := modules/mimo26_pro_tp16_resident_decode_stage/source/spark_mimo26_pro_tp16_stage_serving.c inference/runner/stage_serving_adapter.c modules/mimo26_pro_tp16_resident_decode_stage/source/spark_mimo26_pro_tp16_stage_model.c
 ERGO_TP16_SERVING_ADAPTER := build/libergo_tp16_serving_adapter.$(SHARED_LIBRARY_EXT)
 ERGO_TP16_CONTRACT := model_contracts/ergo_authoritative.json
-ERGO_TP16_CONTRACT_SHA256 ?= $(shell if command -v sha256sum >/dev/null 2>&1; then sha256sum "$(ERGO_TP16_CONTRACT)"; else shasum -a 256 "$(ERGO_TP16_CONTRACT)"; fi | awk '{print $$1}')
+ERGO_TP16_CONTRACT_SHA256 ?= $(call sha256_file,$(ERGO_TP16_CONTRACT))
 ERGO_TP16_SOURCES := modules/ergo_tp16_resident_decode_stage/source/spark_ergo_tp16_stage_serving.c inference/runner/stage_serving_adapter.c
 FLEET_TP_SERVING_ADAPTERS := \
 	build/libnemotron_3_nano_omni_tp1_serving_adapter.$(SHARED_LIBRARY_EXT) build/libnemotron_3_nano_omni_tp4_serving_adapter.$(SHARED_LIBRARY_EXT) \
@@ -613,6 +614,8 @@ PYTHON_TESTS := \
 	tests/test_dsv41_tap_paths.py \
 	tests/test_glm53_contract.py \
 	tests/test_glm54_loop106_adapter.py \
+	tests/test_river1_base_driver.py \
+	tests/test_river_launch_configs.py \
 	tests/test_glm5_next_geometry.py \
 	tests/test_head_host.py \
 	tests/test_sample_host.py \
@@ -1455,13 +1458,13 @@ QWEN38_27B_BF16_TP1_METAL_SERVING_ADAPTER := build/libqwen38_27b_bf16_tp1_metal_
 $(QWEN38_27B_BF16_TP1_METAL_SERVING_ADAPTER): modules/qwen38_27b_resident_decode_stage/source/spark_qwen38_27b_stage_serving.c $(DEVICE_SERVING_SOURCES) $(DEVICE_RUNNER_SOURCES) $(DEVICE_RUNNER_HEADERS) $(QWEN38_DEVICE_OBJECT) $(QWEN38_27B_TP16_CONTRACT) $(CORE_LIBRARY) $(DEVICE_METAL_LIBRARY) | build
 	@if [ -f "$(DEVICE_METAL_LIBRARY)" ]; then $(CC) $(CORE_INCLUDE_FLAGS) $(DEVICE_RUNNER_INCLUDE_FLAGS) $(QWEN38_DEVICE_INCLUDE_FLAGS) $(CFLAGS) -fPIC $(SHARED_LIBRARY_FLAGS) -DQWEN38_27B_BF16=1 -DQWEN38_27B_DEVICE_STAGE=1 -DQWEN38_27B_CONTRACT_SHA256=\"$(QWEN38_27B_TP16_CONTRACT_SHA256)\" $(filter %.c,$^) $(QWEN38_DEVICE_OBJECT) $(CORE_LIBRARY) -L$(DEVICE_RUNTIME_DIR) -lsparkpipe_device_metal $(DEVICE_RPATH_FLAGS) $(LDLIBS) -lm -o $@; else echo "SKIP $(notdir $@) (no Metal device library)"; fi
 QWEN35_4B_CONTRACT := model_contracts/qwen35_4b_authoritative.json
-QWEN35_4B_CONTRACT_SHA256 ?= $(shell if command -v sha256sum >/dev/null 2>&1; then sha256sum "$(QWEN35_4B_CONTRACT)"; else shasum -a 256 "$(QWEN35_4B_CONTRACT)"; fi | awk '{print $$1}')
+QWEN35_4B_CONTRACT_SHA256 ?= $(call sha256_file,$(QWEN35_4B_CONTRACT))
 QWEN35_4B_BF16_TP1_METAL_SERVING_ADAPTER := build/libqwen35_4b_bf16_tp1_metal_serving_adapter.$(SHARED_LIBRARY_EXT)
 
 $(QWEN35_4B_BF16_TP1_METAL_SERVING_ADAPTER): modules/qwen35_small_stage/source/spark_qwen35_small_stage_serving.c $(DEVICE_SERVING_SOURCES) $(DEVICE_RUNNER_SOURCES) $(DEVICE_RUNNER_HEADERS) $(QWEN38_DEVICE_OBJECT) $(QWEN35_4B_CONTRACT) $(CORE_LIBRARY) $(DEVICE_METAL_LIBRARY) | build
 	@if [ -f "$(DEVICE_METAL_LIBRARY)" ]; then $(CC) $(CORE_INCLUDE_FLAGS) $(DEVICE_RUNNER_INCLUDE_FLAGS) $(QWEN38_DEVICE_INCLUDE_FLAGS) $(CFLAGS) -fPIC $(SHARED_LIBRARY_FLAGS) -DQWEN35_4B=1 -DQWEN35_SMALL_CONTRACT_SHA256=\"$(QWEN35_4B_CONTRACT_SHA256)\" $(filter %.c,$^) $(QWEN38_DEVICE_OBJECT) $(CORE_LIBRARY) -L$(DEVICE_RUNTIME_DIR) -lsparkpipe_device_metal $(DEVICE_RPATH_FLAGS) $(LDLIBS) -lm -o $@; else echo "SKIP $(notdir $@) (no Metal device library)"; fi
 QWEN35_2B_CONTRACT := model_contracts/qwen35_2b_authoritative.json
-QWEN35_2B_CONTRACT_SHA256 ?= $(shell if command -v sha256sum >/dev/null 2>&1; then sha256sum "$(QWEN35_2B_CONTRACT)"; else shasum -a 256 "$(QWEN35_2B_CONTRACT)"; fi | awk '{print $$1}')
+QWEN35_2B_CONTRACT_SHA256 ?= $(call sha256_file,$(QWEN35_2B_CONTRACT))
 QWEN35_2B_BF16_TP1_METAL_SERVING_ADAPTER := build/libqwen35_2b_bf16_tp1_metal_serving_adapter.$(SHARED_LIBRARY_EXT)
 
 $(QWEN35_2B_BF16_TP1_METAL_SERVING_ADAPTER): modules/qwen35_small_stage/source/spark_qwen35_small_stage_serving.c $(DEVICE_SERVING_SOURCES) $(DEVICE_RUNNER_SOURCES) $(DEVICE_RUNNER_HEADERS) $(QWEN38_DEVICE_OBJECT) $(QWEN35_2B_CONTRACT) $(CORE_LIBRARY) $(DEVICE_METAL_LIBRARY) | build
@@ -1789,7 +1792,7 @@ $(SKL2_RAON1_EMBEDDED): $(SKL2_COMPILER_DEPS) skl2/models/families.skl2 skl2/ker
 
 ADAPTER_COMMON_DEPS := include/sparkpipe/spark_stage_runner.h include/sparkpipe/spark_stage_runner_model.h include/sparkpipe/spark_stage_serving_adapter.h $(CUDA_HEADER_DEPS) $(RUNTIME_LIBRARY) $(MODEL_COMMON_LIBRARY) $(CORE_LIBRARY) $(DEVICE_NVRM_LIBRARY) $(STAGE_RUNNER_OBJECT)
 
-QWEN38_27B_ADAPTER_DEPS := $(QWEN38_27B_TP16_SOURCES) $(QWEN38_27B_TP16_CONTRACT) $(DAISYROSE_27B_TP16_CONTRACT) $(QWEN35_2B_CONTRACT) $(QWEN35_4B_CONTRACT) $(MIMO26_DISTILL_9B_CONTRACT) $(SKL2_QWEN38_EMBEDDED) modules/qwen38_27b_resident_decode_stage/include/sparkpipe/spark_qwen38_27b_stage_model.h model-families/qwen38/source/qwen38_hybrid_stage.h model-families/qwen38/include/sparkpipe/spark_qwen38_family.h $(ADAPTER_COMMON_DEPS) | build
+QWEN38_27B_ADAPTER_DEPS := $(QWEN38_27B_TP16_SOURCES) $(QWEN38_27B_TP16_CONTRACT) $(DAISYROSE_27B_TP16_CONTRACT) $(RIVER_DECIDER_V0_CONTRACT) $(QWEN35_2B_CONTRACT) $(QWEN35_4B_CONTRACT) $(MIMO26_DISTILL_9B_CONTRACT) $(SKL2_QWEN38_EMBEDDED) modules/qwen38_27b_resident_decode_stage/include/sparkpipe/spark_qwen38_27b_stage_model.h model-families/qwen38/source/qwen38_hybrid_stage.h model-families/qwen38/include/sparkpipe/spark_qwen38_family.h $(ADAPTER_COMMON_DEPS) | build
 
 define QWEN38_27B_LINK
 	$(call adapter_module,$(5) -DQWEN38_27B_LINEAR_CODEC=$(1) -DQWEN38_27B_TP_DEGREE=$(2) -DQWEN38_27B_ADAPTER_ID=\"$(3)\" -DQWEN38_27B_MODULE_TAG=\"$(4)\" -DQWEN38_27B_CONTRACT_SHA256=\"$(if $(6),$(6),$(QWEN38_27B_TP16_CONTRACT_SHA256))\" -I. -Ibuild -Iinclude -Isrc -Imodules/qwen38_27b_resident_decode_stage/include -Imodel-families/qwen38/source -Imodel-families/qwen38/include -Imodel-families/common/include $(SHARED_LIBRARY_FLAGS) $(QWEN38_27B_TP16_SOURCES) $(STAGE_RUNNER_OBJECT) runtime/json.c runtime/filesystem.c src/spark_status.c $(ADAPTER_LIBRARIES) $(CORE_LIBRARY) $(LDFLAGS) -ldl $(ADAPTER_DEVICE_LINK))
@@ -1807,6 +1810,12 @@ build/libdaisyrose_27b_bf16_tp%_serving_adapter.$(SHARED_LIBRARY_EXT): $(QWEN38_
 	$(call QWEN38_27B_LINK,SPARK_WEIGHT_CODEC_BF16,$*u,daisyrose_27b_bf16-tp$*,$(if $(filter 16,$*),daisyrose_27b_bf16_stage,daisyrose_27b_bf16_tp$*_stage),-DDAISYROSE_27B=1,$(DAISYROSE_27B_TP16_CONTRACT_SHA256))
 build/libdaisyrose_27b_nvfp4_tp%_serving_adapter.$(SHARED_LIBRARY_EXT): $(QWEN38_27B_ADAPTER_DEPS)
 	$(call QWEN38_27B_LINK,SPARK_WEIGHT_CODEC_NVFP4_E2M1,$*u,daisyrose_27b_nvfp4-tp$*,daisyrose_27b_nvfp4_tp$*_stage,-DDAISYROSE_27B=1,$(DAISYROSE_27B_TP16_CONTRACT_SHA256))
+build/libriver_decider_v0_fp8_tp%_serving_adapter.$(SHARED_LIBRARY_EXT): $(QWEN38_27B_ADAPTER_DEPS)
+	$(call QWEN38_27B_LINK,SPARK_WEIGHT_CODEC_FP8_E4M3,$*u,river_decider_v0_fp8-tp$*,$(if $(filter 16,$*),river_decider_v0_fp8_stage,river_decider_v0_fp8_tp$*_stage),-DRIVER_DECIDER_V0=1,$(RIVER_DECIDER_V0_CONTRACT_SHA256))
+build/libriver_decider_v0_bf16_tp%_serving_adapter.$(SHARED_LIBRARY_EXT): $(QWEN38_27B_ADAPTER_DEPS)
+	$(call QWEN38_27B_LINK,SPARK_WEIGHT_CODEC_BF16,$*u,river_decider_v0_bf16-tp$*,$(if $(filter 16,$*),river_decider_v0_bf16_stage,river_decider_v0_bf16_tp$*_stage),-DRIVER_DECIDER_V0=1,$(RIVER_DECIDER_V0_CONTRACT_SHA256))
+build/libriver_decider_v0_nvfp4_tp%_serving_adapter.$(SHARED_LIBRARY_EXT): $(QWEN38_27B_ADAPTER_DEPS)
+	$(call QWEN38_27B_LINK,SPARK_WEIGHT_CODEC_NVFP4_E2M1,$*u,river_decider_v0_nvfp4-tp$*,river_decider_v0_nvfp4_tp$*_stage,-DRIVER_DECIDER_V0=1,$(RIVER_DECIDER_V0_CONTRACT_SHA256))
 build/libqwen35_2b_bf16_tp%_serving_adapter.$(SHARED_LIBRARY_EXT): $(QWEN38_27B_ADAPTER_DEPS)
 	$(call QWEN38_27B_LINK,SPARK_WEIGHT_CODEC_BF16,$*u,qwen35_2b-bf16-tp$*,qwen35_2b_tp$*_stage,-DQWEN35_2B=1,$(QWEN35_2B_CONTRACT_SHA256))
 build/libqwen35_2b_fp8_tp%_serving_adapter.$(SHARED_LIBRARY_EXT): $(QWEN38_27B_ADAPTER_DEPS)
