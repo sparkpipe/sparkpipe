@@ -263,6 +263,7 @@ macro tp_wait_peer_loop(wctx, cne, s_ab, spins_io, abort_o) {
     set_pair_at(9, wctx, (globaltimer_u64() + deadline_ns), spin_cap);
     ureg u32 n_peers = degree - 1;
     for (ureg u32 p = 0; p < n_peers; p += 32) {
+        ab = 0;
         reg u32 peer_i = p + lane;
         if (peer_i < n_peers) {
             reg u32 prk = peer_i < rank ? peer_i : (peer_i + 1);
