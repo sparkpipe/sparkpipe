@@ -677,13 +677,15 @@ static SparkStatus OpsSkl2AgxMoe(SparkDeviceOps *o, SparkDeviceQueue *q, uint32_
 {
 	uint32_t kid = 0u;
 	SparkTensor mt;
-	const uint32_t max_g = OpsSkl2AgxMoeOk(o, kd, c, &kid, &mt);
-	if (!max_g || (o->partial_queue && o->partial_queue != q))
-		return SPARK_STATUS_UNSUPPORTED;
-	o->partial_queue = q;
 	const SparkGemvParams *p = c->p;
 	const SparkTensor *t = c->t;
-	const uint32_t sh = p->output_f32 ? 1u : 0u;
+	const uint32_t sh = p->output_f32 != 0u, max_g = OpsSkl2AgxMoeOk(o, kd, c, &kid, &mt);
+	if (!max_g || (o->partial_queue && o->partial_queue != q))
+		return SPARK_STATUS_UNSUPPORTED;
+	if (p->output_stride < p->output_dimension
+		|| OpsRowsBytes(p->rows, p->output_stride, p->output_dimension, 2u << sh) > t[2].bytes)
+		return SPARK_STATUS_UNSUPPORTED;
+	o->partial_queue = q;
 	const SparkRouteParams rp = {.rows = p->rows, .experts = c->u[1], .top_k = p->output_dimension << sh,
 		.width = max_g, .logit_stride = p->output_stride << sh};
 	const SparkDeviceBinding mb[3] = {OpsBind(t[3], OPS_R), OpsBind(mt, OPS_W), OpsBind(t[2], OPS_W)};
