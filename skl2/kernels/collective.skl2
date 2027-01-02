@@ -188,11 +188,11 @@ macro tp_wait_timeout_mark(wctx, spins_v, abort_o) {
         reg u32 dlo_ = ((u64_lo(wctx[1]) & 65535) << 16) | (u64_lo(ldg64_sys(wctx[0])) & 65535);
         tp_atom_exch_wide(wctx[3], u64_pack(dlo_, ((u64_lo(wctx[6]) << 24) | ((u64_lo(wctx[7]) & 255) << 16)
             | (u64_lo(wctx[8]) & 65535))));
-        tp_atom_exch_wide(wctx[2], wctx[1] ? wctx[1] : 1);
+        tp_atom_exch_wide(wctx[2], wctx[1]);
         abort_o = 1;
     }
 }
-macro tp_wait_peer_loop(wctx, cne, s_ab, spins_io, abort_o) {
+macro tp_wait_peer_loop(wctx, cne, spins_io, abort_o) {
     abort_o = 0;
     reg u64 seq_v_ = wctx[1];
     while (1) {
@@ -200,21 +200,18 @@ macro tp_wait_peer_loop(wctx, cne, s_ab, spins_io, abort_o) {
         if (u64_hi(got_) == u64_hi(seq_v_) && got_ >= seq_v_) {
             break;
         }
-        if (lds32(s_ab, 0) != 0 || ldg64_sys(wctx[2]) != 0) {
-            sts32(s_ab, 0, 1);
+        if (ldg64_sys(wctx[2])) {
             abort_o = 1;
             break;
         }
         if (wctx[4] && wctx[5] && ldg64_sys(wctx[4]) != cne) {
             tp_atom_exch_wide(wctx[2], MESH_ERR_CANCEL | seq_v_);
-            sts32(s_ab, 0, 1);
             abort_o = 1;
             break;
         }
         spins_io += 1;
         tp_wait_timeout_mark(wctx, spins_io, abort_o);
         if (abort_o) {
-            sts32(s_ab, 0, 1);
             break;
         }
         if (spins_io > 1024) {
@@ -228,7 +225,6 @@ macro tp_wait_peer_loop(wctx, cne, s_ab, spins_io, abort_o) {
     u64* error_word, u64 deadline_ns, u64 spin_cap, u64* diag_word,
     u64* cancel_cell, u64* cancel_expected, u64* arrival_ring
 ) {
-    shared u32 s_abort[1];
     acqbulk();
     if (ctaid_x()) {
         preexit();
@@ -242,16 +238,16 @@ macro tp_wait_peer_loop(wctx, cne, s_ab, spins_io, abort_o) {
     }
     reg u64 seq = ldg64_sys(round_seq);
     reg u64 ring = (seq - 1) & (slots_per_rank - 1);
+    reg u32 pre_err = 0;
     if (lane == 0) {
-        reg u32 pre_err = ldg64_sys(error_word) != 0;
+        pre_err = ldg64_sys(error_word) != 0;
         if (cancel_cell && has_ce && ldg64_sys(cancel_cell) != exp_c) {
             tp_atom_exch_wide(error_word, MESH_ERR_CANCEL | seq);
             pre_err = 1;
         }
-        sts32(s_abort, 0, pre_err);
     }
     warpsync();
-    if (shfl_idx(lds32(s_abort, 0), 0) != 0) {
+    if (shfl_idx(pre_err, 0) != 0) {
         preexit();
         return;
     }
@@ -270,10 +266,10 @@ macro tp_wait_peer_loop(wctx, cne, s_ab, spins_io, abort_o) {
             reg u64 sidx = u32_to_u64(prk * u64_lo(slots_per_rank)) + ring;
             mesh_own_slot(band_base, sidx, slot_bytes, slot_bytes - 8, wctx[0]);
             set_trio_at(6, wctx, u32_to_u64(prk), ring, sidx);
-            tp_wait_peer_loop(wctx, exp_c, s_abort, spins, ab);
+            tp_wait_peer_loop(wctx, exp_c, spins, ab);
         }
         warpsync();
-        if (shfl_idx(lds32(s_abort, 0) | ballot(ab != 0), 0) != 0) {
+        if (ballot(ab != 0) != 0) {
             preexit();
             return;
         }
