@@ -822,14 +822,23 @@ static void kvpc_count_state_spill(
 	*ready_out = ready;
 }
 
-static uint32_t kvpc_spill_step(SparkKvPageCache *cache, uint32_t cap, uint32_t *failed_out)
+static uint32_t kvpc_spill_step(SparkKvPageCache *cache, uint32_t cap, uint32_t *held, uint32_t *ready)
 {
 	uint32_t batch[64];
 	uint32_t pend = cache->snapshot->pending_capacity - cache->snapshot->pending_count;
 	uint32_t lim = pend < cap ? pend : cap;
 	uint32_t count = kvpc_collect_spill_batch(cache, batch, lim > 64u ? 64u : lim);
-	*failed_out = 0u;
-	return count == 0u ? 0u : kvpc_spill_push_batch(cache, batch, count, failed_out);
+	uint32_t prev_ready = *ready;
+	uint32_t failed = 0u;
+	uint32_t pushed;
+	if (count == 0u)
+		return 0u;
+	pushed = kvpc_spill_push_batch(cache, batch, count, &failed);
+	if (failed != 0u || pushed < count)
+		kvpc_count_state_spill(cache, held, ready);
+	else
+		*ready += pushed;
+	return (pushed > 0u || *ready > prev_ready) ? 1u : 0u;
 }
 
 void SparkPcacheSpillStates(SparkKvPageCache *cache)
@@ -848,13 +857,7 @@ void SparkPcacheSpillStates(SparkKvPageCache *cache)
 	while (ready < headroom && ready < held &&
 	       cache->snapshot->pending_count < cache->snapshot->pending_capacity) {
 		uint32_t cap = held - ready < headroom - ready ? held - ready : headroom - ready;
-		uint32_t failed = 0u;
-		uint32_t pushed = kvpc_spill_step(cache, cap, &failed);
-		if (failed != 0u)
-			kvpc_count_state_spill(cache, &held, &ready);
-		else
-			ready += pushed;
-		if (pushed == 0u)
+		if (kvpc_spill_step(cache, cap, &held, &ready) == 0u)
 			break;
 	}
 }
