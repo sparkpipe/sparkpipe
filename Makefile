@@ -374,7 +374,7 @@ STAGE_RUNNER_BINARIES := $(FLEET_TP_SERVING_ADAPTERS) $(RTX5090_TP1_SERVING_ADAP
 	build/libqwen38_27b_tp1_serving_adapter.$(SHARED_LIBRARY_EXT) build/libqwen38_27b_bf16_tp1_serving_adapter.$(SHARED_LIBRARY_EXT) \
 	build/libdsv41_flash_tp4_serving_adapter.$(SHARED_LIBRARY_EXT) build/libdsv41_flash_rows16_serving_adapter.$(SHARED_LIBRARY_EXT)
 
-TOOL_NAMES := sparkpipe_module_publish sparkpipe_model_compile sparkpipe_driver_inspect sparkpipe_model_residentd sparkpipe_model_batch sparkpipe_model_api sparkpipe_tokenize_prompt sparkpipe_nfc sparkpipe_split sparkpipe_release_manager sparkpipe_registrar sparkpipe_weightd sparkpipe_weightsd sparkpipe_mesh_status sparkpipe_draftd sparkpipe_cli sparkpipe_telemetryd sparkpipe_pack sparkpipe_audit
+TOOL_NAMES := sparkpipe_module_publish sparkpipe_model_compile sparkpipe_driver_inspect sparkpipe_model_residentd sparkpipe_model_batch sparkpipe_model_api sparkpipe_tokenize_prompt sparkpipe_nfc sparkpipe_split sparkpipe_release_manager sparkpipe_registrar sparkpipe_weightd sparkpipe_weightsd sparkpipe_mesh_status sparkpipe_draftd sparkpipe_cli sparkpipe_telemetryd sparkpipe_pack sparkpipe_audit sparkpipe_river_launch
 
 TOOL_BINARIES := $(addprefix build/,$(TOOL_NAMES))
 
@@ -394,6 +394,9 @@ TEST_NAMES := test_status test_score_dump_keys test_launch test_arena test_model
     test_weight_stream_links \
     test_module_library \
     test_speculation_lookup_draft \
+    test_river_launch_configs \
+    test_river1_base_driver \
+    test_glm54_loop106_adapter \
     test_wave10a_surgical \
     test_wave10d_rw01_06_11 \
     test_weightd_pacer \
@@ -612,7 +615,6 @@ PYTHON_TESTS := \
 	tests/test_dsv41_flash_geometry.py \
 	tests/test_dsv41_tap_paths.py \
 	tests/test_glm53_contract.py \
-	tests/test_glm54_loop106_adapter.py \
 	tests/test_glm5_next_geometry.py \
 	tests/test_head_host.py \
 	tests/test_sample_host.py \
@@ -856,6 +858,18 @@ build/sparkpipe_pack: tools/sparkpipe_pack.c $(wildcard tools/sparkpipe_pack*.h)
 
 build/sparkpipe_audit: tools/sparkpipe_audit.c $(wildcard tools/sparkpipe_audit_*.h) | build
 	$(CC) $(CFLAGS) tools/sparkpipe_audit.c -o $@
+
+build/sparkpipe_river_launch: tools/sparkpipe_river_launch.c tools/sparkpipe_river_launch.h $(RUNTIME_LIBRARY) $(CORE_LIBRARY) | build
+	$(CC) $(CORE_INCLUDE_FLAGS) $(CFLAGS) tools/sparkpipe_river_launch.c $(RUNTIME_LIBRARY) $(CORE_LIBRARY) $(LDFLAGS) $(LDLIBS) -lm -o $@
+
+build/test_river_launch_configs: tests/test_river_launch_configs.c tools/sparkpipe_river_launch.h $(RUNTIME_LIBRARY) $(CORE_LIBRARY) | build
+	$(CC) $(CORE_INCLUDE_FLAGS) $(CFLAGS) tests/test_river_launch_configs.c $(RUNTIME_LIBRARY) $(CORE_LIBRARY) $(LDFLAGS) $(LDLIBS) -lm -o $@
+
+build/test_river1_base_driver: tests/test_river1_base_driver.c model-families/river1/device/river1_device_stage.c model-families/river1/include/sparkpipe/spark_river1_device_stage.h | build
+	$(CC) $(CORE_INCLUDE_FLAGS) -Imodel-families/common/include -Imodel-families/river1/include $(CFLAGS) tests/test_river1_base_driver.c model-families/river1/device/river1_device_stage.c -lm -o $@
+
+build/test_glm54_loop106_adapter: tests/test_glm54_loop106_adapter.c $(RUNTIME_LIBRARY) $(CORE_LIBRARY) | build
+	$(CC) $(CORE_INCLUDE_FLAGS) $(CFLAGS) tests/test_glm54_loop106_adapter.c $(RUNTIME_LIBRARY) $(CORE_LIBRARY) $(LDFLAGS) $(LDLIBS) -o $@
 
 build/sparkpipe_cli: tools/sparkpipe_cli.c tools/sparkpipe_cli_http.h src/spark_sha256.c include/sparkpipe/spark_sha256.h | build
 	$(CC) $(CFLAGS) -Iinclude tools/sparkpipe_cli.c src/spark_sha256.c -pthread -o $@
