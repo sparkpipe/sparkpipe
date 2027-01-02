@@ -1,0 +1,2 @@
++1387
+feat(skl2-metal): add 12.1-bit F8C12/L12p1 Metal 4.0 unpack, decode GEMV, and tiled prefill GEMM kernels with unaligned-K guards + C11 test (MM-SKL2-002).

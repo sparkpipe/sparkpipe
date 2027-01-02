@@ -1,0 +1,158 @@
+macro l12_val(b8, nib4, sc, out_f) {
+    reg f32 base_ = e4m3_to_f32(b8 & 255);
+    reg f32 ref_ = (u32_to_f32(nib4 & 15) - 8.0f) * 0.0078125f;
+    out_f = fma(ref_, sc, base_ * sc);
+}
+
+macro l12_dot8(w3, sc, xv, acc) {
+    reg f32 d0_;
+    reg f32 d1_;
+    unroll (i_ = 0..4) {
+        reg u32 sh8_ = (i_ & 1) * 8 + (i_ >> 1) * 16;
+        reg u32 sh4_ = i_ * 4;
+        l12_val(w3[0] >> sh8_, w3[2] >> sh4_, sc, d0_);
+        l12_val(w3[1] >> sh8_, w3[2] >> (sh4_ + 16), sc, d1_);
+        reg u32 xi0_ = xv[i_ >> 1];
+        reg u32 xi1_ = xv[2 + (i_ >> 1)];
+        reg f32 a0_ = ((i_ & 1) == 0) ? bf16_lo(xi0_) : bf16_hi(xi0_);
+        reg f32 a1_ = ((i_ & 1) == 0) ? bf16_lo(xi1_) : bf16_hi(xi1_);
+        acc = fma(a0_, d0_, acc);
+        acc = fma(a1_, d1_, acc);
+    }
+}
+
+macro l12_load_w3(w_ptr, o_idx, w3) {
+    w3[0] = ldg32_stream(ptr_add(w_ptr, o_idx * 3, 4));
+    w3[1] = ldg32_stream(ptr_add(w_ptr, o_idx * 3 + 1, 4));
+    w3[2] = ldg32_stream(ptr_add(w_ptr, o_idx * 3 + 2, 4));
+}
+
+macro l12_load_x4(x_smem, x_bf16, m_base, k0, dims) {
+    reg u32 tid_ = tid_x();
+    reg u32 oct_i_ = tid_ >> 2;
+    reg u32 word_i_ = tid_ & 3;
+    reg u32 m_rows_ = param_u32(dims, 0);
+    reg u32 k_oct_ = param_u32(dims, 8);
+    for (reg u32 r_ = 0; r_ < 4; r_ += 1) {
+        reg u32 mr_ = m_base + r_;
+        reg u32 val_ = 0;
+        if (mr_ < m_rows_ && (k0 + oct_i_) < k_oct_) {
+            val_ = ldg32_stream(ptr_add(x_bf16, (mr_ * k_oct_ + k0 + oct_i_) * 4 + word_i_, 4));
+        }
+        sts32(x_smem, r_ * 128 + tid_, val_);
+    }
+}
+
+macro l12_smem_dot(x_smem, r_idx, w3, sc, acc) {
+    reg u32 lane_ = lane_id();
+    reg u32x4 xv_;
+    unroll (j_ = 0..4) {
+        xv_[j_] = lds32(x_smem, r_idx * 128 + lane_ * 4 + j_);
+    }
+    l12_dot8(w3, sc, xv_, acc);
+}
+
+kernel[128, 32] agx_l12_unpack(
+    global u32* dst_bf16,
+    global u32* src_packed,
+    global u16* src_scales,
+    u32 num_octets
+) {
+    reg u32 oct = ctaid_x() * 128 + tid_x();
+    if (oct >= num_octets) {
+        return;
+    }
+    reg u32 w3[3];
+    l12_load_w3(src_packed, oct, w3);
+    reg f32 sc = bf16_lo(ldg16_persist(ptr_add(src_scales, oct >> 4, 2)));
+    reg f32 v0;
+    reg f32 v1;
+    unroll (p_ = 0..2) {
+        l12_val(w3[0] >> (p_ * 16), w3[2] >> (p_ * 8), sc, v0);
+        l12_val(w3[0] >> (p_ * 16 + 8), w3[2] >> (p_ * 8 + 4), sc, v1);
+        stg32(ptr_add(dst_bf16, oct * 4 + p_, 4), pack_bf16x2(v0, v1));
+        l12_val(w3[1] >> (p_ * 16), w3[2] >> (16 + p_ * 8), sc, v0);
+        l12_val(w3[1] >> (p_ * 16 + 8), w3[2] >> (16 + p_ * 8 + 4), sc, v1);
+        stg32(ptr_add(dst_bf16, oct * 4 + 2 + p_, 4), pack_bf16x2(v0, v1));
+    }
+}
+
+kernel[128, 32] agx_l12_decode_vec(
+    global f32* out_f32,
+    global u32* x_bf16,
+    global u32* w_packed,
+    global u16* w_scales,
+    blob[16, 4] dims
+) {
+    reg u32 out_rows = param_u32(dims, 0);
+    reg u32 k_octets = param_u32(dims, 4);
+    reg u32 row = ctaid_x() * 4 + warp_id();
+    if (row >= out_rows) {
+        return;
+    }
+    reg u32 lane = lane_id();
+    reg u32 sc_stride = (k_octets + 15) >> 4;
+    reg u64 row_w = ptr_add(w_packed, row * k_octets * 3, 4);
+    reg u64 row_s = ptr_add(w_scales, row * sc_stride, 2);
+    reg f32 acc = 0.0f;
+    for (reg u32 o = lane; o < k_octets; o += 32) {
+        reg u32 w3[3];
+        l12_load_w3(row_w, o, w3);
+        reg f32 sc = bf16_lo(ldg16_persist(ptr_add(row_s, o >> 4, 2)));
+        reg u32x4 xv = ldg128_persist(ptr_add(x_bf16, o, 16));
+        l12_dot8(w3, sc, xv, acc);
+    }
+    reg f32 total = warp_sum(acc);
+    if (lane == 0) {
+        stg32(ptr_add(out_f32, row, 4), f32_as_u32(total));
+    }
+}
+
+kernel[128, 48] agx_l12_prefill_mat(
+    global f32* out_f32,
+    global u32* x_bf16,
+    global u32* w_packed,
+    global u16* w_scales,
+    blob[16, 4] dims
+) {
+    shared u32 x_smem[512];
+    reg u32 m_rows = param_u32(dims, 0);
+    reg u32 n_cols = param_u32(dims, 4);
+    reg u32 k_octets = param_u32(dims, 8);
+    if (m_rows == 0 || n_cols == 0 || k_octets == 0) {
+        return;
+    }
+    reg u32 m_base = ctaid_y() * 4;
+    reg u32 col = ctaid_x() * 4 + warp_id();
+    reg u32 col_c = (col < n_cols) ? col : 0;
+    reg u32 lane = lane_id();
+    reg u32 sc_stride = (k_octets + 15) >> 4;
+    reg u64 col_w = ptr_add(w_packed, col_c * k_octets * 3, 4);
+    reg u64 col_s = ptr_add(w_scales, col_c * sc_stride, 2);
+    reg f32 acc[4];
+    unroll (r_ = 0..4) {
+        acc[r_] = 0.0f;
+    }
+    for (reg u32 k0 = 0; k0 < k_octets; k0 += 32) {
+        l12_load_x4(x_smem, x_bf16, m_base, k0, dims);
+        barrier();
+        reg u32 o = k0 + lane;
+        if (col < n_cols && o < k_octets) {
+            reg u32 w3[3];
+            l12_load_w3(col_w, o, w3);
+            reg f32 sc = bf16_lo(ldg16_persist(ptr_add(col_s, o >> 4, 2)));
+            unroll (r_ = 0..4) {
+                if ((m_base + r_) < m_rows && o < k_octets) {
+                    l12_smem_dot(x_smem, r_, w3, sc, acc[r_]);
+                }
+            }
+        }
+        barrier();
+    }
+    unroll (r_ = 0..4) {
+        reg f32 sum = warp_sum(acc[r_]);
+        if (lane == 0 && col < n_cols && (m_base + r_) < m_rows) {
+            stg32(ptr_add(out_f32, (m_base + r_) * n_cols + col, 4), f32_as_u32(sum));
+        }
+    }
+}
