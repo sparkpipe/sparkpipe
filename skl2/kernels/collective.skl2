@@ -220,14 +220,17 @@ macro tp_wait_peer_loop(wctx, cne, spins_io, abort_o) {
     }
 }
 
-@concept(allreduce) template kernel[32, 48] tp_mesh_wait_tpl<M>(
+@pdl @concept(allreduce) template kernel[32, 48] tp_mesh_wait_tpl<M>(
     u8* band_base, u64 slot_bytes, u64* round_seq, u64 slots_per_rank, u32 rank, u32 degree,
     u64* error_word, u64 deadline_ns, u64 spin_cap, u64* diag_word,
     u64* cancel_cell, u64* cancel_expected, u64* arrival_ring
 ) {
-    if (tid_x() || ctaid_x()) {
+    acqbulk();
+    if (ctaid_x()) {
+        preexit();
         return;
     }
+    reg u32 lane = tid_x();
     reg u32 has_ce = cancel_expected != 0;
     reg u64 exp_c = 0;
     if (has_ce != 0) {
@@ -235,30 +238,34 @@ macro tp_wait_peer_loop(wctx, cne, spins_io, abort_o) {
     }
     reg u64 seq = ldg64_sys(round_seq);
     reg u64 ring = (seq - 1) & (slots_per_rank - 1);
-     
-    if (cancel_cell && has_ce && ldg64_sys(cancel_cell) != exp_c) {
+    if (lane == 0 && cancel_cell && has_ce && ldg64_sys(cancel_cell) != exp_c) {
         tp_atom_exch_wide(error_word, MESH_ERR_CANCEL | seq);
-        return;
     }
+    barrier();
+    ureg u32 failed = shfl_idx(ldg64_sys(error_word) != 0, 0);
     reg u64 spins = 0;
     reg u32 ab = 0;
     reg u64 wctx[11];
     set_trio_at(1, wctx, seq, error_word, diag_word);
     set_pair_at(4, wctx, cancel_cell, u32_to_u64(has_ce));
     set_pair_at(9, wctx, (globaltimer_u64() + deadline_ns), spin_cap);
-    for (u32 p = 0; p < degree - 1; p += 1) {
-        reg u32 prk = p < rank ? p : (p + 1);
-        reg u64 sidx = u32_to_u64(prk * u64_lo(slots_per_rank)) + ring;
-        mesh_own_slot(band_base, sidx, slot_bytes, slot_bytes - 8, wctx[0]);
-        set_trio_at(6, wctx, u32_to_u64(prk), ring, sidx);
-        tp_wait_peer_loop(wctx, exp_c, spins, ab);
-        if (ab) {
-            return;
+    ureg u32 n_peers = degree - 1;
+    for (ureg u32 p = 0; p < n_peers; p += 32) {
+        reg u32 peer_i = p + lane;
+        if (failed == 0 && peer_i < n_peers) {
+            reg u32 prk = peer_i < rank ? peer_i : (peer_i + 1);
+            reg u64 sidx = u32_to_u64(prk * u64_lo(slots_per_rank)) + ring;
+            mesh_own_slot(band_base, sidx, slot_bytes, slot_bytes - 8, wctx[0]);
+            set_trio_at(6, wctx, u32_to_u64(prk), ring, sidx);
+            tp_wait_peer_loop(wctx, exp_c, spins, ab);
         }
+        barrier();
+        failed |= shfl_idx(ballot(ab != 0) | (ldg64_sys(error_word) != 0), 0);
     }
-    if (arrival_ring) {
+    if (failed == 0 && lane == 0 && arrival_ring) {
         stg_str_k(1, arrival_ring, (u64_lo(seq) & 255) << 3, 1, globaltimer_u64());
     }
+    preexit();
 }
 
 macro tp_sum_one_bf16(dst_bf, sources, source_count, idx_v) {
@@ -272,9 +279,10 @@ macro tp_sum_one_bf16(dst_bf, sources, source_count, idx_v) {
     stg_str_k(2, dst_bf, boff_, 1, f32_to_bf16(acc_));
 }
 
-@concept(allreduce) kernel[256, 40] tp_sum_ranks_f32(
+@pdl @concept(allreduce) kernel[256, 40] tp_sum_ranks_f32(
     u32* dst_bf16, blob[128, 8] sources, u32 source_count, u32 element_count
 ) {
+    acqbulk();
     reg u32 unal = u64_lo(dst_bf16) & 3;
     unroll (s = 0..16) {
         if (s < source_count) {
@@ -288,6 +296,7 @@ macro tp_sum_one_bf16(dst_bf, sources, source_count, idx_v) {
         for (u64 idx_ = i0_; idx_ < u32_to_u64(element_count); idx_ += step_) {
             tp_sum_one_bf16(dst_bf16, sources, source_count, idx_);
         }
+        preexit();
         return;
     }
     reg u32 pair_count = element_count >> 1;
@@ -308,6 +317,7 @@ macro tp_sum_one_bf16(dst_bf, sources, source_count, idx_v) {
     if ((element_count & 1) && (ctaid_x() | tid_x()) == 0) {
         tp_sum_one_bf16(dst_bf16, sources, source_count, u32_to_u64(element_count - 1));
     }
+    preexit();
 }
 
 instantiate mesh_mxfp8_stage<32, 1> as mesh_mxfp8_stage_b32_s1;
