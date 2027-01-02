@@ -1,6 +1,6 @@
 import "stdlib/math.skl2";
 
-macro moe_load_x4(x_smem, x_bf16, meta_buf, dims, k0) {
+macro moe_load_x(x_smem, x_bf16, meta_buf, dims, k0, rows) {
     reg u32 tid_ = tid_x();
     reg u32 oct_i_ = tid_ >> 2;
     reg u32 word_i_ = tid_ & 3;
@@ -14,7 +14,7 @@ macro moe_load_x4(x_smem, x_bf16, meta_buf, dims, k0) {
         in_oct_ = k_oct_;
     }
     reg u64 row_ids_ = ptr_add(meta_buf, param_u32(dims, 12), 4);
-    for (reg u32 r_ = 0; r_ < 4; r_ += 1) {
+    for (reg u32 r_ = 0; r_ < rows; r_ += 1) {
         reg u32 val_ = 0;
         if (r_ < tok_cnt_ && (k0 + oct_i_) < k_oct_) {
             reg u32 src_r_ = ldg32_persist(ptr_add(row_ids_, tok_off_ + r_, 4));
@@ -59,7 +59,7 @@ macro moe_decode_q4(w1, sc, wf) {
     }
 }
 
-macro moe_store_4(out_buf, meta_buf, dims, col, acc) {
+macro moe_store(out_buf, meta_buf, dims, col, acc, rows) {
     reg u32 lane_ = lane_id();
     reg u32 g_id_ = ctaid_y();
     reg u32 tok_off_ = ldg32_persist(ptr_add(meta_buf, g_id_ * 3 + 1, 4));
@@ -71,7 +71,7 @@ macro moe_store_4(out_buf, meta_buf, dims, col, acc) {
     }
     reg u32 is_bf_ = param_u32(dims, 28);
     reg u64 row_ids_ = ptr_add(meta_buf, param_u32(dims, 12), 4);
-    unroll (r_ = 0..4) {
+    unroll (r_ = 0..rows) {
         reg f32 sum_ = warp_sum(acc[r_]);
         if (lane_ == 0 && r_ < tok_cnt_ && col < n_cols_) {
             reg u32 dst_r_ = ldg32_persist(ptr_add(row_ids_, tok_off_ + r_, 4));
@@ -85,7 +85,7 @@ macro moe_store_4(out_buf, meta_buf, dims, col, acc) {
     }
 }
 
-template kernel[128, 48] agx_moe_tile_tpl<FMT>(
+template kernel[128, 64] agx_moe_tile_tpl<FMT, ROWS>(
     global u32* out_buf,
     global u32* x_bf16,
     global u32* w_experts,
@@ -93,7 +93,7 @@ template kernel[128, 48] agx_moe_tile_tpl<FMT>(
     global u32* meta_buf,
     blob[32, 4] dims
 ) {
-    shared u32 x_smem[512];
+    shared u32 x_smem[ROWS * 128];
     reg u32 n_cols = param_u32(dims, 4);
     reg u32 k_octets = param_u32(dims, 8);
     if (n_cols == 0 || k_octets == 0) {
@@ -109,12 +109,12 @@ template kernel[128, 48] agx_moe_tile_tpl<FMT>(
     reg u32 sc_esz = FMT == 3 ? 4 : 1;
     reg u64 row_base = mul_wide_u32(exp_id, n_cols) + u32_to_u64(col_c);
     reg u64 col_s = ptr_add(sc_base, row_base * u32_to_u64(sc_stride), sc_esz);
-    reg f32 acc[4];
-    unroll (r_ = 0..4) {
+    reg f32 acc[ROWS];
+    unroll (r_ = 0..ROWS) {
         acc[r_] = 0.0f;
     }
     for (reg u32 k0 = 0; k0 < k_octets; k0 += 32) {
-        moe_load_x4(x_smem, x_bf16, meta_buf, dims, k0);
+        moe_load_x(x_smem, x_bf16, meta_buf, dims, k0, ROWS);
         barrier();
         reg u32 o = k0 + lane;
         if (col < n_cols && o < k_octets) {
@@ -138,16 +138,18 @@ template kernel[128, 48] agx_moe_tile_tpl<FMT>(
                 reg f32 sc = ue8m0_to_f32(ldg8_persist(ptr_add(col_s, o >> 2, 1)));
                 moe_decode_q4(w1, sc, wf);
             }
-            unroll (r_ = 0..4) {
+            unroll (r_ = 0..ROWS) {
                 moe_dot8(x_smem, r_, wf, acc[r_]);
             }
         }
         barrier();
     }
-    moe_store_4(out_buf, meta_buf, dims, col, acc);
+    moe_store(out_buf, meta_buf, dims, col, acc, ROWS);
 }
 
-instantiate agx_moe_tile_tpl<0> as agx_moe_bfloat_tile;
-instantiate agx_moe_tile_tpl<1> as agx_moe_e4m3_tile;
-instantiate agx_moe_tile_tpl<2> as agx_moe_mxfp4_tile;
-instantiate agx_moe_tile_tpl<3> as agx_moe_fp8_b128_tile;
+instantiate agx_moe_tile_tpl<0, 4> as agx_moe_bfloat_tile;
+instantiate agx_moe_tile_tpl<1, 4> as agx_moe_e4m3_tile;
+instantiate agx_moe_tile_tpl<2, 4> as agx_moe_mxfp4_tile;
+instantiate agx_moe_tile_tpl<3, 4> as agx_moe_fp8_b128_tile;
+instantiate agx_moe_tile_tpl<2, 16> as agx_moe_mxfp4_r16;
+instantiate agx_moe_tile_tpl<3, 16> as agx_moe_fp8_r16;
