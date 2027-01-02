@@ -122,18 +122,20 @@ kernel void spark_gemm_mxfp8_blocks(constant SparkGemvParams &p [[buffer(0)]], d
 		#pragma clang loop unroll(disable)
 		for ( uint idx = tid; idx < uint(SPARK_GEMM_BN) * per_row; idx += threads )
 		{
+			const uint Ku = p.input_dimension, Nu = p.output_dimension;
 			const uint rn = idx / per_row, col = idx % per_row;
 			const uint k = uint(k0) + col * 8u;
 			const int n = n0 + int(rn);
-			if ( n < N && int(k) < K )
+			if ( n >= 0 && uint(n) < Nu && k < Ku )
 			{
-				const float sc = SparkMathUe8m0ToFloat(scale[(ulong)n * p.scale_stride + k / SPARK_MXFP8_GROUP]);
-				const ulong base = (ulong)n * uint(K) + k;
+				const uint remaining = Ku - k;
+				const float sc = SparkMathUe8m0ToFloat(scale[ulong(uint(n)) * p.scale_stride + k / SPARK_MXFP8_GROUP]);
+				const ulong base = ulong(uint(n)) * ulong(Ku) + ulong(k);
 				uint4 raw = uint4(0u);
-				if ( int(k) + 8 <= K )
+				if ( remaining >= 8u )
 					raw = *(device const uint4 *)(w + base);
 				else
-					for ( uint j = 0u; j < 8u && int(k + j) < K; ++j )
+					for ( uint j = 0u; j < 8u && j < remaining; ++j )
 						raw[j >> 1u] |= uint(w[base + j]) << ((j & 1u) * 16u);
 				float4 lo, hi;
 				SparkUnpack8(raw, lo, hi);
