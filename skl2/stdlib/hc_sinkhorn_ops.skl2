@@ -18,7 +18,7 @@ import "stdlib/hc_skinny_ops.skl2";
     reg f32 rs;
     reg f32 cs;
     hc_sinkhorn_line_sum(cv, rbase, 1, rs);
-    hc_div_exact_f32(cv, rs, cv);
+    hc_div_exact_f32(cv, rs + hc_eps, cv);
     cv = cv + hc_eps;
     hc_sinkhorn_line_sum(cv, sc_c, 4, cs);
     hc_div_exact_f32(cv, cs + hc_eps, cv);
