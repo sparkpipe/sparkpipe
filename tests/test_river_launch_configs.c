@@ -25,7 +25,7 @@ int main(void)
         assert(strncmp(p->stage_dir, "/srv/models/", 12u) == 0);
         assert(p->tp > 0u && p->layers > 0u && p->hidden_size > 0u && p->memory_pool_tib > 0.0);
         double min_tgt = floor(p->sota_b1_tok_s * 1.1 * 100.0 + 0.5) / 100.0;
-        assert(p->target_b1_tok_s + 1e-4 >= min_tgt);
+        assert(p->target_b1_tok_s + 1e-9 >= min_tgt);
         if (strcmp(p->architecture, "River1ForCausalLM") == 0) {
             assert(p->has_mandatory_prefix_bos && p->mandatory_prefix_bos == 128000u);
             assert(p->engram_count == 2u && p->engram_layers[0] == 1u && p->engram_layers[1] == 30u);

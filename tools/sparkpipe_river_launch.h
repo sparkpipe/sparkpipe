@@ -5,6 +5,7 @@
 #include <stdbool.h>
 #include <stdint.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 
 #include "sparkpipe/spark_json.h"
@@ -56,11 +57,24 @@ static int32_t spark_rl_f64(const SparkJsonDocument *doc, int32_t obj,
     const char *key, double *out)
 {
     int32_t tok = SparkJsonFindObjectMember(doc, obj, key);
-    float val = 0.0f;
-    if (tok < 0 || SparkJsonGetFloat(doc, tok, &val) != SPARK_STATUS_OK) {
+    if (tok < 0 || !SparkJsonTokenIsType(doc, tok, SPARK_JSON_TOKEN_PRIMITIVE)) {
         return -1;
     }
-    *out = (double)val;
+    int32_t start = doc->tokens[tok].start;
+    int32_t end = doc->tokens[tok].end;
+    size_t len = (end > start) ? (size_t)(end - start) : 0u;
+    char buf[64];
+    if (len == 0u || len >= sizeof(buf)) {
+        return -1;
+    }
+    memcpy(buf, doc->text + start, len);
+    buf[len] = '\0';
+    char *ep = NULL;
+    double val = strtod(buf, &ep);
+    if (ep != buf + len || !isfinite(val)) {
+        return -1;
+    }
+    *out = val;
     return 0;
 }
 
@@ -136,10 +150,15 @@ static int32_t spark_rl_load_all(const char *path, SparkRiverLaunchProfile *out,
     SparkJsonDocument doc;
     SparkJsonDocumentReset(&doc);
     if (SparkJsonLoadFile(path, &doc) != SPARK_STATUS_OK) {
+        SparkJsonDocumentDestroy(&doc);
         return -1;
     }
     int32_t root = SparkJsonGetRootToken(&doc);
     int32_t arr = SparkJsonFindObjectMember(&doc, root, "profiles");
+    if (arr < 0 || !SparkJsonTokenIsType(&doc, arr, SPARK_JSON_TOKEN_ARRAY)) {
+        SparkJsonDocumentDestroy(&doc);
+        return -1;
+    }
     uint32_t cnt = SparkJsonGetArrayCount(&doc, arr);
     if (cnt == 0u || cnt > cap) {
         SparkJsonDocumentDestroy(&doc);
