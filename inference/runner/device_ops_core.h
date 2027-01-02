@@ -694,7 +694,7 @@ static SparkStatus OpsLinear(SparkDeviceOps *o, SparkDeviceQueue *q, const Spark
 		if (p->rows <= SPARK_OPS_DECODE_MAX_ROWS)
 			return OpsLinearRows(o, q, c->t, p);
 		const OpsGrid g = {p->output_f32 ? SPARK_OPS_GEMM_F32 : SPARK_OPS_GEMM,
-			(N + OPS_GEMM_OUTPUTS - 1u) / OPS_GEMM_OUTPUTS, (p->rows + OPS_GEMM_ROWS - 1u) / OPS_GEMM_ROWS,
+			(p->rows + OPS_GEMM_ROWS - 1u) / OPS_GEMM_ROWS, (N + OPS_GEMM_OUTPUTS - 1u) / OPS_GEMM_OUTPUTS,
 			1u, 128u, sizeof(*p), p};
 		return OpsExec(o, q, &g, slots, 3u);
 	}
@@ -713,9 +713,8 @@ static SparkStatus OpsLinearScaleBlocks(SparkDeviceOps *o, SparkDeviceQueue *q, 
 	const SparkStatus st = OPS_RUN(o, q, dg, OPS_BND(t[1], OPS_R), OPS_BND(t[2], OPS_R), {t[3], 2ULL * N * K, OPS_W});
 	if (st != SPARK_STATUS_OK)
 		return st;
-	const uint32_t gn = (N + bn - 1u) / bn, gm = (p->rows + mr - 1u) / mr;
 	const OpsGrid mg = {mx ? SPARK_OPS_GEMM_MXFP8_BLOCKS : SPARK_OPS_GEMM_FP8_BLOCKS,
-		mx ? gn : gm, mx ? gm : gn, 1u, 128u, sizeof(*p), p};
+		(p->rows + mr - 1u) / mr, (N + bn - 1u) / bn, 1u, 128u, sizeof(*p), p};
 	return OPS_RUN(o, q, mg, OPS_BND(t[0], OPS_R), OPS_BND(t[3], OPS_R), OPS_BND(t[2], OPS_R), OPS_BND(t[4], OPS_W));
 }
 static uint32_t OpsLinearScaleOk(const SparkGemvParams *p, uint32_t mx)

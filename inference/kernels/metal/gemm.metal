@@ -20,7 +20,7 @@ kernel void spark_gemm(constant SparkGemvParams &p [[buffer(0)]], device bfloat 
 	tensor<device bfloat, dextents<int32_t, 2>, tensor_inline> right(w, dextents<int32_t, 2>(K, N), array<int32_t, 2>{ 1, K });
 	constexpr auto descriptor = matmul2d_descriptor(SPARK_GEMM_BM, SPARK_GEMM_BN, static_cast<int>(dynamic_extent), false, true, false);
 	matmul2d<descriptor, execution_simdgroups<SPARK_GEMM_SIMDS>> operation;
-	const int m0 = int(group.y) * SPARK_GEMM_BM, n0 = int(group.x) * SPARK_GEMM_BN;
+	const int m0 = int(group.x) * SPARK_GEMM_BM, n0 = int(group.y) * SPARK_GEMM_BN;
 	auto tile_left = left.slice(0, m0);
 	auto tile_right = right.slice(0, n0);
 	auto product = operation.template get_destination_cooperative_tensor<decltype(tile_left), decltype(tile_right), float>();
@@ -105,7 +105,7 @@ kernel void spark_gemm_mxfp8_blocks(constant SparkGemvParams &p [[buffer(0)]], d
 	constexpr auto descriptor = matmul2d_descriptor(SPARK_GEMM_BM, SPARK_GEMM_BN, SPARK_GEMM_MXFP8_BK, false, true, false,
 		matmul2d_descriptor::mode::multiply_accumulate);
 	matmul2d<descriptor, execution_simdgroups<SPARK_GEMM_SIMDS>> operation;
-	const int m0 = int(group.y) * SPARK_GEMM_BM, n0 = int(group.x) * SPARK_GEMM_BN;
+	const int m0 = int(group.x) * SPARK_GEMM_BM, n0 = int(group.y) * SPARK_GEMM_BN;
 	auto origin_left = left.slice(0, m0);
 	auto total = operation.template get_destination_cooperative_tensor<decltype(origin_left), decltype(right0), float>();
 	#pragma clang loop unroll(full)
