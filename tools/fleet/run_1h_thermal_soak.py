@@ -212,7 +212,7 @@ def run_single_gate(gate, plan, config, sampler=default_cluster_sampler, clock=t
     targets, t0, base_downs = list(plan["active_nodes"]), clock(), {}
     n_smp = t_tr = n_tr = throt = sw_sl = shed_n = flaps = 0
     max_t = max_nv = p_gpu = p_dc = p_off = 0.0
-    min_tl, min_r, abort, gov_st = GB10_VBIOS_MAX_OPERATING_C, 1.0, "", "NORMAL"
+    min_tl, min_r, has_ratio, abort, gov_st = GB10_VBIOS_MAX_OPERATING_C, 1.0, False, "", "NORMAL"
     steady, cpus, hot_nd, z_max = [], [], {}, {}
     while True:
         el = clock() - t0
@@ -232,11 +232,14 @@ def run_single_gate(gate, plan, config, sampler=default_cluster_sampler, clock=t
             shed_n += gov_st == "PREEMPT_SHED"
             rs = _ratios(ok)
             if rs:
-                min_r = min(min_r, _mean(rs, 1.0))
+                min_r = min(min_r, _mean(rs, 1.0)) if has_ratio else _mean(rs, 1.0)
+                has_ratio = True
             cpus.append(_mean([s.cpu_util_pct for s in ok]))
             throt += sum(s.throttled or s.hw_thermal_slowdown for s in ok)
             sw_sl += sum(s.sw_thermal_slowdown for s in ok)
         aborts, fd = evaluate_poll_step(gate, batch, base_downs, config)
+        if gov_st == "HARD_CUTOFF" and not aborts:
+            aborts.append("THERMAL_GOVERNOR_HARD_CUTOFF")
         flaps = max(flaps, fd)
         if aborts:
             abort = "; ".join(aborts)
@@ -253,7 +256,7 @@ def run_single_gate(gate, plan, config, sampler=default_cluster_sampler, clock=t
         msg = f"SOAK_DURATION_BELOW_1H_FLOOR: elapsed={el:.1f}s < {MIN_CERTIFIED_SOAK_SECONDS:.1f}s"
         if msg not in rej:
             rej.append(msg)
-    rej += [m for b, m in ((throt > 0, f"HW_THERMAL_THROTTLE_DETECTED: count={throt}"), (sw_sl > 0, f"SW_THERMAL_SLOWDOWN_DETECTED: count={sw_sl}"), (gate == "s2" and flaps > 0, f"LINK_FLAP_DURING_GATE_S2: count={flaps}")) if b]
+    rej += [m for b, m in ((throt > 0, f"HW_THERMAL_THROTTLE_DETECTED: count={throt}"), (sw_sl > 0, f"SW_THERMAL_SLOWDOWN_DETECTED: count={sw_sl}"), (shed_n > 0, f"PREEMPT_SHED_ACTIVE: count={shed_n}"), (gate == "s2" and flaps > 0, f"LINK_FLAP_DURING_GATE_S2: count={flaps}")) if b]
     ok_g = not rej
     rk = "gate certified status elapsed_sec samples_collected active_burn_nodes protected_skipped_nodes fleet_b_prefill_excluded max_temp_c max_nvme_temp_c min_vbios_tlimit_margin_c steady_state_avg_temp_c hottest_nodes zone_peak_temps_c peak_gpu_die_kw peak_est_wall_kw peak_office_fleet0_wall_kw min_roofline_ratio_observed avg_cpu_util_pct thermal_trips nvme_trips preempt_shed_events governor_final_state throttled_events sw_slowdown_events link_flap_events abort_reason rejection_reasons".split()
     return dict(zip(rk, (
@@ -262,7 +265,7 @@ def run_single_gate(gate, plan, config, sampler=default_cluster_sampler, clock=t
         round(max_nv, 2), round(min_tl, 2), round(_mean(steady), 2),
         [f"{nd}:{tp:.1f}C" for nd, tp in sorted(hot_nd.items(), key=lambda kv: (-kv[1], kv[0]))[:5]],
         {zn: round(vl, 2) for zn, vl in sorted(z_max.items())}, p_gpu, p_dc, p_off,
-        round(min_r if n_smp else 0.0, 4), round(_mean(cpus), 2), t_tr, n_tr, shed_n, gov_st,
+        round(min_r if has_ratio else 0.0, 4), round(_mean(cpus), 2), t_tr, n_tr, shed_n, gov_st,
         throt, sw_sl, flaps, abort, rej,
     )))
 

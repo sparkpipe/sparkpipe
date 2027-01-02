@@ -96,9 +96,15 @@ int32_t spark_ledger_reserve(SparkFleetNodeLedger *ledger, const SparkLedgerReq 
         return SP_FLEET_ERR_LEDGER;
     }
     if (req->is_persistent_engine != 0u) {
+        if (ledger->active_persistent_engines == UINT16_MAX) {
+            return SP_FLEET_ERR_LEDGER;
+        }
         ledger->persistent_mem_mib += req->mem_mib;
         ledger->active_persistent_engines = (uint16_t)(ledger->active_persistent_engines + 1u);
     } else {
+        if (ledger->active_queue_jobs == UINT16_MAX) {
+            return SP_FLEET_ERR_LEDGER;
+        }
         ledger->queue_mem_mib += req->mem_mib;
         ledger->active_queue_jobs = (uint16_t)(ledger->active_queue_jobs + 1u);
     }
@@ -140,6 +146,9 @@ int32_t spark_ledger_release_verified(SparkFleetNodeLedger *ledger, const SparkR
     if (ev->owner_generation != ledger->generation || ev->released_mem_mib == 0u) {
         return SP_FLEET_ERR_RELEASE;
     }
+    if ((ledger->port_conflict_mask & ev->released_port_mask) != ev->released_port_mask) {
+        return SP_FLEET_ERR_RELEASE;
+    }
     if (ev->is_persistent_engine != 0u) {
         if (ledger->active_persistent_engines == 0u || ledger->persistent_mem_mib < ev->released_mem_mib) {
             return SP_FLEET_ERR_RELEASE;
@@ -169,6 +178,9 @@ int32_t fleet_cgroup_reconcile_ledger(SparkFleetNodeLedger *ledger, const SparkL
     if (obs->queue_cgroup_empty != 0u && ledger->active_queue_jobs > 0u) {
         ledger->queue_mem_mib = 0u;
         ledger->active_queue_jobs = 0u;
+        if (ledger->active_persistent_engines == 0u) {
+            ledger->port_conflict_mask = 0ULL;
+        }
         ledger->generation += 1ULL;
     }
     return spark_ledger_audit_live(ledger, obs);
@@ -389,6 +401,9 @@ int32_t mcp_shadow_manager_emit_digest(
     out->clamped = 0u;
     if (copy_len > (size_t)SP_MCP_MAX_DIGEST_BYTES) {
         copy_len = (size_t)SP_MCP_MAX_DIGEST_BYTES;
+        while (copy_len > 0u && ((uint8_t)raw_text[copy_len] & 0xC0u) == 0x80u) {
+            copy_len -= 1u;
+        }
         out->clamped = 1u;
     }
     for (i = 0u; i < copy_len; ++i) {
