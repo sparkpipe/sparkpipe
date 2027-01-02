@@ -3,20 +3,23 @@ import unittest
 
 from tools.serving.river_launch_configs import (
     RIVER_PROFILES,
-    build_river_profiles,
     get_river_profile,
     render_launch_env,
-    validate_river_profile,
 )
+
+ALLOWED_CUDA_FLEETS = frozenset({"fleet0", "pod_1_2", "quad5090"})
 
 
 class TestRiverLaunchConfigs(unittest.TestCase):
     def test_all_profiles_valid_and_meet_sota_plus_10pct(self) -> None:
-        profiles = build_river_profiles()
-        self.assertEqual(len(profiles), 5)
+        self.assertEqual(len(RIVER_PROFILES), 5)
         for spec in RIVER_PROFILES:
-            self.assertEqual(validate_river_profile(spec), [])
+            self.assertIn(spec.target_fleet, ALLOWED_CUDA_FLEETS)
+            self.assertTrue(spec.stage_dir.startswith("/srv/models/"))
             self.assertGreaterEqual(spec.target_b1_tok_s, round(spec.sota_b1_tok_s * 1.1, 2))
+            if spec.architecture == "River1ForCausalLM":
+                self.assertEqual(spec.mandatory_prefix_bos, 128000)
+                self.assertEqual(spec.engram_layers, [1, 30])
 
     def test_river_decider_v0_matches_pr3277_geometry(self) -> None:
         bf16 = get_river_profile("river-decider-v0-bf16-tp2")
