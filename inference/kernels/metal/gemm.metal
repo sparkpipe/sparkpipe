@@ -7,6 +7,7 @@ using namespace mpp::tensor_ops;
 #define SPARK_GEMM_BM 128
 #define SPARK_GEMM_BN 64
 #define SPARK_GEMM_FP8_BM 64
+#define SPARK_GEMM_FP8_BN 128
 #define SPARK_GEMM_MXFP8_BK 64
 #define SPARK_GEMM_SIMDS 4
 
@@ -49,13 +50,13 @@ kernel void spark_gemm_fp8_blocks(constant SparkGemvParams &p [[buffer(0)]], dev
 	device const uchar *scale [[buffer(3)]], device ushort *out [[buffer(4)]], uint2 group [[threadgroup_position_in_grid]],
 	uint tid [[thread_index_in_threadgroup]])
 {
-	(void)tid;
+	threadgroup float tile_scale[2][SPARK_GEMM_FP8_BN];
 	const int M = int(p.rows), K = int(p.input_dimension), N = int(p.output_dimension);
 	tensor<device bfloat, dextents<int32_t, 2>, tensor_inline> left(x, dextents<int32_t, 2>(K, M), array<int32_t, 2>{ 1, int(p.input_stride) });
 	tensor<device bfloat, dextents<int32_t, 2>, tensor_inline> right(w, dextents<int32_t, 2>(K, N), array<int32_t, 2>{ 1, K });
-	constexpr auto descriptor = matmul2d_descriptor(SPARK_GEMM_FP8_BM, SPARK_GEMM_BN, int(SPARK_FP8_SCALE_K), false, true, false);
+	constexpr auto descriptor = matmul2d_descriptor(SPARK_GEMM_FP8_BM, SPARK_GEMM_FP8_BN, int(SPARK_FP8_SCALE_K), false, true, false);
 	matmul2d<descriptor, execution_simdgroups<SPARK_GEMM_SIMDS>> operation;
-	const int m0 = int(group.y) * SPARK_GEMM_FP8_BM, n0 = int(group.x) * SPARK_GEMM_BN;
+	const int m0 = int(group.x) * SPARK_GEMM_FP8_BM, n0 = int(group.y) * SPARK_GEMM_FP8_BN;
 	auto origin_left = left.slice(0, m0);
 	auto origin_right = right.slice(0, n0);
 	auto total = operation.template get_destination_cooperative_tensor<decltype(origin_left), decltype(origin_right), float>();
@@ -64,28 +65,28 @@ kernel void spark_gemm_fp8_blocks(constant SparkGemvParams &p [[buffer(0)]], dev
 	for ( uint16_t i = 0; i < total.get_capacity(); ++i )
 		if ( total.is_valid_element(i) )
 			total[i] = 0.0f;
-	for ( int k0 = 0; k0 < K; k0 += int(SPARK_FP8_SCALE_K) )
+	uint buf = 0u;
+	for ( int k0 = 0; k0 < K; k0 += int(SPARK_FP8_SCALE_K), buf ^= 1u )
 	{
+		const int n = n0 + int(tid);
+		tile_scale[buf][tid] = n < N ? SparkFp8Block<false>(p, scale, ulong(n), uint(k0)) : 0.0f;
 		auto tile_left = left.slice(k0, m0);
 		auto tile_right = right.slice(k0, n0);
 		operation.run(tile_left, tile_right, partial);
+		threadgroup_barrier(mem_flags::mem_threadgroup);
 		#pragma clang loop unroll(full)
 		for ( uint16_t i = 0; i < partial.get_capacity(); ++i )
 			if ( partial.is_valid_element(i) )
-			{
-				const int ns = n0 + partial.get_multidimensional_index(i)[0];
-				const float sc = ns < N ? SparkFp8Block<false>(p, scale, ulong(ns), uint(k0)) : 0.0f;
-				total[i] = fma(partial[i], sc, total[i]);
-			}
+				total[i] = fma(partial[i], tile_scale[buf][partial.get_multidimensional_index(i)[0]], total[i]);
 	}
 	#pragma clang loop unroll(full)
 	for ( uint16_t i = 0; i < total.get_capacity(); ++i )
 		if ( total.is_valid_element(i) )
 		{
 			const auto index = total.get_multidimensional_index(i);
-			const int n_out = n0 + index[0], m_out = m0 + index[1];
-			if ( m_out < M && n_out < N )
-				out[(ulong)m_out * p.output_stride + n_out] = SparkMathFloatToBf16(total[i]);
+			const int n = n0 + index[0], m = m0 + index[1];
+			if ( m < M && n < N )
+				out[(ulong)m * p.output_stride + n] = SparkMathFloatToBf16(total[i]);
 		}
 }
 
