@@ -7,6 +7,7 @@ using namespace mpp::tensor_ops;
 #define SPARK_GEMM_BM 128
 #define SPARK_GEMM_BN 64
 #define SPARK_GEMM_FP8_BM 64
+#define SPARK_GEMM_FP8_BN 128
 #define SPARK_GEMM_MXFP8_BK 64
 #define SPARK_GEMM_SIMDS 4
 
@@ -19,7 +20,7 @@ kernel void spark_gemm(constant SparkGemvParams &p [[buffer(0)]], device bfloat 
 	tensor<device bfloat, dextents<int32_t, 2>, tensor_inline> right(w, dextents<int32_t, 2>(K, N), array<int32_t, 2>{ 1, K });
 	constexpr auto descriptor = matmul2d_descriptor(SPARK_GEMM_BM, SPARK_GEMM_BN, static_cast<int>(dynamic_extent), false, true, false);
 	matmul2d<descriptor, execution_simdgroups<SPARK_GEMM_SIMDS>> operation;
-	const int m0 = int(group.y) * SPARK_GEMM_BM, n0 = int(group.x) * SPARK_GEMM_BN;
+	const int m0 = int(group.x) * SPARK_GEMM_BM, n0 = int(group.y) * SPARK_GEMM_BN;
 	auto tile_left = left.slice(0, m0);
 	auto tile_right = right.slice(0, n0);
 	auto product = operation.template get_destination_cooperative_tensor<decltype(tile_left), decltype(tile_right), float>();
@@ -45,18 +46,17 @@ template [[host_name("spark_gemm")]] kernel void spark_gemm<false>(constant Spar
 	device bfloat *w [[buffer(2)]], device void *out [[buffer(3)]], uint2 group [[threadgroup_position_in_grid]]);
 template [[host_name("spark_gemm_f32")]] kernel void spark_gemm<true>(constant SparkGemvParams &p [[buffer(0)]], device bfloat *x [[buffer(1)]],
 	device bfloat *w [[buffer(2)]], device void *out [[buffer(3)]], uint2 group [[threadgroup_position_in_grid]]);
-
 kernel void spark_gemm_fp8_blocks(constant SparkGemvParams &p [[buffer(0)]], device bfloat *x [[buffer(1)]], device bfloat *w [[buffer(2)]],
 	device const uchar *scale [[buffer(3)]], device ushort *out [[buffer(4)]], uint2 group [[threadgroup_position_in_grid]],
 	uint tid [[thread_index_in_threadgroup]])
 {
-	threadgroup float tile_scale[2][SPARK_GEMM_BN];
+	threadgroup float tile_scale[2][SPARK_GEMM_FP8_BN];
 	const int M = int(p.rows), K = int(p.input_dimension), N = int(p.output_dimension);
 	tensor<device bfloat, dextents<int32_t, 2>, tensor_inline> left(x, dextents<int32_t, 2>(K, M), array<int32_t, 2>{ 1, int(p.input_stride) });
 	tensor<device bfloat, dextents<int32_t, 2>, tensor_inline> right(w, dextents<int32_t, 2>(K, N), array<int32_t, 2>{ 1, K });
-	constexpr auto descriptor = matmul2d_descriptor(SPARK_GEMM_FP8_BM, SPARK_GEMM_BN, int(SPARK_FP8_SCALE_K), false, true, false);
+	constexpr auto descriptor = matmul2d_descriptor(SPARK_GEMM_FP8_BM, SPARK_GEMM_FP8_BN, int(SPARK_FP8_SCALE_K), false, true, false);
 	matmul2d<descriptor, execution_simdgroups<SPARK_GEMM_SIMDS>> operation;
-	const int m0 = int(group.y) * SPARK_GEMM_FP8_BM, n0 = int(group.x) * SPARK_GEMM_BN;
+	const int m0 = int(group.x) * SPARK_GEMM_FP8_BM, n0 = int(group.y) * SPARK_GEMM_FP8_BN;
 	auto origin_left = left.slice(0, m0);
 	auto origin_right = right.slice(0, n0);
 	auto total = operation.template get_destination_cooperative_tensor<decltype(origin_left), decltype(origin_right), float>();
@@ -68,7 +68,7 @@ kernel void spark_gemm_fp8_blocks(constant SparkGemvParams &p [[buffer(0)]], dev
 	uint buf = 0u;
 	for ( int k0 = 0; k0 < K; k0 += int(SPARK_FP8_SCALE_K), buf ^= 1u )
 	{
-		if ( tid < uint(SPARK_GEMM_BN) )
+		if ( tid < uint(SPARK_GEMM_FP8_BN) )
 		{
 			const int n = n0 + int(tid);
 			tile_scale[buf][tid] = n < N ? SparkFp8Block<false>(p, scale, ulong(n), uint(k0)) : 0.0f;
@@ -94,8 +94,8 @@ kernel void spark_gemm_fp8_blocks(constant SparkGemvParams &p [[buffer(0)]], dev
 }
 
 kernel void spark_gemm_mxfp8_blocks(constant SparkGemvParams &p [[buffer(0)]], device bfloat *x [[buffer(1)]], device const ushort *w [[buffer(2)]],
-	device const uchar *scale [[buffer(3)]], device ushort *out [[buffer(4)]], uint2 group [[threadgroup_position_in_grid]],
-	uint tid [[thread_index_in_threadgroup]])
+	device const uchar *scale [[buffer(3)]], device ushort *out [[buffer(4)]], uint3 group [[threadgroup_position_in_grid]],
+	uint tid [[thread_index_in_threadgroup]], uint3 group_size [[threads_per_threadgroup]])
 {
 	constexpr uint per_row = SPARK_GEMM_MXFP8_BK / 8u;
 	threadgroup uint4 tile[2][SPARK_GEMM_BN * per_row];
@@ -108,34 +108,42 @@ kernel void spark_gemm_mxfp8_blocks(constant SparkGemvParams &p [[buffer(0)]], d
 	constexpr auto descriptor = matmul2d_descriptor(SPARK_GEMM_BM, SPARK_GEMM_BN, SPARK_GEMM_MXFP8_BK, false, true, false,
 		matmul2d_descriptor::mode::multiply_accumulate);
 	matmul2d<descriptor, execution_simdgroups<SPARK_GEMM_SIMDS>> operation;
-	const int m0 = int(group.y) * SPARK_GEMM_BM, n0 = int(group.x) * SPARK_GEMM_BN;
+	const int m0 = int(group.x) * SPARK_GEMM_BM, n0 = int(group.y) * SPARK_GEMM_BN;
 	auto origin_left = left.slice(0, m0);
 	auto total = operation.template get_destination_cooperative_tensor<decltype(origin_left), decltype(right0), float>();
 	#pragma clang loop unroll(full)
 	for ( uint16_t i = 0; i < total.get_capacity(); ++i )
 		if ( total.is_valid_element(i) )
 			total[i] = 0.0f;
-	const uint rn = tid >> 1u, half_k = tid & 1u;
-	const uint rk_base = half_k * SPARK_MXFP8_GROUP, elem_base = rn * per_row + half_k * 4u;
-	const int n = n0 + int(rn);
+	const uint threads = max(1u, group_size.x * group_size.y * group_size.z);
 	uint buf = 0u;
 	for ( int k0 = 0; k0 < K; k0 += SPARK_GEMM_MXFP8_BK, buf ^= 1u )
 	{
-		const int k = k0 + int(rk_base);
-		if ( n < N && k < K )
+		#pragma clang loop unroll(disable)
+		for ( uint idx = tid; idx < uint(SPARK_GEMM_BN) * per_row; idx += threads )
 		{
-			const float sc = SparkMathUe8m0ToFloat(scale[(ulong)n * p.scale_stride + uint(k) / SPARK_MXFP8_GROUP]);
-			device const uint4 *wp = (device const uint4 *)(w + (ulong)n * uint(K) + uint(k));
-			for ( uint c = 0u; c < 4u; c++ )
+			const uint Ku = p.input_dimension, Nu = p.output_dimension;
+			const uint rn = idx / per_row, col = idx % per_row;
+			const uint k = uint(k0) + col * 8u;
+			const int n = n0 + int(rn);
+			if ( n >= 0 && uint(n) < Nu && k < Ku )
 			{
+				const uint remaining = Ku - k;
+				const float sc = SparkMathUe8m0ToFloat(scale[ulong(uint(n)) * p.scale_stride + k / SPARK_MXFP8_GROUP]);
+				const ulong base = ulong(uint(n)) * ulong(Ku) + ulong(k);
+				uint4 raw = uint4(0u);
+				if ( remaining >= 8u )
+					raw = *(device const uint4 *)(w + base);
+				else
+					for ( uint j = 0u; j < 8u && j < remaining; ++j )
+						raw[j >> 1u] |= uint(w[base + j]) << ((j & 1u) * 16u);
 				float4 lo, hi;
-				SparkUnpack8(wp[c], lo, hi);
-				tile[buf][elem_base + c] = SparkPack8(lo * sc, hi * sc);
+				SparkUnpack8(raw, lo, hi);
+				tile[buf][idx] = SparkPack8(lo * sc, hi * sc);
 			}
+			else
+				tile[buf][idx] = uint4(0u);
 		}
-		else
-			for ( uint c = 0u; c < 4u; c++ )
-				tile[buf][elem_base + c] = uint4(0u);
 		threadgroup_barrier(mem_flags::mem_threadgroup);
 		auto tile_left = left.slice(k0, m0);
 		if ( buf == 0u )
