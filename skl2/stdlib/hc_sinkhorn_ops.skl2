@@ -10,10 +10,19 @@ import "stdlib/hc_skinny_ops.skl2";
         + shfl_idx(cv, base_l + step_l * 3);
 }
 @export macro hc_sinkhorn_matrix_norm(cv, rbase, sc_c, hc_iters, hc_eps) {
-    exp_exact_f32(-cv, cv);
-    for (u32 it = 0; it < hc_iters; it += 1) {
-        reg f32 rs;
-        reg f32 cs;
+    reg f32 top = u32_as_f32(0xFF800000);
+    unroll (ci = 0..4) {
+        top = maxf(top, shfl_idx(cv, rbase + ci));
+    }
+    exp_exact_f32(cv - top, cv);
+    reg f32 rs;
+    reg f32 cs;
+    hc_sinkhorn_line_sum(cv, rbase, 1, rs);
+    hc_div_exact_f32(cv, rs + hc_eps, cv);
+    cv = cv + hc_eps;
+    hc_sinkhorn_line_sum(cv, sc_c, 4, cs);
+    hc_div_exact_f32(cv, cs + hc_eps, cv);
+    for (u32 it = 1; it < hc_iters; it += 1) {
         hc_sinkhorn_line_sum(cv, rbase, 1, rs);
         hc_div_exact_f32(cv, rs + hc_eps, cv);
         hc_sinkhorn_line_sum(cv, sc_c, 4, cs);
@@ -37,9 +46,11 @@ macro hc_sinkhorn_row_solve(val, inv, sp, row, ucfg) {
         }
     }
     reg u32 cell = ln & 15;
+    reg u32 rbase = (cell >> 2) << 2;
+    reg u32 sc_c = cell & 3;
     reg f32 cv = fma(shfl_idx(val, 8 + cell) * inv, u32_as_f32(ldg32_persist(ptr_add(sp[1], 2, 4))),
         u32_as_f32(ldg32_persist(ptr_add(sp[2], 8 + cell, 4))));
-    hc_sinkhorn_matrix_norm(cv, cell >> 2 << 2, cell & 3, ucfg[0], eps);
+    hc_sinkhorn_matrix_norm(cv, rbase, sc_c, ucfg[0], eps);
     if (ln < 16) {
         stgf32_g(ptr_add(sp[5], row, 64), ln, cv);
     }
