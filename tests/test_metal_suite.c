@@ -1,9 +1,14 @@
 #define _POSIX_C_SOURCE 200809L
+#include <errno.h>
+#include <poll.h>
+#include <signal.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <sys/stat.h>
 #include <sys/wait.h>
+#include <time.h>
+#include <unistd.h>
 
 typedef struct GuardSpec {
 	const char *path;
@@ -65,44 +70,89 @@ static int check_it03_guards(void)
 	return 0;
 }
 
-static int run_cmd_expect(const char *cmd, const char *expect_a, const char *expect_b)
+static double mono_now(void)
 {
-	FILE *p = popen(cmd, "r");
-	if (!p) {
-		fprintf(stderr, "FAIL popen: %s\n", cmd);
-		return 1;
-	}
+	struct timespec ts;
+	clock_gettime(CLOCK_MONOTONIC, &ts);
+	return (double)ts.tv_sec + (double)ts.tv_nsec * 1e-9;
+}
+
+static int drain_pipe_timed(int fd, pid_t pid, int timeout_sec, char **out_p, size_t *len_p)
+{
 	size_t cap = 65536u, len = 0u;
-	char *out = (char *)malloc(cap);
-	if (!out) {
-		pclose(p);
-		return 1;
-	}
+	char *buf = (char *)malloc(cap);
+	if (!buf)
+		return -1;
+	double deadline = mono_now() + (double)timeout_sec;
+	int timed_out = 0;
 	for (;;) {
+		double rem = deadline - mono_now();
+		if (rem <= 0.0) {
+			kill(pid, SIGKILL);
+			timed_out = 1;
+			break;
+		}
+		int ms = rem > 1.0 ? 1000 : (int)(rem * 1000.0);
+		struct pollfd pfd = { .fd = fd, .events = POLLIN };
+		int pr = poll(&pfd, 1u, ms > 0 ? ms : 1);
+		if (pr < 0 && errno == EINTR)
+			continue;
+		if (pr <= 0)
+			continue;
 		if (len + 4096u >= cap) {
 			cap *= 2u;
-			char *grown = (char *)realloc(out, cap);
+			char *grown = (char *)realloc(buf, cap);
 			if (!grown) {
-				free(out);
-				pclose(p);
-				return 1;
+				free(buf);
+				return -1;
 			}
-			out = grown;
+			buf = grown;
 		}
-		size_t got = fread(out + len, 1u, 4096u, p);
-		len += got;
-		if (got == 0u)
+		ssize_t got = read(fd, buf + len, 4096u);
+		if (got <= 0)
 			break;
+		len += (size_t)got;
 	}
-	out[len] = '\0';
-	int st = pclose(p);
-	int rc = (WIFEXITED(st)) ? WEXITSTATUS(st) : 1;
-	int ok = (rc == 0)
-		&& (!expect_a || strstr(out, expect_a) != NULL)
-		&& (!expect_b || strstr(out, expect_b) != NULL);
+	buf[len] = '\0';
+	*out_p = buf;
+	*len_p = len;
+	return timed_out ? 1 : 0;
+}
+
+static int run_cmd_expect(const char *bin, int timeout_sec, const char *expect_a, const char *expect_b)
+{
+	int pfd[2] = { -1, -1 };
+	if (pipe(pfd) != 0)
+		return 1;
+	pid_t pid = fork();
+	if (pid < 0) {
+		close(pfd[0]);
+		close(pfd[1]);
+		return 1;
+	}
+	if (pid == 0) {
+		close(pfd[0]);
+		dup2(pfd[1], STDOUT_FILENO);
+		dup2(pfd[1], STDERR_FILENO);
+		close(pfd[1]);
+		execl(bin, bin, (char *)NULL);
+		_exit(127);
+	}
+	close(pfd[1]);
+	char *out = NULL;
+	size_t len = 0u;
+	int tr = drain_pipe_timed(pfd[0], pid, timeout_sec, &out, &len);
+	close(pfd[0]);
+	int st = 0;
+	waitpid(pid, &st, 0);
+	int rc = (tr == 0 && WIFEXITED(st)) ? WEXITSTATUS(st) : 124;
+	int ok = (tr == 0 && rc == 0)
+		&& (!expect_a || (out && strstr(out, expect_a) != NULL))
+		&& (!expect_b || (out && strstr(out, expect_b) != NULL));
 	if (!ok) {
-		fwrite(out, 1u, len, stderr);
-		fprintf(stderr, "FAIL cmd (%d): %s\n", rc, cmd);
+		if (out && len > 0u)
+			fwrite(out, 1u, len, stderr);
+		fprintf(stderr, "FAIL cmd (%d%s): %s\n", rc, tr == 1 ? " TIMEOUT" : "", bin);
 	}
 	free(out);
 	return ok ? 0 : 1;
@@ -114,30 +164,49 @@ static int file_exists(const char *path)
 	struct stat st;
 	return stat(path, &st) == 0 && S_ISREG(st.st_mode);
 }
+
+static int metal_toolchain_available(void)
+{
+	pid_t pid = fork();
+	if (pid < 0)
+		return 0;
+	if (pid == 0) {
+		freopen("/dev/null", "w", stdout);
+		freopen("/dev/null", "w", stderr);
+		execlp("xcrun", "xcrun", "--find", "metal", (char *)NULL);
+		_exit(127);
+	}
+	int st = 0;
+	return waitpid(pid, &st, 0) == pid && WIFEXITED(st) && WEXITSTATUS(st) == 0;
+}
 #endif
 
 int main(void)
 {
 	if (check_it03_guards() != 0)
 		return 1;
-	if (run_cmd_expect("build/test_device_ops_it03 2>&1", "PASS test_device_ops_it03", NULL) != 0)
+	if (run_cmd_expect("build/test_device_ops_it03", 600, "PASS test_device_ops_it03", NULL) != 0)
 		return 1;
 #ifndef __APPLE__
 	printf("PASS test_metal_suite (IT-03 host+shader bounds PASS; Metal GPU checks skipped on non-Darwin)\n");
 	return 0;
 #else
+	if (!metal_toolchain_available()) {
+		printf("SKIP test_metal_suite (Metal toolchain not installed)\n");
+		return 0;
+	}
 	if (!file_exists("build/test_metal_bf16_convert") || !file_exists("build/test_device_contract_metal")
 		|| !file_exists("build/test_metal_kernels")) {
-		fprintf(stderr, "FAIL test_metal_suite: required Metal 4.0 test binaries missing\n");
+		fprintf(stderr, "FAIL test_metal_suite: Metal toolchain present but required test binaries missing\n");
 		return 1;
 	}
-	if (run_cmd_expect("build/test_metal_bf16_convert 2>&1",
+	if (run_cmd_expect("build/test_metal_bf16_convert", 600,
 			"PASS the shared bf16 conversion", "PASS the shared FP8 and FP4 decoders") != 0)
 		return 1;
-	if (run_cmd_expect("build/test_device_contract_metal 2>&1",
+	if (run_cmd_expect("build/test_device_contract_metal", 600,
 			"PASS device contract (metal backend)", NULL) != 0)
 		return 1;
-	if (run_cmd_expect("build/test_metal_kernels 2>&1", "PASS metal kernels", NULL) != 0)
+	if (run_cmd_expect("build/test_metal_kernels", 3600, "PASS metal kernels", NULL) != 0)
 		return 1;
 	printf("PASS test_metal_suite (IT-03 + bf16_convert + device_contract_metal + metal_kernels)\n");
 	return 0;

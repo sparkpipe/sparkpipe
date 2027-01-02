@@ -1434,7 +1434,7 @@ DEVICE_OPS_HEADERS := inference/runner/device_ops.h inference/runner/device_inde
 
 .PHONY: test-metal-kernels
 build/test_device_ops_it03: tests/test_device_ops_it03.c inference/runner/device_ops.c inference/runner/device_indexer.c src/spark_status.c | build
-	$(CC) $(CPPFLAGS) $(CFLAGS) -D_GNU_SOURCE -I. -Iinclude -Isrc $^ -ldl -lm -pthread -o $@
+	$(CC) $(CPPFLAGS) $(CFLAGS) -fsanitize=address,undefined -D_GNU_SOURCE -I. -Iinclude -Isrc $^ -ldl -lm -pthread -o $@
 build/test_metal_suite: tests/test_metal_suite.c build/test_device_ops_it03 | build
 	$(CC) $(CPPFLAGS) $(CFLAGS) tests/test_metal_suite.c -o $@
 test-metal-kernels: build/test_metal_suite build/test_metal_bf16_convert build/test_device_contract_metal build/test_metal_kernels
