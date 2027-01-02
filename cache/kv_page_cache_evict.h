@@ -713,22 +713,90 @@ static uint32_t kvpc_spill_cand_ok(const SparkKvPageCache *cache, uint32_t entry
 	return kvpc_save_eligible(cache, entry);
 }
 
-static uint32_t kvpc_pick_spill_state(const SparkKvPageCache *cache)
+static uint32_t kvpc_spill_before(const SparkKvPageCache *cache, uint32_t lhs, uint32_t rhs)
 {
-	uint32_t best = SPARK_KV_PAGE_CACHE_NO_INDEX;
-	uint32_t entry;
-	for (entry = 0u; entry < cache->entry_capacity; entry++) {
-		if (kvpc_spill_cand_ok(cache, entry) == 0u) {
+	uint64_t le = cache->entries[lhs].last_used_epoch;
+	uint64_t re = cache->entries[rhs].last_used_epoch;
+	return le != re ? (uint32_t)(le < re) : (uint32_t)(lhs < rhs);
+}
+
+static void kvpc_spill_sift_down(const SparkKvPageCache *cache, uint32_t *heap, uint32_t count, uint32_t root)
+{
+	for (;;) {
+		uint32_t worst = root, left = root * 2u + 1u, right = left + 1u, tmp;
+		if (left < count && kvpc_spill_before(cache, heap[worst], heap[left]) != 0u)
+			worst = left;
+		if (right < count && kvpc_spill_before(cache, heap[worst], heap[right]) != 0u)
+			worst = right;
+		if (worst == root)
+			return;
+		tmp = heap[root];
+		heap[root] = heap[worst];
+		heap[worst] = tmp;
+		root = worst;
+	}
+}
+
+static void kvpc_spill_sort(const SparkKvPageCache *cache, uint32_t *batch, uint32_t count)
+{
+	if (count <= 1u)
+		return;
+	for (uint32_t i = count / 2u; i > 0u; i--)
+		kvpc_spill_sift_down(cache, batch, count, i - 1u);
+	for (uint32_t end = count - 1u; end > 0u; end--) {
+		uint32_t tmp = batch[0];
+		batch[0] = batch[end];
+		batch[end] = tmp;
+		kvpc_spill_sift_down(cache, batch, end, 0u);
+	}
+}
+
+static uint32_t kvpc_collect_spill_batch(const SparkKvPageCache *cache, uint32_t *batch, uint32_t cap)
+{
+	uint32_t count = 0u;
+	for (uint32_t entry = 0u; entry < cache->entry_capacity; entry++) {
+		if (kvpc_spill_cand_ok(cache, entry) == 0u)
 			continue;
-		}
-		if (best == SPARK_KV_PAGE_CACHE_NO_INDEX ||
-		    cache->entries[entry].last_used_epoch < cache->entries[best].last_used_epoch ||
-		    (cache->entries[entry].last_used_epoch == cache->entries[best].last_used_epoch &&
-		     entry < best)) {
-			best = entry;
+		if (count < cap) {
+			batch[count++] = entry;
+			if (count == cap) {
+				for (uint32_t i = count / 2u; i > 0u; i--)
+					kvpc_spill_sift_down(cache, batch, count, i - 1u);
+			}
+		} else if (kvpc_spill_before(cache, entry, batch[0]) != 0u) {
+			batch[0] = entry;
+			kvpc_spill_sift_down(cache, batch, count, 0u);
 		}
 	}
-	return best;
+	kvpc_spill_sort(cache, batch, count);
+	return count;
+}
+
+static uint32_t kvpc_spill_push_batch(
+    SparkKvPageCache *cache,
+    const uint32_t *batch,
+    uint32_t count,
+    uint32_t *failed_out)
+{
+	uint32_t pushed = 0u;
+	uint32_t mask = SPARK_KV_PAGE_CACHE_ENTRY_FLAG_SAVED_STATE |
+	    SPARK_KV_PAGE_CACHE_ENTRY_FLAG_PERSIST_STATE;
+	*failed_out = 0u;
+	for (uint32_t idx = 0u; idx < count; idx++) {
+		uint32_t best = batch[idx];
+		uint32_t was_queued = (cache->entries[best].flags & mask) != 0u ? 1u : 0u;
+		if (kvpc_save_pending(cache->snapshot, best) == 0u &&
+		    kvpc_save_push(cache, best) != SPARK_STATUS_OK) {
+			*failed_out = 1u;
+			continue;
+		}
+		cache->entries[best].flags |= SPARK_KV_PAGE_CACHE_ENTRY_FLAG_PERSIST_STATE;
+		if (was_queued == 0u) {
+			cache->state_spill_queued_count++;
+			pushed++;
+		}
+	}
+	return pushed;
 }
 
 static void kvpc_count_state_spill(
@@ -754,39 +822,43 @@ static void kvpc_count_state_spill(
 	*ready_out = ready;
 }
 
+static uint32_t kvpc_spill_step(SparkKvPageCache *cache, uint32_t cap, uint32_t *held, uint32_t *ready)
+{
+	uint32_t batch[64];
+	uint32_t pend = cache->snapshot->pending_count < cache->snapshot->pending_capacity ? (cache->snapshot->pending_capacity - cache->snapshot->pending_count) : 0u;
+	uint32_t lim = pend < cap ? pend : cap;
+	uint32_t count = kvpc_collect_spill_batch(cache, batch, lim > 64u ? 64u : lim);
+	uint32_t prev_ready = *ready;
+	uint32_t failed = 0u;
+	uint32_t pushed;
+	if (count == 0u)
+		return 0u;
+	pushed = kvpc_spill_push_batch(cache, batch, count, &failed);
+	if (failed != 0u || pushed < count)
+		kvpc_count_state_spill(cache, held, ready);
+	else
+		*ready += pushed;
+	return (pushed > 0u || *ready > prev_ready) ? 1u : 0u;
+}
+
 void SparkPcacheSpillStates(SparkKvPageCache *cache)
 {
 	SparkKvPageStore sample;
-	uint32_t held = 0u;
-	uint32_t ready = 0u;
-	uint32_t slots;
-	uint32_t headroom;
-	if (kvpc_valid(cache) == 0u || cache->state_store == 0 || cache->snapshot == 0) {
+	uint32_t held = 0u, ready = 0u, slots, headroom;
+	if (kvpc_valid(cache) == 0u || cache->state_store == 0 || cache->snapshot == 0)
 		return;
-	}
-	if (SparkKvPageStoreSample(cache->state_store, &sample) != SPARK_STATUS_OK ||
-	    sample.page_bytes == 0u) {
+	if (SparkKvPageStoreSample(cache->state_store, &sample) != SPARK_STATUS_OK || sample.page_bytes == 0u)
 		return;
-	}
 	slots = (uint32_t)(sample.maximum_backing_bytes / sample.page_bytes);
 	headroom = cache->sequence_capacity + 2u;
-	if (sample.backing_page_count + headroom < slots) {
+	if (sample.backing_page_count + headroom < slots)
 		return;
-	}
 	kvpc_count_state_spill(cache, &held, &ready);
 	while (ready < headroom && ready < held &&
 	       cache->snapshot->pending_count < cache->snapshot->pending_capacity) {
-		uint32_t best = kvpc_pick_spill_state(cache);
-		if (best == SPARK_KV_PAGE_CACHE_NO_INDEX) {
+		uint32_t cap = held - ready < headroom - ready ? held - ready : headroom - ready;
+		if (kvpc_spill_step(cache, cap, &held, &ready) == 0u)
 			break;
-		}
-		cache->entries[best].flags |= SPARK_KV_PAGE_CACHE_ENTRY_FLAG_PERSIST_STATE;
-		if (kvpc_save_pending(cache->snapshot, best) == 0u &&
-		    kvpc_save_push(cache, best) != SPARK_STATUS_OK) {
-			break;
-		}
-		cache->state_spill_queued_count++;
-		ready++;
 	}
 }
 

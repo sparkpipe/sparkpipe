@@ -230,6 +230,7 @@ static void wd_free_arena_slot(SparkWeightdServer *server, uint32_t slot) {
     SparkWeightdManifestDestroy(&server->arenas[slot].manifest);
     free(server->arenas[slot].needed_chunks);
     free(server->arenas[slot].created_chunks);
+    free(server->arenas[slot].victim_heap);
     server->arena_count--;
     if (slot == server->arena_count) {
         memset(&server->arenas[slot], 0, sizeof(server->arenas[slot]));
@@ -451,24 +452,33 @@ static int32_t SparkWeightdSpineSpansValid(const SparkWeightdManifest *m, uint64
     return 1;
 }
 
+static SparkStatus wd_sink_write_overlap(SparkWeightdVerifySink *sink, const uint8_t *data,
+    uint64_t offset, uint64_t start, uint64_t end) {
+    if (end <= start)
+        return SPARK_STATUS_OK;
+    return wd_dev_write(sink->device + start, data + (start - offset), end - start);
+}
+
 static SparkStatus wd_sink_write_spine(SparkWeightdVerifySink *sink, const uint8_t *data,
     uint64_t offset, uint64_t bytes) {
-    uint64_t limit = offset + bytes;
+    uint64_t limit;
+    if (bytes > UINT64_MAX - offset)
+        SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
+    limit = offset + bytes;
     if (!SparkWeightdSpineSpansValid(sink->spine_manifest, 0u))
         SPARK_FAIL(SPARK_STATUS_PARSE_ERROR);
     while (sink->spine_index < sink->spine_manifest->spine_count) {
         const SparkWeightdSpan *span = &sink->spine_manifest->spine[sink->spine_index];
-        uint64_t start = span->offset > offset ? span->offset : offset, end = span->offset + span->bytes;
+        uint64_t start = span->offset > offset ? span->offset : offset;
+        uint64_t span_end = span->offset + span->bytes;
+        uint64_t end = span_end > limit ? limit : span_end;
+        SparkStatus st;
         if (span->offset >= limit)
             break;
-        if (end > limit)
-            end = limit;
-        if (end > start) {
-            SparkStatus st = wd_dev_write(sink->device + start, data + (start - offset), end - start);
-            if (st)
-                SPARK_RETURN(st);
-        }
-        if (span->offset + span->bytes > limit)
+        st = wd_sink_write_overlap(sink, data, offset, start, end);
+        if (st)
+            SPARK_RETURN(st);
+        if (span_end > limit)
             break;
         sink->spine_index++;
     }

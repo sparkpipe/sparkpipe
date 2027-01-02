@@ -262,6 +262,10 @@ static SparkStatus kvc_assign_slot(SparkKvCacheArena *arena, SparkKvCacheBlock *
 	uint32_t off;
 	if (blk->resident_slot_index != SPARK_KV_CACHE_NO_RESIDENT_SLOT)
 		return SPARK_STATUS_OK;
+	if (arena->resident_block_capacity == 0u) {
+		arena->resident_capacity_stall_count += 1u;
+		SPARK_FAIL(SPARK_STATUS_CAPACITY_EXCEEDED);
+	}
 	for (off = 0u; off < arena->resident_block_capacity; ++off) {
 		uint32_t slot = (arena->next_resident_slot_scan + off) %
 			arena->resident_block_capacity;
@@ -494,6 +498,146 @@ static SparkStatus kvc_trim_one(SparkKvCacheArena *arena, const KvEvictGuard *gu
 	return st;
 }
 
+static uint32_t kvc_victim_is_better(const SparkKvCacheArena *arena,
+	uint32_t ref_idx, uint32_t cand_idx)
+{
+	const SparkKvCacheBlock *ref = &arena->blocks[ref_idx];
+	int64_t ref_keep = arena->eviction_policy == SPARK_KV_CACHE_EVICTION_POLICY_REUSE_VALUE
+		? kvc_reuse_keepness(arena, ref) : 0;
+	return kvc_better_victim(arena, ref, ref_keep, &arena->blocks[cand_idx]);
+}
+
+static void kvc_batch_sift_down(const SparkKvCacheArena *arena, uint32_t *heap,
+	uint32_t count, uint32_t root)
+{
+	for (;;) {
+		uint32_t worst = root;
+		uint32_t left = root * 2u + 1u;
+		uint32_t right = left + 1u;
+		uint32_t tmp;
+		if (left < count && kvc_victim_is_better(arena, heap[left], heap[worst]) != 0u)
+			worst = left;
+		if (right < count && kvc_victim_is_better(arena, heap[right], heap[worst]) != 0u)
+			worst = right;
+		if (worst == root)
+			return;
+		tmp = heap[root];
+		heap[root] = heap[worst];
+		heap[worst] = tmp;
+		root = worst;
+	}
+}
+
+static void kvc_batch_sort(const SparkKvCacheArena *arena, uint32_t *batch, uint32_t count)
+{
+	if (count <= 1u)
+		return;
+	for (uint32_t i = count / 2u; i > 0u; --i)
+		kvc_batch_sift_down(arena, batch, count, i - 1u);
+	for (uint32_t end = count - 1u; end > 0u; --end) {
+		uint32_t tmp = batch[0];
+		batch[0] = batch[end];
+		batch[end] = tmp;
+		kvc_batch_sift_down(arena, batch, end, 0u);
+	}
+}
+
+static uint32_t kvc_collect_batch(const SparkKvCacheArena *arena, const KvEvictGuard *guard,
+	uint32_t *batch, uint32_t cap)
+{
+	uint32_t count = 0u;
+	for (uint32_t slot = 0u; slot < arena->resident_block_capacity; ++slot) {
+		uint32_t idx = arena->resident_slot_logical_block_indices[slot];
+		if (idx >= arena->logical_block_count ||
+			kvc_victim_eligible(arena, &arena->blocks[idx], guard, 0u) == 0u)
+			continue;
+		if (count < cap) {
+			batch[count++] = idx;
+			if (count == cap) {
+				for (uint32_t i = count / 2u; i > 0u; --i)
+					kvc_batch_sift_down(arena, batch, count, i - 1u);
+			}
+		} else if (kvc_victim_is_better(arena, batch[0], idx) != 0u) {
+			batch[0] = idx;
+			kvc_batch_sift_down(arena, batch, count, 0u);
+		}
+	}
+	kvc_batch_sort(arena, batch, count);
+	return count;
+}
+
+static uint32_t kvc_in_batch(const uint32_t *batch, uint32_t count, uint32_t idx)
+{
+	for (uint32_t i = 0u; i < count; ++i) {
+		if (batch[i] == idx)
+			return 1u;
+	}
+	return 0u;
+}
+
+static SparkStatus kvc_trim_batch(SparkKvCacheArena *arena, const KvEvictGuard *guard,
+	uint32_t target_count, uint32_t *evicted_io)
+{
+	uint32_t batch[128];
+	uint32_t need = arena->resident_block_count - target_count;
+	uint32_t cap = need > 128u ? 128u : need;
+	uint32_t count = kvc_collect_batch(arena, guard, batch, cap);
+	uint32_t progress = 0u;
+	uint32_t skipped_io = 0u;
+	for (uint32_t i = 0u; i < count && arena->resident_block_count > target_count; ++i) {
+		uint32_t before = arena->resident_block_count;
+		SparkStatus st = kvc_evict_block(arena, &arena->blocks[batch[i]]);
+		if (st == SPARK_STATUS_IO_ERROR) {
+			skipped_io += 1u;
+			continue;
+		}
+		if (st != SPARK_STATUS_OK)
+			return st;
+		if (arena->resident_block_count < before) {
+			*evicted_io += 1u;
+			progress += 1u;
+		}
+	}
+	if (progress == 0u && skipped_io != 0u) {
+		for (uint32_t slot = 0u; slot < arena->resident_block_capacity &&
+			arena->resident_block_count > target_count; ++slot) {
+			uint32_t idx = arena->resident_slot_logical_block_indices[slot];
+			if (idx >= arena->logical_block_count ||
+				kvc_in_batch(batch, count, idx) != 0u ||
+				kvc_victim_eligible(arena, &arena->blocks[idx], guard, 0u) == 0u)
+				continue;
+			uint32_t before = arena->resident_block_count;
+			SparkStatus st = kvc_evict_block(arena, &arena->blocks[idx]);
+			if (st == SPARK_STATUS_IO_ERROR)
+				continue;
+			if (st != SPARK_STATUS_OK)
+				return st;
+			if (arena->resident_block_count < before) {
+				*evicted_io += 1u;
+				progress += 1u;
+			}
+		}
+	}
+	return progress == 0u ? SPARK_STATUS_NOT_FOUND : SPARK_STATUS_OK;
+}
+
+static SparkStatus kvc_trim_step(SparkKvCacheArena *arena, const KvEvictGuard *guard,
+	uint32_t target_count, uint32_t *evicted_io)
+{
+	uint32_t retried = 0u;
+	SparkStatus st;
+	if (arena->eviction_policy != SPARK_KV_CACHE_EVICTION_POLICY_REUSE_VALUE &&
+		arena->resident_block_count - target_count > 1u) {
+		st = kvc_trim_batch(arena, guard, target_count, evicted_io);
+		if (st != SPARK_STATUS_NOT_FOUND || arena->resident_block_count <= target_count)
+			return arena->resident_block_count <= target_count ? SPARK_STATUS_OK : st;
+	}
+	st = kvc_trim_one(arena, guard, &retried);
+	if (st == SPARK_STATUS_OK && retried == 0u)
+		*evicted_io += 1u;
+	return st;
+}
+
 static SparkStatus kvc_trim_guarded(SparkKvCacheArena *arena, const KvEvictGuard *guard,
 	uint32_t target_count, uint32_t *evicted_out)
 {
@@ -505,19 +649,13 @@ static SparkStatus kvc_trim_guarded(SparkKvCacheArena *arena, const KvEvictGuard
 		target_count > arena->resident_block_capacity)
 		SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
 	while (arena->resident_block_count > target_count) {
-		uint32_t retried = 0u;
-		st = kvc_trim_one(arena, guard, &retried);
-		if (st != SPARK_STATUS_OK) {
-			if (evicted_out != 0)
-				*evicted_out = evicted;
-			return st;
-		}
-		if (retried == 0u)
-			evicted += 1u;
+		st = kvc_trim_step(arena, guard, target_count, &evicted);
+		if (st != SPARK_STATUS_OK)
+			break;
 	}
 	if (evicted_out != 0)
 		*evicted_out = evicted;
-	return SPARK_STATUS_OK;
+	return arena->resident_block_count <= target_count ? SPARK_STATUS_OK : st;
 }
 
 static SparkStatus kvc_make_room(SparkKvCacheArena *arena, const KvEvictGuard *guard,

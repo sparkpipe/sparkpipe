@@ -22,7 +22,7 @@ static SparkStatus wd_expert_manifest_alloc(const char *pack_path, uint64_t aren
     entries = (SparkWeightdExpertEntry *)calloc(manifest->group_count + 1u, sizeof(*entries));
     if (!entries) {
         SparkWeightdManifestDestroy(manifest);
-        return SPARK_STATUS_CAPACITY_EXCEEDED;
+        return status != SPARK_STATUS_OK ? status : SPARK_STATUS_CAPACITY_EXCEEDED;
     }
     for (uint32_t i = 0u; i < manifest->group_count; i++) {
         entries[i].layer = manifest->groups[i].layer;
@@ -102,7 +102,10 @@ static SparkStatus wd_slot_release(SparkWeightdServer *server, SparkWeightdArena
 }
 
 static SparkStatus wd_slots_create(SparkWeightdServer *server, SparkWeightdArena *arena) {
-    uint32_t count = (uint32_t)(arena->expert_pool_bytes / arena->chunk_bytes);
+    uint32_t count;
+    if (arena->chunk_bytes == 0u)
+        SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
+    count = (uint32_t)(arena->expert_pool_bytes / arena->chunk_bytes);
     uint64_t slot_bytes = (uint64_t)count * arena->chunk_bytes;
     uint64_t ceiling = wd_arena_ceiling(server);
     SparkStatus status;
@@ -382,11 +385,24 @@ static SparkStatus wd_attach_init_arena(WdAttachCtx *ctx, uint32_t slot) {
 
 static SparkStatus wd_attach_alloc_chunks(SparkWeightdArena *arena) {
     SparkStatus status;
+    uint32_t heap_cap = arena->manifest.group_count ? arena->manifest.group_count : 1u;
     arena->needed_chunks = (uint8_t *)calloc(arena->chunk_count, 1u);
     arena->created_chunks = (uint8_t *)calloc(arena->chunk_count, 1u);
+    arena->victim_heap = (uint32_t *)calloc(heap_cap, sizeof(uint32_t));
     status = SparkWeightdLeaseTableCreate(&arena->manifest, &arena->leases);
-    if (status || !arena->needed_chunks || !arena->created_chunks)
-        return SPARK_STATUS_CAPACITY_EXCEEDED;
+    if (status || !arena->needed_chunks || !arena->created_chunks || !arena->victim_heap) {
+        free(arena->needed_chunks);
+        free(arena->created_chunks);
+        free(arena->victim_heap);
+        arena->needed_chunks = 0;
+        arena->created_chunks = 0;
+        arena->victim_heap = 0;
+        if (arena->leases) {
+            SparkWeightdLeaseTableFree(arena->leases);
+            arena->leases = 0;
+        }
+        return status ? status : SPARK_STATUS_CAPACITY_EXCEEDED;
+    }
     return SPARK_STATUS_OK;
 }
 
@@ -705,9 +721,10 @@ static SparkStatus wd_alloc_direct_chunk(SparkWeightdServer *server, SparkWeight
 
 static SparkStatus wd_arena_chunk_ensure(SparkWeightdServer *server, SparkWeightdArena *arena,
     uint32_t first_chunk, uint32_t last_chunk) {
-    uintptr_t base = (uintptr_t)arena->device_base;
+    uintptr_t base;
     if (!arena || !arena->chunk_handles || first_chunk > last_chunk || last_chunk >= arena->chunk_count)
         SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
+    base = (uintptr_t)arena->device_base;
     if (wd_dev_open()) SPARK_FAIL(SPARK_STATUS_UNSUPPORTED);
     for (uint32_t index = first_chunk; index <= last_chunk; index++) {
         SparkStatus st = SPARK_STATUS_OK;
