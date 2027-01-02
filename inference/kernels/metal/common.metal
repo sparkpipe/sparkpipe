@@ -81,10 +81,14 @@ static inline float SparkFp8Block(constant SparkGemvParams &p, device const ucha
 		((device const float *)scale)[row * p.scale_stride + k / SPARK_FP8_SCALE_K]);
 }
 
+static constant ushort kSparkE4m3SubBf16[8] = {
+	0x0000u, 0x3b00u, 0x3b80u, 0x3bc0u, 0x3c00u, 0x3c20u, 0x3c40u, 0x3c60u
+};
+
 static inline uint SparkE4m3Bf16(uint b)
 {
 	const uint s = (b & 0x80u) << 8u, m = b & 0x7fu;
-	const uint sub = m == 0u ? s : (s | ((0x1d8u + ((0xba986400u >> (m * 4u)) & 0xfu)) << 5u));
+	const uint sub = s | uint(kSparkE4m3SubBf16[m & 7u]);
 	const uint norm = s | ((m + 0x3c0u) << 4u);
 	return m == 0x7fu ? 0x7fffu : (m < 8u ? sub : norm);
 }

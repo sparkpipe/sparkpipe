@@ -191,7 +191,11 @@ static SparkStatus OpsExec(SparkDeviceOps *ops, SparkDeviceQueue *q, const OpsGr
 		return st;
 	for (uint32_t i = 0u; i < n; i++)
 		if (slots[i].acc & 3u)
+		{
+			if (count >= 16u)
+				return SPARK_STATUS_INVALID_ARGUMENT;
 			binds[count++] = OpsBind(slots[i].t, (uint32_t)(slots[i].acc & 3u));
+		}
 	return OpsLaunchGrid(ops, q, g, binds, count);
 }
 

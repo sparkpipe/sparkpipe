@@ -119,7 +119,8 @@ kernel void spark_gemm_mxfp8_blocks(constant SparkGemvParams &p [[buffer(0)]], d
 	uint buf = 0u;
 	for ( int k0 = 0; k0 < K; k0 += SPARK_GEMM_MXFP8_BK, buf ^= 1u )
 	{
-		for ( uint idx = tid; idx < uint(SPARK_GEMM_BN) * per_row; idx += threads )
+			#pragma clang loop unroll(disable)
+			for ( uint idx = tid; idx < uint(SPARK_GEMM_BN) * per_row; idx += threads )
 		{
 			const uint rn = idx / per_row, col = idx % per_row;
 			const uint k = uint(k0) + col * 8u;
