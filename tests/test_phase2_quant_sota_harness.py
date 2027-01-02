@@ -111,13 +111,20 @@ class Phase2QuantSotaHarnessTests(unittest.TestCase):
             tmp_path = Path(tmp)
             shard = tmp_path / "ling33_flash.fp8.tp16.rank0.sp"
             partial = tmp_path / "ling33_flash.fp8.tp16.rank1.sp.part.123"
+            sidecar = tmp_path / "ling33_flash.fp8.tp16.rank0.sp.sha256"
             payload = b"sparkpipe-phase2-shard"
             shard.write_bytes(payload)
             partial.write_bytes(b"incomplete")
-            unverified = verify_pack_directory("ling-3.3-flash", "FP8", str(tmp_path), verify_hashes=True)
-            self.assertFalse(unverified.ready)
+            self.assertFalse(verify_pack_directory("ling-3.3-flash", "FP8", str(tmp_path), verify_hashes=True).ready)
             digest = hashlib.sha256(payload).hexdigest()
-            (tmp_path / "ling33_flash.fp8.tp16.rank0.sp.sha256").write_text(f"{digest}  {shard.name}\n")
+            sidecar.write_text(f"{digest}  {shard.name}\n")
+            self.assertFalse(verify_pack_directory("ling-3.3-flash", "FP8", str(tmp_path), verify_hashes=False).ready)
+            self.assertFalse(verify_pack_directory("ling-3.3-flash", "FP8", str(tmp_path), verify_hashes=True).ready)
+            partial.unlink()
+            sidecar.write_text("   \n")
+            self.assertFalse(verify_pack_directory("ling-3.3-flash", "FP8", str(tmp_path), verify_hashes=False).ready)
+            self.assertFalse(verify_pack_directory("ling-3.3-flash", "FP8", str(tmp_path), verify_hashes=True).ready)
+            sidecar.write_text(f"{digest}  {shard.name}\n")
             res = verify_pack_directory("ling-3.3-flash", "FP8", str(tmp_path), verify_hashes=True)
             self.assertTrue(res.ready)
             self.assertEqual(res.shards_found, 1)

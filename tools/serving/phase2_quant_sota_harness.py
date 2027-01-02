@@ -40,19 +40,31 @@ def verify_pack_directory(model, quant, pack_dir, verify_hashes=False):
     root = Path(pack_dir)
     if not pack_dir or not root.is_dir():
         return PackAuditResult(model, quant, pack_dir, 0, 0, 0, 0, False)
-    shards = sorted(p for p in root.rglob("*") if p.is_file() and ".part" not in p.name and p.name.endswith((".sp", ".spstage", ".spengram", ".pack")))
+    files = [p for p in root.rglob("*") if p.is_file()]
+    bad = any(".part" in p.name for p in files)
+    shards = sorted(p for p in files if ".part" not in p.name and p.name.endswith((".sp", ".spstage", ".spengram", ".pack")))
     sc = ver = 0
     for s in shards:
         sf = Path(f"{s}.sha256")
         if sf.is_file():
+            try:
+                parts = sf.read_text().split()
+            except (OSError, UnicodeDecodeError):
+                parts = []
+            if not parts:
+                bad = True
+                continue
             sc += 1
             if verify_hashes:
-                h = hashlib.sha256()
-                with s.open("rb") as fh:
-                    for b in iter(lambda: fh.read(8 << 20), b""):
-                        h.update(b)
-                ver += h.hexdigest() == sf.read_text().split()[0].lower()
-    ready = bool(shards) and (not verify_hashes or (sc == len(shards) and ver == sc))
+                try:
+                    h = hashlib.sha256()
+                    with s.open("rb") as fh:
+                        for b in iter(lambda: fh.read(8 << 20), b""):
+                            h.update(b)
+                    ver += h.hexdigest() == parts[0].lower()
+                except OSError:
+                    bad = True
+    ready = bool(shards) and not bad and (not verify_hashes or (sc == len(shards) and ver == sc))
     return PackAuditResult(model, quant, pack_dir, len(shards), sum(p.stat().st_size for p in shards), sc, ver, ready)
 
 
