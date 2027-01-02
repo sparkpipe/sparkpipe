@@ -1,2 +1,2 @@
-+4100
-Add 100% DRY zero-ratchet zero-malloc C11/SKL2 CUDA+Metal inference driver for River-1-Base (2.66T/52.8B MoE + 234.98B L1/L30 Engram, 4-stream DS-mHC, 46 local 2048-SWA GQA + 16 global dc=512 Projected MLA, 4-tap shortconv, 1536E top-16 Latent MoE, mixed NVFP4/MXFP8, TP={1,2,4,8,16,32}, no_distill_centaur=1).
++4500
+Add River-1-Base C11 device stage driver (model-families/river1) wired into existing SKL2 CUDA/Metal ops and metal_stage_run_session.h, plus zero-malloc 2TB compact and 5TB full streaming pack plan validator enforcing no_distill_centaur=1.

@@ -18,11 +18,16 @@
 #define R1_EXPERTS SPARK_RIVER1_EXPERTS
 #define R1_TOP_K SPARK_RIVER1_TOP_K
 #define R1_CONV_TAPS 4u
-#define R1_DEFAULT_KV_HEADS 8u
-#define R1_DEFAULT_MOE_INTER 1024u
-#define R1_DEFAULT_SHARED_INTER 2048u
-#define R1_DEFAULT_ENGRAM_DIM 3840u
+#define R1_KV_HEADS 8u
+#define R1_MOE_INTER 1024u
+#define R1_SHARED_INTER 2048u
+#define R1_ENGRAM_DIM 3840u
 #define R1_EPSILON 1.0e-6f
+#define R1_COMPACT_2TB_BYTES (2199023255552ull)
+#define R1_FULL_5TB_BYTES (5453574152192ull)
+#define R1_N(a) (sizeof(a) / sizeof((a)[0]))
+#define R1_LIN(st, q, x, xs, w, y, ys, r, in, out) \
+	SparkDeviceLinearWeight((st), (q), (x), (xs), (w), (y), (ys), (r), (in), (out))
 
 typedef struct R1Layer
 {
@@ -42,8 +47,7 @@ typedef struct R1Layer
 typedef struct R1State
 {
 	SparkDeviceStageBase base;
-	uint32_t tp_degree, local_heads, local_kv, local_experts;
-	uint32_t kv_heads, moe_inter, shared_inter, engram_dim;
+	uint32_t tp_degree, local_heads, local_kv, local_experts, pack_variant;
 	SparkDeviceAttentionShape local_attn;
 	SparkDeviceAttentionRope local_rope;
 	SparkDeviceLatentAttentionShape mla_shape;
@@ -53,7 +57,7 @@ typedef struct R1State
 	SparkTensor streams, post, comb, mixed, normed, partial;
 	SparkTensor q_buf, k_buf, v_buf, g_buf, attn_out, records;
 	SparkTensor latent_x, shared_gate, shared_act, shared_out;
-	SparkTensor router_logits, engram_kv;
+	SparkTensor router_logits, engram_in, engram_kv;
 	SparkDeviceLatentAttentionScratch mla_scratch;
 	SparkDeviceExpertsScratch experts;
 	R1Layer layers[R1_LAYERS];
@@ -75,12 +79,9 @@ static void R1Shapes(void *raw)
 {
 	R1State *s = (R1State *)raw;
 	const uint32_t tp = s->tp_degree;
-	s->kv_heads = R1_DEFAULT_KV_HEADS;
-	s->moe_inter = R1_DEFAULT_MOE_INTER;
-	s->shared_inter = R1_DEFAULT_SHARED_INTER;
-	s->engram_dim = R1_DEFAULT_ENGRAM_DIM;
+	s->pack_variant = SPARK_RIVER1_PACK_COMPACT_2TB;
 	s->local_heads = R1_HEADS / tp;
-	s->local_kv = tp >= s->kv_heads ? 1u : (s->kv_heads / tp);
+	s->local_kv = tp >= R1_KV_HEADS ? 1u : (R1_KV_HEADS / tp);
 	s->local_experts = R1_EXPERTS / tp;
 	s->base.shape = (SparkDeviceStageShape){
 		.tag = "sparkpipe_river1_base_device",
@@ -91,8 +92,9 @@ static void R1Shapes(void *raw)
 	};
 	s->local_attn = (SparkDeviceAttentionShape){
 		.heads = s->local_heads, .kv_heads = s->local_kv,
-		.head_dimension = R1_HEAD_DIM, .rope_theta = 1000000.0,
-		.epsilon = R1_EPSILON, .scale = 1.0f / sqrtf((float)R1_HEAD_DIM),
+		.head_dimension = R1_HEAD_DIM, .rope_dimension = R1_ROPE_DIM,
+		.rope_theta = 1000000.0, .epsilon = R1_EPSILON,
+		.scale = 1.0f / sqrtf((float)R1_HEAD_DIM),
 		.qk_plain = 1u, .window = R1_WINDOW
 	};
 	s->mla_shape = (SparkDeviceLatentAttentionShape){
@@ -111,20 +113,21 @@ static SparkStatus R1Configure(void *raw, const SparkStageRunnerModelOpen *req)
 	(void)req;
 	const SparkDeviceStageConfigValue cfg[] = {
 		{ "hidden", R1_HIDDEN }, { "layers", R1_LAYERS }, { "vocab", R1_VOCAB },
-		{ "heads", R1_HEADS }, { "head_dim", R1_HEAD_DIM },
+		{ "heads", R1_HEADS }, { "kv_heads", R1_KV_HEADS }, { "head_dim", R1_HEAD_DIM },
 		{ "mla_latent", R1_MLA_LATENT }, { "moe_latent", R1_MOE_LATENT },
-		{ "experts", R1_EXPERTS }, { "top_k", R1_TOP_K },
+		{ "moe_intermediate", R1_MOE_INTER }, { "shared_intermediate", R1_SHARED_INTER },
+		{ "engram_dim", R1_ENGRAM_DIM }, { "experts", R1_EXPERTS }, { "top_k", R1_TOP_K },
 		{ "streams", R1_STREAMS }, { "bos_token_id", SPARK_RIVER1_BOS_TOKEN_ID },
 		{ "no_distill_centaur", SPARK_RIVER1_NO_DISTILL_CENTAUR }
 	};
-	SparkStatus status = SparkDeviceStageExpectConfig(st, cfg, sizeof(cfg) / sizeof(cfg[0]));
-	(void)SparkNamedPackConfigU32(&st->pack, "kv_heads", &s->kv_heads);
-	(void)SparkNamedPackConfigU32(&st->pack, "moe_intermediate", &s->moe_inter);
-	(void)SparkNamedPackConfigU32(&st->pack, "shared_intermediate", &s->shared_inter);
-	(void)SparkNamedPackConfigU32(&st->pack, "engram_dim", &s->engram_dim);
-	if ( status == SPARK_STATUS_OK && (s->kv_heads == 0u || s->moe_inter == 0u || s->shared_inter == 0u) )
-		return SparkDeviceStageRefuse(st, SPARK_STATUS_INVALID_ARGUMENT, "river1: zero pack dim");
-	s->local_kv = s->tp_degree >= s->kv_heads ? 1u : (s->kv_heads / s->tp_degree);
+	SparkStatus status = SparkDeviceStageExpectConfig(st, cfg, R1_N(cfg));
+	uint32_t variant = SPARK_RIVER1_PACK_COMPACT_2TB;
+	if ( SparkNamedPackConfigU32(&st->pack, "pack_variant", &variant) == SPARK_STATUS_OK )
+	{
+		if ( variant > SPARK_RIVER1_PACK_FULL_5TB )
+			return SparkDeviceStageRefuse(st, SPARK_STATUS_INVALID_ARGUMENT, "river1: invalid pack_variant");
+		s->pack_variant = variant;
+	}
 	return status;
 }
 
@@ -160,10 +163,11 @@ static uint32_t R1Scratch(void *raw, SparkDeviceStageSlice *slices)
 		{ rows * qw * 2u, &s->attn_out },
 		{ rec, &s->records },
 		{ rows * R1_MOE_LATENT * 2u, &s->latent_x },
-		{ rows * (uint64_t)s->shared_inter * 4u, &s->shared_gate },
-		{ rows * (uint64_t)s->shared_inter * 2u, &s->shared_act },
+		{ rows * (uint64_t)R1_SHARED_INTER * 4u, &s->shared_gate },
+		{ rows * (uint64_t)R1_SHARED_INTER * 2u, &s->shared_act },
 		{ rows * R1_MOE_LATENT * 2u, &s->shared_out },
 		{ rows * R1_EXPERTS * 4u, &s->router_logits },
+		{ rows * (uint64_t)R1_ENGRAM_DIM * 2u, &s->engram_in },
 		{ rows * (R1_STREAMS + 1u) * R1_HIDDEN * 2u, &s->engram_kv }
 	};
 	const SdsLatentScratchReq lr = {
@@ -173,7 +177,7 @@ static uint32_t R1Scratch(void *raw, SparkDeviceStageSlice *slices)
 	uint32_t n = SPARK_DEVICE_STAGE_APPEND_SLICES(slices, 0u, base_sl);
 	n = SdsAppendLatentScratch(&lr, slices, n);
 	return SparkDeviceStageAppendRoutedScratch(
-		&s->experts, (uint64_t)st->max_rows * R1_TOP_K, s->moe_inter, R1_MOE_LATENT, slices, n);
+		&s->experts, (uint64_t)st->max_rows * R1_TOP_K, R1_MOE_INTER, R1_MOE_LATENT, slices, n);
 }
 
 static SparkStatus R1AfterReserve(void *raw, const SparkStageRunnerModelOpen *req)
@@ -185,24 +189,41 @@ static SparkStatus R1AfterReserve(void *raw, const SparkStageRunnerModelOpen *re
 	return SPARK_STATUS_OK;
 }
 
+typedef struct R1ExpBindReq
+{
+	uint32_t layer, fmt, out_r, in_r;
+	const char *name;
+	SparkDeviceExpertMatrix *dst;
+} R1ExpBindReq;
+
+static SparkStatus R1BindOneExpert(
+	R1State *s, const SparkStageRunnerDeviceWeights *w, const R1ExpBindReq *q)
+{
+	const SdsTripletReq req = {
+		&s->base.stage, w, q->layer, s->local_experts, R1_TOP_K, R1_MOE_LATENT, R1_MOE_INTER,
+		SPARK_MXFP8_GROUP, q->fmt, q->name, q->name, q->name, 0, 0, 0, q->dst, q->dst, q->dst
+	};
+	const SdsOneExp exp = { q->name, 0, q->out_r, q->in_r, q->dst };
+	SparkStatus st = SdsBindOneExpert(&req, &exp);
+	if ( st == SPARK_STATUS_OK && q->dst->values.bytes == 0u )
+		return SparkDeviceStageRefuse(&s->base.stage, SPARK_STATUS_INVALID_ARGUMENT, "river1: empty expert");
+	return st;
+}
+
 static SparkStatus R1BindExperts(R1State *s, const SparkStageRunnerDeviceWeights *w, uint32_t i)
 {
 	R1Layer *l = &s->layers[i];
-	const uint32_t fmt_gu = i <= SPARK_RIVER1_NVFP4_END_LAYER ? SDS_EXP_NVFP4_DOT : SDS_EXP_MXFP8_UNDER_FP8;
-	const SdsTripletReq r_gu = {
-		&s->base.stage, w, i, s->local_experts, R1_TOP_K, R1_MOE_LATENT, s->moe_inter,
-		SPARK_MXFP8_GROUP, fmt_gu, "w_gate", "w_up", "w_down", 0, 0, 0, &l->w1, &l->w3, &l->w2
-	};
-	const SdsTripletReq r_dn = {
-		&s->base.stage, w, i, s->local_experts, R1_TOP_K, R1_MOE_LATENT, s->moe_inter,
-		SPARK_MXFP8_GROUP, SDS_EXP_MXFP8_UNDER_FP8, "w_gate", "w_up", "w_down", 0, 0, 0, &l->w1, &l->w3, &l->w2
-	};
-	const SdsOneExp e1 = { "w_gate", 0, s->moe_inter, R1_MOE_LATENT, &l->w1 };
-	const SdsOneExp e3 = { "w_up", 0, s->moe_inter, R1_MOE_LATENT, &l->w3 };
-	const SdsOneExp e2 = { "w_down", 0, R1_MOE_LATENT, s->moe_inter, &l->w2 };
-	SparkStatus st = SdsBindOneExpert(&r_gu, &e1);
-	SPARK_TRY(st, SdsBindOneExpert(&r_gu, &e3));
-	SPARK_TRY(st, SdsBindOneExpert(&r_dn, &e2));
+	const uint32_t is_5tb = s->pack_variant == SPARK_RIVER1_PACK_FULL_5TB ? 1u : 0u;
+	const uint32_t fmt_gu = is_5tb != 0u
+		? SDS_EXP_BF16
+		: (i <= SPARK_RIVER1_NVFP4_END_LAYER ? SDS_EXP_NVFP4_DOT : SDS_EXP_MXFP8_UNDER_FP8);
+	const uint32_t fmt_dn = is_5tb != 0u ? SDS_EXP_BF16 : SDS_EXP_MXFP8_UNDER_FP8;
+	const R1ExpBindReq r1 = { i, fmt_gu, R1_MOE_INTER, R1_MOE_LATENT, "w_gate", &l->w1 };
+	const R1ExpBindReq r3 = { i, fmt_gu, R1_MOE_INTER, R1_MOE_LATENT, "w_up", &l->w3 };
+	const R1ExpBindReq r2 = { i, fmt_dn, R1_MOE_LATENT, R1_MOE_INTER, "w_down", &l->w2 };
+	SparkStatus st = R1BindOneExpert(s, w, &r1);
+	SPARK_TRY(st, R1BindOneExpert(s, w, &r3));
+	SPARK_TRY(st, R1BindOneExpert(s, w, &r2));
 	return st;
 }
 
@@ -226,14 +247,14 @@ static SparkStatus R1BindAttnEngram(R1State *s, const SparkStageRunnerDeviceWeig
 			{ "g_proj", qw, R1_HIDDEN, &l->g_proj },
 			{ "o_proj", R1_HIDDEN, qw, &l->o_proj }
 		};
-		status = SdsBindLayerWeights(st, w, i, lws, sizeof(lws) / sizeof(lws[0]));
+		status = SdsBindLayerWeights(st, w, i, lws, R1_N(lws));
 		SPARK_TRY(status, SparkDeviceStageLayerTensor(
 			st, w, i, "k_conv", "bf16", (uint64_t)kvw * R1_CONV_TAPS * 2u, &l->k_conv));
 	}
 	if ( l->is_engram != 0u )
 	{
 		SPARK_TRY(status, SparkDeviceStageLayerWeight(
-			st, w, i, "engram_kv", (R1_STREAMS + 1u) * R1_HIDDEN, s->engram_dim, &l->engram_kv));
+			st, w, i, "engram_kv", (R1_STREAMS + 1u) * R1_HIDDEN, R1_ENGRAM_DIM, &l->engram_kv));
 		SPARK_TRY(status, SparkDeviceStageLayerTensor(
 			st, w, i, "engram_q", "bf16", (uint64_t)R1_STREAMS * R1_HIDDEN * 2u, &l->engram_q));
 		SPARK_TRY(status, SparkDeviceStageLayerTensor(
@@ -262,16 +283,16 @@ static SparkStatus R1BindLayer(void *raw, const SparkStageRunnerDeviceWeights *w
 	const SdsWeightSpec ws[] = {
 		{ "latent_down", R1_MOE_LATENT, R1_HIDDEN, &l->latent_down },
 		{ "latent_up", R1_HIDDEN, R1_MOE_LATENT, &l->latent_up },
-		{ "sh_gate", s->shared_inter, R1_MOE_LATENT, &l->sh_gate },
-		{ "sh_up", s->shared_inter, R1_MOE_LATENT, &l->sh_up },
-		{ "sh_down", R1_MOE_LATENT, s->shared_inter, &l->sh_down }
+		{ "sh_gate", R1_SHARED_INTER, R1_MOE_LATENT, &l->sh_gate },
+		{ "sh_up", R1_SHARED_INTER, R1_MOE_LATENT, &l->sh_up },
+		{ "sh_down", R1_MOE_LATENT, R1_SHARED_INTER, &l->sh_down }
 	};
 	SparkStatus status = SparkDeviceStageBindLayerHyper(
 		st, w, i, "attn_hc", "_", SPARK_HC_COMB_MIXES, R1_RESIDUAL, 3u, &l->hyper[0]);
 	SPARK_TRY(status, SparkDeviceStageBindLayerHyper(
 		st, w, i, "ffn_hc", "_", SPARK_HC_COMB_MIXES, R1_RESIDUAL, 3u, &l->hyper[1]));
-	SPARK_TRY(status, SdsBindLayerTensors(st, w, i, ts, sizeof(ts) / sizeof(ts[0])));
-	SPARK_TRY(status, SdsBindLayerWeights(st, w, i, ws, sizeof(ws) / sizeof(ws[0])));
+	SPARK_TRY(status, SdsBindLayerTensors(st, w, i, ts, R1_N(ts)));
+	SPARK_TRY(status, SdsBindLayerWeights(st, w, i, ws, R1_N(ws)));
 	SPARK_TRY(status, R1BindAttnEngram(s, w, i));
 	SPARK_TRY(status, R1BindExperts(s, w, i));
 	return status;
@@ -326,22 +347,17 @@ static SparkStatus R1LocalAttn(R1State *s, const SparkDeviceFrame *f, const R1La
 	};
 	const R1ConvReq kc = { 0u, i, kvw, s->k_buf, l->k_conv };
 	const R1ConvReq ac = { 1u, i, R1_HIDDEN, s->partial, l->attn_conv };
-	SparkStatus status = SparkDeviceLinearWeight(
-		st, f->queue, s->normed, R1_HIDDEN, &l->q_proj, s->q_buf, qw, rows, R1_HIDDEN, qw);
-	SPARK_TRY(status, SparkDeviceLinearWeight(
-		st, f->queue, s->normed, R1_HIDDEN, &l->k_proj, s->k_buf, kvw, rows, R1_HIDDEN, kvw));
-	SPARK_TRY(status, SparkDeviceLinearWeight(
-		st, f->queue, s->normed, R1_HIDDEN, &l->v_proj, s->v_buf, kvw, rows, R1_HIDDEN, kvw));
-	SPARK_TRY(status, SparkDeviceLinearWeight(
-		st, f->queue, s->normed, R1_HIDDEN, &l->g_proj, s->g_buf, qw, rows, R1_HIDDEN, qw));
+	SparkStatus status = R1_LIN(st, f->queue, s->normed, R1_HIDDEN, &l->q_proj, s->q_buf, qw, rows, R1_HIDDEN, qw);
+	SPARK_TRY(status, R1_LIN(st, f->queue, s->normed, R1_HIDDEN, &l->k_proj, s->k_buf, kvw, rows, R1_HIDDEN, kvw));
+	SPARK_TRY(status, R1_LIN(st, f->queue, s->normed, R1_HIDDEN, &l->v_proj, s->v_buf, kvw, rows, R1_HIDDEN, kvw));
+	SPARK_TRY(status, R1_LIN(st, f->queue, s->normed, R1_HIDDEN, &l->g_proj, s->g_buf, qw, rows, R1_HIDDEN, qw));
 	SPARK_TRY(status, R1ShortConv(st, f, &kc));
 	SPARK_TRY(status, SparkOpsHeadRmsNormRope(
 		st->ops, f->queue, s->q_buf, s->q_buf, f->t.positions, s->q_buf, &s->local_rope.query));
 	SPARK_TRY(status, SparkOpsHeadRmsNormRope(
 		st->ops, f->queue, s->k_buf, s->k_buf, f->t.positions, s->k_buf, &s->local_rope.key));
 	SPARK_TRY(status, SdsPagedGqaAttend(&gqa));
-	SPARK_TRY(status, SparkDeviceLinearWeight(
-		st, f->queue, s->attn_out, qw, &l->o_proj, s->partial, R1_HIDDEN, rows, qw, R1_HIDDEN));
+	SPARK_TRY(status, R1_LIN(st, f->queue, s->attn_out, qw, &l->o_proj, s->partial, R1_HIDDEN, rows, qw, R1_HIDDEN));
 	SPARK_TRY(status, R1ShortConv(st, f, &ac));
 	return status;
 }
@@ -364,11 +380,11 @@ static SparkStatus R1LatentMoe(R1State *s, const SparkDeviceFrame *f, const R1La
 	const SdsSigmoidMoeReq moe = {
 		st, f->queue, s->latent_x, l->router_w, l->router_b, s->router_logits,
 		&s->experts, &l->w1, &l->w3, &l->w2, rows, R1_MOE_LATENT,
-		R1_EXPERTS, s->local_experts, R1_TOP_K, s->moe_inter, s->tp_degree, 0u
+		R1_EXPERTS, s->local_experts, R1_TOP_K, R1_MOE_INTER, s->tp_degree, 0u
 	};
 	const SdsSplitMlpPlan sh = {
 		st, f, s->latent_x, s->shared_gate, s->shared_act, s->shared_out,
-		R1_MOE_LATENT, s->shared_inter, SPARK_GATED_SILU, 0.0f
+		R1_MOE_LATENT, R1_SHARED_INTER, SPARK_GATED_SILU, 0.0f
 	};
 	SparkRouteParams route;
 	SparkStatus status = SparkDeviceLinearWeight(
@@ -413,11 +429,15 @@ static SparkStatus R1LayerStep(R1State *s, const SparkDeviceFrame *f, const Spar
 	SparkStatus status = SPARK_STATUS_OK;
 	if ( l->is_engram != 0u )
 	{
+		const uint32_t ew = (R1_STREAMS + 1u) * R1_HIDDEN;
 		const SparkGateParams gp = {
 			.rows = f->t.rows, .streams = R1_STREAMS, .width = R1_HIDDEN,
 			.epsilon = R1_EPSILON, .floor = 1.0e-6f
 		};
-		status = SparkOpsStreamKeyGate(st->ops, f->queue, s->streams, s->engram_kv, l->engram_q, l->engram_k, &gp);
+		status = SparkDeviceLinearWeight(
+			st, f->queue, s->engram_in, R1_ENGRAM_DIM, &l->engram_kv,
+			s->engram_kv, ew, f->t.rows, R1_ENGRAM_DIM, ew);
+		SPARK_TRY(status, SparkOpsStreamKeyGate(st->ops, f->queue, s->streams, s->engram_kv, l->engram_q, l->engram_k, &gp));
 	}
 	SPARK_TRY(status, R1HcEnter(s, f, hcp, &l->hyper[0], l->norm[0]));
 	SPARK_TRY(status, l->is_global != 0u ? R1GlobalAttn(s, f, l, i) : R1LocalAttn(s, f, l, i));
@@ -461,29 +481,21 @@ SDS_SPEC_AND_BIND(r1_device_spec, R1BindDevice, R1State, 1u, R1PreInit, R1Shapes
 
 static const uint32_t r1_tp_degrees[6] = { 1u, 2u, 4u, 8u, 16u, 32u };
 
-SPARK_DEVICE_STAGE_DEFINE_VARIANT_TP(
-	R1, river1_base, 1, "sparkpipe_river1_base_device", "river-1-base",
-	&r1_device_spec, &r1_tp_degrees[0], SparkDeviceStageClose, R1Step, R1Keep, R1BindDevice)
-SPARK_DEVICE_STAGE_DEFINE_VARIANT_TP(
-	R1, river1_base, 2, "sparkpipe_river1_base_device", "river-1-base",
-	&r1_device_spec, &r1_tp_degrees[1], SparkDeviceStageClose, R1Step, R1Keep, R1BindDevice)
-SPARK_DEVICE_STAGE_DEFINE_VARIANT_TP(
-	R1, river1_base, 4, "sparkpipe_river1_base_device", "river-1-base",
-	&r1_device_spec, &r1_tp_degrees[2], SparkDeviceStageClose, R1Step, R1Keep, R1BindDevice)
-SPARK_DEVICE_STAGE_DEFINE_VARIANT_TP(
-	R1, river1_base, 8, "sparkpipe_river1_base_device", "river-1-base",
-	&r1_device_spec, &r1_tp_degrees[3], SparkDeviceStageClose, R1Step, R1Keep, R1BindDevice)
-SPARK_DEVICE_STAGE_DEFINE_VARIANT_TP(
-	R1, river1_base, 16, "sparkpipe_river1_base_device", "river-1-base",
-	&r1_device_spec, &r1_tp_degrees[4], SparkDeviceStageClose, R1Step, R1Keep, R1BindDevice)
-SPARK_DEVICE_STAGE_DEFINE_VARIANT_TP(
-	R1, river1_base, 32, "sparkpipe_river1_base_device", "river-1-base",
-	&r1_device_spec, &r1_tp_degrees[5], SparkDeviceStageClose, R1Step, R1Keep, R1BindDevice)
+#define R1_TP(n, idx) SPARK_DEVICE_STAGE_DEFINE_VARIANT_TP( \
+	R1, river1_base, n, "sparkpipe_river1_base_device", "river-1-base", \
+	&r1_device_spec, &r1_tp_degrees[idx], SparkDeviceStageClose, R1Step, R1Keep, R1BindDevice)
 
-#define R1_DEFINE_AT6(fn_name, pfx, id) \
-const SparkStageRunnerModelInterface *fn_name(uint32_t tp_degree) \
+R1_TP(1, 0)
+R1_TP(2, 1)
+R1_TP(4, 2)
+R1_TP(8, 3)
+R1_TP(16, 4)
+R1_TP(32, 5)
+
+#define R1_AT6(fn, pfx, id) \
+const SparkStageRunnerModelInterface *fn(uint32_t tp) \
 { \
-	switch ( tp_degree ) \
+	switch ( tp ) \
 	{ \
 	case 1u: return pfx##_##id##_tp1_Interface(); \
 	case 2u: return pfx##_##id##_tp2_Interface(); \
@@ -495,6 +507,20 @@ const SparkStageRunnerModelInterface *fn_name(uint32_t tp_degree) \
 	} \
 }
 
-R1_DEFINE_AT6(SparkRiverDeviceStageModelAt, R1, river1_base)
+R1_AT6(SparkRiverDeviceStageModelAt, R1, river1_base)
 
 SDS_DEFINE_TP1_ALIAS(SparkRiverDeviceStageModel, SparkRiverDeviceStageModelAt)
+
+uint32_t SparkRiverPackPlan(
+	uint32_t variant, uint32_t tp, uint32_t no_distill, SparkRiver1PackPlan *out)
+{
+	if ( !out || no_distill != SPARK_RIVER1_NO_DISTILL_CENTAUR || variant > 1u || !SparkRiverDeviceStageModelAt(tp) )
+		return 0u;
+	const uint64_t total = variant ? R1_FULL_5TB_BYTES : R1_COMPACT_2TB_BYTES;
+	*out = (SparkRiver1PackPlan){
+		variant, tp, R1_EXPERTS / tp, 1u, variant ? 0u : SPARK_RIVER1_NVFP4_END_LAYER,
+		SPARK_RIVER1_ENGRAM_L0, SPARK_RIVER1_ENGRAM_L1,
+		(total + tp - 1u) / tp, total, (64ull << 20)
+	};
+	return 1u;
+}
