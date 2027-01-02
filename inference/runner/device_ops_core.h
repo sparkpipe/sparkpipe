@@ -15,7 +15,7 @@
 #define OPS_CHK_IF(c, t, nb) {t, nb, (c) ? 0u : OPS_SKIP}
 #define OPS_SEQ_SLOTS(seq, tree) ((tree) ? 1ULL : 1ULL * (seq))
 
-static const char *const ops_skl2_files[2] = {"NormSkl2.skl2bin", "LinearSkl2.skl2bin"};
+static const char *const ops_skl2_files[3] = {"NormSkl2.skl2bin", "LinearSkl2.skl2bin", "AgxMoeSkl2.skl2bin"};
 static const struct
 {
 	uint32_t lib;
@@ -27,7 +27,9 @@ static const struct
 	{1u, "std_linear_skinny_dense_bf16"}, {1u, "std_linear_skinny_dense_fp8"},
 	{1u, "std_linear_skinny_dense_fp8_r1"}, {1u, "std_linear_skinny_dense_mxfp8"},
 	{1u, "std_linear_skinny_dense_mxfp8_r1"}, {1u, "std_linear_skinny_grouped_bf16"},
-	{1u, "std_linear_skinny_grouped_fp8"}, {1u, "std_linear_skinny_grouped_mxfp8"}
+	{1u, "std_linear_skinny_grouped_fp8"}, {1u, "std_linear_skinny_grouped_mxfp8"},
+	{2u, "agx_moe_bfloat_tile"}, {2u, "agx_moe_fp8_b128_tile"},
+	{2u, "agx_moe_e4m3_tile"}, {2u, "agx_moe_mxfp4_tile"}
 };
 
 static const char *const ops_kernel_names[SPARK_OPS_KERNEL_COUNT] = {
@@ -85,7 +87,8 @@ static const char *const ops_kernel_names[SPARK_OPS_KERNEL_COUNT] = {
 	"spark_gemm_rows64", "spark_attention_decode_gqa4_d256", "spark_attention_decode_gqa6_d256",
 	"spark_attention_decode_gqa4_d128", "spark_attention_decode_gqa4_d512", "spark_attention_decode_gqa4_d576v512",
 	"spark_attention_decode_gather_gqa4_d576v512", "spark_ssm_scan", "spark_ssm_norm_gate", "spark_pos_head_scale",
-	"spark_layernorm_bf16", "spark_rmsnorm_affine", "spark_kv_compress_window", "spark_hadamard_128"
+	"spark_layernorm_bf16", "spark_rmsnorm_affine", "spark_kv_compress_window", "spark_hadamard_128",
+	"spark_moe_group_meta"
 };
 
 typedef struct OpsSlot
@@ -259,7 +262,7 @@ static void OpsSkl2Open(SparkDeviceOps *ops, const char *library_path)
 	char path[PATH_MAX];
 	if ((env && strcmp(env, "1") == 0) || !slash)
 		return;
-	for (uint32_t i = 0u; i < 2u; i++)
+	for (uint32_t i = 0u; i < 3u; i++)
 		if (snprintf(path, sizeof(path), "%.*s/%s", (int32_t)(slash - library_path),
 				library_path, ops_skl2_files[i]) < (int32_t)sizeof(path))
 			(void)SparkDeviceLibraryLoad(&ops->skl2_libs[i], path, "device ops skl2");
@@ -308,7 +311,7 @@ void SparkDeviceOpsClose(SparkDeviceOps *ops)
 	for (uint32_t i = 0u; i < SPARK_OPS_SKL2_COUNT; i++)
 		if (ops->skl2_kernels[i])
 			(void)SparkDeviceKernelDestroy(ops->skl2_kernels[i]);
-	for (uint32_t i = 0u; i < 2u; i++)
+	for (uint32_t i = 0u; i < 3u; i++)
 		if (ops->skl2_libs[i])
 			(void)SparkDeviceLibraryUnload(ops->skl2_libs[i]);
 	for (uint32_t i = 0u; i < SPARK_OPS_KERNEL_COUNT; i++)
@@ -641,6 +644,62 @@ static SparkStatus OpsSkl2Linear(SparkDeviceOps *o, SparkDeviceQueue *q, uint32_
 	const void *vr[18] = {&aw, &ax, &ob, &of, &asc, &z8, &ar, &z8, &wgc, &z,
 		&p->rows, &p->route_divisor, &K, &N, &p->output_stride, &z, &sgs, &p->scale_stride};
 	return OpsSkl2Launch(o, q, &g, vr, 18u);
+}
+
+static uint32_t OpsSkl2AgxMoeOk(const SparkDeviceOps *o, uint32_t kd, const SparkOpsCall *c,
+	uint32_t *kid_out, SparkTensor *mt_out)
+{
+	static const uint8_t ak[4] = {SPARK_OPS_SKL2_AGX_MOE_BF16, SPARK_OPS_SKL2_AGX_MOE_FP8,
+		SPARK_OPS_SKL2_AGX_MOE_MXFP8, SPARK_OPS_SKL2_AGX_MOE_MXFP4};
+	const SparkGemvParams *p = c->p;
+	const uint32_t ec = c->u[1], max_g = (p->rows >> 2) + ec;
+	const uint64_t mbytes = (3ULL * max_g + p->rows) * 4ULL;
+	if (kd > 3u || !ec || ec > SPARK_ROUTE_MAX_EXPERTS)
+		return 0u;
+	if (p->rows <= 1u || max_g >= p->rows || (kd && p->input_dimension > 2048u))
+		return 0u;
+	if (!o->skl2_kernels[ak[kd]] || mbytes > o->partial.bytes)
+		return 0u;
+	const SparkTensor mt = SparkTensorAt(&o->partial, 0u, mbytes);
+	const SparkTensor *t = c->t;
+	if (!OpsSkl2Direct(t[0]) || !OpsSkl2Direct(t[1]))
+		return 0u;
+	if (!OpsSkl2Direct(t[2]) || !OpsSkl2Direct(mt))
+		return 0u;
+	if ((kd && !OpsSkl2Direct(t[4])) || ((OpsSkl2Addr(t[1]) | OpsSkl2Addr(t[0])) & 15u))
+		return 0u;
+	*kid_out = ak[kd];
+	*mt_out = mt;
+	return max_g;
+}
+
+static SparkStatus OpsSkl2AgxMoe(SparkDeviceOps *o, SparkDeviceQueue *q, uint32_t kd, const SparkOpsCall *c)
+{
+	uint32_t kid = 0u;
+	SparkTensor mt;
+	const SparkGemvParams *p = c->p;
+	const SparkTensor *t = c->t;
+	const uint32_t sh = p->output_f32 != 0u, max_g = OpsSkl2AgxMoeOk(o, kd, c, &kid, &mt);
+	if (!max_g || (o->partial_queue && o->partial_queue != q))
+		return SPARK_STATUS_UNSUPPORTED;
+	if (p->output_stride < p->output_dimension
+		|| OpsRowsBytes(p->rows, p->output_stride, p->output_dimension, 2u << sh) > t[2].bytes)
+		return SPARK_STATUS_UNSUPPORTED;
+	o->partial_queue = q;
+	const SparkRouteParams rp = {.rows = p->rows, .experts = c->u[1], .top_k = p->output_dimension << sh,
+		.width = max_g, .logit_stride = p->output_stride << sh};
+	const SparkDeviceBinding mb[3] = {OpsBind(t[3], OPS_R), OpsBind(mt, OPS_W), OpsBind(t[2], OPS_W)};
+	const OpsGrid mg = {SPARK_OPS_MOE_GROUP_META, 1u, 1u, 1u, 256u, sizeof(rp), &rp};
+	const SparkStatus mst = OpsLaunchGrid(o, q, &mg, mb, 3u);
+	if (mst != SPARK_STATUS_OK)
+		return mst;
+	const uint64_t ao = OpsSkl2Addr(t[2]), ax = OpsSkl2Addr(t[0]), aw = OpsSkl2Addr(t[1]);
+	const uint64_t asc = kd ? OpsSkl2Addr(t[4]) : 0u, am = OpsSkl2Addr(mt);
+	const uint32_t dims[8] = {0u, p->output_dimension, p->input_dimension >> 3, max_g * 3u,
+		p->route_divisor, p->input_stride >> 3, p->output_stride, p->output_f32 ? 0u : 1u};
+	const void *va[6] = {&ao, &ax, &aw, &asc, &am, dims};
+	const OpsGrid ag = {(SparkOpsKernel)kid, (p->output_dimension + 3u) / 4u, max_g, 1u, 128u, 0u, 0};
+	return OpsSkl2Launch(o, q, &ag, va, 6u);
 }
 
 static SparkStatus OpsGemvChunks(SparkDeviceOps *o, SparkDeviceQueue *q, const SparkGemvParams *p,

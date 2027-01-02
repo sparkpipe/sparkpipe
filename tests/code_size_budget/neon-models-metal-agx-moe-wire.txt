@@ -1,0 +1,2 @@
++2431
+Wire skl2-metal ABI-v2 agx_moe_gemm.skl2 (AgxMoeSkl2.skl2bin + spark_moe_group_meta + OpsSkl2AgxMoe) into Metal routed MoE dispatch (+27.4% raon-1-mini P1024, +9.0% qwen4-35b-a3b P1024, +9.8% P8192).

@@ -85,7 +85,7 @@ METAL_KERNEL_UNITS := inference/kernels/metal/norm.metal inference/kernels/metal
 	inference/kernels/metal/sample.metal inference/kernels/metal/indexer.metal
 METAL_KERNEL_INCLUDES := inference/kernels/metal/common.metal inference/kernels/metal/kernel_params.h inference/kernels/kernel_math.h
 METAL_KERNEL_LIBRARY := $(DEVICE_RUNTIME_DIR)/sparkpipe_kernels.metallib
-METAL_SKL2_BUNDLES := $(DEVICE_RUNTIME_DIR)/NormSkl2.skl2bin $(DEVICE_RUNTIME_DIR)/LinearSkl2.skl2bin
+METAL_SKL2_BUNDLES := $(DEVICE_RUNTIME_DIR)/NormSkl2.skl2bin $(DEVICE_RUNTIME_DIR)/LinearSkl2.skl2bin $(DEVICE_RUNTIME_DIR)/AgxMoeSkl2.skl2bin
 METAL_TEST_KERNEL_LIBRARY := build/metal/test_device_kernels.metallib
 METAL_FLAGS := -std=metal4.0 -O3 -fno-fast-math -Wall -Werror -I.
 METAL_TEST_FLAGS := -std=metal3.2 -O3 -fno-fast-math -Wall -Werror -I.
@@ -1443,6 +1443,8 @@ $(DEVICE_RUNTIME_DIR)/NormSkl2.skl2bin: build/skl2c skl2/stdlib/concepts.skl2 sk
 	build/skl2c --arch metal4.0 --primitive std.norm_rope@latest --emit-bundle $@ $(filter skl2/%.skl2,$^)
 $(DEVICE_RUNTIME_DIR)/LinearSkl2.skl2bin: build/skl2c skl2/stdlib/concepts.skl2 skl2/kernels/linear.skl2 skl2/kernels/mma_gemm.skl2 skl2/kernels/moe_mma.skl2 skl2/kernels/moe_route.skl2 skl2/kernels/norm_rope.skl2 skl2/kernels/stage_mem.skl2 | $(DEVICE_RUNTIME_DIR)
 	build/skl2c --arch metal4.0 --primitive std.linear@latest --emit-bundle $@ $(filter skl2/%.skl2,$^)
+$(DEVICE_RUNTIME_DIR)/AgxMoeSkl2.skl2bin: build/skl2c skl2/kernels/agx_moe_gemm.skl2 | $(DEVICE_RUNTIME_DIR)
+	build/skl2c --arch metal4.0 --emit-bundle $@ skl2/kernels/agx_moe_gemm.skl2
 build/test_metal_kernels: tests/test_metal_kernels.c $(DEVICE_OPS_SOURCES) $(DEVICE_OPS_HEADERS) $(DEVICE_METAL_LIBRARY) $(METAL_KERNEL_LIBRARY) $(METAL_SKL2_BUNDLES) | build
 	@if [ -f "$(DEVICE_METAL_LIBRARY)" ] && [ -f "$(METAL_KERNEL_LIBRARY)" ]; then $(CC) $(CORE_INCLUDE_FLAGS) $(CFLAGS) -DSPARK_KERNEL_LIBRARY='"$(METAL_KERNEL_LIBRARY)"' tests/test_metal_kernels.c $(DEVICE_OPS_SOURCES) -L$(DEVICE_RUNTIME_DIR) -lsparkpipe_device_metal $(DEVICE_RPATH_FLAGS) $(LDLIBS) -lm -o $@; else echo "SKIP test_metal_kernels (no Metal device or kernel library)"; fi
 

@@ -17,14 +17,14 @@ static uint32_t OpsGatedKern(uint32_t act, uint32_t routed, float limit, SparkOp
 	static const SparkOpsKernel dense_k[7] = {
 		SPARK_OPS_SILU_MUL, SPARK_OPS_GELU_TANH_MUL, SPARK_OPS_SILU_ROUNDED_MUL, SPARK_OPS_SILU_CLAMP_MUL,
 		SPARK_OPS_SILU_GATE_LIMIT_MUL, SPARK_OPS_SITU_MUL, SPARK_OPS_SILU_ROUNDED_CLAMP_MUL};
-	static const SparkOpsKernel route_k[6] = {
+	static const SparkOpsKernel route_k[7] = {
 		SPARK_OPS_SILU_MUL_ROUTED, SPARK_OPS_GELU_TANH_MUL_ROUTED, SPARK_OPS_KERNEL_COUNT,
-		SPARK_OPS_SILU_CLAMP_MUL_ROUTED, SPARK_OPS_SILU_GATE_LIMIT_MUL_ROUTED, SPARK_OPS_KERNEL_COUNT};
+		SPARK_OPS_SILU_CLAMP_MUL_ROUTED, SPARK_OPS_SILU_GATE_LIMIT_MUL_ROUTED, SPARK_OPS_KERNEL_COUNT,
+		SPARK_OPS_KERNEL_COUNT};
 	static const uint8_t acts[7] = {
 		SPARK_GATED_SILU, SPARK_GATED_GELU_TANH, SPARK_GATED_SILU_ROUNDED, SPARK_GATED_SILU_CLAMP,
 		SPARK_GATED_SILU_GATE_LIMIT, SPARK_GATED_SITU, SPARK_GATED_SILU_ROUNDED_CLAMP};
-	const uint32_t max_i = routed ? 5u : 7u;
-	for (uint32_t i = 0u; i < max_i; i++)
+	for (uint32_t i = 0u; i < 7u; i++)
 	{
 		if (act != acts[i])
 			continue;
@@ -256,6 +256,9 @@ static SparkStatus OpsRoutedLaunch(SparkDeviceOps *o, SparkDeviceQueue *q, uint3
 	SparkGemvParams lp = *p;
 	if (raw_c == 1u)
 		lp.scale_stride = p->input_dimension / sg[kd];
+	const SparkStatus ast = OpsSkl2AgxMoe(o, q, kd, c);
+	if (ast != SPARK_STATUS_UNSUPPORTED)
+		return ast;
 	const SparkTensor *ts[5] = {&t[0], &t[1], raw_c == 1u ? &t[4] : 0, &t[2], &t[3]};
 	if (sk[kd] < SPARK_OPS_SKL2_COUNT && OpsSkl2Linear(o, q, sk[kd], &lp, ts) == SPARK_STATUS_OK)
 		return SPARK_STATUS_OK;
