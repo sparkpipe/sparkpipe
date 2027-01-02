@@ -64,10 +64,10 @@ instantiate qwen_rms_fast_tpl<1> as qwen_res_rms_fast;
     reg f32 o1 = 0.0f;
     reg f32 o2 = 0.0f;
     reg f32 o3 = 0.0f;
-    head_gate_apply(0, x0, scale, bf16_lo(wv[0]), bf16_lo(gv[0]), o0);
-    head_gate_apply(0, x1, scale, bf16_hi(wv[0]), bf16_hi(gv[0]), o1);
-    head_gate_apply(0, x2, scale, bf16_lo(wv[1]), bf16_lo(gv[1]), o2);
-    head_gate_apply(0, x3, scale, bf16_hi(wv[1]), bf16_hi(gv[1]), o3);
+    head_gate_apply(0, pack_f32x4(x0, scale, bf16_lo(wv[0]), bf16_lo(gv[0])), o0);
+    head_gate_apply(0, pack_f32x4(x1, scale, bf16_hi(wv[0]), bf16_hi(gv[0])), o1);
+    head_gate_apply(0, pack_f32x4(x2, scale, bf16_lo(wv[1]), bf16_lo(gv[1])), o2);
+    head_gate_apply(0, pack_f32x4(x3, scale, bf16_hi(wv[1]), bf16_hi(gv[1])), o3);
     stg_str_k(1, param_u64(desc, 24), base, 2, pack_u32x2(pack_bf16x2(o0, o1), pack_bf16x2(o2, o3)));
     preexit();
 }
