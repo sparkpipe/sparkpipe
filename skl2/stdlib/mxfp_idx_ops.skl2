@@ -96,17 +96,14 @@ macro mx_idx_store_pair(scores, scfg, v0, v1) {
     }
 }
 
-macro mx_idx_mma_red(ROUND_BF16, bv_sb, qa, qsw, lh) {
+macro mx_idx_mma_red(ROUND_BF16, bv, qa, qsw, lh) {
     lh[0] = 0.0f;
     lh[1] = 0.0f;
-    reg u32x2 blo = pack_u32x2(bv_sb[0], bv_sb[1]);
-    reg u32x2 bhi = pack_u32x2(bv_sb[2], bv_sb[3]);
-    reg u32 sb = bv_sb[4];
-    reg f32x4 acc = omma_mxf4(qa[0], blo, 0, qsw[0] & 0xFFFF, sb & 0xFFFF);
-    acc = omma_mxf4(qa[1], bhi, acc, qsw[0] >> 16, sb >> 16);
+    reg f32x4 acc = omma_mxf4(qa[0], pack_u32x2(bv[0], bv[1]), 0, qsw[0] & 0xFFFF, qsw[4] & 0xFFFF);
+    acc = omma_mxf4(qa[1], pack_u32x2(bv[2], bv[3]), acc, qsw[0] >> 16, qsw[4] >> 16);
     mx_idx_half_acc(ROUND_BF16, acc, qsw[2], lh);
-    acc = omma_mxf4(qa[2], blo, 0, qsw[1] & 0xFFFF, sb & 0xFFFF);
-    acc = omma_mxf4(qa[3], bhi, acc, qsw[1] >> 16, sb >> 16);
+    acc = omma_mxf4(qa[2], pack_u32x2(bv[0], bv[1]), 0, qsw[1] & 0xFFFF, qsw[4] & 0xFFFF);
+    acc = omma_mxf4(qa[3], pack_u32x2(bv[2], bv[3]), acc, qsw[1] >> 16, qsw[4] >> 16);
     mx_idx_half_acc(ROUND_BF16, acc, qsw[3], lh);
     unroll (j_ = 0..2) {
         lh[j_] += shfl_xor(lh[j_], 4);
@@ -130,8 +127,7 @@ macro mx_idx_check_mask(ucfg, mask_ptr, out_masked) {
 }
 
 macro mx_idx_tile_step(ROUND_BF16, ucfg, mptrs, qa, qsw) {
-    reg u32 lane = ucfg[14] >> 16;
-    reg u32 t = ucfg[14] & 0xFFFF;
+    reg u32 lane = lane_id();
     reg u32 g = lane >> 2;
     reg u32 written = ucfg[12] + ((lane & 3) << 1);
     ureg u32 masked;
@@ -143,12 +139,11 @@ macro mx_idx_tile_step(ROUND_BF16, ucfg, mptrs, qa, qsw) {
             mx_idx_store_pair(mptrs[1], scfg, 0xFF800000, 0xFF800000);
         }
     } else {
-        reg u32x4 bv = ldsm_x4(ucfg[13] + t * 640);
-        reg u32 bv_sb[5];
-        lin_set_quad(bv_sb, bv[0], bv[1], bv[2], bv[3]);
-        lds_u32_wide(ucfg[9] + (((ucfg[15] << 6) + (t << 3) + g) << 2), bv_sb[4]);
+        reg u32 lbase = ucfg[0] + ucfg[15] * 5120 + (((lane & 7) * 20 + ((lane >> 3) << 2)) << 2);
+        reg u32x4 bv = ldsm_x4(lbase + ucfg[14] * 640);
+        lds_u32_wide(ucfg[9] + (((ucfg[15] << 6) + (ucfg[14] << 3) + g) << 2), qsw[4]);
         reg f32 lh[2];
-        mx_idx_mma_red(ROUND_BF16, bv_sb, qa, qsw, lh);
+        mx_idx_mma_red(ROUND_BF16, bv, qa, qsw, lh);
         if (g == 0) {
             reg u32 v0 = (written < ucfg[7]) ? f32_as_u32(lh[0]) : 0xFF800000;
             reg u32 v1 = (written + 1 < ucfg[7]) ? f32_as_u32(lh[1]) : 0xFF800000;
@@ -158,14 +153,12 @@ macro mx_idx_tile_step(ROUND_BF16, ucfg, mptrs, qa, qsw) {
 }
 
 @export macro mx_idx_consume(ROUND_BF16, ucfg, mptrs, qa, qsw) {
-    reg u32 lane = lane_id();
-    ucfg[13] = ucfg[0] + ucfg[15] * 5120 + (((lane & 7) * 20 + ((lane >> 3) << 2)) << 2);
     for (ureg u32 t = 0; t < 8; t += 1) {
         ureg u32 tl_first = ucfg[16] + (t << 3);
         ureg u32 g_first = ucfg[4] + tl_first;
         if (tl_first < ucfg[3] && g_first < ucfg[5] && ucfg[8] < ucfg[6]) {
             ucfg[12] = g_first;
-            ucfg[14] = (lane << 16) | t;
+            ucfg[14] = t;
             mx_idx_tile_step(ROUND_BF16, ucfg, mptrs, qa, qsw);
         }
     }
