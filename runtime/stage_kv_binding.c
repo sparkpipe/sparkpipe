@@ -15,7 +15,7 @@ static uint32_t KvFinishAsyncValid(const SparkStageKvBinding *b, uint32_t dispat
 	return c->next_positions && c->finished_function ;
 }
 
-static SparkStatus KvBindFinishAsync(SparkStageKvBinding *binding, uint32_t dispatch_slot,
+SparkStatus SparkStageKvBindingFinishAsync(SparkStageKvBinding *binding, uint32_t dispatch_slot,
 	const SparkStageKvBindingCompletion *completion)
 {
 	uint64_t entry_ns = SparkMonotonicNs();
@@ -116,7 +116,7 @@ static void KvBindSaveAtDestroy(SparkStageKvBinding *b)
 	uint32_t saved = 0u, unsaved = 0u, ineligible = 0u;
 	if ( !b->mutex_initialized || !b->page_cache.snapshot || !b->save_started )
 		return;
-	SparkStatus st = KvSaveAllImpl(b,
+	SparkStatus st = SparkStageKvBindingSaveAll(b,
 		SparkMonotonicNs() + SPARK_STAGE_KV_DESTROY_SAVE_TIMEOUT_NS, &saved, &unsaved, &ineligible);
 	fprintf(stderr, "%s kv snapshot store close saved_entries=%u unsaved_entries=%u "
 		"ineligible_entries=%u used_bytes=%" PRIu64 " files=%" PRIu64 " save_failures=%" PRIu64 " "
@@ -571,7 +571,7 @@ SparkStatus SparkStageKvClaimLanes(SparkStageKvBinding *b, const SparkStageKvCla
 	SPARK_RETURN(st);
 }
 
-static SparkStatus KvUploadTablesImpl(SparkStageKvBinding *b, const uint32_t *resident_slots,
+SparkStatus SparkStageKvBindingUploadPageTables(SparkStageKvBinding *b, const uint32_t *resident_slots,
 	uint32_t lane_count, SparkDeviceQueue *queue)
 {
 	if ( !b || !resident_slots )
@@ -733,35 +733,3 @@ SparkStatus SparkStageKvBindingInitialize(SparkStageKvBinding *b, const SparkSta
 	return SPARK_STATUS_OK;
 }
 
-extern __typeof__(KvPoolMinChunks) SparkStageKvPoolMinimumChunks
-	__attribute__((alias("KvPoolMinChunks")));
-extern __typeof__(KvUploadTablesImpl) SparkStageKvBindingUploadPageTables
-	__attribute__((alias("KvUploadTablesImpl")));
-extern __typeof__(KvBindFinishAsync) SparkStageKvBindingFinishAsync
-	__attribute__((alias("KvBindFinishAsync")));
-extern __typeof__(KvFinishWaitImpl) SparkStageKvBindingFinishWait
-	__attribute__((alias("KvFinishWaitImpl")));
-extern __typeof__(KvRecRestoreImpl) SparkStageKvBindingRecurrentRestore
-	__attribute__((alias("KvRecRestoreImpl")));
-extern __typeof__(KvRecCaptureImpl) SparkStageKvBindingRecurrentCapture
-	__attribute__((alias("KvRecCaptureImpl")));
-extern __typeof__(KvResetIsNewImpl) SparkStageKvBindingResetIsNew
-	__attribute__((alias("KvResetIsNewImpl")));
-extern __typeof__(KvTakeRecCountersImpl) SparkStageKvBindingTakeRecurrentCounters
-	__attribute__((alias("KvTakeRecCountersImpl")));
-extern __typeof__(KvFenceExecImpl) SparkStageKvBindingFenceExecution
-	__attribute__((alias("KvFenceExecImpl")));
-extern __typeof__(KvSampleCountersImpl) SparkStageKvBindingSampleCounters
-	__attribute__((alias("KvSampleCountersImpl")));
-extern __typeof__(KvPublishFrameImpl) SparkStageKvBindingPublishFrame
-	__attribute__((alias("KvPublishFrameImpl")));
-extern __typeof__(KvResidentCountImpl) SparkStageKvBindingResidentCount
-	__attribute__((alias("KvResidentCountImpl")));
-extern __typeof__(KvHoldSavesImpl) SparkStageKvBindingHoldSaves
-	__attribute__((alias("KvHoldSavesImpl")));
-extern __typeof__(KvBindHoldPoolGrowth) SparkStageKvBindingHoldPoolGrowth
-	__attribute__((alias("KvBindHoldPoolGrowth")));
-extern __typeof__(KvSaveAllImpl) SparkStageKvBindingSaveAll
-	__attribute__((alias("KvSaveAllImpl")));
-extern __typeof__(KvStoreCountersImpl) SparkStageKvBindingKvStoreCounters
-	__attribute__((alias("KvStoreCountersImpl")));

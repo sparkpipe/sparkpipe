@@ -9,6 +9,7 @@
 #endif
 
 #include "model_residentd_io.h"
+#ifdef __linux__
 static uint32_t node_cpu_capacity(uint32_t cpu)
 {
     char path[96];
@@ -23,6 +24,7 @@ static uint32_t node_cpu_capacity(uint32_t cpu)
     fclose(f);
     return cap;
 }
+#endif
 
 #include "model_residentd_route_helpers.h"
 

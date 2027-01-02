@@ -132,7 +132,7 @@ static void api_quickack(int32_t fd)
 	int32_t on = 1;
 	setsockopt(fd, IPPROTO_TCP, TCP_QUICKACK, &on, sizeof on);
 #else
-	fd;
+	(void)fd;
 #endif
 }
 

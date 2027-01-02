@@ -372,7 +372,7 @@ static SparkStatus KvAcquireCaptureBuffers(SparkStageKvBinding *b, KvCapturePlan
 	return st;
 }
 
-static SparkStatus KvRecCaptureImpl(SparkStageKvBinding *b, const uint32_t *resident_slots,
+SparkStatus SparkStageKvBindingRecurrentCapture(SparkStageKvBinding *b, const uint32_t *resident_slots,
 	uint32_t lane_count, SparkDeviceQueue *queue)
 {
 	if ( !b || !resident_slots || !b->mutex_initialized )
@@ -516,7 +516,7 @@ static uint32_t KvPublishFrameValid(const SparkStageKvBinding *b,
 		frame->cache_lane_count <= b->resident_sequence_capacity ;
 }
 
-static SparkStatus KvPublishFrameImpl(SparkStageKvBinding *b,
+SparkStatus SparkStageKvBindingPublishFrame(SparkStageKvBinding *b,
 	SparkModelDriverFrame *frame, atomic_uint *lane_states)
 {
 	if ( !KvPublishFrameValid(b, frame, lane_states) )

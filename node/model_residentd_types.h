@@ -9,12 +9,15 @@
 #include <signal.h>
 #include <stdatomic.h>
 #include <stdlib.h>
+#include <string.h>
 #include <sys/stat.h>
 #include <sys/statvfs.h>
 #include <sys/un.h>
+#include <unistd.h>
 #if defined(__linux__)
 #include <sys/vfs.h>
 #else
+#include <sys/mount.h>
 #endif
 
 #include "runtime/model_continuation_lease.h"

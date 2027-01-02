@@ -78,7 +78,7 @@ static uint64_t KvBindRegionOffsets(const SparkStageKvBinding *binding, uint64_t
 	return cursor;
 }
 
-static uint32_t KvPoolMinChunks(uint32_t minimum, uint32_t chunks, uint32_t device_properties)
+uint32_t SparkStageKvPoolMinimumChunks(uint32_t minimum, uint32_t chunks, uint32_t device_properties)
 {
 	return (device_properties & SPARK_DEVICE_PROPERTY_NO_PAGE_FALLBACK) ? chunks : minimum;
 }
@@ -86,7 +86,7 @@ static uint32_t KvPoolMinChunks(uint32_t minimum, uint32_t chunks, uint32_t devi
 static uint32_t KvPoolMinimum(uint32_t minimum, uint32_t chunks)
 {
 	const SparkDeviceProperties *props = SparkDeviceGetProperties();
-	return KvPoolMinChunks(minimum, chunks, props ? props->properties : 0u);
+	return SparkStageKvPoolMinimumChunks(minimum, chunks, props ? props->properties : 0u);
 }
 
 static uint32_t KvPoolTargetChunks(void)
@@ -703,7 +703,7 @@ static void KvBindPoolGrow(SparkStageKvBinding *binding)
 	KvBindLogCapacity(binding, "grew");
 }
 
-static SparkStatus KvBindHoldPoolGrowth(SparkStageKvBinding *binding, uint32_t hold)
+SparkStatus SparkStageKvBindingHoldPoolGrowth(SparkStageKvBinding *binding, uint32_t hold)
 {
 	if ( !binding || hold > 1u )
 		SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
