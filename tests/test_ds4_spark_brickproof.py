@@ -611,7 +611,7 @@ dcb() {{ echo "DCB $*" >&2; echo "prio-pfc 0:off 1:off 2:off 3:on 4:off 5:off 6:
         self.assertEqual(MODULE.SPARK_BREAKER_CEILING_KW, 120.0)
         self.assertEqual(MODULE.FACILITY_BREAKER_CEILING_KW, 150.0)
         self.assertEqual(MODULE.MAX_FACILITY_SPARKS, 512)
-        self.assertEqual(MODULE.SPARK_GPU_CLOCK_CAP_MHZ, 2200)
+        self.assertEqual(MODULE.SPARK_GPU_CLOCK_CAP_MHZ, 2000)
         self.assertEqual(MODULE.DISK_UTILIZATION_CEILING_PCT, 85.0)
 
     def test_four_required_ssh_pubkey_roles_and_bundle_convergence(self) -> None:
