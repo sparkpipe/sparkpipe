@@ -2,6 +2,7 @@
 import hashlib
 import json
 from pathlib import Path
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -29,6 +30,7 @@ class Phase2QuantSotaHarnessTests(unittest.TestCase):
         all_tiers = {"NVFP4", "FP8", "L12p1", "BF16"}
         self.assertEqual(set(COMMUNITY_SOTA_BASELINES["glm-5.4"]), all_tiers)
         self.assertEqual(set(COMMUNITY_SOTA_BASELINES["ling-3.3-flash"]), all_tiers)
+        self.assertEqual(set(COMMUNITY_SOTA_BASELINES["river-decider-v0"]), all_tiers)
         expected_frontier = {
             "deepseek-v4.1-flash",
             "glm-5.4",
@@ -70,40 +72,40 @@ class Phase2QuantSotaHarnessTests(unittest.TestCase):
         metal_fp8_rec = evaluate_sota_gate("river-decider-v0", "FP8", "m5u0:8933", 30.87, True, backend="metal")
         self.assertTrue(metal_fp8_rec.passes_plus10_gate)
 
-    def test_unknown_model_and_pending_weights_fail_closed(self) -> None:
+    def test_unknown_model_backend_and_mode_fail_closed(self) -> None:
         with self.assertRaises(ValueError):
             evaluate_sota_gate("kimi-3.2-flash", "NVFP4", "local:8933", 150.0, True)
         with self.assertRaises(ValueError):
             evaluate_sota_gate("nonexistent-model", "FP8", "local:8933", 100.0, True)
         with self.assertRaises(ValueError):
             evaluate_sota_gate("glm-5.4", "INT2", "local:8933", 100.0, True)
+        with self.assertRaises(ValueError):
+            evaluate_sota_gate("glm-5.4", "NVFP4", "local:8933", 100.0, True, backend="rocm")
         old_argv = sys.argv
         try:
-            sys.argv = ["phase2_quant_sota_harness.py", "--models", "nonexistent-model"]
-            with self.assertRaises(SystemExit) as cm:
-                harness_main()
-            self.assertNotEqual(cm.exception.code, 0)
+            for bad_args in (["--models", "nonexistent-model"], ["--mode", "liv"], ["--backend", "rocm"]):
+                sys.argv = ["phase2_quant_sota_harness.py", *bad_args]
+                with self.assertRaises(SystemExit) as cm:
+                    harness_main()
+                self.assertNotEqual(cm.exception.code, 0)
         finally:
             sys.argv = old_argv
 
-    def test_river_decider_v0_tp_contract_matches_c11(self) -> None:
+    def test_river_decider_v0_tp_contract_matches_c11_expansion(self) -> None:
         contract = json.loads((ROOT / "model_contracts/river_decider_v0_authoritative.json").read_text())
         binding = contract["driver_binding"]
         self.assertEqual(binding["c11_symbol"], "SparkRiver27bDeviceStageModelAt")
         self.assertEqual(binding["supported_tp_degrees"], [1, 2, 4, 8])
-        src = (ROOT / "model-families/qwen38/device/qwen38_device_stage.c").read_text()
-        self.assertIn("QD_27B_MODEL(SparkRiver27bDeviceStageModelAt, river27b, \"sparkpipe_river_decider_v0_device\", \"river-decider-v0\")", src)
-        self.assertIn("SDS_DEFINE_TP1_ALIAS(SparkRiver27bDeviceStageModel, SparkRiver27bDeviceStageModelAt)", src)
-        self.assertIn("QD_DENSE_VARIANT((tag_s), 1u,", src)
-        self.assertIn("QD_DENSE_VARIANT((tag_s), 2u,", src)
-        self.assertIn("QD_DENSE_VARIANT((tag_s), 4u,", src)
-        self.assertIn("QD_DENSE_VARIANT((tag_s), 8u,", src)
-        hdr = (ROOT / "tools/metal_stage_run_session.h").read_text()
-        idx_qwen = hdr.index("SparkQwen38_27bDeviceStageModelAt")
-        idx_river = hdr.index("SparkRiver27bDeviceStageModelAt")
-        self.assertGreater(idx_river, idx_qwen)
+        inc = [f"-I{ROOT}", f"-I{ROOT / 'include'}", f"-I{ROOT / 'model-families/qwen38/device'}"]
+        inc += [f"-I{p}" for p in sorted(ROOT.glob("*/include")) if p.is_dir()]
+        inc += [f"-I{p}" for p in sorted(ROOT.glob("*/*/include")) if p.is_dir()]
+        proc = subprocess.run(["gcc", "-E", *inc, str(ROOT / "model-families/qwen38/device/qwen38_device_stage.c")], capture_output=True, text=True, check=True)
+        for tp in (1, 2, 4, 8):
+            self.assertIn(f"Qd_river27b_tp{tp}_Interface", proc.stdout)
+        self.assertIn("SparkRiver27bDeviceStageModelAt", proc.stdout)
+        self.assertIn("SparkRiver27bDeviceStageModel", proc.stdout)
 
-    def test_verify_pack_directory_sha256_and_part_exclusion(self) -> None:
+    def test_verify_pack_directory_sha256_and_missing_sidecar_fail_closed(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             tmp_path = Path(tmp)
             shard = tmp_path / "ling33_flash.fp8.tp16.rank0.sp"
@@ -111,6 +113,8 @@ class Phase2QuantSotaHarnessTests(unittest.TestCase):
             payload = b"sparkpipe-phase2-shard"
             shard.write_bytes(payload)
             partial.write_bytes(b"incomplete")
+            unverified = verify_pack_directory("ling-3.3-flash", "FP8", str(tmp_path), verify_hashes=True)
+            self.assertFalse(unverified.ready)
             digest = hashlib.sha256(payload).hexdigest()
             (tmp_path / "ling33_flash.fp8.tp16.rank0.sp.sha256").write_text(f"{digest}  {shard.name}\n")
             res = verify_pack_directory("ling-3.3-flash", "FP8", str(tmp_path), verify_hashes=True)
