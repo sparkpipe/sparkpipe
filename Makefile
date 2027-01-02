@@ -374,7 +374,7 @@ STAGE_RUNNER_BINARIES := $(FLEET_TP_SERVING_ADAPTERS) $(RTX5090_TP1_SERVING_ADAP
 	build/libqwen38_27b_tp1_serving_adapter.$(SHARED_LIBRARY_EXT) build/libqwen38_27b_bf16_tp1_serving_adapter.$(SHARED_LIBRARY_EXT) \
 	build/libdsv41_flash_tp4_serving_adapter.$(SHARED_LIBRARY_EXT) build/libdsv41_flash_rows16_serving_adapter.$(SHARED_LIBRARY_EXT)
 
-TOOL_NAMES := sparkpipe_module_publish sparkpipe_model_compile sparkpipe_driver_inspect sparkpipe_model_residentd sparkpipe_model_batch sparkpipe_model_api sparkpipe_tokenize_prompt sparkpipe_nfc sparkpipe_split sparkpipe_release_manager sparkpipe_registrar sparkpipe_weightd sparkpipe_weightsd sparkpipe_mesh_status sparkpipe_draftd sparkpipe_cli sparkpipe_telemetryd sparkpipe_pack sparkpipe_audit sparkpipe_river_launch
+TOOL_NAMES := sparkpipe_module_publish sparkpipe_model_compile sparkpipe_driver_inspect sparkpipe_model_residentd sparkpipe_model_batch sparkpipe_model_api sparkpipe_tokenize_prompt sparkpipe_nfc sparkpipe_split sparkpipe_release_manager sparkpipe_registrar sparkpipe_weightd sparkpipe_weightsd sparkpipe_mesh_status sparkpipe_draftd sparkpipe_cli sparkpipe_telemetryd sparkpipe_pack sparkpipe_audit sparkpipe_river_launch sparkpipe_zero_cuda_audit
 
 TOOL_BINARIES := $(addprefix build/,$(TOOL_NAMES))
 
@@ -397,6 +397,7 @@ TEST_NAMES := test_status test_score_dump_keys test_launch test_arena test_model
     test_river_launch_configs \
     test_river1_base_driver \
     test_glm54_loop106_adapter \
+    test_zero_cuda_deployment_gate \
     test_wave10a_surgical \
     test_wave10d_rw01_06_11 \
     test_weightd_pacer \
@@ -483,7 +484,7 @@ PYTHON_TESTS := \
 	tests/test_dry_law.py \
 	tests/test_no_symlinks.py \
 	tests/test_name_lengths.py \
-	tests/test_ci_lanes.py tests/test_zero_cuda_deployment_gate.py \
+	tests/test_ci_lanes.py \
 	tests/test_no_weight_links.py \
 	tests/test_device_stage_tables.py \
 	tests/test_geometry_required_switches.py \
@@ -864,6 +865,12 @@ build/sparkpipe_river_launch: tools/sparkpipe_river_launch.c tools/sparkpipe_riv
 
 build/test_river_launch_configs: tests/test_river_launch_configs.c tools/sparkpipe_river_launch.h $(RUNTIME_LIBRARY) $(CORE_LIBRARY) | build
 	$(CC) $(CORE_INCLUDE_FLAGS) $(CFLAGS) tests/test_river_launch_configs.c $(RUNTIME_LIBRARY) $(CORE_LIBRARY) $(LDFLAGS) $(LDLIBS) -lm -o $@
+
+build/sparkpipe_zero_cuda_audit: tools/sparkpipe_zero_cuda_audit.c tools/sparkpipe_zero_cuda_audit.h $(RUNTIME_LIBRARY) $(CORE_LIBRARY) | build
+	$(CC) $(CORE_INCLUDE_FLAGS) $(CFLAGS) tools/sparkpipe_zero_cuda_audit.c $(RUNTIME_LIBRARY) $(CORE_LIBRARY) $(LDFLAGS) $(LDLIBS) -o $@
+
+build/test_zero_cuda_deployment_gate: tests/test_zero_cuda_deployment_gate.c tools/sparkpipe_zero_cuda_audit.h $(RUNTIME_LIBRARY) $(CORE_LIBRARY) | build
+	$(CC) $(CORE_INCLUDE_FLAGS) $(CFLAGS) tests/test_zero_cuda_deployment_gate.c $(RUNTIME_LIBRARY) $(CORE_LIBRARY) $(LDFLAGS) $(LDLIBS) -o $@
 
 build/test_river1_base_driver: tests/test_river1_base_driver.c model-families/river1/device/river1_device_stage.c model-families/river1/include/sparkpipe/spark_river1_device_stage.h | build
 	$(CC) $(CORE_INCLUDE_FLAGS) -Imodel-families/common/include -Imodel-families/river1/include $(CFLAGS) tests/test_river1_base_driver.c model-families/river1/device/river1_device_stage.c -lm -o $@

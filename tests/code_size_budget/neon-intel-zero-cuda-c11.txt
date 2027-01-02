@@ -1,0 +1,2 @@
++7600
+Port tools/devcycle/zero_cuda_deployment_audit.py and tests/test_zero_cuda_deployment_gate.py to pure zero-malloc C11 under project-wide zero-Python ban.
