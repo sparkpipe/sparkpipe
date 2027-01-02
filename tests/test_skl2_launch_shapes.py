@@ -25,9 +25,17 @@ def parse_consts(text, env):
 
 def load_skl2_threads():
     global_consts = {}
+    global_templates = {}
+    tpl_re = r"template\s+kernel\s*\[\s*([^,\]]+)\s*(?:,[^\]]*)?\]\s*(\w+)\s*<([^>]+)>"
     for path in sorted(glob.glob(os.path.join(ROOT, "skl2", "stdlib", "*.skl2"))):
         with open(path, encoding="utf-8") as handle:
-            parse_consts(handle.read(), global_consts)
+            stext = handle.read()
+        parse_consts(stext, global_consts)
+        for match in re.finditer(tpl_re, stext):
+            global_templates[match.group(2).strip()] = (
+                match.group(1).strip(),
+                [p.strip() for p in match.group(3).split(",")],
+            )
 
     kernels = {}
     for path in sorted(glob.glob(os.path.join(ROOT, "skl2", "kernels", "*.skl2"))):
@@ -35,7 +43,7 @@ def load_skl2_threads():
             text = handle.read()
         consts = dict(global_consts)
         parse_consts(text, consts)
-        templates = {}
+        templates = dict(global_templates)
         for match in re.finditer(r"template\s+kernel\s*\[\s*([^,\]]+)\s*(?:,[^\]]*)?\]\s*(\w+)\s*<([^>]+)>", text):
             templates[match.group(2).strip()] = (match.group(1).strip(), [p.strip() for p in match.group(3).split(",")])
         for match in re.finditer(r"(?<!template\s)kernel\s*\[\s*([^,\]]+)\s*(?:,[^\]]*)?\]\s*(\w+)\s*\(", text):

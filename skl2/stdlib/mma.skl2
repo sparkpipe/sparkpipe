@@ -95,15 +95,12 @@ macro moe_fp8_deq_pair(IS_MX, r_ln, sc, out0, out1) {
     reg u32 q = r_ln.z & 3;
     reg u32 slo = r_ln.z & 0x1C | q >> 1;
     reg u32 shi = slo | 2;
-    reg u32 px_ = 0;
-    reg u32 py_ = 0;
-    if ((q & 1) == 0) {
-        px_ = prmt_i(shfl_idx(r_ln.x, slo), shfl_idx(r_ln.x, shi), 0x5410);
-        py_ = prmt_i(shfl_idx(r_ln.y, slo), shfl_idx(r_ln.y, shi), 0x5410);
-    } else {
-        px_ = prmt_i(shfl_idx(r_ln.x, slo), shfl_idx(r_ln.x, shi), 0x7632);
-        py_ = prmt_i(shfl_idx(r_ln.y, slo), shfl_idx(r_ln.y, shi), 0x7632);
-    }
+    reg u32 xl_ = shfl_idx(r_ln.x, slo);
+    reg u32 xh_ = shfl_idx(r_ln.x, shi);
+    reg u32 yl_ = shfl_idx(r_ln.y, slo);
+    reg u32 yh_ = shfl_idx(r_ln.y, shi);
+    reg u32 px_ = (q & 1) == 0 ? prmt_i(xl_, xh_, 0x5410) : prmt_i(xl_, xh_, 0x7632);
+    reg u32 py_ = (q & 1) == 0 ? prmt_i(yl_, yh_, 0x5410) : prmt_i(yl_, yh_, 0x7632);
     reg u32x2 bx_ = cvt_e4m3x4_bf16x4(px_);
     reg u32x2 by_ = cvt_e4m3x4_bf16x4(py_);
     if constexpr (IS_MX == 1) {
