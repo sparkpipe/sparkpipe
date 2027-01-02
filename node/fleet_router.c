@@ -101,7 +101,7 @@ static int32_t fr_parse_pair_opt(const char *flag, const char *val, FrCliArgs *o
 static int32_t fr_parse_cli(int32_t argc, char **argv, FrCliArgs *out)
 {
     memset(out, 0, sizeof(*out));
-    out->host = "0.0.0.0";
+    out->host = "127.0.0.1";
     out->port = SPARK_FR_DEFAULT_PORT;
     for (int32_t i = 1; i < argc; ++i) {
         if (strcmp(argv[i], "--check-config") == 0) {

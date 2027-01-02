@@ -119,7 +119,8 @@ typedef struct SparkFleetConn {
     int32_t upstream_fd;
     int32_t model_index;
     int32_t slice_index;
-    uint32_t tried_mask;
+    uint64_t tried_mask;
+    size_t resp_base;
     uint32_t is_gt48k;
     uint32_t counted_req;
     uint32_t headers_forwarded;

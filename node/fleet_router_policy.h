@@ -223,11 +223,11 @@ static inline int32_t SparkFleetSelectReloadPool(
 }
 
 static inline int32_t fr_collect_cands(
-    SparkFleetRouter *rt, const char *mid, uint32_t prompt_toks, uint32_t skip_mask, int32_t *out)
+    SparkFleetRouter *rt, const char *mid, uint32_t prompt_toks, uint64_t skip_mask, int32_t *out)
 {
     int32_t n = 0;
     for (uint32_t i = 0u; i < rt->slice_count; ++i) {
-        if (i < 32u && ((skip_mask >> i) & 1u) != 0u)
+        if (i < 64u && ((skip_mask >> i) & 1ULL) != 0ULL)
             continue;
         if (fr_slice_open(rt, &rt->slices[i], mid, prompt_toks))
             out[n++] = (int32_t)i;
@@ -254,7 +254,7 @@ static inline int32_t fr_choose_cand(
 }
 
 static inline SparkStatus SparkFleetSelectSliceEx(
-    SparkFleetRouter *rt, const SparkFleetRouteReq *req, uint32_t skip_mask, SparkFleetRouteOut *out)
+    SparkFleetRouter *rt, const SparkFleetRouteReq *req, uint64_t skip_mask, SparkFleetRouteOut *out)
 {
     int32_t cands[SPARK_FR_MAX_SLICES];
     int32_t midx, cnt;
@@ -288,6 +288,10 @@ static inline SparkStatus SparkFleetSelectSliceEx(
     }
     out->reject_code = SPARK_FR_REJECT_NO_ACTIVE_SLICE;
     out->reload_pool_index = SparkFleetSelectReloadPool(rt, m, req->prompt_tokens, &out->reject_code);
+    if (out->reload_pool_index >= 0 && (uint32_t)out->reload_pool_index < rt->pool_count) {
+        rt->breaker_watts_est += SPARK_FR_POOL_ACTIVATE_WATTS;
+        rt->pools[out->reload_pool_index].active_load += 1u;
+    }
     return SPARK_STATUS_BUSY;
 }
 

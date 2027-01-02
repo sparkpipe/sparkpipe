@@ -259,7 +259,7 @@ static inline int32_t fr_connect_upstream_slice(SparkFleetRouter *rt, SparkFleet
     c->upstream_fd = fd;
     c->slice_index = sidx;
     if (sidx < 32)
-        c->tried_mask |= (1u << (uint32_t)sidx);
+        if (sidx >= 0 && sidx < 64) c->tried_mask |= (1ULL << (uint32_t)sidx);
     SparkFleetReserveSlice(rt, sidx, c->counted_req ? 0u : c->is_gt48k);
     if (c->counted_req && rt->total_requests > 0u)
         rt->total_requests -= 1u;
@@ -332,6 +332,7 @@ static inline void fr_dispatch_post(SparkFleetRouter *rt, SparkFleetConn *c)
     size_t blen = c->content_length;
     char mname[64];
     int32_t is_lease = strcmp(c->path, "/scheduler/lease") == 0 ? 1 : 0;
+    c->up_sent = 0u;
     mname[0] = '\0';
     c->prefix_hash = SparkFleetPrefixHash((const uint8_t *)body, (uint32_t)blen);
     c->prompt_tokens = (uint32_t)(blen / 4u);
@@ -406,6 +407,7 @@ static inline int32_t fr_promote_jumbo_slab(SparkFleetRouter *rt, SparkFleetConn
     if (SparkArenaAcquire(&rt->arena, SPARK_FR_JUMBO_SLAB_BYTES, &big) != 0)
         return 0;
     memcpy(big.pointer, c->slab.pointer, c->req_len);
+    ((char *)big.pointer)[c->req_len] = '\0';
     (void)SparkArenaRelease(&rt->arena, &c->slab);
     c->slab = big;
     return 1;
@@ -442,6 +444,7 @@ static inline void fr_step_read_req(SparkFleetRouter *rt, SparkFleetConn *c)
         return;
     }
     c->req_len += (size_t)n;
+    buf[c->req_len] = '\0';
     if (c->req_header_end == 0u) {
         int32_t hr = fr_parse_http_head(c);
         if (hr < 0) {
@@ -455,6 +458,8 @@ static inline void fr_step_read_req(SparkFleetRouter *rt, SparkFleetConn *c)
             fr_queue_local_json(c, 413u, "Payload Too Large", "{\"error\":{\"code\":\"payload_too_large\"}}");
             return;
         }
+        buf = (char *)c->slab.pointer;
+        buf[c->req_len] = '\0';
     }
     if (c->req_len >= c->req_header_end + c->content_length)
         fr_dispatch_request(rt, c);
@@ -507,6 +512,7 @@ static inline void fr_step_send_up(SparkFleetRouter *rt, SparkFleetConn *c)
     }
     c->up_sent += (size_t)n;
     if (c->up_sent >= total) {
+        c->resp_base = (total + 1u + 1024u <= c->slab.usable_bytes) ? (total + 1u) : 0u;
         c->resp_len = 0u;
         c->resp_sent = 0u;
         c->phase = SPARK_FR_CONN_RELAY_RESP;
@@ -515,7 +521,7 @@ static inline void fr_step_send_up(SparkFleetRouter *rt, SparkFleetConn *c)
 
 static inline void fr_relay_flush_client(SparkFleetRouter *rt, SparkFleetConn *c)
 {
-    const char *buf = (const char *)c->slab.pointer;
+    const char *buf = (const char *)c->slab.pointer + c->resp_base;
     ssize_t s = send(c->client_fd, buf + c->resp_sent, c->resp_len - c->resp_sent, MSG_NOSIGNAL);
     if (s > 0) {
         c->resp_sent += (size_t)s;
@@ -532,8 +538,9 @@ static inline void fr_relay_flush_client(SparkFleetRouter *rt, SparkFleetConn *c
 
 static inline void fr_relay_read_up(SparkFleetRouter *rt, SparkFleetConn *c)
 {
-    char *buf = (char *)c->slab.pointer;
-    ssize_t r = recv(c->upstream_fd, buf, c->slab.usable_bytes, 0);
+    char *buf = (char *)c->slab.pointer + c->resp_base;
+    size_t avail = c->slab.usable_bytes - c->resp_base;
+    ssize_t r = recv(c->upstream_fd, buf, avail, 0);
     if (r > 0) {
         c->resp_len = (size_t)r;
         c->resp_sent = 0u;
