@@ -397,6 +397,9 @@ TEST_NAMES := test_status test_score_dump_keys test_launch test_arena test_model
     test_river_launch_configs \
     test_river1_base_driver \
     test_glm54_loop106_adapter \
+    test_kv_binding_async_source \
+    test_kv_snapshot_law \
+    test_child_guard_inherited_signals \
     test_wave10a_surgical \
     test_wave10d_rw01_06_11 \
     test_weightd_pacer \
@@ -445,9 +448,6 @@ PYTHON_TESTS := \
 	tests/test_tb5_rdma_wave.py \
 	tests/test_stray_fixture_processes.py \
 	tests/test_fixture_reaping.py \
-	tests/test_child_guard_inherited_signals.py \
-	tests/test_kv_binding_async_source.py \
-	tests/test_kv_snapshot_law.py \
 	tests/test_metal_stage_run_inputs.py \
 	tests/test_weightd_supervised.py \
 	tests/test_weightd_supervision.py \
@@ -870,6 +870,15 @@ build/test_river1_base_driver: tests/test_river1_base_driver.c model-families/ri
 
 build/test_glm54_loop106_adapter: tests/test_glm54_loop106_adapter.c $(RUNTIME_LIBRARY) $(CORE_LIBRARY) | build
 	$(CC) $(CORE_INCLUDE_FLAGS) $(CFLAGS) tests/test_glm54_loop106_adapter.c $(RUNTIME_LIBRARY) $(CORE_LIBRARY) $(LDFLAGS) $(LDLIBS) -o $@
+
+build/test_kv_binding_async_source: tests/test_kv_binding_async_source.c | build
+	$(CC) $(CFLAGS) tests/test_kv_binding_async_source.c -o $@
+
+build/test_kv_snapshot_law: tests/test_kv_snapshot_law.c | build
+	$(CC) $(CFLAGS) tests/test_kv_snapshot_law.c -o $@
+
+build/test_child_guard_inherited_signals: tests/test_child_guard_inherited_signals.c | build
+	$(CC) $(CFLAGS) tests/test_child_guard_inherited_signals.c -o $@
 
 build/sparkpipe_cli: tools/sparkpipe_cli.c tools/sparkpipe_cli_http.h src/spark_sha256.c include/sparkpipe/spark_sha256.h | build
 	$(CC) $(CFLAGS) -Iinclude tools/sparkpipe_cli.c src/spark_sha256.c -pthread -o $@
