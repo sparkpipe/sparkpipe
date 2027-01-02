@@ -57,11 +57,22 @@ typedef struct R1State
 	SparkTensor streams, post, comb, mixed, normed, partial;
 	SparkTensor q_buf, k_buf, v_buf, g_buf, attn_out, records;
 	SparkTensor latent_x, shared_gate, shared_act, shared_out;
-	SparkTensor router_logits, engram_in, engram_kv;
+	SparkTensor router_logits, engram_kv;
 	SparkDeviceLatentAttentionScratch mla_scratch;
 	SparkDeviceExpertsScratch experts;
 	R1Layer layers[R1_LAYERS];
 } R1State;
+
+static uint32_t R1TpValid(uint32_t tp)
+{
+	if ( tp == 0u || (R1_HEADS % tp) != 0u )
+		return 0u;
+	if ( (R1_EXPERTS % tp) != 0u )
+		return 0u;
+	if ( tp <= R1_KV_HEADS )
+		return (R1_KV_HEADS % tp) == 0u ? 1u : 0u;
+	return (tp % R1_KV_HEADS) == 0u ? 1u : 0u;
+}
 
 static uint32_t R1IsGlobal(uint32_t layer)
 {
@@ -111,6 +122,8 @@ static SparkStatus R1Configure(void *raw, const SparkStageRunnerModelOpen *req)
 	R1State *s = (R1State *)raw;
 	SparkDeviceStage *st = &s->base.stage;
 	(void)req;
+	if ( R1TpValid(s->tp_degree) == 0u )
+		return SparkDeviceStageRefuse(st, SPARK_STATUS_INVALID_ARGUMENT, "river1: invalid tp_degree");
 	const SparkDeviceStageConfigValue cfg[] = {
 		{ "hidden", R1_HIDDEN }, { "layers", R1_LAYERS }, { "vocab", R1_VOCAB },
 		{ "heads", R1_HEADS }, { "kv_heads", R1_KV_HEADS }, { "head_dim", R1_HEAD_DIM },
@@ -121,6 +134,8 @@ static SparkStatus R1Configure(void *raw, const SparkStageRunnerModelOpen *req)
 		{ "no_distill_centaur", SPARK_RIVER1_NO_DISTILL_CENTAUR }
 	};
 	SparkStatus status = SparkDeviceStageExpectConfig(st, cfg, R1_N(cfg));
+	if ( status != SPARK_STATUS_OK )
+		return status;
 	uint32_t variant = SPARK_RIVER1_PACK_COMPACT_2TB;
 	if ( SparkNamedPackConfigU32(&st->pack, "pack_variant", &variant) == SPARK_STATUS_OK )
 	{
@@ -128,7 +143,7 @@ static SparkStatus R1Configure(void *raw, const SparkStageRunnerModelOpen *req)
 			return SparkDeviceStageRefuse(st, SPARK_STATUS_INVALID_ARGUMENT, "river1: invalid pack_variant");
 		s->pack_variant = variant;
 	}
-	return status;
+	return SPARK_STATUS_OK;
 }
 
 static uint32_t R1Pools(const void *raw, SparkDeviceStageRecurrentPlan *pools)
@@ -167,7 +182,6 @@ static uint32_t R1Scratch(void *raw, SparkDeviceStageSlice *slices)
 		{ rows * (uint64_t)R1_SHARED_INTER * 2u, &s->shared_act },
 		{ rows * R1_MOE_LATENT * 2u, &s->shared_out },
 		{ rows * R1_EXPERTS * 4u, &s->router_logits },
-		{ rows * (uint64_t)R1_ENGRAM_DIM * 2u, &s->engram_in },
 		{ rows * (R1_STREAMS + 1u) * R1_HIDDEN * 2u, &s->engram_kv }
 	};
 	const SdsLatentScratchReq lr = {
@@ -254,7 +268,7 @@ static SparkStatus R1BindAttnEngram(R1State *s, const SparkStageRunnerDeviceWeig
 	if ( l->is_engram != 0u )
 	{
 		SPARK_TRY(status, SparkDeviceStageLayerWeight(
-			st, w, i, "engram_kv", (R1_STREAMS + 1u) * R1_HIDDEN, R1_ENGRAM_DIM, &l->engram_kv));
+			st, w, i, "engram_kv", (R1_STREAMS + 1u) * R1_HIDDEN, R1_HIDDEN, &l->engram_kv));
 		SPARK_TRY(status, SparkDeviceStageLayerTensor(
 			st, w, i, "engram_q", "bf16", (uint64_t)R1_STREAMS * R1_HIDDEN * 2u, &l->engram_q));
 		SPARK_TRY(status, SparkDeviceStageLayerTensor(
@@ -416,8 +430,10 @@ static SparkStatus R1HcEnter(
 
 static SparkStatus R1HcExit(R1State *s, const SparkDeviceFrame *f, const SparkHcParams *hcp, SparkStatus status)
 {
+	if ( status != SPARK_STATUS_OK )
+		return status;
 	SparkDeviceStage *st = &s->base.stage;
-	SPARK_TRY(status, SparkDeviceStageAllReduce(st, f->queue, s->partial, f->t.rows));
+	status = SparkDeviceStageAllReduce(st, f->queue, s->partial, f->t.rows);
 	SPARK_TRY(status, SparkOpsHcPostCombF32(st->ops, f->queue, s->streams, s->post, s->comb, s->partial, hcp));
 	return status;
 }
@@ -434,9 +450,7 @@ static SparkStatus R1LayerStep(R1State *s, const SparkDeviceFrame *f, const Spar
 			.rows = f->t.rows, .streams = R1_STREAMS, .width = R1_HIDDEN,
 			.epsilon = R1_EPSILON, .floor = 1.0e-6f
 		};
-		status = SparkDeviceLinearWeight(
-			st, f->queue, s->engram_in, R1_ENGRAM_DIM, &l->engram_kv,
-			s->engram_kv, ew, f->t.rows, R1_ENGRAM_DIM, ew);
+		status = R1_LIN(st, f->queue, f->t.hidden, R1_HIDDEN, &l->engram_kv, s->engram_kv, ew, f->t.rows, R1_HIDDEN, ew);
 		SPARK_TRY(status, SparkOpsStreamKeyGate(st->ops, f->queue, s->streams, s->engram_kv, l->engram_q, l->engram_k, &gp));
 	}
 	SPARK_TRY(status, R1HcEnter(s, f, hcp, &l->hyper[0], l->norm[0]));
@@ -445,7 +459,8 @@ static SparkStatus R1LayerStep(R1State *s, const SparkDeviceFrame *f, const Spar
 	SPARK_TRY(status, R1HcEnter(s, f, hcp, &l->hyper[1], l->norm[1]));
 	SPARK_TRY(status, R1LatentMoe(s, f, l, i));
 	status = R1HcExit(s, f, hcp, status);
-	SparkDeviceStageLayerDone(st, i);
+	if ( status == SPARK_STATUS_OK )
+		SparkDeviceStageLayerDone(st, i);
 	return status;
 }
 
@@ -461,6 +476,8 @@ static SparkStatus R1Step(void *model, const SparkStageRunnerStep *step, SparkDe
 	const SparkHcParams hch = R1HcParams(&f, R1_STREAMS);
 	const SparkNormParams np = { .rows = f.t.rows, .dimension = R1_HIDDEN, .epsilon = R1_EPSILON };
 	status = SparkDeviceStageHyperExpand(st, f.queue, f.t.hidden, s->streams, f.t.rows, R1_STREAMS, R1_HIDDEN);
+	if ( status != SPARK_STATUS_OK )
+		return status;
 	for ( uint32_t i = 0u; i < R1_LAYERS && status == SPARK_STATUS_OK; i++ )
 		status = R1LayerStep(s, &f, &hcp, i);
 	SPARK_TRY(status, SparkOpsHcMix(
@@ -514,7 +531,9 @@ SDS_DEFINE_TP1_ALIAS(SparkRiverDeviceStageModel, SparkRiverDeviceStageModelAt)
 uint32_t SparkRiverPackPlan(
 	uint32_t variant, uint32_t tp, uint32_t no_distill, SparkRiver1PackPlan *out)
 {
-	if ( !out || no_distill != SPARK_RIVER1_NO_DISTILL_CENTAUR || variant > 1u || !SparkRiverDeviceStageModelAt(tp) )
+	if ( !out || no_distill != SPARK_RIVER1_NO_DISTILL_CENTAUR || variant > 1u )
+		return 0u;
+	if ( !R1TpValid(tp) || !SparkRiverDeviceStageModelAt(tp) )
 		return 0u;
 	const uint64_t total = variant ? R1_FULL_5TB_BYTES : R1_COMPACT_2TB_BYTES;
 	*out = (SparkRiver1PackPlan){

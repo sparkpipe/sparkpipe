@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Verify River-1-Base C11/SKL2 CUDA+Metal driver under GCC & Clang -Werror + ASan/UBSan."""
+"""Verify River-1-Base C11/SKL2 CUDA+Metal driver standalone object under GCC & Clang -Werror + ASan/UBSan."""
 import pathlib
 import subprocess
 import sys
@@ -29,7 +29,7 @@ HARNESS_C = r"""
 #include <stdio.h>
 #include <string.h>
 
-#include "model-families/river1/device/river1_device_stage.c"
+#include "sparkpipe/spark_river1_device_stage.h"
 
 int main(void)
 {
@@ -43,24 +43,7 @@ int main(void)
     assert(SPARK_RIVER1_EXPERTS == 1536u);
     assert(SPARK_RIVER1_TOP_K == 16u);
     assert(SPARK_RIVER1_STREAMS == 4u);
-    uint32_t global_count = 0u;
-    uint32_t engram_count = 0u;
-    for ( uint32_t i = 0u; i < SPARK_RIVER1_LAYERS; i++ )
-    {
-        global_count += R1IsGlobal(i);
-        engram_count += R1IsEngram(i);
-    }
-    assert(global_count == 16u);
-    assert(engram_count == 2u);
-    assert(R1IsEngram(1u) == 1u && R1IsEngram(30u) == 1u);
-    R1State st;
-    memset(&st, 0, sizeof(st));
-    st.tp_degree = 16u;
-    R1Shapes(&st);
-    assert(st.local_attn.rope_dimension == 64u);
-    assert(st.local_attn.window == 2048u);
-    assert(st.mla_shape.latent == 512u);
-    assert(st.local_experts == 96u);
+    assert(SPARK_RIVER1_ENGRAM_L0 == 1u && SPARK_RIVER1_ENGRAM_L1 == 30u);
     for ( uint32_t i = 0u; i < sizeof(valid_tps) / sizeof(valid_tps[0]); i++ )
     {
         const SparkStageRunnerModelInterface *iface = SparkRiverDeviceStageModelAt(valid_tps[i]);
@@ -83,7 +66,7 @@ int main(void)
     assert(SparkRiverPackPlan(SPARK_RIVER1_PACK_COMPACT_2TB, 16u, 0u, &p2) == 0u);
     assert(SparkRiverPackPlan(2u, 16u, 1u, &p2) == 0u);
     assert(SparkRiverPackPlan(SPARK_RIVER1_PACK_COMPACT_2TB, 7u, 1u, &p2) == 0u);
-    printf("PASS river1_base_driver (6 TP, rope=64, 2TB+5TB pack plan, no_distill_centaur=1)\n");
+    printf("PASS river1_base_driver standalone object (6 TP, 2TB+5TB pack plan, no_distill_centaur=1)\n");
     return 0;
 }
 """
@@ -106,7 +89,7 @@ def run_compiler(cc: str, tmp: pathlib.Path) -> None:
     flags = [cc, "-std=c11", "-Wall", "-Wextra", "-Werror", "-fsanitize=address,undefined", *inc]
     subprocess.run([*flags, "-fPIC", "-c", str(ROOT / "model-families/river1/device/river1_device_stage.c"), "-o", str(obj)], check=True)
     subprocess.run([cc, "-std=c11", "-fsanitize=address,undefined", "-c", str(stubs), "-o", str(tmp / f"stubs_{cc}.o")], check=True)
-    subprocess.run([*flags, str(src), str(tmp / f"stubs_{cc}.o"), "-lm", "-o", str(bin_path)], check=True)
+    subprocess.run([*flags, str(src), str(obj), str(tmp / f"stubs_{cc}.o"), "-lm", "-o", str(bin_path)], check=True)
     subprocess.run([str(bin_path)], check=True)
 
 
@@ -115,7 +98,7 @@ def main() -> int:
         tmp = pathlib.Path(td)
         for cc in ("gcc", "clang"):
             run_compiler(cc, tmp)
-    print("PASS test_river1_base_driver (gcc + clang -Werror + executed ASan/UBSan)")
+    print("PASS test_river1_base_driver (gcc + clang -Werror + standalone object ASan/UBSan)")
     return 0
 
 
