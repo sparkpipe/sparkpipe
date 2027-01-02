@@ -1,0 +1,2 @@
++7328
+F8C12 lossless BF16 weight/KV-page codec (C11 encoder/decoder, SKL2 kernels, Metal GEMV/gather, device_ops; supersedes #2998).

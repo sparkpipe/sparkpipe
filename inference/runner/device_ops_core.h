@@ -85,7 +85,8 @@ static const char *const ops_kernel_names[SPARK_OPS_KERNEL_COUNT] = {
 	"spark_gemm_rows64", "spark_attention_decode_gqa4_d256", "spark_attention_decode_gqa6_d256",
 	"spark_attention_decode_gqa4_d128", "spark_attention_decode_gqa4_d512", "spark_attention_decode_gqa4_d576v512",
 	"spark_attention_decode_gather_gqa4_d576v512", "spark_ssm_scan", "spark_ssm_norm_gate", "spark_pos_head_scale",
-	"spark_layernorm_bf16", "spark_rmsnorm_affine", "spark_kv_compress_window", "spark_hadamard_128"
+	"spark_layernorm_bf16", "spark_rmsnorm_affine", "spark_kv_compress_window", "spark_hadamard_128",
+	"spark_decode_f8c12_dense", "spark_decode_f8c12_escapes", "spark_gather_f8c12_rows", "spark_gemv_f8c12_r1"
 };
 
 typedef struct OpsSlot

@@ -7,6 +7,7 @@ SPARKPIPE_CORE_SOURCES := \
     src/spark_io.c \
     src/spark_quant_arm.c \
     src/spark_ck128.c \
+    src/spark_f8c12_codec.c \
     src/spark_admission.c \
     src/spark_speculation_lookup_draft.c \
     src/spark_speculation_frame.c \

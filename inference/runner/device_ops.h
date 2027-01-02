@@ -86,6 +86,8 @@ typedef enum SparkOpsKernel
 	SPARK_OPS_ATTENTION_DECODE_GQA4_LATENT, SPARK_OPS_ATTENTION_DECODE_GATHER_GQA4_LATENT,
 	SPARK_OPS_SSM_SCAN, SPARK_OPS_SSM_NORM_GATE, SPARK_OPS_POS_HEAD_SCALE, SPARK_OPS_LAYERNORM_BF16,
 	SPARK_OPS_RMSNORM_AFFINE, SPARK_OPS_KV_COMPRESS_WINDOW, SPARK_OPS_HADAMARD_128,
+	SPARK_OPS_DECODE_F8C12_DENSE, SPARK_OPS_DECODE_F8C12_ESCAPES,
+	SPARK_OPS_GATHER_F8C12_ROWS, SPARK_OPS_GEMV_F8C12_R1,
 	SPARK_OPS_KERNEL_COUNT
 } SparkOpsKernel;
 
@@ -174,6 +176,14 @@ SparkStatus SparkIndexerDispatch(SparkDeviceOps *o, SparkDeviceQueue *q, uint32_
 #define SparkOpsKvCompressWindow(o, q, kv, sc, ap, st, sq, ps, rm, pl, pv) \
 	SparkIndexerDispatch(o, q, 3u, &(const SparkOpsCall){.p = pv, .seq = sq, .opt = {rm}, .t = {kv, sc, ap, st, ps, pl}})
 SparkStatus SparkOpsHadamard128(SparkDeviceOps *ops, SparkDeviceQueue *queue, SparkTensor data, uint64_t rows);
+#define SparkOpsDecodeF8c12(o, q, enc, out, pv) \
+	SPARK_OC(o, q, 57u, .p = pv, .t = {enc, out})
+#define SparkOpsLinearF8c12(o, q, x, enc, deq, y, fp, gp) \
+	SPARK_OC(o, q, 58u, .p = fp, .opt = {(const SparkTensor *)(gp)}, .t = {x, enc, deq, y})
+#define SparkOpsGatherF8c12Rows(o, q, enc, idx, out, pv) \
+	SPARK_OC(o, q, 59u, .p = pv, .t = {enc, idx, out})
+#define SparkOpsGemvF8c12(o, q, enc, x, out, pv) \
+	SPARK_OC(o, q, 60u, .p = pv, .t = {enc, x, out})
 
 uint64_t SparkOpsExtraGatherBytes(uint32_t rows, uint32_t heads, uint32_t positions, uint32_t window,
 	uint32_t gather_keys);

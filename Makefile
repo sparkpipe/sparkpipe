@@ -409,6 +409,7 @@ TEST_NAMES := test_status test_score_dump_keys test_launch test_arena test_model
     test_kv_geometry \
     test_mma_fragment_mapping \
     test_weight_codec \
+    test_f8c12_codec \
     test_stage_kv_layout_digest \
     test_stage_kv_binding \
     test_stage_serving_publish_reset \
@@ -892,7 +893,7 @@ $(SKL2_ALLREDUCE_EMBEDDED): $(SKL2_COMPILER_DEPS) skl2/stdlib/allreduce.skl2 skl
 $(SKL2_HEAD_EMBEDDED): $(SKL2_COMPILER_DEPS) skl2/stdlib/concepts.skl2 skl2/kernels/head.skl2 skl2/kernels/head_screen.skl2 skl2/kernels/stage_mem.skl2 | build
 	$(SKL2C_BIN) --arch $(CUDA_ARCH) --primitive std.head@latest --prefix HeadSkl2 --emit-header $@ --emit-deps $@.d $(filter skl2/%.skl2,$^)
 
-$(SKL2_LINEAR_EMBEDDED): $(SKL2_COMPILER_DEPS) skl2/stdlib/concepts.skl2 skl2/kernels/linear.skl2 skl2/kernels/skinny_swiglu.skl2 skl2/kernels/mma_gemm.skl2 skl2/kernels/moe_mma.skl2 skl2/kernels/moe_route.skl2 skl2/kernels/norm_rope.skl2 skl2/kernels/stage_mem.skl2 | build
+$(SKL2_LINEAR_EMBEDDED): $(SKL2_COMPILER_DEPS) skl2/stdlib/concepts.skl2 skl2/kernels/linear.skl2 skl2/kernels/f8c12.skl2 skl2/kernels/skinny_swiglu.skl2 skl2/kernels/mma_gemm.skl2 skl2/kernels/moe_mma.skl2 skl2/kernels/moe_route.skl2 skl2/kernels/norm_rope.skl2 skl2/kernels/stage_mem.skl2 | build
 	$(SKL2C_BIN) --arch $(CUDA_ARCH) --primitive std.linear@latest --prefix LinearSkl2 --emit-header $@ --emit-deps $@.d $(filter skl2/%.skl2,$^)
 
 $(SKL2_ROUTE_EMBEDDED): $(SKL2_COMPILER_DEPS) skl2/stdlib/concepts.skl2 skl2/kernels/indexer.skl2 skl2/kernels/moe_route.skl2 skl2/kernels/route_quant.skl2 | build
@@ -1441,10 +1442,10 @@ test-metal-kernels: build/test_metal_kernels
 
 $(DEVICE_RUNTIME_DIR)/NormSkl2.skl2bin: build/skl2c skl2/stdlib/concepts.skl2 skl2/kernels/head.skl2 skl2/kernels/hyperconn.skl2 skl2/kernels/norm_rope.skl2 | $(DEVICE_RUNTIME_DIR)
 	build/skl2c --arch metal4.0 --primitive std.norm_rope@latest --emit-bundle $@ $(filter skl2/%.skl2,$^)
-$(DEVICE_RUNTIME_DIR)/LinearSkl2.skl2bin: build/skl2c skl2/stdlib/concepts.skl2 skl2/kernels/linear.skl2 skl2/kernels/mma_gemm.skl2 skl2/kernels/moe_mma.skl2 skl2/kernels/moe_route.skl2 skl2/kernels/norm_rope.skl2 skl2/kernels/stage_mem.skl2 | $(DEVICE_RUNTIME_DIR)
+$(DEVICE_RUNTIME_DIR)/LinearSkl2.skl2bin: build/skl2c skl2/stdlib/concepts.skl2 skl2/kernels/linear.skl2 skl2/kernels/f8c12.skl2 skl2/kernels/mma_gemm.skl2 skl2/kernels/moe_mma.skl2 skl2/kernels/moe_route.skl2 skl2/kernels/norm_rope.skl2 skl2/kernels/stage_mem.skl2 | $(DEVICE_RUNTIME_DIR)
 	build/skl2c --arch metal4.0 --primitive std.linear@latest --emit-bundle $@ $(filter skl2/%.skl2,$^)
-build/test_metal_kernels: tests/test_metal_kernels.c $(DEVICE_OPS_SOURCES) $(DEVICE_OPS_HEADERS) $(DEVICE_METAL_LIBRARY) $(METAL_KERNEL_LIBRARY) $(METAL_SKL2_BUNDLES) | build
-	@if [ -f "$(DEVICE_METAL_LIBRARY)" ] && [ -f "$(METAL_KERNEL_LIBRARY)" ]; then $(CC) $(CORE_INCLUDE_FLAGS) $(CFLAGS) -DSPARK_KERNEL_LIBRARY='"$(METAL_KERNEL_LIBRARY)"' tests/test_metal_kernels.c $(DEVICE_OPS_SOURCES) -L$(DEVICE_RUNTIME_DIR) -lsparkpipe_device_metal $(DEVICE_RPATH_FLAGS) $(LDLIBS) -lm -o $@; else echo "SKIP test_metal_kernels (no Metal device or kernel library)"; fi
+build/test_metal_kernels: tests/test_metal_kernels.c src/spark_f8c12_codec.c $(DEVICE_OPS_SOURCES) $(DEVICE_OPS_HEADERS) $(DEVICE_METAL_LIBRARY) $(METAL_KERNEL_LIBRARY) $(METAL_SKL2_BUNDLES) | build
+	@if [ -f "$(DEVICE_METAL_LIBRARY)" ] && [ -f "$(METAL_KERNEL_LIBRARY)" ]; then $(CC) $(CORE_INCLUDE_FLAGS) $(CFLAGS) -DSPARK_KERNEL_LIBRARY='"$(METAL_KERNEL_LIBRARY)"' tests/test_metal_kernels.c src/spark_f8c12_codec.c $(DEVICE_OPS_SOURCES) -L$(DEVICE_RUNTIME_DIR) -lsparkpipe_device_metal $(DEVICE_RPATH_FLAGS) $(LDLIBS) -lm -o $@; else echo "SKIP test_metal_kernels (no Metal device or kernel library)"; fi
 
 DEVICE_RUNNER_SOURCES := inference/runner/device_stage_runner.c inference/runner/device_stage_model.c inference/runner/device_layers.c inference/runner/device_collective.c inference/runner/device_collective_tcp.c inference/runner/device_collective_tb5.c $(DEVICE_OPS_SOURCES) runtime/named_pack.c runtime/json.c runtime/filesystem.c src/spark_sha256.c
 DEVICE_RUNNER_INCLUDE_FLAGS := -Imodel-families/common/include
@@ -2461,6 +2462,9 @@ build/test_orchestrator: tests/test_orchestrator.c $(TEST_SUPPORT_OBJECT) $(TEST
 
 build/test_weight_codec: tests/test_weight_codec.c include/sparkpipe/spark_weight_codec.h | build
 	$(CC) $(CORE_INCLUDE_FLAGS) $(CFLAGS) $< $(LDFLAGS) $(LDLIBS) -o $@
+
+build/test_f8c12_codec: tests/test_f8c12_codec.c src/spark_f8c12_codec.c include/sparkpipe/spark_f8c12_codec.h | build
+	$(CC) $(CORE_INCLUDE_FLAGS) $(CFLAGS) tests/test_f8c12_codec.c src/spark_f8c12_codec.c $(LDFLAGS) $(LDLIBS) -o $@
 
 TEST_EXCLUDE ?=
 

@@ -484,6 +484,188 @@ template [[host_name("spark_dequant_fp8")]] kernel void spark_dequant_fp8<false>
 template [[host_name("spark_dequant_mxfp8")]] kernel void spark_dequant_fp8<true>(constant SparkGemvParams &p [[buffer(0)]],
 	device const uchar *w [[buffer(1)]], device const uchar *scale [[buffer(2)]], device ushort *out [[buffer(3)]], uint2 index [[thread_position_in_grid]]);
 
+union SparkBf16BitsMetal
+{
+	ushort raw;
+	struct
+	{
+		ushort low : 8;
+		ushort pair : 7;
+		ushort sign : 1;
+	} fields;
+};
+
+union SparkF8c12NibblePairMetal
+{
+	uchar raw;
+	struct
+	{
+		uchar lo_delta : 3;
+		uchar lo_sign : 1;
+		uchar hi_delta : 3;
+		uchar hi_sign : 1;
+	} fields;
+};
+
+union SparkF8c12LeU16Metal
+{
+	ushort value;
+	uchar bytes[2];
+};
+
+union SparkF8c12LeU32Metal
+{
+	uint value;
+	uchar bytes[4];
+};
+
+static inline ushort SparkF8c12ReadU16Metal(device const uchar *src)
+{
+	SparkF8c12LeU16Metal u;
+	u.bytes[0] = src[0];
+	u.bytes[1] = src[1];
+	return u.value;
+}
+
+static inline uint SparkF8c12ReadU32Metal(device const uchar *src)
+{
+	SparkF8c12LeU32Metal u;
+	u.bytes[0] = src[0];
+	u.bytes[1] = src[1];
+	u.bytes[2] = src[2];
+	u.bytes[3] = src[3];
+	return u.value;
+}
+
+static inline ushort SparkF8c12UnpackElemMetal(device const uchar *low_src, device const uchar *nibble_src, uint col, uint high_base)
+{
+	SparkF8c12NibblePairMetal pair_byte;
+	SparkBf16BitsMetal out_bits;
+	pair_byte.raw = nibble_src[col / 2u];
+	out_bits.raw = 0u;
+	out_bits.fields.low = low_src[col];
+	if ( (col % 2u) == 0u )
+	{
+		out_bits.fields.pair = ushort(high_base + pair_byte.fields.lo_delta);
+		out_bits.fields.sign = pair_byte.fields.lo_sign;
+	}
+	else
+	{
+		out_bits.fields.pair = ushort(high_base + pair_byte.fields.hi_delta);
+		out_bits.fields.sign = pair_byte.fields.hi_sign;
+	}
+	return out_bits.raw;
+}
+
+kernel void spark_decode_f8c12_dense(constant SparkF8c12Params &p [[buffer(0)]], device const uchar *encoded [[buffer(1)]],
+	device ushort *out [[buffer(2)]], uint index [[thread_position_in_grid]])
+{
+	if ( index >= p.element_count )
+		return;
+	const ulong count = (ulong)p.element_count;
+	device const uchar *low_src = encoded + 32ul;
+	device const uchar *nibble_src = low_src + count;
+	out[index] = SparkF8c12UnpackElemMetal(low_src, nibble_src, index, p.high_base);
+}
+
+kernel void spark_decode_f8c12_escapes(constant SparkF8c12Params &p [[buffer(0)]], device const uchar *encoded [[buffer(1)]],
+	device ushort *out [[buffer(2)]], uint index [[thread_position_in_grid]])
+{
+	if ( index >= p.escape_count )
+		return;
+	const ulong count = (ulong)p.element_count;
+	const ulong nibble_bytes = (count + 1ul) / 2ul;
+	device const uchar *esc_idx_src = encoded + 32ul + count + nibble_bytes + (ulong)index * 4ul;
+	device const uchar *esc_val_src = encoded + 32ul + count + nibble_bytes + (ulong)p.escape_count * 4ul + (ulong)index * 2ul;
+	const uint dst = SparkF8c12ReadU32Metal(esc_idx_src);
+	if ( dst >= p.element_count )
+		return;
+	out[dst] = SparkF8c12ReadU16Metal(esc_val_src);
+}
+
+kernel void spark_gather_f8c12_rows(constant SparkF8c12StripedParams &p [[buffer(0)]], device const uchar *encoded [[buffer(1)]],
+	device const uint *row_indices [[buffer(2)]], device ushort *out [[buffer(3)]], uint out_row [[threadgroup_position_in_grid]],
+	uint tid [[thread_index_in_threadgroup]], uint threads [[threads_per_threadgroup]])
+{
+	if ( out_row >= p.out_rows )
+		return;
+	const uint src_row = row_indices[out_row];
+	if ( src_row >= p.row_count )
+		return;
+	device const uchar *desc_base = encoded + 32ul;
+	device const uchar *rdesc = desc_base + (ulong)src_row * 16ul;
+	const uint hb = SparkF8c12ReadU32Metal(rdesc + 0ul);
+	const uint esc_off = SparkF8c12ReadU32Metal(rdesc + 4ul);
+	const uint esc_cnt = SparkF8c12ReadU32Metal(rdesc + 8ul);
+	if ( hb > 120u )
+		return;
+	device const uchar *low_base = desc_base + (ulong)p.row_count * 16ul;
+	device const uchar *nib_base = low_base + (ulong)p.row_count * (ulong)p.row_elements;
+	device const uchar *esc_idx_base = nib_base + (ulong)p.row_count * (ulong)p.row_nibble_bytes;
+	device const uchar *esc_val_base = esc_idx_base + (ulong)p.total_escapes * 4ul;
+	device const uchar *row_low = low_base + (ulong)src_row * (ulong)p.row_elements;
+	device const uchar *row_nib = nib_base + (ulong)src_row * (ulong)p.row_nibble_bytes;
+	device ushort *dst_row = out + (ulong)out_row * (ulong)p.row_elements;
+	for ( uint c = tid; c < p.row_elements; c += threads )
+		dst_row[c] = SparkF8c12UnpackElemMetal(row_low, row_nib, c, hb);
+	threadgroup_barrier(mem_flags::mem_device);
+	if ( esc_off <= p.total_escapes && esc_cnt <= p.total_escapes - esc_off )
+	{
+		for ( uint e = tid; e < esc_cnt; e += threads )
+		{
+			const uint col = SparkF8c12ReadU32Metal(esc_idx_base + (ulong)(esc_off + e) * 4ul);
+			if ( col < p.row_elements )
+				dst_row[col] = SparkF8c12ReadU16Metal(esc_val_base + (ulong)(esc_off + e) * 2ul);
+		}
+	}
+}
+
+kernel void spark_gemv_f8c12_r1(constant SparkF8c12StripedParams &p [[buffer(0)]], device const uchar *encoded [[buffer(1)]],
+	device const ushort *x [[buffer(2)]], device ushort *out [[buffer(3)]], uint group [[threadgroup_position_in_grid]],
+	uint lane [[thread_index_in_simdgroup]], uint simd [[simdgroup_index_in_threadgroup]])
+{
+	const uint row = group * SPARK_GEMV_OUTPUTS + simd;
+	if ( row >= p.row_count )
+		return;
+	device const uchar *desc_base = encoded + 32ul;
+	device const uchar *rdesc = desc_base + (ulong)row * 16ul;
+	const uint hb = SparkF8c12ReadU32Metal(rdesc + 0ul);
+	const uint esc_off = SparkF8c12ReadU32Metal(rdesc + 4ul);
+	const uint esc_cnt = SparkF8c12ReadU32Metal(rdesc + 8ul);
+	if ( hb > 120u )
+		return;
+	device const uchar *low_base = desc_base + (ulong)p.row_count * 16ul;
+	device const uchar *nib_base = low_base + (ulong)p.row_count * (ulong)p.row_elements;
+	device const uchar *esc_idx_base = nib_base + (ulong)p.row_count * (ulong)p.row_nibble_bytes;
+	device const uchar *esc_val_base = esc_idx_base + (ulong)p.total_escapes * 4ul;
+	device const uchar *row_low = low_base + (ulong)row * (ulong)p.row_elements;
+	device const uchar *row_nib = nib_base + (ulong)row * (ulong)p.row_nibble_bytes;
+	float acc = 0.0f;
+	for ( uint c = lane; c < p.row_elements; c += 32u )
+	{
+		const ushort wbits = SparkF8c12UnpackElemMetal(row_low, row_nib, c, hb);
+		acc = fma(float(as_type<bfloat>(wbits)), float(as_type<bfloat>(x[c])), acc);
+	}
+	if ( esc_cnt != 0u && esc_off <= p.total_escapes && esc_cnt <= p.total_escapes - esc_off )
+	{
+		for ( uint e = lane; e < esc_cnt; e += 32u )
+		{
+			const uint col = SparkF8c12ReadU32Metal(esc_idx_base + (ulong)(esc_off + e) * 4ul);
+			if ( col < p.row_elements )
+			{
+				const ushort base_bits = SparkF8c12UnpackElemMetal(row_low, row_nib, col, hb);
+				const float base_w = float(as_type<bfloat>(base_bits));
+				const ushort exact_bits = SparkF8c12ReadU16Metal(esc_val_base + (ulong)(esc_off + e) * 2ul);
+				const float exact_w = float(as_type<bfloat>(exact_bits));
+				acc = fma(exact_w - base_w, float(as_type<bfloat>(x[col])), acc);
+			}
+		}
+	}
+	acc = simd_sum(acc);
+	if ( lane == 0u )
+		out[row] = SparkMathFloatToBf16(acc);
+}
+
 kernel void spark_gemv_mxfp4_routed(constant SparkGemvParams &p [[buffer(0)]], device const ushort *x [[buffer(1)]], device const uchar *w [[buffer(2)]],
 	device const uchar *scale [[buffer(3)]], device ushort *out [[buffer(4)]], device const uint *experts [[buffer(5)]],
 	uint2 group [[threadgroup_position_in_grid]], uint lane [[thread_index_in_simdgroup]], uint simd [[simdgroup_index_in_threadgroup]])
