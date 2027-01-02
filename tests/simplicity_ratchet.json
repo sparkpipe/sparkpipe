@@ -18,15 +18,6 @@
       "assign_in_cond": 0,
       "goto_count": 0
     },
-    "skl2/kernels/norm_rope.skl2": {
-      "max_nesting": 4,
-      "max_cognitive": 21,
-      "max_params": 23,
-      "max_bool_ops": 2,
-      "max_ternary_depth": 2,
-      "assign_in_cond": 0,
-      "goto_count": 0
-    },
     "skl2/stdlib/math.skl2": {
       "max_nesting": 5,
       "max_cognitive": 30,

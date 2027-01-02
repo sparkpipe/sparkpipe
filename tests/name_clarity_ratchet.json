@@ -12,13 +12,6 @@
       "max_func_name_words": 8,
       "sibling_collisions": 0
     },
-    "skl2/kernels/norm_rope.skl2": {
-      "long_func_names": 0,
-      "max_func_name_chars": 34,
-      "wordy_func_names": 18,
-      "max_func_name_words": 8,
-      "sibling_collisions": 1
-    },
     "skl2/stdlib/math.skl2": {
       "long_func_names": 0,
       "max_func_name_chars": 29,
