@@ -287,12 +287,13 @@ static sk_cstr msl_call_scaled_mma(MslCtx *mc, sk_cmslcall_p cl, sk_cstrp out_vt
     sk_cstr a0 = msl_emit_expr(mc, EA0(cl), &t0), a1 = msl_emit_expr(mc, EA1(cl), &t1),
         a3 = msl_emit_expr(mc, (cl->args[3]), &t3), a4 = msl_emit_expr(mc, cl->args[4], &t4);
     *out_vt = "f32x4";
+    sk_cstr tg = (mc->div_depth == 0 && mc->div_sticky == 0) ? "_mma_tg" : "nullptr";
     if (skl2_streq(name_, "omma_mxf4"))
-        return SKL2_ASPF(mc, "skl2_omma_mxf4(_lane, %s, %s, %s, uint(%s), uint(%s), %uu, %uu)",
-            a0, a1, cc_s, a3, a4, ba, bb);
+        return SKL2_ASPF(mc, "skl2_omma_mxf4(_lane, %s, %s, %s, uint(%s), uint(%s), %uu, %uu, %s)",
+            a0, a1, cc_s, a3, a4, ba, bb, tg);
     sk_cstr e2 = skl2_streq(name_, "qmma_mxf8_e2m1") ? "true" : "false";
-    return SKL2_ASPF(mc, "skl2_qmma_mxf8(_lane, %s, %s, %s, uint(%s), uint(%s), %uu, %uu, %s)",
-        a0, a1, cc_s, a3, a4, ba, bb, e2);
+    return SKL2_ASPF(mc, "skl2_qmma_mxf8(_lane, %s, %s, %s, uint(%s), uint(%s), %uu, %uu, %s, %s)",
+        a0, a1, cc_s, a3, a4, ba, bb, e2, tg);
 }
 
 static sk_cstr msl_call_ldsm_mma(MslCtx *mc, sk_cmslcall_p cl, sk_cstrp out_vt) {
@@ -322,9 +323,16 @@ static sk_cstr msl_call_ldsm_mma(MslCtx *mc, sk_cmslcall_p cl, sk_cstrp out_vt) 
             msl_emit_expr(mc, EA2(cl), &t2), msl_emit_expr(mc, (cl->args[3]), &t3),
             msl_emit_expr(mc, cl->args[4], &t4));
     }
-    if (skl2_pipe_has("|hmma16816_bf16|hmma1688_tf32|", name_)) {
+    if (skl2_streq(name_, "hmma16816_bf16")) {
         *out_vt = "f32x4";
-        return SKL2_ASPF(mc, "skl2_%s(_lane, %s, %s, %s)", name_,
+        sk_cstr tg = (mc->div_depth == 0 && mc->div_sticky == 0) ? "_mma_tg" : "nullptr";
+        return SKL2_ASPF(mc, "skl2_hmma16816_bf16(_lane, %s, %s, %s, %s)",
+            msl_emit_expr(mc, EA0(cl), &t0), msl_emit_expr(mc, EA1(cl), &t1),
+            msl_emit_expr(mc, EA2(cl), &t2), tg);
+    }
+    if (skl2_streq(name_, "hmma1688_tf32")) {
+        *out_vt = "f32x4";
+        return SKL2_ASPF(mc, "skl2_hmma1688_tf32(_lane, %s, %s, %s)",
             msl_emit_expr(mc, EA0(cl), &t0), msl_emit_expr(mc, EA1(cl), &t1),
             msl_emit_expr(mc, EA2(cl), &t2));
     }
