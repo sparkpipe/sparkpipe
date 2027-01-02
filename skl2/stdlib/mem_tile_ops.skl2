@@ -81,7 +81,7 @@ macro moe_col_fma(CH, CFG, sc_p, part, acc) {
         unroll (z = 0..CH) {
             clear_fvec(part[z]);
         }
-        unroll (step = 0..4) {
+        for (u32 step = 0; step < 4; step += 1) {
             moe_col_step(CH, step, mc * CH << 24 | CFG, ab_ln, part);
         }
         moe_col_fma(CH, mc * CH << 24 | CFG, sc_p, part, acc);
