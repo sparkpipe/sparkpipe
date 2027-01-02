@@ -114,3 +114,24 @@ macro moe_col_fma(CH, CFG, sc_p, part, acc) {
         moe_mxfp8_acc(CFG & 0xFFFF, mx_o, scale, acc);
     }
 }
+@export macro stage_tail_sync(STG, dr) {
+    if constexpr (STG <= 2) {
+        depbar_le(0);
+    } else if constexpr (STG == 3) {
+        if (dr == 0) {
+            depbar_le(1);
+        } else {
+            depbar_le(0);
+        }
+    } else {
+        if (dr == 0) {
+            depbar_le(STG - 2);
+        } else if (dr == 1) {
+            depbar_le(STG - 3);
+        } else {
+            depbar_le(0);
+        }
+    }
+    dr += 1;
+    barrier();
+}

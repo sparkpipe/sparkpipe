@@ -98,27 +98,6 @@ macro moemma_nvfp_pref(CFG, ab_ptrs, ka, kt_lim, sp) {
         qmma_adv_stage(CFG >> 4, (CFG & 15) * 4096 + 8192, sp);
     }
 }
-macro moemma_nvfp_tail_sync(STG, dr_) {
-    if constexpr (STG <= 2) {
-        depbar_le(0);
-    } else if constexpr (STG == 3) {
-        if (dr_ == 0) {
-            depbar_le(1);
-        } else {
-            depbar_le(0);
-        }
-    } else {
-        if (dr_ == 0) {
-            depbar_le(STG - 2);
-        } else if (dr_ == 1) {
-            depbar_le(STG - 3);
-        } else {
-            depbar_le(0);
-        }
-    }
-    dr_ += 1;
-    barrier();
-}
 @export macro moemma_nvfp_kloop(CFG, ab_ptrs, ka, acc0, acc1) {
     ureg u32 sp_ = shfl_idx(ka[2 * (CFG & 15) + 2], 0);
     ureg u32 sc_ = sp_;
@@ -142,11 +121,11 @@ macro moemma_nvfp_tail_sync(STG, dr_) {
             moemma_nvfp_load_sc(CFG & 15, ab_ptrs, pack_u32x4(s0_, s1_, kt_, 0), sc_w_);
         } else {
             moemma_nvfp_load_sc(CFG & 15, ab_ptrs, pack_u32x4(s0_, s1_, kt_, 0), sc_w_);
-            moemma_nvfp_tail_sync(CFG >> 4, dr_);
+            stage_tail_sync(CFG >> 4, dr_);
         }
         ia_[CFG & 15] = sc_;
         moemma_nvfp_consume_kt(CFG & 15, ia_, sc_w_, acc0, acc1);
-        if (kt_ + 1 < kt_lim_) {
+        if (dr_ + 1 < (CFG >> 4)) {
             qmma_adv_stage(CFG >> 4, sb_, sc_);
         }
     }
