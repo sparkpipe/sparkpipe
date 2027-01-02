@@ -99,6 +99,10 @@ instantiate fc_dec_tpl<1> as std_linear_f8c12_decode_escapes_256;
     reg u32 hb = ldg32_persist(ptr_add(rdesc, 0, 4));
     reg u32 esc_off = ldg32_persist(ptr_add(rdesc, 1, 4));
     reg u32 esc_cnt = ldg32_persist(ptr_add(rdesc, 2, 4));
+    if (hb > 120) {
+        preexit();
+        return;
+    }
     ureg u64 low_base = ptr_add(desc_base, row_count, F8C12_DESC_BYTES);
     ureg u64 nib_base = ptr_add(low_base, row_count * row_elements, 1);
     ureg u64 esc_idx_base = ptr_add(nib_base, row_count * row_nibble_bytes, 1);
@@ -114,13 +118,15 @@ instantiate fc_dec_tpl<1> as std_linear_f8c12_decode_escapes_256;
             stg16(ptr_add(dst_row, c, 2), bf);
         }
         barrier();
-        for (reg u32 e = tid; e < esc_cnt; e += F8C12_BLK256) {
-            reg u32 col = 0;
-            reg u32 val = 0;
-            rd_word(esc_idx_base, (esc_off + e) << 2, col);
-            if (col < row_elements) {
-                rd_half(esc_val_base, (esc_off + e) << 1, val);
-                stg16(ptr_add(dst_row, col, 2), val);
+        if (esc_off <= total_escapes && esc_cnt <= total_escapes - esc_off) {
+            for (reg u32 e = tid; e < esc_cnt; e += F8C12_BLK256) {
+                reg u32 col = 0;
+                reg u32 val = 0;
+                rd_word(esc_idx_base, (esc_off + e) << 2, col);
+                if (col < row_elements) {
+                    rd_half(esc_val_base, (esc_off + e) << 1, val);
+                    stg16(ptr_add(dst_row, col, 2), val);
+                }
             }
         }
     } else {
@@ -133,16 +139,17 @@ instantiate fc_dec_tpl<1> as std_linear_f8c12_decode_escapes_256;
             reg f32 xf = bf16_lo(ldg16_persist(ptr_add(act_bf16, c, 2)));
             acc = fma(wf, xf, acc);
         }
-        if (esc_cnt != 0) {
-            reg f32 base_w = bf16_lo(hb << 8);
+        if (esc_cnt != 0 && esc_off <= total_escapes && esc_cnt <= total_escapes - esc_off) {
             for (reg u32 e = lane; e < esc_cnt; e += 32) {
                 reg u32 col = 0;
                 reg u32 val = 0;
                 rd_word(esc_idx_base, (esc_off + e) << 2, col);
                 if (col < row_elements) {
+                    reg u32 base_bf = 0;
+                    unpack_bf(row_low, row_nib, col, hb, base_bf);
                     rd_half(esc_val_base, (esc_off + e) << 1, val);
                     reg f32 xf = bf16_lo(ldg16_persist(ptr_add(act_bf16, col, 2)));
-                    acc = fma(bf16_lo(val) - base_w, xf, acc);
+                    acc = fma(bf16_lo(val) - bf16_lo(base_bf), xf, acc);
                 }
             }
         }

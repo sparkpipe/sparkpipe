@@ -249,6 +249,9 @@ static uint32_t OpsStripedOk(const SparkF8c12StripedParams *p, uint32_t need_out
 		return 0u;
 	if (need_out && !p->out_rows)
 		return 0u;
+	const uint64_t elems = (uint64_t)p->row_count * (uint64_t)p->row_elements;
+	if ((uint64_t)p->total_escapes > elems)
+		return 0u;
 	return p->row_nibble_bytes == (uint32_t)(((uint64_t)p->row_elements + 1ULL) / 2ULL);
 }
 

@@ -597,6 +597,8 @@ kernel void spark_gather_f8c12_rows(constant SparkF8c12StripedParams &p [[buffer
 	const uint hb = SparkF8c12ReadU32Metal(rdesc + 0ul);
 	const uint esc_off = SparkF8c12ReadU32Metal(rdesc + 4ul);
 	const uint esc_cnt = SparkF8c12ReadU32Metal(rdesc + 8ul);
+	if ( hb > 120u )
+		return;
 	device const uchar *low_base = desc_base + (ulong)p.row_count * 16ul;
 	device const uchar *nib_base = low_base + (ulong)p.row_count * (ulong)p.row_elements;
 	device const uchar *esc_idx_base = nib_base + (ulong)p.row_count * (ulong)p.row_nibble_bytes;
@@ -607,11 +609,14 @@ kernel void spark_gather_f8c12_rows(constant SparkF8c12StripedParams &p [[buffer
 	for ( uint c = tid; c < p.row_elements; c += threads )
 		dst_row[c] = SparkF8c12UnpackElemMetal(row_low, row_nib, c, hb);
 	threadgroup_barrier(mem_flags::mem_device);
-	for ( uint e = tid; e < esc_cnt; e += threads )
+	if ( esc_off <= p.total_escapes && esc_cnt <= p.total_escapes - esc_off )
 	{
-		const uint col = SparkF8c12ReadU32Metal(esc_idx_base + (ulong)(esc_off + e) * 4ul);
-		if ( col < p.row_elements )
-			dst_row[col] = SparkF8c12ReadU16Metal(esc_val_base + (ulong)(esc_off + e) * 2ul);
+		for ( uint e = tid; e < esc_cnt; e += threads )
+		{
+			const uint col = SparkF8c12ReadU32Metal(esc_idx_base + (ulong)(esc_off + e) * 4ul);
+			if ( col < p.row_elements )
+				dst_row[col] = SparkF8c12ReadU16Metal(esc_val_base + (ulong)(esc_off + e) * 2ul);
+		}
 	}
 }
 
@@ -627,6 +632,8 @@ kernel void spark_gemv_f8c12_r1(constant SparkF8c12StripedParams &p [[buffer(0)]
 	const uint hb = SparkF8c12ReadU32Metal(rdesc + 0ul);
 	const uint esc_off = SparkF8c12ReadU32Metal(rdesc + 4ul);
 	const uint esc_cnt = SparkF8c12ReadU32Metal(rdesc + 8ul);
+	if ( hb > 120u )
+		return;
 	device const uchar *low_base = desc_base + (ulong)p.row_count * 16ul;
 	device const uchar *nib_base = low_base + (ulong)p.row_count * (ulong)p.row_elements;
 	device const uchar *esc_idx_base = nib_base + (ulong)p.row_count * (ulong)p.row_nibble_bytes;
@@ -639,17 +646,15 @@ kernel void spark_gemv_f8c12_r1(constant SparkF8c12StripedParams &p [[buffer(0)]
 		const ushort wbits = SparkF8c12UnpackElemMetal(row_low, row_nib, c, hb);
 		acc = fma(float(as_type<bfloat>(wbits)), float(as_type<bfloat>(x[c])), acc);
 	}
-	if ( esc_cnt != 0u )
+	if ( esc_cnt != 0u && esc_off <= p.total_escapes && esc_cnt <= p.total_escapes - esc_off )
 	{
-		SparkBf16BitsMetal base_bits;
-		base_bits.raw = 0u;
-		base_bits.fields.pair = ushort(hb);
-		const float base_w = float(as_type<bfloat>(base_bits.raw));
 		for ( uint e = lane; e < esc_cnt; e += 32u )
 		{
 			const uint col = SparkF8c12ReadU32Metal(esc_idx_base + (ulong)(esc_off + e) * 4ul);
 			if ( col < p.row_elements )
 			{
+				const ushort base_bits = SparkF8c12UnpackElemMetal(row_low, row_nib, col, hb);
+				const float base_w = float(as_type<bfloat>(base_bits));
 				const ushort exact_bits = SparkF8c12ReadU16Metal(esc_val_base + (ulong)(esc_off + e) * 2ul);
 				const float exact_w = float(as_type<bfloat>(exact_bits));
 				acc = fma(exact_w - base_w, float(as_type<bfloat>(x[col])), acc);
