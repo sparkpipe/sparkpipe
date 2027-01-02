@@ -34,6 +34,7 @@
 #include "sparkpipe/spark_nemotron_h_device_stage.h"
 #include "sparkpipe/spark_qwen38_device_stage.h"
 #include "sparkpipe/spark_raon1_device_stage.h"
+#include "sparkpipe/spark_river1_device_stage.h"
 #include "sparkpipe/spark_speculation_frame.h"
 #include "sparkpipe/spark_speculation_lookup_draft.h"
 #include "sparkpipe/spark_speculation_tree_frame.h"
@@ -179,7 +180,7 @@ typedef const SparkStageRunnerModelInterface *(*RunModelAt)(uint32_t tp_degree);
 	SparkErnie55FlashDeviceStageModelAt, SparkRaon1MiniDeviceStageModelAt, SparkRaon1NanoDeviceStageModelAt,
 	SparkNemotron35SuperVlDeviceStageModelAt, SparkNemotron3NanoOmniDeviceStageModelAt,
 	SparkInkling2SmallDeviceStageModelAt, SparkInkling2MiniDeviceStageModelAt,
-	SparkLongcatFlashOmniDeviceStageModelAt };
+	SparkLongcatFlashOmniDeviceStageModelAt, SparkRiverDeviceStageModelAt };
 
 typedef struct RunOutputVocabulary
 {

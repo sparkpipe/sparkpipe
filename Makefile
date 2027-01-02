@@ -1585,7 +1585,7 @@ $(DSV4_PRO_DEVICE_OBJECT): model-families/dsv41_flash/device/dsv4_pro_device_sta
 	@mkdir -p $(dir $@)
 	$(CC) $(CORE_INCLUDE_FLAGS) $(DSV41_DEVICE_INCLUDE_FLAGS) $(DEVICE_RUNNER_INCLUDE_FLAGS) $(CFLAGS) -fPIC -c $< -o $@
 
-NEW_METAL_FAMILIES := beam mistral4 ergo muse_spark minimax_m3 step5 ernie55 raon1 nemotron_h inkling2 longcat
+NEW_METAL_FAMILIES := beam mistral4 ergo muse_spark minimax_m3 step5 ernie55 raon1 nemotron_h inkling2 longcat river1
 NEW_METAL_DEVICE_INCLUDE_FLAGS := $(foreach fam,$(NEW_METAL_FAMILIES),-Imodel-families/$(fam)/include)
 NEW_METAL_DEVICE_OBJECTS := $(foreach fam,$(NEW_METAL_FAMILIES),build/metal/$(fam)_device_stage.o)
 
