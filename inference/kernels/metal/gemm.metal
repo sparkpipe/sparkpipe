@@ -68,8 +68,11 @@ kernel void spark_gemm_fp8_blocks(constant SparkGemvParams &p [[buffer(0)]], dev
 	uint buf = 0u;
 	for ( int k0 = 0; k0 < K; k0 += int(SPARK_FP8_SCALE_K), buf ^= 1u )
 	{
-		const int n = n0 + int(tid);
-		tile_scale[buf][tid] = n < N ? SparkFp8Block<false>(p, scale, ulong(n), uint(k0)) : 0.0f;
+		if ( tid < uint(SPARK_GEMM_FP8_BN) )
+		{
+			const int n = n0 + int(tid);
+			tile_scale[buf][tid] = n < N ? SparkFp8Block<false>(p, scale, ulong(n), uint(k0)) : 0.0f;
+		}
 		auto tile_left = left.slice(k0, m0);
 		auto tile_right = right.slice(k0, n0);
 		operation.run(tile_left, tile_right, partial);
@@ -92,7 +95,7 @@ kernel void spark_gemm_fp8_blocks(constant SparkGemvParams &p [[buffer(0)]], dev
 
 kernel void spark_gemm_mxfp8_blocks(constant SparkGemvParams &p [[buffer(0)]], device bfloat *x [[buffer(1)]], device const ushort *w [[buffer(2)]],
 	device const uchar *scale [[buffer(3)]], device ushort *out [[buffer(4)]], uint2 group [[threadgroup_position_in_grid]],
-	uint tid [[thread_index_in_threadgroup]])
+	uint tid [[thread_index_in_threadgroup]], uint2 group_size [[threads_per_threadgroup]])
 {
 	constexpr uint per_row = SPARK_GEMM_MXFP8_BK / 8u;
 	threadgroup uint4 tile[2][SPARK_GEMM_BN * per_row];
@@ -112,25 +115,24 @@ kernel void spark_gemm_mxfp8_blocks(constant SparkGemvParams &p [[buffer(0)]], d
 	for ( uint16_t i = 0; i < total.get_capacity(); ++i )
 		if ( total.is_valid_element(i) )
 			total[i] = 0.0f;
-	const uint col = tid & 7u, row_base = tid >> 3u;
+	const uint threads = group_size.x;
 	uint buf = 0u;
 	for ( int k0 = 0; k0 < K; k0 += SPARK_GEMM_MXFP8_BK, buf ^= 1u )
 	{
-		const uint k = uint(k0) + col * 8u;
-		#pragma clang loop unroll(full)
-		for ( uint r = 0u; r < uint(SPARK_GEMM_BN); r += 16u )
+		for ( uint idx = tid; idx < uint(SPARK_GEMM_BN) * per_row; idx += threads )
 		{
-			const uint rn = r + row_base;
+			const uint rn = idx / per_row, col = idx % per_row;
+			const uint k = uint(k0) + col * 8u;
 			const int n = n0 + int(rn);
 			if ( n < N && int(k) < K )
 			{
 				const float sc = SparkMathUe8m0ToFloat(scale[(ulong)n * p.scale_stride + k / SPARK_MXFP8_GROUP]);
 				float4 lo, hi;
 				SparkUnpack8(*(device const uint4 *)(w + (ulong)n * uint(K) + k), lo, hi);
-				tile[buf][rn * per_row + col] = SparkPack8(lo * sc, hi * sc);
+				tile[buf][idx] = SparkPack8(lo * sc, hi * sc);
 			}
 			else
-				tile[buf][rn * per_row + col] = uint4(0u);
+				tile[buf][idx] = uint4(0u);
 		}
 		threadgroup_barrier(mem_flags::mem_threadgroup);
 		auto tile_left = left.slice(k0, m0);
