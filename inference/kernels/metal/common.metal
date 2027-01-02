@@ -80,3 +80,34 @@ static inline float SparkFp8Block(constant SparkGemvParams &p, device const ucha
 	return(MX ? SparkMathUe8m0ToFloat(scale[row * p.scale_stride + k / SPARK_MXFP8_GROUP]) :
 		((device const float *)scale)[row * p.scale_stride + k / SPARK_FP8_SCALE_K]);
 }
+
+static constant ushort kSparkE4m3SubBf16[8] = {
+	0x0000u, 0x3b00u, 0x3b80u, 0x3bc0u, 0x3c00u, 0x3c20u, 0x3c40u, 0x3c60u
+};
+
+static inline uint SparkE4m3Bf16(uint b)
+{
+	const uint m = b & 0x7fu;
+	if ( m == 0x7fu )
+		return 0x7fffu;
+	const uint s = (b & 0x80u) << 8u;
+	return s | (m < 8u ? uint(kSparkE4m3SubBf16[m]) : ((m + 0x3c0u) << 4u));
+}
+
+static inline uint2 SparkFp8Bf16Word(uint word)
+{
+	return uint2(SparkE4m3Bf16(word & 0xffu) | (SparkE4m3Bf16((word >> 8u) & 0xffu) << 16u),
+			SparkE4m3Bf16((word >> 16u) & 0xffu) | (SparkE4m3Bf16(word >> 24u) << 16u));
+}
+
+static inline float SparkE4m3Float(uint b)
+{
+	const uint bits = (b & 0x7fu) == 0x7fu ? (((b & 0x80u) << 24u) | 0x7fc00000u) : (SparkE4m3Bf16(b) << 16u);
+	return as_type<float>(bits);
+}
+
+static inline float4 SparkFp8Word(uint word)
+{
+	return float4(SparkE4m3Float(word & 0xffu), SparkE4m3Float((word >> 8u) & 0xffu),
+			SparkE4m3Float((word >> 16u) & 0xffu), SparkE4m3Float(word >> 24u));
+}
