@@ -424,6 +424,7 @@ TEST_NAMES += test_stage_kv_shared_prefix
 TEST_NAMES += test_device_contract test_device_instance test_device_shared_memory
 endif
 TEST_NAMES += test_device_serving_runner test_device_collective_tb5 test_waveb_collectives
+TEST_NAMES += test_metal_stage_run_inputs
 TEST_NAMES += test_skl2_bundle test_skl2_train_bridge test_device_nvrm test_nvrm_cubin test_nvrm_qmd test_nvrm_submit test_nvrm_open_order test_nvrm_register test_nvrm_gpu_front test_nvrm_wait test_nvrm_fault
 
 TEST_BINARIES := $(addprefix build/,$(TEST_NAMES))
@@ -448,7 +449,6 @@ PYTHON_TESTS := \
 	tests/test_child_guard_inherited_signals.py \
 	tests/test_kv_binding_async_source.py \
 	tests/test_kv_snapshot_law.py \
-	tests/test_metal_stage_run_inputs.py \
 	tests/test_weightd_supervised.py \
 	tests/test_weightd_supervision.py \
 	tests/test_fleet_agent_doctor.py \
@@ -2562,3 +2562,6 @@ build/test_wave10d_rw01_06_11: tests/test_wave10d_rw01_06_11.c runtime/model_bat
 
 build/test_spark_io_rt12: tests/test_spark_io_rt12.c $(CORE_LIBRARY) build/sparkpipe_pack | build
 	$(CC) $(CORE_INCLUDE_FLAGS) $(CFLAGS) tests/test_spark_io_rt12.c $(CORE_LIBRARY) $(LDFLAGS) $(LDLIBS) -lpthread -lm -o $@
+
+build/test_metal_stage_run_inputs: tests/test_metal_stage_run_inputs.c tools/metal_stage_run.c tools/token_prompts.c src/spark_speculation_lookup_draft.c src/spark_speculation_frame.c src/spark_speculation_tree_frame.c src/spark_status.c src/spark_io.c runtime/filesystem.c runtime/json.c build/sparkpipe_pack | build
+	$(CC) -std=c11 -D_POSIX_C_SOURCE=200809L -D_GNU_SOURCE -O1 -g -Wall -Wextra -Werror -I. -Iinclude -Isrc $(patsubst %,-I%,$(wildcard model-families/*/include)) tests/test_metal_stage_run_inputs.c tools/token_prompts.c src/spark_speculation_lookup_draft.c src/spark_speculation_frame.c src/spark_speculation_tree_frame.c src/spark_status.c src/spark_io.c runtime/filesystem.c runtime/json.c -lm -o $@
