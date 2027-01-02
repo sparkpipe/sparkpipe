@@ -256,6 +256,8 @@ static SparkStatus OpsRoutedLaunch(SparkDeviceOps *o, SparkDeviceQueue *q, uint3
 	SparkGemvParams lp = *p;
 	if (raw_c == 1u)
 		lp.scale_stride = p->input_dimension / sg[kd];
+	if (OpsSkl2AgxMoe(o, q, kd, c) == SPARK_STATUS_OK)
+		return SPARK_STATUS_OK;
 	const SparkTensor *ts[5] = {&t[0], &t[1], raw_c == 1u ? &t[4] : 0, &t[2], &t[3]};
 	if (sk[kd] < SPARK_OPS_SKL2_COUNT && OpsSkl2Linear(o, q, sk[kd], &lp, ts) == SPARK_STATUS_OK)
 		return SPARK_STATUS_OK;

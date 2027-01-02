@@ -1662,3 +1662,50 @@ kernel void spark_hadamard_128(constant SparkScaleParams &p [[buffer(0)]], devic
 	}
 	data[at] = SparkMathFloatToBf16(buf[tid] * p.scale);
 }
+kernel void spark_moe_group_meta(constant SparkRouteParams &p [[buffer(0)]], device const uint *experts [[buffer(1)]],
+	device uint *meta [[buffer(2)]], device ushort *out [[buffer(3)]], uint tid [[thread_index_in_threadgroup]])
+{
+	threadgroup atomic_uint counts[SPARK_ROUTE_MAX_EXPERTS], cursors[SPARK_ROUTE_MAX_EXPERTS];
+	threadgroup uint offsets[SPARK_ROUTE_MAX_EXPERTS], g_off[SPARK_ROUTE_MAX_EXPERTS], total_g;
+	const uint E = p.experts, R = p.rows, max_g = p.width;
+	for ( uint e = tid; e < E; e += 256u ) atomic_store_explicit(&counts[e], 0u, memory_order_relaxed);
+	threadgroup_barrier(mem_flags::mem_threadgroup);
+	for ( uint r = tid; r < R; r += 256u )
+	{
+		const uint e = experts[r];
+		if ( e < E ) atomic_fetch_add_explicit(&counts[e], 1u, memory_order_relaxed);
+		else for ( uint c = 0u; c < p.top_k; c++ ) out[(ulong)r * p.logit_stride + c] = 0u;
+	}
+	threadgroup_barrier(mem_flags::mem_threadgroup);
+	if ( tid == 0u )
+	{
+		uint tok = 0u, grp = 0u;
+		for ( uint e = 0u; e < E; e++ )
+		{
+			const uint c = atomic_load_explicit(&counts[e], memory_order_relaxed);
+			offsets[e] = tok; g_off[e] = grp;
+			atomic_store_explicit(&cursors[e], tok, memory_order_relaxed);
+			tok += c; grp += (c + 3u) >> 2;
+		}
+		total_g = grp;
+	}
+	threadgroup_barrier(mem_flags::mem_threadgroup);
+	for ( uint r = tid; r < R; r += 256u )
+	{
+		const uint e = experts[r];
+		if ( e < E ) meta[max_g * 3u + atomic_fetch_add_explicit(&cursors[e], 1u, memory_order_relaxed)] = r;
+	}
+	for ( uint e = tid; e < E; e += 256u )
+	{
+		const uint c = atomic_load_explicit(&counts[e], memory_order_relaxed), b = offsets[e], g0 = g_off[e];
+		for ( uint j = 0u; j < ((c + 3u) >> 2); j++ )
+		{
+			const uint g = (g0 + j) * 3u;
+			meta[g] = e; meta[g + 1u] = b + j * 4u; meta[g + 2u] = min(4u, c - j * 4u);
+		}
+	}
+	for ( uint g = total_g + tid; g < max_g; g += 256u )
+	{
+		meta[g * 3u] = 0u; meta[g * 3u + 1u] = 0u; meta[g * 3u + 2u] = 0u;
+	}
+}
