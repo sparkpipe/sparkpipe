@@ -224,6 +224,7 @@ def validate_model_precision_contracts() -> None:
         "FP8_E4M3",
         "NVFP4_E2M1",
         "MXFP4_E2M1",
+        "F8C12",
     ):
         require(
             codec,

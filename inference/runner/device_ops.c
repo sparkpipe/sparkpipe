@@ -235,11 +235,85 @@ static SparkStatus OpsChanDelta(SparkDeviceOps *o, SparkDeviceQueue *q, const Sp
 	return st != SPARK_STATUS_OK ? st : OpsDeltaRule(o, q, sq, &lp, io);
 }
 
+static uint64_t OpsStripedBytes(const SparkF8c12StripedParams *p)
+{
+	const uint64_t elems = (uint64_t)p->row_count * (uint64_t)p->row_elements;
+	const uint64_t descs = (uint64_t)p->row_count * 16ULL;
+	const uint64_t nibs = (uint64_t)p->row_count * (uint64_t)p->row_nibble_bytes;
+	return 32ULL + descs + elems + nibs + (uint64_t)p->total_escapes * 6ULL;
+}
+
+static uint32_t OpsStripedOk(const SparkF8c12StripedParams *p, uint32_t need_out)
+{
+	if (!p || !p->row_count || !p->row_elements)
+		return 0u;
+	if (need_out && !p->out_rows)
+		return 0u;
+	return p->row_nibble_bytes == (uint32_t)(((uint64_t)p->row_elements + 1ULL) / 2ULL);
+}
+
+static SparkStatus OpsDecodeCodec(SparkDeviceOps *o, SparkDeviceQueue *q, const SparkOpsCall *c)
+{
+	const SparkF8c12Params *p = c->p;
+	if (!p || p->high_base > 120u || p->escape_count > p->element_count)
+		return OpsRefuse("decode_f8c12", "invalid f8c12 parameters");
+	const uint64_t cnt = p->element_count, esc = p->escape_count;
+	const uint64_t enc_b = 32ULL + cnt + ((cnt + 1ULL) / 2ULL) + esc * 6ULL;
+	if (!cnt) {
+		const OpsSlot s[1] = {{c->t[0], enc_b, 0u}};
+		return OpsCheckSlots("decode_f8c12", s, 1u);
+	}
+	const OpsSlot s[2] = {{c->t[0], enc_b, OPS_R}, {c->t[1], cnt * 2ULL, OPS_W}};
+	const OpsGrid dg = {SPARK_OPS_DECODE_F8C12_DENSE, (uint32_t)((cnt + 255ULL) / 256ULL), 1u, 1u, 256u, sizeof(*p), p};
+	const SparkStatus st = OpsExec(o, q, &dg, s, 2u);
+	if (st != SPARK_STATUS_OK || !esc)
+		return st;
+	const OpsGrid eg = {SPARK_OPS_DECODE_F8C12_ESCAPES, (uint32_t)((esc + 255ULL) / 256ULL), 1u, 1u, 256u, sizeof(*p), p};
+	return OpsExec(o, q, &eg, s, 2u);
+}
+
+static SparkStatus OpsLinearCodec(SparkDeviceOps *o, SparkDeviceQueue *q, const SparkOpsCall *c)
+{
+	const SparkF8c12Params *fp = c->p;
+	const SparkGemvParams *gp = (const SparkGemvParams *)c->opt[0];
+	if (!fp || !gp)
+		return OpsRefuse("linear_f8c12", "missing f8c12 or gemv parameters");
+	if ((uint64_t)fp->element_count != (uint64_t)gp->output_dimension * (uint64_t)gp->input_dimension)
+		return OpsRefuse("linear_f8c12", "f8c12 element_count mismatch");
+	const SparkStatus st = SparkOpsDecodeF8c12(o, q, c->t[1], c->t[2], fp);
+	return st != SPARK_STATUS_OK ? st : SparkOpsLinear(o, q, c->t[0], c->t[2], c->t[3], gp);
+}
+
+static SparkStatus OpsGatherCodec(SparkDeviceOps *o, SparkDeviceQueue *q, const SparkOpsCall *c)
+{
+	const SparkF8c12StripedParams *p = c->p;
+	if (!OpsStripedOk(p, 1u))
+		return OpsRefuse("gather_f8c12_rows", "invalid f8c12 striped parameters");
+	const OpsSlot s[3] = {{c->t[0], OpsStripedBytes(p), OPS_R},
+		{c->t[1], (uint64_t)p->out_rows * 4ULL, OPS_R},
+		{c->t[2], (uint64_t)p->out_rows * (uint64_t)p->row_elements * 2ULL, OPS_W}};
+	const OpsGrid g = {SPARK_OPS_GATHER_F8C12_ROWS, p->out_rows, 1u, 1u, 256u, sizeof(*p), p};
+	return OpsExec(o, q, &g, s, 3u);
+}
+
+static SparkStatus OpsGemvCodec(SparkDeviceOps *o, SparkDeviceQueue *q, const SparkOpsCall *c)
+{
+	const SparkF8c12StripedParams *p = c->p;
+	if (!OpsStripedOk(p, 0u))
+		return OpsRefuse("gemv_f8c12", "invalid f8c12 striped parameters");
+	const OpsSlot s[3] = {{c->t[0], OpsStripedBytes(p), OPS_R},
+		{c->t[1], (uint64_t)p->row_elements * 2ULL, OPS_R},
+		{c->t[2], (uint64_t)p->row_count * 2ULL, OPS_W}};
+	const OpsGrid g = {SPARK_OPS_GEMV_F8C12_R1,
+		(p->row_count + SPARK_GEMV_OUTPUTS - 1u) / SPARK_GEMV_OUTPUTS, 1u, 1u, 128u, sizeof(*p), p};
+	return OpsExec(o, q, &g, s, 3u);
+}
+
 typedef SparkStatus (*OpsHandler)(SparkDeviceOps *, SparkDeviceQueue *, const SparkOpsCall *);
 
 SparkStatus SparkOpsDispatch(SparkDeviceOps *o, SparkDeviceQueue *q, uint32_t id, const SparkOpsCall *c)
 {
-	static const OpsHandler table[57] = {
+	static const OpsHandler table[61] = {
 		OpsLaunchRaw, OpsGather, OpsHeadGate, OpsRankCombine, OpsRankRows, OpsRmsResidual, OpsRmsGate,
 		OpsHeadRope, OpsLinear, OpsLinearScale, OpsConv, OpsSsmScan, OpsSsmGate, OpsGatedDelta,
 		OpsChanDelta, OpsKv, OpsAttn, OpsAttnExtra, OpsAttnGather, OpsIdxStore, OpsIdxScore,
@@ -247,7 +321,8 @@ SparkStatus SparkOpsDispatch(SparkDeviceOps *o, SparkDeviceQueue *q, uint32_t id
 		OpsScale, OpsRouteTopk, OpsCombine, OpsRouteScore, OpsRmsBf16, OpsAttnRes, OpsHyper, OpsHcMix,
 		OpsHcPost, OpsHcSite, OpsHcComb, OpsHcReduce, OpsKeyGate, OpsKvSave, OpsKvComp, OpsCompPos,
 		OpsRouted, OpsNgramHash, OpsNgramGather, OpsNgramHist, OpsLogprob, OpsSample, OpsPolyNorm,
-		OpsDiffGate, OpsRouteLocal, OpsIdxTopk, OpsSigmoidRows, OpsBlockQdq, OpsStreamRead
+		OpsDiffGate, OpsRouteLocal, OpsIdxTopk, OpsSigmoidRows, OpsBlockQdq, OpsStreamRead,
+		OpsDecodeCodec, OpsLinearCodec, OpsGatherCodec, OpsGemvCodec
 	};
-	return id < 57u ? table[id](o, q, c) : SPARK_STATUS_INVALID_ARGUMENT;
+	return id < 61u ? table[id](o, q, c) : SPARK_STATUS_INVALID_ARGUMENT;
 }

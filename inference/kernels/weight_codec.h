@@ -1,6 +1,7 @@
 #pragma once
 
 #include "inference/kernels/formats/bf16.h"
+#include "inference/kernels/formats/f8c12.h"
 #include "inference/kernels/formats/fp8.h"
 #include "inference/kernels/formats/int6.h"
 #include "inference/kernels/formats/int7.h"
@@ -18,6 +19,7 @@ static inline LmWeightFormat LmWeightCodecFormatC(uint32_t codec)
 	case SPARK_WEIGHT_CODEC_FP8_E4M3: return LM_FMT_FP8;
 	case SPARK_WEIGHT_CODEC_NVFP4_E2M1: return LM_FMT_NVFP4;
 	case SPARK_WEIGHT_CODEC_MXFP4_E2M1: return LM_FMT_MXFP4;
+	case SPARK_WEIGHT_CODEC_F8C12: return LM_FMT_F8C12;
 	default: return LM_FMT_BF16;
 	}
 }
@@ -43,6 +45,7 @@ static inline LmScaleTensor LmCodecScaleTensor(
 	switch ( codec )
 	{
 	case SPARK_WEIGHT_CODEC_BF16:
+	case SPARK_WEIGHT_CODEC_F8C12:
 		return data == 0 ? LmScaleTensorNone() : LmScaleTensorInvalid(LM_SCALE_ENCODING_NONE);
 	case SPARK_WEIGHT_CODEC_INT6:
 	case SPARK_WEIGHT_CODEC_INT7:

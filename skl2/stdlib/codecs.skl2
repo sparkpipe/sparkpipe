@@ -38,6 +38,16 @@ codec NVFP4_UE4M3 {
     load = ldg256_stream;
     unpack = f2fp_e2m1;
 }
+codec F8C12 {
+    code = 4;
+    bits = 12;
+    group = 16;
+    scale = none;
+    scale_bytes = 0;
+    has_gscale = 0;
+    load = ldg256_stream;
+    unpack = bf16_f32;
+}
 
 @export macro lin_set_quad(arr, v0, v1, v2, v3) {
     arr[0] = v0;

@@ -1,0 +1,157 @@
+import "stdlib/codecs.skl2";
+import "stdlib/math.skl2";
+const F8C12_BLK256 = 256;
+const F8C12_BLK128 = 128;
+const F8C12_HDR_BYTES = 32;
+const F8C12_DESC_BYTES = 16;
+macro rd_word(base_ptr, byte_off, out_u32) {
+    reg u32 b0_ = ldg8_stream(ptr_add(base_ptr, byte_off, 1));
+    reg u32 b1_ = ldg8_stream(ptr_add(base_ptr, byte_off + 1, 1));
+    reg u32 b2_ = ldg8_stream(ptr_add(base_ptr, byte_off + 2, 1));
+    reg u32 b3_ = ldg8_stream(ptr_add(base_ptr, byte_off + 3, 1));
+    out_u32 = b0_ | (b1_ << 8) | (b2_ << 16) | (b3_ << 24);
+}
+macro rd_half(base_ptr, byte_off, out_u16) {
+    reg u32 b0_ = ldg8_stream(ptr_add(base_ptr, byte_off, 1));
+    reg u32 b1_ = ldg8_stream(ptr_add(base_ptr, byte_off + 1, 1));
+    out_u16 = b0_ | (b1_ << 8);
+}
+macro unpack_bf(low_ptr, nib_ptr, col, high_base, out_u16) {
+    reg u32 lo_ = ldg8_stream(ptr_add(low_ptr, col, 1));
+    reg u32 pk_ = ldg8_stream(ptr_add(nib_ptr, col >> 1, 1));
+    reg u32 nb_ = ((col & 1) == 0) ? (pk_ & 15) : (pk_ >> 4);
+    reg u32 sg_ = (nb_ >> 3) & 1;
+    reg u32 dl_ = nb_ & 7;
+    out_u16 = (sg_ << 15) | ((high_base + dl_) << 8) | lo_;
+}
+@pdl @concept(linear) template kernel[F8C12_BLK256, 32] fc_dec_tpl<IS_ESC>(
+    global u8* encoded,
+    global u16* out_bf16,
+    if (IS_ESC == 0) u32 high_base,
+    u32 element_count,
+    if (IS_ESC == 1) u32 escape_count
+) {
+    acqbulk();
+    reg u32 idx = ctaid_x() * F8C12_BLK256 + tid_x();
+    if constexpr (IS_ESC == 0) {
+        if (idx >= element_count) {
+            preexit();
+            return;
+        }
+        ureg u64 low_ptr = ptr_add(encoded, F8C12_HDR_BYTES, 1);
+        ureg u64 nib_ptr = ptr_add(low_ptr, element_count, 1);
+        reg u32 bf = 0;
+        unpack_bf(low_ptr, nib_ptr, idx, high_base, bf);
+        stg16(ptr_add(out_bf16, idx, 2), bf);
+    } else {
+        if (idx >= escape_count) {
+            preexit();
+            return;
+        }
+        reg u32 nib_bytes = (element_count + 1) >> 1;
+        ureg u64 esc_idx_ptr = ptr_add(encoded, F8C12_HDR_BYTES + element_count + nib_bytes, 1);
+        ureg u64 esc_val_ptr = ptr_add(esc_idx_ptr, escape_count << 2, 1);
+        reg u32 dst = 0;
+        reg u32 val = 0;
+        rd_word(esc_idx_ptr, idx << 2, dst);
+        if (dst < element_count) {
+            rd_half(esc_val_ptr, idx << 1, val);
+            stg16(ptr_add(out_bf16, dst, 2), val);
+        }
+    }
+    preexit();
+}
+instantiate fc_dec_tpl<0> as std_linear_f8c12_decode_dense_256;
+instantiate fc_dec_tpl<1> as std_linear_f8c12_decode_escapes_256;
+@pdl @concept(linear) template kernel[BLK, REGS] fc_striped_tpl<IS_GEMV, BLK, REGS>(
+    global u8* encoded,
+    if (IS_GEMV == 0) global u32* row_indices,
+    if (IS_GEMV == 1) global u16* act_bf16,
+    global u16* out_bf16,
+    if (IS_GEMV == 0) u32 out_rows,
+    u32 row_count,
+    u32 row_elements,
+    u32 row_nibble_bytes,
+    u32 total_escapes
+) {
+    acqbulk();
+    reg u32 src_row = 0;
+    reg u32 out_r = ctaid_x();
+    if constexpr (IS_GEMV == 0) {
+        if (out_r >= out_rows) {
+            preexit();
+            return;
+        }
+        src_row = ldg32_persist(ptr_add(row_indices, out_r, 4));
+        if (src_row >= row_count) {
+            preexit();
+            return;
+        }
+    } else {
+        src_row = (ctaid_x() << 2) + warp_id();
+        if (src_row >= row_count) {
+            preexit();
+            return;
+        }
+    }
+    ureg u64 desc_base = ptr_add(encoded, F8C12_HDR_BYTES, 1);
+    reg u64 rdesc = ptr_add(desc_base, src_row, F8C12_DESC_BYTES);
+    reg u32 hb = ldg32_persist(ptr_add(rdesc, 0, 4));
+    reg u32 esc_off = ldg32_persist(ptr_add(rdesc, 1, 4));
+    reg u32 esc_cnt = ldg32_persist(ptr_add(rdesc, 2, 4));
+    ureg u64 low_base = ptr_add(desc_base, row_count, F8C12_DESC_BYTES);
+    ureg u64 nib_base = ptr_add(low_base, row_count * row_elements, 1);
+    ureg u64 esc_idx_base = ptr_add(nib_base, row_count * row_nibble_bytes, 1);
+    ureg u64 esc_val_base = ptr_add(esc_idx_base, total_escapes << 2, 1);
+    reg u64 row_low = ptr_add(low_base, src_row, row_elements);
+    reg u64 row_nib = ptr_add(nib_base, src_row, row_nibble_bytes);
+    if constexpr (IS_GEMV == 0) {
+        reg u32 tid = tid_x();
+        reg u64 dst_row = ptr_add(out_bf16, out_r, row_elements << 1);
+        for (reg u32 c = tid; c < row_elements; c += F8C12_BLK256) {
+            reg u32 bf = 0;
+            unpack_bf(row_low, row_nib, c, hb, bf);
+            stg16(ptr_add(dst_row, c, 2), bf);
+        }
+        barrier();
+        for (reg u32 e = tid; e < esc_cnt; e += F8C12_BLK256) {
+            reg u32 col = 0;
+            reg u32 val = 0;
+            rd_word(esc_idx_base, (esc_off + e) << 2, col);
+            if (col < row_elements) {
+                rd_half(esc_val_base, (esc_off + e) << 1, val);
+                stg16(ptr_add(dst_row, col, 2), val);
+            }
+        }
+    } else {
+        reg u32 lane = lane_id();
+        reg f32 acc = 0.0f;
+        for (reg u32 c = lane; c < row_elements; c += 32) {
+            reg u32 bf = 0;
+            unpack_bf(row_low, row_nib, c, hb, bf);
+            reg f32 wf = bf16_lo(bf);
+            reg f32 xf = bf16_lo(ldg16_persist(ptr_add(act_bf16, c, 2)));
+            acc = fma(wf, xf, acc);
+        }
+        if (esc_cnt != 0) {
+            reg f32 base_w = bf16_lo(hb << 8);
+            for (reg u32 e = lane; e < esc_cnt; e += 32) {
+                reg u32 col = 0;
+                reg u32 val = 0;
+                rd_word(esc_idx_base, (esc_off + e) << 2, col);
+                if (col < row_elements) {
+                    rd_half(esc_val_base, (esc_off + e) << 1, val);
+                    reg f32 xf = bf16_lo(ldg16_persist(ptr_add(act_bf16, col, 2)));
+                    acc = fma(bf16_lo(val) - base_w, xf, acc);
+                }
+            }
+        }
+        acc = warp_sum(acc);
+        if (lane == 0) {
+            stg16(ptr_add(out_bf16, src_row, 2), f32_to_bf16(acc));
+        }
+    }
+    preexit();
+}
+instantiate fc_striped_tpl<0, F8C12_BLK256, 40> as std_linear_f8c12_gather_rows_256;
+instantiate fc_striped_tpl<1, F8C12_BLK128, 48> as std_linear_f8c12_gemv_b1;
