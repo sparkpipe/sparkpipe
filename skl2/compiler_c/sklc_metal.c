@@ -7,6 +7,7 @@ typedef struct MslSmemSym {
 
 typedef struct MslVar {
     sk_ch *cname, *vtype;
+    int32_t is_uniform;
 } MslVar;
 typedef const MslVar *sk_cmslvar_p;
 
@@ -20,7 +21,7 @@ typedef struct MslCtx {
     size_t scope_depth;
     Skl2Map smem, param_types, blob_offsets;
     uint32_t smem_bytes, dyn_base, var_seq;
-    int32_t uses_smem, uses_dyn_smem, cur_line;
+    int32_t uses_smem, uses_dyn_smem, uses_mma, cur_line, div_depth, div_sticky;
     Skl2Buf *out;
 } MslCtx;
 typedef MslCtx *sk_mslctx_p;
@@ -92,10 +93,35 @@ static sk_cmslvar_p msl_lookup(const MslCtx *mc, sk_cstr name) {
     return NULL;
 }
 
-static sk_cstr msl_bind(sk_mslctx_p mc, sk_cstr name, sk_cstr vtype) {
+static int32_t msl_expr_is_uniform(const MslCtx *mc, sk_cexp e) {
+    if (!e)
+        return 1;
+    if (e->kind == EXPR_INT || e->kind == EXPR_FLOAT || e->kind == EXPR_STR)
+        return 1;
+    if (e->kind == EXPR_IDENT) {
+        if (SK_MH(mc->param_types, e->sval) || SK_MH(mc->consts, e->sval))
+            return 1;
+        sk_cmslvar_p v = msl_lookup(mc, e->sval);
+        return v ? v->is_uniform : 0;
+    }
+    if (e->kind == EXPR_UN)
+        return msl_expr_is_uniform(mc, e->a);
+    if (e->kind == EXPR_BIN)
+        return msl_expr_is_uniform(mc, e->a) && msl_expr_is_uniform(mc, e->b);
+    if (e->kind == EXPR_TERNARY)
+        return msl_expr_is_uniform(mc, e->a) && msl_expr_is_uniform(mc, e->b) && msl_expr_is_uniform(mc, e->c);
+    if (e->kind == EXPR_CALL && e->arg_count == 0u)
+        return skl2_pipe_has(
+            "|ctaid_x|ctaid_y|ctaid_z|nctaid_x|nctaid_y|nctaid_z|ntid_x|ntid_y|ntid_z|warp_id|",
+            e->sval);
+    return 0;
+}
+
+static sk_cstr msl_bind(sk_mslctx_p mc, sk_cstr name, sk_cstr vtype, int32_t is_uniform) {
     MslVar *v = ARENA_NEW(mc->a, MslVar);
     v->cname = SKL2_ASPF(mc, "v%u_%s", ++mc->var_seq, name);
     v->vtype = vtype;
+    v->is_uniform = is_uniform;
     SK_MS(mc->scopes[mc->scope_depth - 1u], name, v);
     return v->cname;
 }
@@ -394,7 +420,19 @@ static int32_t msl_try_wide_lane(sk_mslctx_p mc, sk_cstp st, sk_cstr ind) {
     return 1;
 }
 
+static void msl_mark_assign_uniform(sk_mslctx_p mc, sk_cstp st) {
+    sk_cexp lhs = st->e1;
+    while (lhs && (lhs->kind == EXPR_FIELD || lhs->kind == EXPR_INDEX))
+        lhs = lhs->a;
+    if (!lhs || lhs->kind != EXPR_IDENT)
+        return;
+    MslVar *v = (MslVar *)msl_lookup(mc, lhs->sval);
+    if (v && (mc->div_depth > 0 || mc->div_sticky > 0 || !msl_expr_is_uniform(mc, st->e2)))
+        v->is_uniform = 0;
+}
+
 static void msl_emit_assign(sk_mslctx_p mc, sk_cstp st, sk_cstr ind) {
+    msl_mark_assign_uniform(mc, st);
     if (msl_try_wide_lane(mc, st, ind))
         return;
     sk_ch *lt = NULL, *lc = msl_emit_expr(mc, st->e1, &lt);
@@ -432,12 +470,17 @@ static void msl_emit_if_stmt(sk_mslctx_p mc, sk_cstp st, sk_cstr ind, sk_cstr su
         }
         return;
     }
+    int32_t div = !msl_expr_is_uniform(mc, st->e1);
     MSL_OUT(mc, "%sif (%s) {\n", ind, msl_cond(mc, st->e1));
+    if (div)
+        ++mc->div_depth;
     msl_emit_scoped_body(mc, &st->body, sub);
     if (st->else_body.len > 0u) {
         MSL_OUT(mc, "%s} else {\n", ind);
         msl_emit_scoped_body(mc, &st->else_body, sub);
     }
+    if (div)
+        --mc->div_depth;
     MSL_OUT(mc, "%s}\n", ind);
 }
 
@@ -466,7 +509,9 @@ static void msl_emit_unroll_stmt(sk_mslctx_p mc, sk_cstp st, sk_cstr ind, sk_cst
 
 static int32_t msl_emit_leaf_stmt(sk_mslctx_p mc, sk_cstp st, sk_cstr ind) {
     if (st->kind == STMT_DECL) {
-        sk_ch *cn = msl_bind(mc, st->name, st->vtype), *mt = msl_type_name(st->vtype);
+        int32_t uni = mc->div_depth == 0 && mc->div_sticky == 0 &&
+            ((st->storage && skl2_streq(st->storage, "ureg")) || msl_expr_is_uniform(mc, st->e1));
+        sk_ch *cn = msl_bind(mc, st->name, st->vtype, uni), *mt = msl_type_name(st->vtype);
         if (!st->e1) {
             MSL_OUT(mc, "%s%s %s = {};\n", ind, mt, cn);
         } else {
@@ -484,10 +529,40 @@ static int32_t msl_emit_leaf_stmt(sk_mslctx_p mc, sk_cstp st, sk_cstr ind) {
         return 1;
     }
     if (st->kind == STMT_RETURN || st->kind == STMT_BREAK) {
+        if (mc->div_depth > 0)
+            mc->div_sticky = 1;
         MSL_OUT(mc, "%s%s;\n", ind, st->kind == STMT_RETURN ? "return" : "break");
         return 1;
     }
     return 0;
+}
+
+static void msl_emit_while_stmt(sk_mslctx_p mc, sk_cstp st, sk_cstr ind, sk_cstr sub) {
+    int32_t div = !msl_expr_is_uniform(mc, st->e1);
+    MSL_OUT(mc, "%swhile (%s) {\n", ind, msl_cond(mc, st->e1));
+    mc->div_depth += div;
+    msl_emit_scoped_body(mc, &st->body, sub);
+    mc->div_depth -= div;
+    MSL_OUT(mc, "%s}\n", ind);
+}
+
+static void msl_emit_for_stmt(sk_mslctx_p mc, sk_cstp st, sk_cstr ind, sk_cstr sub) {
+    char sub2[136];
+    snprintf(sub2, sizeof sub2, "%s    ", sub);
+    MSL_OUT(mc, "%s{\n", ind);
+    msl_push_scope(mc);
+    int32_t l_uni = mc->div_depth == 0 && mc->div_sticky == 0 &&
+        msl_expr_is_uniform(mc, st->e1) && (!st->step || msl_expr_is_uniform(mc, st->step->e2));
+    sk_cstr vn = msl_bind(mc, st->name, st->vtype, l_uni);
+    MSL_OUT(mc, "%s%s %s = %s;\n", sub, msl_type_name(st->vtype), vn, msl_cast_to(mc, st->e1, st->vtype));
+    int32_t div = !msl_expr_is_uniform(mc, st->e2);
+    MSL_OUT(mc, "%swhile (%s) {\n", sub, msl_cond(mc, st->e2));
+    mc->div_depth += div;
+    msl_emit_scoped_body(mc, &st->body, sub2);
+    msl_emit_assign(mc, st->step, sub2);
+    mc->div_depth -= div;
+    MSL_OUT(mc, "%s}\n%s}\n", sub, ind);
+    msl_pop_scope(mc);
 }
 
 static void msl_emit_stmts(sk_mslctx_p mc, sk_cslp stmts, sk_cstr ind) {
@@ -496,30 +571,16 @@ static void msl_emit_stmts(sk_mslctx_p mc, sk_cslp stmts, sk_cstr ind) {
     for (size_t i = 0u; i < stmts->len; ++i) {
         sk_cstp st = stmts->items[i];
         mc->cur_line = st->line;
-        if (st->kind == STMT_SHARED)
-            continue;
-        if (msl_emit_leaf_stmt(mc, st, ind))
+        if (st->kind == STMT_SHARED || msl_emit_leaf_stmt(mc, st, ind))
             continue;
         if (st->kind == STMT_IF)
-            msl_emit_if_stmt(mc, st, ind, sub); else if (st->kind == STMT_WHILE) {
-            MSL_OUT(mc, "%swhile (%s) {\n", ind, msl_cond(mc, st->e1));
-            msl_emit_scoped_body(mc, &st->body, sub);
-            MSL_OUT(mc, "%s}\n", ind);
-        } else if (st->kind == STMT_UNROLL)
-            msl_emit_unroll_stmt(mc, st, ind, sub); else if (st->kind == STMT_FOR || st->kind == STMT_PIPELINE_FOR)
-            {
-char _i105_sub2[136];
-    snprintf(_i105_sub2, sizeof _i105_sub2, "%s    ", sub);
-    MSL_OUT(mc, "%s{\n", ind);
-    msl_push_scope(mc);
-    MSL_OUT(mc, "%s%s %s = %s;\n", sub, msl_type_name(st->vtype), msl_bind(mc, st->name, st->vtype),
-        msl_cast_to(mc, st->e1, st->vtype));
-    MSL_OUT(mc, "%swhile (%s) {\n", sub, msl_cond(mc, st->e2));
-    msl_emit_scoped_body(mc, &st->body, _i105_sub2);
-    msl_emit_assign(mc, st->step, _i105_sub2);
-    MSL_OUT(mc, "%s}\n%s}\n", sub, ind);
-    msl_pop_scope(mc);
-}
+            msl_emit_if_stmt(mc, st, ind, sub);
+        else if (st->kind == STMT_WHILE)
+            msl_emit_while_stmt(mc, st, ind, sub);
+        else if (st->kind == STMT_UNROLL)
+            msl_emit_unroll_stmt(mc, st, ind, sub);
+        else if (st->kind == STMT_FOR || st->kind == STMT_PIPELINE_FOR)
+            msl_emit_for_stmt(mc, st, ind, sub);
     }
 }
 
@@ -623,6 +684,39 @@ static void msl_init_kern_ctx(sk_mslctx_p mc, const MslProgJob *job,
         }
     }
 }
+static uint32_t msl_mma_tg_bytes(const MslCtx *mc, int32_t use_spill) {
+    if (!mc->uses_mma || use_spill || mc->uses_dyn_smem)
+        return 0u;
+    uint32_t max_t = mc->img->max_threads > 0u ? mc->img->max_threads : 256u;
+    if (max_t < 32u || (max_t & 31u) != 0u)
+        return 0u;
+    uint32_t mw = max_t / 32u;
+    uint32_t need = mw * 1280u;
+    uint32_t mma_base = (mc->dyn_base + 15u) & ~15u;
+    return mma_base + need <= 24576u ? need : 0u;
+}
+
+static void msl_emit_mma_tg(const MslCtx *mc, uint32_t mma_bytes, sk_bfp out) {
+    if (mma_bytes > 0u) {
+        uint32_t max_t = mc->img->max_threads > 0u ? mc->img->max_threads : 256u;
+        uint32_t mw = max_t / 32u;
+        uint32_t mma_base = (mc->dyn_base + 15u) & ~15u;
+        skl2_buf_printf(out,
+            "#if (defined(__METAL_VERSION__) && __METAL_VERSION__ >= 310)"
+            " || defined(SKL2_TEST_SIMDGROUP_MATRIX)\n"
+            "    const uint _mma_nt = _ntid3.x * _ntid3.y * _ntid3.z;\n"
+            "    threadgroup uint *_mma_tg = (_wid < %uu && _mma_nt <= %uu && "
+            "_mma_nt >= 32u && (_mma_nt & 31u) == 0u) ? "
+            "(reinterpret_cast<threadgroup uint *>(_smem_s + %uu) + _wid * 320u) : nullptr;\n"
+            "#else\n"
+            "    threadgroup uint *_mma_tg = nullptr;\n"
+            "#endif\n"
+            "    (void)_mma_tg;\n",
+            mw, max_t, mma_base);
+    } else {
+        skl2_buf_puts(out, "    threadgroup uint *_mma_tg = nullptr; (void)_mma_tg;\n");
+    }
+}
 
 static void msl_emit_kernel(const MslProgJob *job, sk_clkp kdef, sk_ckip img) {
     sk_bfp out = job->out;
@@ -636,15 +730,17 @@ static void msl_emit_kernel(const MslProgJob *job, sk_clkp kdef, sk_ckip img) {
 if (!(mc).uses_dyn_smem) {
         skl2_buf_puts(out, "    threadgroup uchar *_smem_d = nullptr;\n");
     }
+    uint32_t mma_b = msl_mma_tg_bytes(&mc, use_spill);
     if (use_spill) {
         skl2_buf_puts(out, "    threadgroup uchar *_smem_s = nullptr;\n");
         skl2_buf_printf(out,
             "    device uchar *_smem_ovf = _smem_spill + "
             "ulong((_gid.z * _ngr.y + _gid.y) * _ngr.x + _gid.x) * %uu;\n",
             (mc).dyn_base);
-    } else if ((mc).uses_smem || (mc).dyn_base > 0u) {
-        uint32_t _i108_nvec = (mc).dyn_base > 0u ? ((mc).dyn_base / 16u) : 1u;
-        skl2_buf_printf(out, "    threadgroup uint4 _smem_sv[%uu];\n", _i108_nvec);
+    } else if ((mc).uses_smem || (mc).dyn_base > 0u || mma_b > 0u) {
+        uint32_t mma_base = ((mc).dyn_base + 15u) & ~15u;
+        uint32_t tot_b = mma_base + mma_b;
+        skl2_buf_printf(out, "    threadgroup uint4 _smem_sv[%uu];\n", tot_b > 0u ? (tot_b + 15u) / 16u : 1u);
         skl2_buf_puts(out, "    threadgroup uchar *_smem_s = reinterpret_cast<threadgroup uchar *>(_smem_sv);\n");
         skl2_buf_puts(out, "    device uchar *_smem_ovf = nullptr;\n");
     } else {
@@ -653,6 +749,8 @@ if (!(mc).uses_dyn_smem) {
     skl2_buf_printf(out,
         "    const uint _dyn_base = %uu; skl2_sm_ctx _sm = {_smem_s, _smem_d, _smem_ovf, _dyn_base}; (void)_sm;\n",
         (mc).dyn_base);
+    if (mc.uses_mma)
+        msl_emit_mma_tg(&mc, mma_b, out);
 }
     if (kdef->param_count > 0u) {
         skl2_buf_puts(out, "    (void)_pbuf;\n");
@@ -666,7 +764,6 @@ if (!(mc).uses_dyn_smem) {
     SK_MF(mc.smem);
     SK_MF(mc.consts);
 }
-
 sk_kipp sklc_compile_metal_program(sk_arp a, sk_erp err, sk_clprp prog,
     sk_bfp out_msl, sk_szp out_count) {
     *out_count = 0u;

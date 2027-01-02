@@ -1,0 +1,2 @@
++860
+Metal 4.0 apple10 simdgroup_matrix lowering with compile-time uniformity tracking, whole-simdgroup 16B-aligned TG scratch, and pure C11 test (MM-SKL2-001).

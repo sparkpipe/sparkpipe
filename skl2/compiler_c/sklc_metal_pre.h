@@ -26,6 +26,8 @@ static void msl_scan_expr(sk_cexp e, sk_vp raw) {
     } else if (msl_is_smem_call(e->sval)) {
         mc->uses_smem = 1;
     }
+    if (skl2_pipe_has("|hmma16816_bf16|qmma_mxf8_e4m3|qmma_mxf8_e2m1|omma_mxf4|", e->sval))
+        mc->uses_mma = 1;
 }
 
 static void msl_collect_stmts(MslCtx *, sk_cslp );
@@ -89,7 +91,11 @@ static void msl_collect_stmts(MslCtx *mc, sk_cslp stmts) {
 
 static void msl_pre_types(sk_bfp b) {
     skl2_buf_puts(b,
-        "#include <metal_stdlib>\nusing namespace metal;\nstruct skl2_u32x2 { uint "
+        "#include <metal_stdlib>\n"
+        "#if defined(__METAL_VERSION__) && __METAL_VERSION__ >= 310\n"
+        "#include <metal_simdgroup_matrix>\n"
+        "#endif\n"
+        "using namespace metal;\nstruct skl2_u32x2 { uint "
         "v[2]; };\nstruct skl2_f32x2 { float v[2]; };\nstruct skl2_u32x4 { uint v[4"
         "]; };\nstruct skl2_f32x4 { float v[4]; };\nstruct skl2_u32x8 { uint v[8]; "
         "};\nstruct skl2_sim_tmap2d { ulong base_addr; uint dim_x; uint dim_y; uin"
@@ -425,6 +431,46 @@ static void msl_pre_hmma_ops(sk_bfp b) {
         "b) { return (a == a) ? ((b == b) ? fmax(a, b) : a) : b; }\ninline f");
 }
 
+static void msl_pre_sg_mma(sk_bfp b) {
+    skl2_buf_puts(b,
+        "#if (defined(__METAL_VERSION__) && __METAL_VERSION__ >= 310) || defined(SKL2_TEST_SIMDGROUP_MATRIX)\n"
+        "inline skl2_f32x4 skl2_sg_mma16816_bf16(uint lane, skl2_u32x4 a, skl2_u32x2 b,\n"
+        "    skl2_f32x4 c, threadgroup uint *tg) {\n"
+        "    uint g = lane >> 2u, t = lane & 3u;\n"
+        "    threadgroup float *sc = reinterpret_cast<threadgroup float *>(tg + 192u);\n"
+        "    sc[g * 8u + 2u * t] = c.v[0]; sc[g * 8u + 2u * t + 1u] = c.v[1];\n"
+        "    sc[(g + 8u) * 8u + 2u * t] = c.v[2]; sc[(g + 8u) * 8u + 2u * t + 1u] = c.v[3];\n"
+        "    simdgroup_barrier(mem_flags::mem_threadgroup);\n"
+        "    simdgroup_float8x8 d0, d1;\n"
+        "    simdgroup_load(d0, sc, 8u); simdgroup_load(d1, sc + 64u, 8u);\n"
+        "    simdgroup_barrier(mem_flags::mem_threadgroup);\n"
+        "    threadgroup bfloat *sa = reinterpret_cast<threadgroup bfloat *>(tg);\n"
+        "    threadgroup bfloat *sb = reinterpret_cast<threadgroup bfloat *>(tg + 128u);\n"
+        "    tg[g * 8u + t] = a.v[0]; tg[(g + 8u) * 8u + t] = a.v[1];\n"
+        "    tg[g * 8u + 4u + t] = a.v[2]; tg[(g + 8u) * 8u + 4u + t] = a.v[3];\n"
+        "    bfloat2 b0p = as_type<bfloat2>(b.v[0]), b1p = as_type<bfloat2>(b.v[1]);\n"
+        "    sb[(2u * t) * 8u + g] = b0p.x; sb[(2u * t + 1u) * 8u + g] = b0p.y;\n"
+        "    sb[(8u + 2u * t) * 8u + g] = b1p.x; sb[(8u + 2u * t + 1u) * 8u + g] = b1p.y;\n"
+        "    simdgroup_barrier(mem_flags::mem_threadgroup);\n"
+        "    simdgroup_bfloat8x8 a00, a01, a10, a11, b0, b1;\n"
+        "    simdgroup_load(a00, sa, 16u); simdgroup_load(a01, sa + 8u, 16u);\n"
+        "    simdgroup_load(a10, sa + 128u, 16u); simdgroup_load(a11, sa + 136u, 16u);\n"
+        "    simdgroup_load(b0, sb, 8u); simdgroup_load(b1, sb + 64u, 8u);\n"
+        "    simdgroup_multiply_accumulate(d0, a00, b0, d0);\n"
+        "    simdgroup_multiply_accumulate(d0, a01, b1, d0);\n"
+        "    simdgroup_multiply_accumulate(d1, a10, b0, d1);\n"
+        "    simdgroup_multiply_accumulate(d1, a11, b1, d1);\n"
+        "    simdgroup_barrier(mem_flags::mem_threadgroup);\n"
+        "    simdgroup_store(d0, sc, 8u); simdgroup_store(d1, sc + 64u, 8u);\n"
+        "    simdgroup_barrier(mem_flags::mem_threadgroup);\n"
+        "    skl2_f32x4 d = {{sc[g * 8u + 2u * t], sc[g * 8u + 2u * t + 1u],\n"
+        "        sc[(g + 8u) * 8u + 2u * t], sc[(g + 8u) * 8u + 2u * t + 1u]}};\n"
+        "    simdgroup_barrier(mem_flags::mem_threadgroup);\n"
+        "    return d;\n"
+        "}\n"
+        "#endif\n");
+}
+
 static void msl_pre_qmma_ops(sk_bfp b) {
     skl2_buf_puts(b,
         "loat skl2_minf(float a, float b) { return (a == a) ? ((b == b) ? f"
@@ -445,9 +491,16 @@ static void msl_pre_qmma_ops(sk_bfp b) {
         "skl2_u32x2 skl2_ldsm_x2(skl2_sm_ctx c, uint lane, uint sm_addr) {\n    ui"
         "nt gid = lane >> 2u, t4 = (lane & 3u) << 2u;\n    skl2_u32x2 out = {{skl2"
         "_smem_ld32(c, simd_shuffle(sm_addr, ushort(gid)) + t4), skl2_smem_ld32(c"
-        ", simd_shuffle(sm_addr, ushort(8u | gid)) + t4)}};\n    return out;\n}\ninl"
-        "ine skl2_f32x4 skl2_hmma16816_bf16(uint lane, skl2_u32x4 a, skl2_u32x2 b"
-        ", skl2_f32x4 c) {\n    uint ra = (lane >> 2u) << 2u, rb0 = (lane & 3u) <<"
+        ", simd_shuffle(sm_addr, ushort(8u | gid)) + t4)}};\n    return out;\n}\n");
+    msl_pre_sg_mma(b);
+    skl2_buf_puts(b,
+        "inline skl2_f32x4 skl2_hmma16816_bf16(uint lane, skl2_u32x4 a, skl2_u32x2 b"
+        ", skl2_f32x4 c, threadgroup uint *tg = nullptr) {\n"
+        "#if (defined(__METAL_VERSION__) && __METAL_VERSION__ >= 310) || defined(SKL2_TEST_SIMDGROUP_MATRIX)\n"
+        "    if (tg != nullptr)\n"
+        "        return skl2_sg_mma16816_bf16(lane, a, b, c, tg);\n"
+        "#endif\n"
+        "    uint ra = (lane >> 2u) << 2u, rb0 = (lane & 3u) <<"
         " 3u, rb1 = rb0 + 4u;\n    skl2_f32x4 d = c;\n    for (uint t = 0u; t < 4u;"
         " ++t) {\n        uint a0 = simd_shuffle(a.v[0], ushort(ra | t)), a1 = sim"
         "d_shuffle(a.v[1], ushort(ra | t));\n        uint a2 = simd_shuffle(a.v[2]"
@@ -492,13 +545,36 @@ static void msl_pre_omma_ops(sk_bfp b) {
 static void msl_pre_atom_ops(sk_bfp b) {
     skl2_buf_puts(b,
         " a, skl2_u32x2 b, skl2_f32x4 c, uint sa, uint sb, uint ba, uint bb, bool"
-        " fp4_b) {\n    uint ra = (lane >> 2u) << 2u, rb0 = (lane & 3u) << 3u, rb1"
+        " fp4_b, threadgroup uint *tg = nullptr) {\n    uint ra = (lane >> 2u) << 2u, rb0 = (lane & 3u) << 3u, rb1"
         " = rb0 + 4u;\n    uint sa_b = (sa >> ((ba & 3u) << 3u)) & 0xFFu, sb_b = ("
         "sb >> ((bb & 3u) << 3u)) & 0xFFu;\n    float sca0 = skl2_ue8m0_to_f32(sim"
         "d_shuffle(sa_b, ushort(ra + 2u))), sca1 = skl2_ue8m0_to_f32(simd_shuffle"
         "(sa_b, ushort(ra + 3u)));\n    float scb0 = skl2_ue8m0_to_f32(simd_shuffl"
         "e(sb_b, ushort(rb0))), scb1 = skl2_ue8m0_to_f32(simd_shuffle(sb_b, ushor"
-        "t(rb1)));\n    float acc0 = 0.0f, acc1 = 0.0f, acc2 = 0.0f, acc3 = 0.0f;\n"
+        "t(rb1)));\n"
+        "#if (defined(__METAL_VERSION__) && __METAL_VERSION__ >= 310) || defined(SKL2_TEST_SIMDGROUP_MATRIX)\n"
+        "    if (tg != nullptr) {\n"
+        "        skl2_f32x4 acc = {{0.0f, 0.0f, 0.0f, 0.0f}};\n"
+        "        for (uint h = 0u; h < 2u; ++h) {\n"
+        "            uint sh = h * 16u;\n"
+        "            skl2_u32x4 ab = {{\n"
+        "                skl2_pack_bf16x2(skl2_e4m3_to_f32(a.v[0] >> sh), skl2_e4m3_to_f32(a.v[0] >> (sh + 8u))),\n"
+        "                skl2_pack_bf16x2(skl2_e4m3_to_f32(a.v[1] >> sh), skl2_e4m3_to_f32(a.v[1] >> (sh + 8u))),\n"
+        "                skl2_pack_bf16x2(skl2_e4m3_to_f32(a.v[2] >> sh), skl2_e4m3_to_f32(a.v[2] >> (sh + 8u))),\n"
+        "                skl2_pack_bf16x2(skl2_e4m3_to_f32(a.v[3] >> sh), skl2_e4m3_to_f32(a.v[3] >> (sh + 8u)))}};\n"
+        "            float b0l = fp4_b ? skl2_e2m1_nib(b.v[0] >> (sh + 2u)) : skl2_e4m3_to_f32(b.v[0] >> sh);\n"
+        "            float b0h = fp4_b ? skl2_e2m1_nib(b.v[0] >> (sh + 10u)) : skl2_e4m3_to_f32(b.v[0] >> (sh + 8u));\n"
+        "            float b1l = fp4_b ? skl2_e2m1_nib(b.v[1] >> (sh + 2u)) : skl2_e4m3_to_f32(b.v[1] >> sh);\n"
+        "            float b1h = fp4_b ? skl2_e2m1_nib(b.v[1] >> (sh + 10u)) : skl2_e4m3_to_f32(b.v[1] >> (sh + 8u));\n"
+        "            skl2_u32x2 bb2 = {{skl2_pack_bf16x2(b0l, b0h), skl2_pack_bf16x2(b1l, b1h)}};\n"
+        "            acc = skl2_sg_mma16816_bf16(lane, ab, bb2, acc, tg);\n"
+        "        }\n"
+        "        skl2_f32x4 d = {{fma(acc.v[0], sca0 * scb0, c.v[0]), fma(acc.v[1], sca0 * scb1, c.v[1]),\n"
+        "                         fma(acc.v[2], sca1 * scb0, c.v[2]), fma(acc.v[3], sca1 * scb1, c.v[3])}};\n"
+        "        return d;\n"
+        "    }\n"
+        "#endif\n"
+        "    float acc0 = 0.0f, acc1 = 0.0f, acc2 = 0.0f, acc3 = 0.0f;\n"
         "    for (uint t = 0u; t < 4u; ++t) {\n        uint a0 = simd_shuffle(a.v["
         "0], ushort(ra | t)), a1 = simd_shuffle(a.v[1], ushort(ra | t));\n        "
         "uint a2 = simd_shuffle(a.v[2], ushort(ra | t)), a3 = simd_shuffle(a.v[3]"
@@ -524,14 +600,35 @@ static void msl_pre_atom_ops(sk_bfp b) {
 static void msl_pre_tail_ops(sk_bfp b) {
     skl2_buf_puts(b,
         "e, skl2_u32x4 a, skl2_u32x2 b, skl2_f32x4 c, uint sa, uint sb, uint ba, "
-        "uint bb) {\n    uint ra = (lane >> 2u) << 2u, rb0 = (lane & 3u) << 3u, rb"
+        "uint bb, threadgroup uint *tg = nullptr) {\n    uint ra = (lane >> 2u) << 2u, rb0 = (lane & 3u) << 3u, rb"
         "1 = rb0 + 4u;\n    uint sa_b = (sa >> ((ba & 3u) << 3u)) & 0xFFu, sb_b = "
         "(sb >> ((bb & 3u) << 3u)) & 0xFFu;\n    float sca0 = skl2_ue8m0_to_f32(si"
         "md_shuffle(sa_b, ushort(ra + 2u))), sca1 = skl2_ue8m0_to_f32(simd_shuffl"
         "e(sa_b, ushort(ra + 3u)));\n    float scb0 = skl2_ue8m0_to_f32(simd_shuff"
         "le(sb_b, ushort(rb0))), scb1 = skl2_ue8m0_to_f32(simd_shuffle(sb_b, usho"
-        "rt(rb1)));\n    float acc0 = 0.0f, acc1 = 0.0f, acc2 = 0.0f, acc3 = 0.0f;"
-        "\n    for (uint t = 0u; t < 4u; ++t) {\n        uint a0 = simd_shuffle(a.v"
+        "rt(rb1)));\n"
+        "#if (defined(__METAL_VERSION__) && __METAL_VERSION__ >= 310) || defined(SKL2_TEST_SIMDGROUP_MATRIX)\n"
+        "    if (tg != nullptr) {\n"
+        "        skl2_f32x4 acc = {{0.0f, 0.0f, 0.0f, 0.0f}};\n"
+        "        for (uint q = 0u; q < 4u; ++q) {\n"
+        "            uint sh = q * 8u;\n"
+        "            skl2_u32x4 ab = {{\n"
+        "                skl2_pack_bf16x2(skl2_e2m1_nib(a.v[0] >> sh), skl2_e2m1_nib(a.v[0] >> (sh + 4u))),\n"
+        "                skl2_pack_bf16x2(skl2_e2m1_nib(a.v[1] >> sh), skl2_e2m1_nib(a.v[1] >> (sh + 4u))),\n"
+        "                skl2_pack_bf16x2(skl2_e2m1_nib(a.v[2] >> sh), skl2_e2m1_nib(a.v[2] >> (sh + 4u))),\n"
+        "                skl2_pack_bf16x2(skl2_e2m1_nib(a.v[3] >> sh), skl2_e2m1_nib(a.v[3] >> (sh + 4u)))}};\n"
+        "            skl2_u32x2 bb2 = {{\n"
+        "                skl2_pack_bf16x2(skl2_e2m1_nib(b.v[0] >> sh), skl2_e2m1_nib(b.v[0] >> (sh + 4u))),\n"
+        "                skl2_pack_bf16x2(skl2_e2m1_nib(b.v[1] >> sh), skl2_e2m1_nib(b.v[1] >> (sh + 4u)))}};\n"
+        "            acc = skl2_sg_mma16816_bf16(lane, ab, bb2, acc, tg);\n"
+        "        }\n"
+        "        skl2_f32x4 d = {{fma(acc.v[0], sca0 * scb0, c.v[0]), fma(acc.v[1], sca0 * scb1, c.v[1]),\n"
+        "                         fma(acc.v[2], sca1 * scb0, c.v[2]), fma(acc.v[3], sca1 * scb1, c.v[3])}};\n"
+        "        return d;\n"
+        "    }\n"
+        "#endif\n"
+        "    float acc0 = 0.0f, acc1 = 0.0f, acc2 = 0.0f, acc3 = 0.0f;\n"
+        "    for (uint t = 0u; t < 4u; ++t) {\n        uint a0 = simd_shuffle(a.v"
         "[0], ushort(ra | t)), a1 = simd_shuffle(a.v[1], ushort(ra | t));\n       "
         " uint a2 = simd_shuffle(a.v[2], ushort(ra | t)), a3 = simd_shuffle(a.v[3"
         "], ushort(ra | t));\n        uint b00 = simd_shuffle(b.v[0], ushort(rb0 |"
