@@ -566,6 +566,15 @@ static uint32_t kvc_collect_batch(const SparkKvCacheArena *arena, const KvEvictG
 	return count;
 }
 
+static uint32_t kvc_in_batch(const uint32_t *batch, uint32_t count, uint32_t idx)
+{
+	for (uint32_t i = 0u; i < count; ++i) {
+		if (batch[i] == idx)
+			return 1u;
+	}
+	return 0u;
+}
+
 static SparkStatus kvc_trim_batch(SparkKvCacheArena *arena, const KvEvictGuard *guard,
 	uint32_t target_count, uint32_t *evicted_io)
 {
@@ -574,16 +583,39 @@ static SparkStatus kvc_trim_batch(SparkKvCacheArena *arena, const KvEvictGuard *
 	uint32_t cap = need > 128u ? 128u : need;
 	uint32_t count = kvc_collect_batch(arena, guard, batch, cap);
 	uint32_t progress = 0u;
+	uint32_t skipped_io = 0u;
 	for (uint32_t i = 0u; i < count && arena->resident_block_count > target_count; ++i) {
 		uint32_t before = arena->resident_block_count;
 		SparkStatus st = kvc_evict_block(arena, &arena->blocks[batch[i]]);
-		if (st == SPARK_STATUS_IO_ERROR)
+		if (st == SPARK_STATUS_IO_ERROR) {
+			skipped_io += 1u;
 			continue;
+		}
 		if (st != SPARK_STATUS_OK)
 			return st;
 		if (arena->resident_block_count < before) {
 			*evicted_io += 1u;
 			progress += 1u;
+		}
+	}
+	if (progress == 0u && skipped_io != 0u) {
+		for (uint32_t slot = 0u; slot < arena->resident_block_capacity &&
+			arena->resident_block_count > target_count; ++slot) {
+			uint32_t idx = arena->resident_slot_logical_block_indices[slot];
+			if (idx >= arena->logical_block_count ||
+				kvc_in_batch(batch, count, idx) != 0u ||
+				kvc_victim_eligible(arena, &arena->blocks[idx], guard, 0u) == 0u)
+				continue;
+			uint32_t before = arena->resident_block_count;
+			SparkStatus st = kvc_evict_block(arena, &arena->blocks[idx]);
+			if (st == SPARK_STATUS_IO_ERROR)
+				continue;
+			if (st != SPARK_STATUS_OK)
+				return st;
+			if (arena->resident_block_count < before) {
+				*evicted_io += 1u;
+				progress += 1u;
+			}
 		}
 	}
 	return progress == 0u ? SPARK_STATUS_NOT_FOUND : SPARK_STATUS_OK;

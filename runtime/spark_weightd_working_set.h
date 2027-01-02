@@ -205,7 +205,8 @@ static SparkStatus SparkWeightdAcquireBudget(SparkWeightdServer *server,
         wd_log_mem_holders(server, arena, "budget", retained);
         return SPARK_STATUS_CAPACITY_EXCEEDED;
     }
-    if (wd_budget_fits(arena, arena->pool_committed_bytes + new_needed, ceiling - other) != 0u)
+    if (new_needed <= UINT64_MAX - arena->pool_committed_bytes &&
+        wd_budget_fits(arena, arena->pool_committed_bytes + new_needed, ceiling - other) != 0u)
         return SPARK_STATUS_OK;
     heap_count = wd_victim_build_heap(arena, arena->victim_heap);
     for (;;) {

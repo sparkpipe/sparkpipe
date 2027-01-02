@@ -825,7 +825,7 @@ static void kvpc_count_state_spill(
 static uint32_t kvpc_spill_step(SparkKvPageCache *cache, uint32_t cap, uint32_t *held, uint32_t *ready)
 {
 	uint32_t batch[64];
-	uint32_t pend = cache->snapshot->pending_capacity - cache->snapshot->pending_count;
+	uint32_t pend = cache->snapshot->pending_count < cache->snapshot->pending_capacity ? (cache->snapshot->pending_capacity - cache->snapshot->pending_count) : 0u;
 	uint32_t lim = pend < cap ? pend : cap;
 	uint32_t count = kvpc_collect_spill_batch(cache, batch, lim > 64u ? 64u : lim);
 	uint32_t prev_ready = *ready;
