@@ -183,9 +183,11 @@ static void spark_sota_visit_entry(const char *dir_path, const char *name,
         return;
     }
     if ((size_t)snprintf(child, sizeof(child), "%s/%s", dir_path, name) >= sizeof(child)) {
+        ws->bad = true;
         return;
     }
     if (stat(child, &st) != 0) {
+        ws->bad = true;
         return;
     }
     if (S_ISDIR(st.st_mode)) {
@@ -203,6 +205,7 @@ static void spark_sota_walk_dir(const char *dir_path, uint32_t depth, SparkSotaW
 {
     DIR *dp = (depth <= 16u) ? opendir(dir_path) : NULL;
     if (dp == NULL) {
+        ws->bad = true;
         return;
     }
     for (;;) {

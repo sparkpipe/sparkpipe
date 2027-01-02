@@ -55,6 +55,7 @@ static int32_t probe_live_b1(const SparkSotaCliOpts *o, const char *model_id,
 {
     char ep[256];
     char payload[512];
+    char warmup[4096];
     char out1[4096];
     char out2[4096];
     sp_url_t url;
@@ -69,7 +70,7 @@ static int32_t probe_live_b1(const SparkSotaCliOpts *o, const char *model_id,
     double best = 0.0;
     for (uint32_t i = 0u; i < 3u; ++i) {
         double rate = 0.0;
-        char *dst = (i == 1u) ? out1 : out2;
+        char *dst = (i == 0u) ? warmup : ((i == 1u) ? out1 : out2);
         if (probe_one_request(&url, api_key, payload, dst, &rate) != 0) {
             return -1;
         }
@@ -271,16 +272,27 @@ static bool eval_tier_row(FILE *fp, const SparkJsonDocument *doc,
     return ok;
 }
 
+static int32_t validate_matrix_targets(const SparkJsonDocument *doc, const char *backend,
+    char names[16][64], uint32_t nmodels)
+{
+    static const char *const k_tiers[4] = { "NVFP4", "FP8", "L12p1", "BF16" };
+    for (uint32_t i = 0u; i < nmodels; ++i) {
+        for (uint32_t t = 0u; t < 4u; ++t) {
+            double b1_chk = 0.0;
+            if (spark_sota_lookup_b1(doc, names[i], k_tiers[t], backend, &b1_chk) != 0) {
+                return 2;
+            }
+        }
+    }
+    return 0;
+}
+
 static int32_t run_matrix(const SparkJsonDocument *doc, const SparkSotaCliOpts *o,
     char names[16][64], uint32_t nmodels)
 {
     static const char *const k_tiers[4] = { "NVFP4", "FP8", "L12p1", "BF16" };
-    int32_t root = SparkJsonGetRootToken(doc);
-    int32_t models = SparkJsonFindObjectMember(doc, root, "models");
-    for (uint32_t i = 0u; i < nmodels; ++i) {
-        if (SparkJsonFindObjectMember(doc, models, names[i]) < 0) {
-            return 2;
-        }
+    if (validate_matrix_targets(doc, o->backend, names, nmodels) != 0) {
+        return 2;
     }
     FILE *out = (o->out_json != NULL && o->out_json[0] != '\0') ? fopen(o->out_json, "wb") : stdout;
     if (out == NULL) {
