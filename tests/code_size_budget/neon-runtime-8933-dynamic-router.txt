@@ -1,0 +1,2 @@
++13010
+feat(runtime,router): native C11 :8933 dynamic fleet-agnostic serving router (sparkpipe_fleet_router) with physics-derived compact global KV vs soft last-fleet reload affinity, static/lease/breaker/heavy-prefill guards, Kimi 3.1 HTTP/slab/port/fail-closed hardening, zero hot-path mallocs/mmaps/mutexes, and zero >48K slow fallbacks.

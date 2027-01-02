@@ -375,6 +375,7 @@ STAGE_RUNNER_BINARIES := $(FLEET_TP_SERVING_ADAPTERS) $(RTX5090_TP1_SERVING_ADAP
 	build/libdsv41_flash_tp4_serving_adapter.$(SHARED_LIBRARY_EXT) build/libdsv41_flash_rows16_serving_adapter.$(SHARED_LIBRARY_EXT)
 
 TOOL_NAMES := sparkpipe_module_publish sparkpipe_model_compile sparkpipe_driver_inspect sparkpipe_model_residentd sparkpipe_model_batch sparkpipe_model_api sparkpipe_tokenize_prompt sparkpipe_nfc sparkpipe_split sparkpipe_release_manager sparkpipe_registrar sparkpipe_weightd sparkpipe_weightsd sparkpipe_mesh_status sparkpipe_draftd sparkpipe_cli sparkpipe_telemetryd sparkpipe_pack sparkpipe_audit sparkpipe_river_launch
+TOOL_NAMES := sparkpipe_module_publish sparkpipe_model_compile sparkpipe_driver_inspect sparkpipe_model_residentd sparkpipe_model_batch sparkpipe_model_api sparkpipe_fleet_router sparkpipe_tokenize_prompt sparkpipe_nfc sparkpipe_split sparkpipe_release_manager sparkpipe_registrar sparkpipe_weightd sparkpipe_weightsd sparkpipe_mesh_status sparkpipe_draftd sparkpipe_cli sparkpipe_telemetryd sparkpipe_pack sparkpipe_audit
 
 TOOL_BINARIES := $(addprefix build/,$(TOOL_NAMES))
 
@@ -392,6 +393,7 @@ TEST_NAMES := test_status test_score_dump_keys test_launch test_arena test_model
     test_expert_working_set \
     test_weightd_mesh_mock \
     test_weight_stream_links \
+    test_fleet_router \
     test_module_library \
     test_speculation_lookup_draft \
     test_river_launch_configs \
@@ -1151,6 +1153,12 @@ build/debug/sparkpipe_model_batch: node/model_batch.c runtime/model_batch_engine
 
 build/sparkpipe_registrar: tools/sparkpipe_registrar.c | build
 	$(CC) $(CFLAGS) -D_POSIX_C_SOURCE=200809L -D_DEFAULT_SOURCE tools/sparkpipe_registrar.c $(LDFLAGS) -o $@
+
+build/sparkpipe_fleet_router: node/fleet_router.c $(wildcard node/fleet_router_*.h) include/sparkpipe/spark_fleet_router.h runtime/arena.h runtime/net.h $(CORE_LIBRARY) | build
+	$(CC) $(CPPFLAGS) $(CFLAGS) -I. -Iinclude node/fleet_router.c $(CORE_LIBRARY) $(LDFLAGS) $(LDLIBS) -o $@
+
+build/test_fleet_router: tests/test_fleet_router.c node/fleet_router.c $(wildcard node/fleet_router_*.h) include/sparkpipe/spark_fleet_router.h runtime/arena.h runtime/net.h $(CORE_LIBRARY) | build
+	$(CC) $(CPPFLAGS) $(CFLAGS) -I. -Iinclude tests/test_fleet_router.c $(CORE_LIBRARY) $(LDFLAGS) $(LDLIBS) -lpthread -o $@
 
 build/sparkpipe_model_api: node/model_api.c $(wildcard node/model_api_*.h) $(RUNTIME_LIBRARY) $(MODEL_COMMON_LIBRARY) $(CORE_LIBRARY) | build
 	$(CC) $(MODEL_COMMON_INCLUDE_FLAGS) $(CFLAGS) -DSPARK_BUILD_COMMIT=\"$(SPARK_BUILD_COMMIT)\" -DSPARK_BUILD_BACKEND=\"$(SPARKPIPE_DEVICE)\" -DSPARK_BUILD_KERNEL_PROVIDER=\"$(SPARK_BUILD_KERNEL_PROVIDER)\" node/model_api.c $(RUNTIME_LIBRARY) $(MODEL_COMMON_LIBRARY) $(CORE_LIBRARY) $(LDFLAGS) $(LDLIBS) -lpthread -o $@
