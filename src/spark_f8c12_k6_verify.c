@@ -87,7 +87,7 @@ static const char kPtxSeedAndSerial[] =
     "    st.global.u32 [%rd7], %r6;\n"
     "    mul.wide.u32 %rd8, %r5, 2;\n"
     "    add.s64 %rd8, %rd5, %rd8;\n"
-    "    mov.u32 %r6, 0;\n"
+    "    mov.u32 %r6, 12837;\n"
     "    st.global.u16 [%rd8], %r6;\n"
     "    mov.u32 %r7, 0;\n"
     "L_SEED_LP:\n"
@@ -134,6 +134,13 @@ static const char kPtxSeedAndSerial[] =
     "    cvt.u64.u32 %rd11, %r23;\n"
     "    add.s64 %rd12, %rd2, %rd11;\n"
     "    st.global.u8 [%rd12], %r22;\n"
+    "    and.b32 %r6, %r5, 31;\n"
+    "    setp.eq.u32 %p3, %r7, %r6;\n"
+    "    @!%p3 bra L_NO_ESC;\n"
+    "    mov.u32 %r14, 15;\n"
+    "    mov.u32 %r21, 12837;\n"
+    "    st.global.u16 [%rd10], %r21;\n"
+    "L_NO_ESC:\n"
     "    shl.b32 %r24, %r14, 4;\n"
     "    or.b32 %r24, %r24, %r13;\n"
     "    mad.lo.u32 %r25, %r7, 65536, %r5;\n"
@@ -263,8 +270,6 @@ static const char kPtxF8c12K6[] =
     "    or.b32 %r18, %r16, %r15;\n"
     "    or.b32 %r18, %r18, %r17;\n"
     "    @!%p3 bra L_HAVE_BF;\n"
-    "    setp.ne.u32 %p4, %r7, 0;\n"
-    "    @%p4 bra L_HAVE_BF;\n"
     "    mul.wide.u32 %rd13, %r5, 2;\n"
     "    add.s64 %rd14, %rd4, %rd13;\n"
     "    ld.global.u16 %r18, [%rd14];\n"
@@ -695,11 +700,10 @@ static SparkStatus CudaOpenJit(const F8c12CudaDrv *driver, F8c12GpuSlabs *slabs,
     size_t free_b = 0u, total_b = 0u;
     if (driver->cuMemGetInfo(&free_b, &total_b) != 0) SPARK_FAIL(SPARK_STATUS_DRIVER_LOAD_ERROR);
     report->vram_total_mib = (uint64_t)(total_b / (1024u * 1024u));
-    const char *isa = "7.0";
-    if (report->cc_major >= 12) isa = (report->cc_minor == 0) ? "8.7" : "9.0";
-    else if (report->cc_major >= 8) isa = "8.0";
-    const int32_t ptx_n = snprintf(s_ptx, sizeof(s_ptx), ".version %s\n.target sm_%d%d\n%s%s",
-        isa, report->cc_major, report->cc_minor, kPtxSeedAndSerial, kPtxF8c12K6);
+    const char *isa = (report->cc_major >= 8) ? "8.0" : "7.0";
+    const char *tgt = (report->cc_major >= 8) ? "sm_80" : "sm_70";
+    const int32_t ptx_n = snprintf(s_ptx, sizeof(s_ptx), ".version %s\n.target %s\n%s%s",
+        isa, tgt, kPtxSeedAndSerial, kPtxF8c12K6);
     if (ptx_n < 0 || (size_t)ptx_n >= sizeof(s_ptx))
         SPARK_FAIL(SPARK_STATUS_CAPACITY_EXCEEDED);
     if (driver->cuModuleLoadData(&slabs->mod, s_ptx) != 0)
