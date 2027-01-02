@@ -87,10 +87,11 @@ static constant ushort kSparkE4m3SubBf16[8] = {
 
 static inline uint SparkE4m3Bf16(uint b)
 {
-	const uint s = (b & 0x80u) << 8u, m = b & 0x7fu;
-	const uint sub = s | uint(kSparkE4m3SubBf16[m & 7u]);
-	const uint norm = s | ((m + 0x3c0u) << 4u);
-	return m == 0x7fu ? 0x7fffu : (m < 8u ? sub : norm);
+	const uint m = b & 0x7fu;
+	if ( m == 0x7fu )
+		return 0x7fffu;
+	const uint s = (b & 0x80u) << 8u;
+	return s | (m < 8u ? uint(kSparkE4m3SubBf16[m]) : ((m + 0x3c0u) << 4u));
 }
 
 static inline uint2 SparkFp8Bf16Word(uint word)

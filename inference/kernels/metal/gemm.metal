@@ -94,8 +94,8 @@ kernel void spark_gemm_fp8_blocks(constant SparkGemvParams &p [[buffer(0)]], dev
 }
 
 kernel void spark_gemm_mxfp8_blocks(constant SparkGemvParams &p [[buffer(0)]], device bfloat *x [[buffer(1)]], device const ushort *w [[buffer(2)]],
-	device const uchar *scale [[buffer(3)]], device ushort *out [[buffer(4)]], uint2 group [[threadgroup_position_in_grid]],
-	uint tid [[thread_index_in_threadgroup]], uint2 group_size [[threads_per_threadgroup]])
+	device const uchar *scale [[buffer(3)]], device ushort *out [[buffer(4)]], uint3 group [[threadgroup_position_in_grid]],
+	uint tid [[thread_index_in_threadgroup]], uint3 group_size [[threads_per_threadgroup]])
 {
 	constexpr uint per_row = SPARK_GEMM_MXFP8_BK / 8u;
 	threadgroup uint4 tile[2][SPARK_GEMM_BN * per_row];
@@ -115,12 +115,12 @@ kernel void spark_gemm_mxfp8_blocks(constant SparkGemvParams &p [[buffer(0)]], d
 	for ( uint16_t i = 0; i < total.get_capacity(); ++i )
 		if ( total.is_valid_element(i) )
 			total[i] = 0.0f;
-	const uint threads = group_size.x;
+	const uint threads = max(1u, group_size.x * group_size.y * group_size.z);
 	uint buf = 0u;
 	for ( int k0 = 0; k0 < K; k0 += SPARK_GEMM_MXFP8_BK, buf ^= 1u )
 	{
-			#pragma clang loop unroll(disable)
-			for ( uint idx = tid; idx < uint(SPARK_GEMM_BN) * per_row; idx += threads )
+		#pragma clang loop unroll(disable)
+		for ( uint idx = tid; idx < uint(SPARK_GEMM_BN) * per_row; idx += threads )
 		{
 			const uint rn = idx / per_row, col = idx % per_row;
 			const uint k = uint(k0) + col * 8u;
@@ -128,8 +128,15 @@ kernel void spark_gemm_mxfp8_blocks(constant SparkGemvParams &p [[buffer(0)]], d
 			if ( n < N && int(k) < K )
 			{
 				const float sc = SparkMathUe8m0ToFloat(scale[(ulong)n * p.scale_stride + k / SPARK_MXFP8_GROUP]);
+				const ulong base = (ulong)n * uint(K) + k;
+				uint4 raw = uint4(0u);
+				if ( int(k) + 8 <= K )
+					raw = *(device const uint4 *)(w + base);
+				else
+					for ( uint j = 0u; j < 8u && int(k + j) < K; ++j )
+						raw[j >> 1u] |= uint(w[base + j]) << ((j & 1u) * 16u);
 				float4 lo, hi;
-				SparkUnpack8(*(device const uint4 *)(w + (ulong)n * uint(K) + k), lo, hi);
+				SparkUnpack8(raw, lo, hi);
 				tile[buf][idx] = SparkPack8(lo * sc, hi * sc);
 			}
 			else
