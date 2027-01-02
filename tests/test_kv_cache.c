@@ -4098,6 +4098,54 @@ static void SparkTestKvPageCacheExportResidentOrder(void)
 	free(blocks);
 }
 
+static void SparkTestKvBatchEvictTopKExact(void)
+{
+	SparkKvCacheArena arena;
+	SparkKvCacheConfiguration cfg;
+	SparkKvCacheBlock blocks[80];
+	uint32_t slots[80];
+	uint32_t ids[80];
+	uint32_t evicted = 0u;
+	memset(&arena, 0, sizeof(arena));
+	memset(&cfg, 0, sizeof(cfg));
+	memset(blocks, 0, sizeof(blocks));
+	cfg.abi_version = SPARK_KV_CACHE_ABI_VERSION;
+	cfg.descriptor_bytes = SPARK_KV_CACHE_CONFIGURATION_DESCRIPTOR_BYTES;
+	cfg.block_token_count = 16u;
+	cfg.layer_count = 1u;
+	cfg.kv_head_count = 1u;
+	cfg.head_dim = 16u;
+	cfg.bytes_per_scalar = 2u;
+	cfg.logical_block_count = 80u;
+	cfg.resident_block_capacity = 80u;
+	cfg.key_block_stride_bytes = 64u;
+	cfg.key_device_base = (void *)(uintptr_t)0x10000u;
+	cfg.blocks = blocks;
+	cfg.resident_slot_logical_block_indices = slots;
+	assert(SparkKvCacheArenaInitialize(&arena, &cfg) == SPARK_STATUS_OK);
+	arena.eviction_policy = SPARK_KV_CACHE_EVICTION_POLICY_REUSE_VALUE;
+	for (uint32_t i = 0u; i < 80u; ++i) {
+		uint32_t order = (i * 37u) % 80u;
+		assert(SparkKvArenaAcquireBlock(&arena, &ids[i]) == SPARK_STATUS_OK);
+		assert(SparkKvArenaMarkResident(&arena, ids[i]) == SPARK_STATUS_OK);
+		blocks[ids[i]].keep_priority = (uint16_t)(1u + (order % 10u));
+		blocks[ids[i]].last_used_epoch = 100u + order;
+		blocks[ids[i]].flags &= ~SPARK_KV_CACHE_BLOCK_FLAG_DIRTY;
+		blocks[ids[i]].flags |= SPARK_KV_CACHE_BLOCK_FLAG_BACKING_VALID;
+	}
+	assert(SparkKvArenaTrimBlocks(&arena, 0, 0u, 72u, &evicted) == SPARK_STATUS_OK);
+	assert(evicted == 8u && arena.resident_block_count == 72u);
+	for (uint32_t i = 0u; i < 80u; ++i) {
+		uint32_t res_i = (blocks[ids[i]].flags & SPARK_KV_CACHE_BLOCK_FLAG_RESIDENT) != 0u;
+		for (uint32_t j = 0u; j < 80u; ++j) {
+			uint32_t res_j = (blocks[ids[j]].flags & SPARK_KV_CACHE_BLOCK_FLAG_RESIDENT) != 0u;
+			if (!res_i && res_j)
+				assert(blocks[ids[i]].keep_priority <= blocks[ids[j]].keep_priority);
+		}
+	}
+	printf("PASS kv arena batch top-K REUSE_VALUE eviction selects exact lowest-keepness victims\n");
+}
+
 int main(void)
 {
 	int32_t status;
@@ -4200,5 +4248,6 @@ int main(void)
 	SparkTestKvMemoryStoreCr05CallerPreserved();
 	SparkTestPrefixCacheFastPathAndHighWater();
 	SparkTestKvPageCacheExportResidentOrder();
+	SparkTestKvBatchEvictTopKExact();
 	return(0);
 }

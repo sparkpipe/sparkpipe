@@ -92,15 +92,6 @@ static SparkStatus wd_evict_group(SparkWeightdServer *server, SparkWeightdArena 
     return err;
 }
 
-static uint64_t wd_acquisition_bytes(const SparkWeightdArena *arena) {
-    uint64_t bytes = arena->pool_committed_bytes;
-    for (uint32_t i = 0u; i < arena->chunk_count; i++) {
-        if (arena->needed_chunks[i] && !arena->chunk_handles[i])
-            bytes += arena->chunk_bytes;
-    }
-    return bytes;
-}
-
 static void wd_log_mem_holders(const SparkWeightdServer *server, const SparkWeightdArena *arena,
     const char *reason, uint64_t need) {
     fprintf(stderr,
@@ -116,60 +107,121 @@ static void wd_log_mem_holders(const SparkWeightdServer *server, const SparkWeig
     fprintf(stderr, "\n");
 }
 
-static uint32_t wd_unpinned_victim(const SparkWeightdArena *arena) {
-    uint32_t victim = arena->manifest.group_count;
-    uint64_t oldest = UINT64_MAX;
-    for (uint32_t i = 0u; i < arena->manifest.group_count; i++) {
-        if (arena->experts[i].present && !arena->leases->pins[i] &&
-            (victim == arena->manifest.group_count || arena->experts[i].last_use_ns < oldest)) {
-            victim = i;
-            oldest = arena->experts[i].last_use_ns;
-        }
-    }
-    return victim;
+static uint32_t wd_victim_before(const SparkWeightdArena *arena, uint32_t lhs, uint32_t rhs) {
+    if (arena->experts[lhs].last_use_ns != arena->experts[rhs].last_use_ns)
+        return arena->experts[lhs].last_use_ns < arena->experts[rhs].last_use_ns ? 1u : 0u;
+    return lhs < rhs ? 1u : 0u;
 }
 
-static uint64_t wd_mark_pinned_retained(SparkWeightdArena *arena) {
+static void wd_victim_sift_down(const SparkWeightdArena *arena, uint32_t *heap,
+    uint32_t count, uint32_t root) {
+    for (;;) {
+        uint32_t best = root;
+        uint32_t left = root * 2u + 1u;
+        uint32_t right = left + 1u;
+        uint32_t tmp;
+        if (left < count && wd_victim_before(arena, heap[left], heap[best]) != 0u)
+            best = left;
+        if (right < count && wd_victim_before(arena, heap[right], heap[best]) != 0u)
+            best = right;
+        if (best == root)
+            return;
+        tmp = heap[root];
+        heap[root] = heap[best];
+        heap[best] = tmp;
+        root = best;
+    }
+}
+
+static uint32_t wd_victim_build_heap(const SparkWeightdArena *arena, uint32_t *heap) {
+    uint32_t count = 0u;
+    if (!heap || arena->manifest.group_count == 0u)
+        return 0u;
+    for (uint32_t i = 0u; i < arena->manifest.group_count; i++) {
+        if (arena->experts[i].present && !arena->leases->pins[i])
+            heap[count++] = i;
+    }
+    for (uint32_t i = count / 2u; i > 0u; i--)
+        wd_victim_sift_down(arena, heap, count, i - 1u);
+    return count;
+}
+
+static uint64_t wd_mark_pinned_retained(SparkWeightdArena *arena, uint64_t *new_needed_out) {
     uint64_t retained = 0u;
+    uint64_t new_needed = 0u;
     memset(arena->needed_chunks, 0, arena->chunk_count);
     for (uint32_t i = 0u; i < arena->manifest.group_count; i++) {
         if (arena->leases->pins[i])
-        wd_mark_group_chunks(arena, i);
+            wd_mark_group_chunks(arena, i);
     }
     for (uint32_t i = 0u; i < arena->chunk_count; i++) {
-        if (arena->needed_chunks[i])
-        retained += arena->chunk_bytes;
+        if (arena->needed_chunks[i]) {
+            retained += arena->chunk_bytes;
+            if (!arena->chunk_handles[i]) {
+                arena->needed_chunks[i] = 2u;
+                new_needed += arena->chunk_bytes;
+            }
+        }
     }
+    *new_needed_out = new_needed;
     return retained;
+}
+
+static uint32_t wd_budget_fits(const SparkWeightdArena *arena, uint64_t bytes, uint64_t avail) {
+    if (bytes > avail)
+        return 0u;
+    if (bytes <= arena->preload_chunk_bytes)
+        return 1u;
+    return (bytes - arena->preload_chunk_bytes <= arena->expert_pool_bytes) ? 1u : 0u;
+}
+
+static uint32_t wd_victim_pop_valid(SparkWeightdArena *arena, uint32_t *heap_count_io,
+    uint32_t *victim_out) {
+    while (*heap_count_io > 0u) {
+        uint32_t victim = arena->victim_heap[0];
+        uint32_t count = --(*heap_count_io);
+        if (count > 0u) {
+            arena->victim_heap[0] = arena->victim_heap[count];
+            wd_victim_sift_down(arena, arena->victim_heap, count, 0u);
+        }
+        if (arena->experts[victim].present && !arena->leases->pins[victim]) {
+            *victim_out = victim;
+            return 1u;
+        }
+    }
+    return 0u;
 }
 
 static SparkStatus SparkWeightdAcquireBudget(SparkWeightdServer *server,
     SparkWeightdArena *arena) {
-    uint64_t retained = wd_mark_pinned_retained(arena);
+    uint64_t new_needed = 0u;
+    uint64_t retained = wd_mark_pinned_retained(arena, &new_needed);
     uint64_t other = server->resident_bytes - wd_arena_resident_bytes(arena);
     uint64_t ceiling = wd_arena_ceiling(server);
     uint64_t budget = arena->pool_export_handle
         ? arena->chunk_bytes * (uint64_t)arena->chunk_count : arena->expert_pool_bytes;
+    uint32_t heap_count;
     if (retained > budget || other > ceiling || retained > ceiling - other) {
         wd_log_mem_holders(server, arena, "budget", retained);
         return SPARK_STATUS_CAPACITY_EXCEEDED;
     }
-    for (;;) {
-        uint64_t bytes = wd_acquisition_bytes(arena);
-        uint32_t victim;
-        SparkStatus st;
-        if ((bytes <= arena->preload_chunk_bytes ||
-             bytes - arena->preload_chunk_bytes <= arena->expert_pool_bytes) &&
-            bytes <= ceiling - other)
+    if (wd_budget_fits(arena, arena->pool_committed_bytes + new_needed, ceiling - other) != 0u)
         return SPARK_STATUS_OK;
-        victim = wd_unpinned_victim(arena);
-        if (victim == arena->manifest.group_count) {
+    heap_count = wd_victim_build_heap(arena, arena->victim_heap);
+    for (;;) {
+        uint64_t bytes = arena->pool_committed_bytes + new_needed;
+        uint32_t victim = 0u;
+        SparkStatus st;
+        if (wd_budget_fits(arena, bytes, ceiling - other) != 0u)
+            return SPARK_STATUS_OK;
+        if (wd_victim_pop_valid(arena, &heap_count, &victim) == 0u) {
             wd_log_mem_holders(server, arena, "no_victim", bytes);
             return SPARK_STATUS_CAPACITY_EXCEEDED;
         }
         st = wd_evict_group(server, arena, victim);
         if (st != SPARK_STATUS_OK)
             SPARK_RETURN(st);
+        (void)wd_mark_pinned_retained(arena, &new_needed);
     }
 }
 

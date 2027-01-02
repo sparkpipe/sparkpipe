@@ -1,0 +1,2 @@
++1905
+Zero-malloc stack top-K batching in KV/page-cache eviction and preallocated min-heap in spark_weightd budget acquisition with Kimi 3.1 residency, bounds, and partial-alloc cleanup guards (PR #3001 port).

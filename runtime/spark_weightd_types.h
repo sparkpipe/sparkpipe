@@ -51,6 +51,7 @@ typedef struct SparkWeightdArena {
     SparkWeightdLeaseTable *leases;
     uint8_t *needed_chunks;
     uint8_t *created_chunks;
+    uint32_t *victim_heap;
     void *epoch_device;
     void *epoch_handle;
     uint64_t epoch;
