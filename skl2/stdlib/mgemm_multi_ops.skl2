@@ -276,6 +276,15 @@ macro mgemm_qkv_fp_issue(TILE_M, aw_ptr, rcck, kt_st) {
     }
     ldgdepbar();
 }
+macro mgemm_qkv_tail_sync(dr) {
+    if (dr == 0) {
+        depbar_le(1);
+    } else {
+        depbar_le(0);
+    }
+    dr += 1;
+    barrier();
+}
 macro mgemm_qkv_fp_pipe(CFG, aws_ptr, dims, wmn, acc) {
     ureg u32 k_tiles = dims[3] >> 7;
     reg u32 st_b = (CFG >> 16) * 256 + 8192;
@@ -289,25 +298,18 @@ macro mgemm_qkv_fp_pipe(CFG, aws_ptr, dims, wmn, acc) {
         ldgdepbar();
     }
     qmma_adv_stage(3, st_b, sp_);
-    ureg u32 kt = 0;
-    while (kt + 2 < k_tiles) {
-        wait_depbar(1);
-        mgemm_qkv_fp_issue(CFG >> 16, aws_ptr, dims, pack_u32x2(kt + 2, sp_));
-        qmma_adv_stage(3, st_b, sp_);
+    ureg u32 dr = 0;
+    for (ureg u32 kt = 0; kt < k_tiles; kt += 1) {
+        if (kt + 2 < k_tiles) {
+            wait_depbar(1);
+            mgemm_qkv_fp_issue(CFG >> 16, aws_ptr, dims, pack_u32x2(kt + 2, sp_));
+            qmma_adv_stage(3, st_b, sp_);
+        } else {
+            mgemm_qkv_tail_sync(dr);
+        }
         hy_fp_acc(CFG & 0xFFFF, pack_u32x4(sc_, sc_ + (CFG >> 16) * 256, wmn[0], wmn[1]),
             pack_u32x4(dims[1], dims[4], k_tiles, kt), aws_ptr[2], acc);
         qmma_adv_stage(3, st_b, sc_);
-        kt += 1;
-    }
-    unroll (dr = 0..2) {
-        if (kt < k_tiles) {
-            depbar_le(1 - dr);
-            barrier();
-            hy_fp_acc(CFG & 0xFFFF, pack_u32x4(sc_, sc_ + (CFG >> 16) * 256, wmn[0], wmn[1]),
-                pack_u32x4(dims[1], dims[4], k_tiles, kt), aws_ptr[2], acc);
-            qmma_adv_stage(3, st_b, sc_);
-            kt += 1;
-        }
     }
     depbar_le(0);
 }

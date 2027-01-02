@@ -40,28 +40,23 @@ macro mgemm_hy_kloop(CFG, a_row, u_wsa, lcfg, acc) {
         kp += 1;
         qmma_adv_stage(CFG >> 26, sb, sp_);
     }
-    ureg u32 kt = 0;
-    while (kt + ((CFG >> 26) - 1) < ukt) {
-        qmma_pre(CFG >> 26);
-        mgemm_hy_issue(CFG >> 13 & 8191, a_row, u_wsa, b_cur, pack_u32x4(kdim_u, sp_, kp, r0_u));
-        kp += 1;
-        qmma_adv_stage(CFG >> 26, sb, sp_);
-        ldgdepbar();
-        qmma_s2(CFG >> 26, 1);
+    ureg u32 dr = 0;
+    for (ureg u32 kt = 0; kt < ukt; kt += 1) {
+        ureg u32 has_next = kp < ukt ? 1 : 0;
+        if (has_next) {
+            qmma_pre(CFG >> 26);
+            mgemm_hy_issue(CFG >> 13 & 8191, a_row, u_wsa, b_cur, pack_u32x4(kdim_u, sp_, kp, r0_u));
+            kp += 1;
+            qmma_adv_stage(CFG >> 26, sb, sp_);
+            ldgdepbar();
+            qmma_s2(CFG >> 26, 1);
+        } else {
+            stage_tail_sync(CFG >> 26, dr);
+        }
         mgemm_hy_mma_acc(CFG & 0x1FFFFFF, pack_u32x2(sc_, kt), u_wsa[1], lcfg, acc);
         qmma_adv_stage(CFG >> 26, sb, sc_);
-        qmma_s2(CFG >> 26, 0);
-        kt += 1;
-    }
-    ureg u32 sc_a = shfl_idx(sc_, 0);
-    ureg u32 kt_a = shfl_idx(kt, 0);
-    unroll (dr = 0..(CFG >> 26) - 1) {
-        if (kt_a < ukt) {
-            depbar_le((CFG >> 26) - 2 - dr);
-            barrier();
-            mgemm_hy_mma_acc(CFG & 0x1FFFFFF, pack_u32x2(sc_a, kt_a), u_wsa[1], lcfg, acc);
-            qmma_adv_stage(CFG >> 26, sb, sc_a);
-            kt_a += 1;
+        if (has_next) {
+            qmma_s2(CFG >> 26, 0);
         }
     }
     depbar_le(0);
