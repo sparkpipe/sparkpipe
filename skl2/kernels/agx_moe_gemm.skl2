@@ -31,44 +31,39 @@ macro moe_load_x4(x_smem, x_bf16, meta_buf, dims, k0) {
     }
 }
 
-macro moe_dot_bf(x_smem, r_idx, wv, acc) {
+macro moe_dot8(x_smem, r_idx, wf, acc) {
     reg u32 lane_ = lane_id();
     unroll (j_ = 0..4) {
         reg u32 xv_ = lds32(x_smem, r_idx * 128 + lane_ * 4 + j_);
-        acc = fma(bf16_lo(xv_), bf16_lo(wv[j_]), acc);
-        acc = fma(bf16_hi(xv_), bf16_hi(wv[j_]), acc);
+        acc = fma(bf16_lo(xv_), wf[j_ * 2], acc);
+        acc = fma(bf16_hi(xv_), wf[j_ * 2 + 1], acc);
     }
 }
 
-macro moe_dot_fp(x_smem, r_idx, w2, sc, acc) {
-    reg u32 lane_ = lane_id();
+macro moe_decode_bf(wv, wf) {
+    unroll (j_ = 0..4) {
+        wf[j_ * 2] = bf16_lo(wv[j_]);
+        wf[j_ * 2 + 1] = bf16_hi(wv[j_]);
+    }
+}
+
+macro moe_decode_fp(w2, sc, wf) {
     unroll (p_ = 0..2) {
         reg u32 wp_ = w2[p_];
-        reg u32 x0_ = lds32(x_smem, r_idx * 128 + lane_ * 4 + p_ * 2);
-        reg u32 x1_ = lds32(x_smem, r_idx * 128 + lane_ * 4 + p_ * 2 + 1);
-        acc = fma(bf16_lo(x0_), e4m3_to_f32(wp_ & 255) * sc, acc);
-        acc = fma(bf16_hi(x0_), e4m3_to_f32((wp_ >> 8) & 255) * sc, acc);
-        acc = fma(bf16_lo(x1_), e4m3_to_f32((wp_ >> 16) & 255) * sc, acc);
-        acc = fma(bf16_hi(x1_), e4m3_to_f32((wp_ >> 24) & 255) * sc, acc);
+        wf[p_ * 4] = e4m3_to_f32(wp_ & 255) * sc;
+        wf[p_ * 4 + 1] = e4m3_to_f32((wp_ >> 8) & 255) * sc;
+        wf[p_ * 4 + 2] = e4m3_to_f32((wp_ >> 16) & 255) * sc;
+        wf[p_ * 4 + 3] = e4m3_to_f32((wp_ >> 24) & 255) * sc;
     }
 }
 
-macro moe_dot_q4(x_smem, r_idx, w1, sc, acc) {
-    reg u32 lane_ = lane_id();
+macro moe_decode_q4(w1, sc, wf) {
     reg f32x4 lo_ = cvt_e2m1x4_f32x4(w1, 0);
     reg f32x4 hi_ = cvt_e2m1x4_f32x4(w1, 16);
-    reg u32 x0_ = lds32(x_smem, r_idx * 128 + lane_ * 4);
-    reg u32 x1_ = lds32(x_smem, r_idx * 128 + lane_ * 4 + 1);
-    reg u32 x2_ = lds32(x_smem, r_idx * 128 + lane_ * 4 + 2);
-    reg u32 x3_ = lds32(x_smem, r_idx * 128 + lane_ * 4 + 3);
-    acc = fma(bf16_lo(x0_), lo_[0] * sc, acc);
-    acc = fma(bf16_hi(x0_), lo_[1] * sc, acc);
-    acc = fma(bf16_lo(x1_), lo_[2] * sc, acc);
-    acc = fma(bf16_hi(x1_), lo_[3] * sc, acc);
-    acc = fma(bf16_lo(x2_), hi_[0] * sc, acc);
-    acc = fma(bf16_hi(x2_), hi_[1] * sc, acc);
-    acc = fma(bf16_lo(x3_), hi_[2] * sc, acc);
-    acc = fma(bf16_hi(x3_), hi_[3] * sc, acc);
+    unroll (j_ = 0..4) {
+        wf[j_] = lo_[j_] * sc;
+        wf[4 + j_] = hi_[j_] * sc;
+    }
 }
 
 macro moe_store_4(out_buf, meta_buf, dims, col, acc) {
@@ -131,10 +126,11 @@ template kernel[128, 48] agx_moe_tile_tpl<FMT>(
         reg u32 o = k0 + lane;
         if (col < n_cols && o < k_octets) {
             reg u64 row_i = row_base * u32_to_u64(k_octets);
+            reg f32 wf[8];
             if (FMT == 0) {
                 reg u64 cw = ptr_add(w_experts, row_i, 16);
                 reg u32x4 wv = ldg128_stream(ptr_add(cw, o, 16));
-                unroll (r_ = 0..4) { moe_dot_bf(x_smem, r_, wv, acc[r_]); }
+                moe_decode_bf(wv, wf);
             } else if (FMT == 1 || FMT == 3) {
                 reg u64 cw = ptr_add(w_experts, row_i, 8);
                 reg u32 w2[2];
@@ -142,12 +138,15 @@ template kernel[128, 48] agx_moe_tile_tpl<FMT>(
                 w2[1] = ldg32_stream(ptr_add(cw, o * 2 + 1, 4));
                 reg f32 sc = FMT == 3 ? u32_as_f32(ldg32_persist(ptr_add(col_s, o >> 4, 4)))
                     : ue8m0_to_f32(ldg8_persist(ptr_add(col_s, o >> 2, 1)));
-                unroll (r_ = 0..4) { moe_dot_fp(x_smem, r_, w2, sc, acc[r_]); }
+                moe_decode_fp(w2, sc, wf);
             } else {
                 reg u64 cw = ptr_add(w_experts, row_i, 4);
                 reg u32 w1 = ldg32_stream(ptr_add(cw, o, 4));
                 reg f32 sc = ue8m0_to_f32(ldg8_persist(ptr_add(col_s, o >> 2, 1)));
-                unroll (r_ = 0..4) { moe_dot_q4(x_smem, r_, w1, sc, acc[r_]); }
+                moe_decode_q4(w1, sc, wf);
+            }
+            unroll (r_ = 0..4) {
+                moe_dot8(x_smem, r_, wf, acc[r_]);
             }
         }
         barrier();
