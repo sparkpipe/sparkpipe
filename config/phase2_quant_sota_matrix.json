@@ -1,0 +1,381 @@
+{
+  "k_row": [
+    "model",
+    "quant",
+    "sota_baseline",
+    "sota_plus10_b1_target",
+    "rais_target",
+    "pack_audit"
+  ],
+  "k_out": [
+    "mode",
+    "host",
+    "port",
+    "matrix"
+  ],
+  "k_req": [
+    "model",
+    "messages",
+    "max_tokens",
+    "temperature",
+    "seed"
+  ],
+  "prompt": "Derive sparse MoE TP4 decode roofline bounds in 8 steps.",
+  "audit_fields": [
+    "model",
+    "quant",
+    "pack_dir",
+    "shards_found",
+    "total_bytes",
+    "sha256_sidecars",
+    "sha256_verified",
+    "ready",
+    [
+      "safetensors_staged",
+      0
+    ]
+  ],
+  "receipt_fields": [
+    "model",
+    "quant",
+    "endpoint",
+    "b1_tok_s",
+    "sota_b1_tok_s",
+    "sota_target_b1_tok_s",
+    "delta_pct",
+    "passes_plus10_gate",
+    "bit_invariant",
+    [
+      "b8_tok_s",
+      0.0
+    ],
+    [
+      "rais_score",
+      0.0
+    ],
+    [
+      "passes_rais80_gate",
+      false
+    ]
+  ],
+  "cli_args": [
+    [
+      "--mode",
+      {
+        "choices": [
+          "preflight",
+          "live"
+        ],
+        "default": "preflight"
+      }
+    ],
+    [
+      "--host",
+      {
+        "default": "127.0.0.1"
+      }
+    ],
+    [
+      "--port",
+      {
+        "default": 8933,
+        "type": "int"
+      }
+    ],
+    [
+      "--models",
+      {
+        "nargs": "*"
+      }
+    ],
+    [
+      "--verify-sha256",
+      {
+        "action": "store_true"
+      }
+    ],
+    [
+      "--max-tokens",
+      {
+        "default": 128,
+        "type": "int"
+      }
+    ],
+    [
+      "--probe-b8",
+      {
+        "action": "store_true"
+      }
+    ],
+    [
+      "--out-json",
+      {
+        "default": ""
+      }
+    ],
+    [
+      "--rais-score",
+      {
+        "default": 0.0,
+        "type": "float"
+      }
+    ]
+  ],
+  "COMMUNITY_SOTA_BASELINES": {
+    "deepseek-v4.1-flash": {
+      "NVFP4": {
+        "b1_tok_s": 132.0,
+        "b8_tok_s": 740.0,
+        "ttft_4k_ms": 82.0,
+        "rais": 75.44
+      },
+      "FP8": {
+        "b1_tok_s": 96.0,
+        "b8_tok_s": 545.0,
+        "ttft_4k_ms": 108.0,
+        "rais": 72.0
+      },
+      "L12p1": {
+        "b1_tok_s": 108.0,
+        "b8_tok_s": 615.0,
+        "ttft_4k_ms": 96.0,
+        "rais": 74.0
+      },
+      "BF16": {
+        "b1_tok_s": 52.0,
+        "b8_tok_s": 310.0,
+        "ttft_4k_ms": 195.0,
+        "rais": 67.5
+      }
+    },
+    "glm-5.4": {
+      "NVFP4": {
+        "b1_tok_s": 78.0,
+        "b8_tok_s": 420.0,
+        "ttft_4k_ms": 145.0,
+        "rais": 72.5
+      },
+      "FP8": {
+        "b1_tok_s": 54.0,
+        "b8_tok_s": 310.0,
+        "ttft_4k_ms": 210.0,
+        "rais": 68.0
+      },
+      "L12p1": {
+        "b1_tok_s": 62.0,
+        "b8_tok_s": 355.0,
+        "ttft_4k_ms": 180.0,
+        "rais": 70.0
+      },
+      "BF16": {
+        "b1_tok_s": 31.0,
+        "b8_tok_s": 185.0,
+        "ttft_4k_ms": 360.0,
+        "rais": 64.0
+      }
+    },
+    "ling-3.3-flash": {
+      "NVFP4": {
+        "b1_tok_s": 128.0,
+        "b8_tok_s": 710.0,
+        "ttft_4k_ms": 84.0,
+        "rais": 76.5
+      },
+      "FP8": {
+        "b1_tok_s": 92.0,
+        "b8_tok_s": 540.0,
+        "ttft_4k_ms": 110.0,
+        "rais": 73.0
+      },
+      "L12p1": {
+        "b1_tok_s": 105.0,
+        "b8_tok_s": 610.0,
+        "ttft_4k_ms": 95.0,
+        "rais": 75.0
+      },
+      "BF16": {
+        "b1_tok_s": 48.0,
+        "b8_tok_s": 285.0,
+        "ttft_4k_ms": 215.0,
+        "rais": 66.5
+      }
+    },
+    "river-decider-v0": {
+      "NVFP4": {
+        "b1_tok_s": 82.0,
+        "b8_tok_s": 410.0,
+        "ttft_4k_ms": 48.0,
+        "rais": 71.0
+      },
+      "FP8": {
+        "b1_tok_s": 56.0,
+        "b8_tok_s": 285.0,
+        "ttft_4k_ms": 64.0,
+        "rais": 68.5
+      },
+      "L12p1": {
+        "b1_tok_s": 61.0,
+        "b8_tok_s": 310.0,
+        "ttft_4k_ms": 58.0,
+        "rais": 69.5
+      },
+      "BF16": {
+        "b1_tok_s": 38.0,
+        "b8_tok_s": 195.0,
+        "ttft_4k_ms": 92.0,
+        "rais": 65.0
+      }
+    },
+    "river-1-base": {
+      "NVFP4": {
+        "b1_tok_s": 58.0,
+        "b8_tok_s": 310.0,
+        "ttft_4k_ms": 165.0,
+        "rais": 71.0
+      },
+      "FP8": {
+        "b1_tok_s": 41.0,
+        "b8_tok_s": 225.0,
+        "ttft_4k_ms": 235.0,
+        "rais": 67.0
+      },
+      "L12p1": {
+        "b1_tok_s": 46.0,
+        "b8_tok_s": 250.0,
+        "ttft_4k_ms": 205.0,
+        "rais": 68.5
+      },
+      "BF16": {
+        "b1_tok_s": 22.0,
+        "b8_tok_s": 125.0,
+        "ttft_4k_ms": 420.0,
+        "rais": 62.0
+      }
+    }
+  },
+  "DEFAULT_PACK_ROOTS": {
+    "deepseek-v4.1-flash": {
+      "NVFP4": "/var/lib/sparkpipe-release/dsv41-1214/packs",
+      "FP8": "/srv/models/dsv41_flash.fp8.tp8",
+      "L12p1": "/srv/models/dsv41_flash.l12p1.tp8",
+      "BF16": "/srv/models/dsv41_flash.bf16.tp16"
+    },
+    "glm-5.4": {
+      "NVFP4": "/srv/models/glm54.nvfp4.tp16",
+      "FP8": "/srv/models/glm54.fp8.tp16",
+      "L12p1": "/srv/models/glm54.l12p1.tp16",
+      "BF16": "/srv/models/glm54.bf16.tp16"
+    },
+    "ling-3.3-flash": {
+      "NVFP4": "/srv/models/ling33_flash.nvfp4.tp8",
+      "FP8": "/srv/models/ling33_flash.fp8.tp16",
+      "L12p1": "/srv/models/ling33_flash.l12p1.tp16",
+      "BF16": "/srv/models/ling33_flash.bf16.tp16"
+    },
+    "river-decider-v0": {
+      "NVFP4": "/srv/models/river_decider_v0.nvfp4.tp1",
+      "FP8": "/srv/models/river_decider_v0.fp8.tp1",
+      "L12p1": "/srv/models/river_decider_v0.l12p1.tp1",
+      "BF16": "/srv/models/river_decider_v0.bf16.tp2"
+    },
+    "river-1-base": {
+      "NVFP4": "/srv/models/river1_base.nvfp4.tp16",
+      "FP8": "/srv/models/river1_base.fp8.tp32",
+      "L12p1": "/srv/models/river1_base.l12p1.tp32",
+      "BF16": "/srv/models/river1_base.bf16.tp32"
+    }
+  },
+  "PACK_ROOT_CANDIDATES": {
+    "deepseek-v4.1-flash": {
+      "NVFP4": [
+        "/var/lib/sparkpipe-release/dsv41-1214/packs",
+        "/srv/models/dsv41_flash.nvfp4.tp4"
+      ],
+      "FP8": [
+        "/srv/models/dsv41_flash.fp8.tp8"
+      ],
+      "L12p1": [
+        "/srv/models/dsv41_flash.l12p1.tp8"
+      ],
+      "BF16": [
+        "/srv/models/dsv41_flash.bf16.tp16"
+      ]
+    },
+    "glm-5.4": {
+      "NVFP4": [
+        "/srv/models/glm54.nvfp4.tp16",
+        "/var/lib/sparkpipe-release/glm54_loop106.nvfp4.tp16"
+      ],
+      "FP8": [
+        "/srv/models/glm54.fp8.tp16",
+        "/srv/models/GLM-5.4-FP8"
+      ],
+      "L12p1": [
+        "/srv/models/glm54.l12p1.tp16",
+        "/srv/models/GLM-5.4-L12p1"
+      ],
+      "BF16": [
+        "/srv/models/glm54.bf16.tp16",
+        "/srv/models/GLM-5.4-BF16"
+      ]
+    },
+    "ling-3.3-flash": {
+      "NVFP4": [
+        "/srv/models/ling33_flash.nvfp4.tp8"
+      ],
+      "FP8": [
+        "/srv/models/ling33_flash.fp8.tp16",
+        "/var/lib/sparkpipe-release/ling33_flash.fp8.tp16"
+      ],
+      "L12p1": [
+        "/srv/models/ling33_flash.l12p1.tp16"
+      ],
+      "BF16": [
+        "/srv/models/ling33_flash.bf16.tp16"
+      ]
+    },
+    "river-decider-v0": {
+      "NVFP4": [
+        "/srv/models/river_decider_v0.nvfp4.tp1"
+      ],
+      "FP8": [
+        "/srv/models/river_decider_v0.fp8.tp1"
+      ],
+      "L12p1": [
+        "/srv/models/river_decider_v0.l12p1.tp1"
+      ],
+      "BF16": [
+        "/srv/models/river_decider_v0.bf16.tp2",
+        "/srv/models/river-decider-v0"
+      ]
+    },
+    "river-1-base": {
+      "NVFP4": [
+        "/srv/models/river1_base.nvfp4.tp16"
+      ],
+      "FP8": [
+        "/srv/models/river1_base.fp8.tp32"
+      ],
+      "L12p1": [
+        "/srv/models/river1_base.l12p1.tp32"
+      ],
+      "BF16": [
+        "/srv/models/river1_base.bf16.tp32"
+      ]
+    }
+  },
+  "DEFAULT_QUANT": {
+    "deepseek-v4.1-flash": "NVFP4",
+    "glm-5.4": "NVFP4",
+    "ling-3.3-flash": "FP8",
+    "river-decider-v0": "FP8",
+    "river-1-base": "NVFP4"
+  },
+  "SHARD_SUFFIXES": [
+    ".sp",
+    ".spstage",
+    ".spengram"
+  ],
+  "RAIS_SOTA_TARGET": 80.0,
+  "FRONTIER_REGISTRY_REL": "model_contracts/frontier_sota_baselines.json"
+}

@@ -395,6 +395,8 @@ TEST_NAMES := test_status test_score_dump_keys test_launch test_arena test_model
     test_module_library \
     test_speculation_lookup_draft \
     test_river_launch_configs \
+    test_dsv41_tp4_rollout \
+    test_phase2_quant_sota_harness \
     test_river1_base_driver \
     test_glm54_loop106_adapter \
     test_wave10a_surgical \
@@ -438,7 +440,7 @@ PYTHON_TESTS := \
 	tests/test_invariant_link_audit.py \
 	tests/test_dsv41_mediator_mcp.py \
 	tests/test_dynamic_mcp_fleet_router.py \
-	tests/test_dsv41_tp4_rollout.py tests/test_phase2_quant_sota_harness.py tests/test_phase2_fleet_unpin_prep.py \
+	tests/test_phase2_fleet_unpin_prep.py \
 	tests/test_http_server_backlog.py \
 	tests/test_metal_all56_stages.py \
 	tests/test_metal_to_rais_jsonl.py \
@@ -864,6 +866,9 @@ build/sparkpipe_river_launch: tools/sparkpipe_river_launch.c tools/sparkpipe_riv
 
 build/test_river_launch_configs: tests/test_river_launch_configs.c tools/sparkpipe_river_launch.h $(RUNTIME_LIBRARY) $(CORE_LIBRARY) | build
 	$(CC) $(CORE_INCLUDE_FLAGS) $(CFLAGS) tests/test_river_launch_configs.c $(RUNTIME_LIBRARY) $(CORE_LIBRARY) $(LDFLAGS) $(LDLIBS) -lm -o $@
+
+build/test_dsv41_tp4_rollout build/test_phase2_quant_sota_harness: build/%: tests/%.c tools/sparkpipe_dsv41_sota.h | build
+	$(CC) -I. $(CFLAGS) $< -o $@
 
 build/test_river1_base_driver: tests/test_river1_base_driver.c model-families/river1/device/river1_device_stage.c model-families/river1/include/sparkpipe/spark_river1_device_stage.h | build
 	$(CC) $(CORE_INCLUDE_FLAGS) -Imodel-families/common/include -Imodel-families/river1/include $(CFLAGS) tests/test_river1_base_driver.c model-families/river1/device/river1_device_stage.c -lm -o $@

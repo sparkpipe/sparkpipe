@@ -1,0 +1,588 @@
+{
+  "consts": {
+    "EXIT_CODE_FORBIDDEN_RAID": 67,
+    "DSV41_VOCAB_SIZE": 129280,
+    "DSV41_HIDDEN_SIZE": 5120,
+    "DSV41_WEIGHTD_DEVICE_MAX": 118111600640,
+    "DSV41_RECURRENT_SLOT_BYTES": 10510848,
+    "DSV41_RAIS80_MAX_SEQUENCES": 64,
+    "DSV41_RAIS80_MAX_INFLIGHT": 32,
+    "DSV41_RAIS80_KV_PAGES_PER_SEQ": 1024,
+    "DSV41_RAIS80_KV_PHYSICAL_PAGES": 36608,
+    "DSV41_RAIS80_KV_LOGICAL_PAGES": 65536,
+    "DSV41_RAIS80_KV_BACKING_BYTES": 137438953472
+  },
+  "bad_kh": [
+    "/dev/null",
+    "none",
+    "no"
+  ],
+  "ssh_opts": [
+    "-o",
+    "BatchMode=yes",
+    "-o",
+    "StrictHostKeyChecking=yes"
+  ],
+  "state_subs": [
+    "kvcache",
+    "kvsnapshot",
+    "logs"
+  ],
+  "syscalls": {
+    "x86_64": 316,
+    "aarch64": 276
+  },
+  "c_args": [
+    "c_long",
+    "c_int",
+    "c_char_p",
+    "c_int",
+    "c_char_p",
+    "c_uint"
+  ],
+  "m_rl": [
+    [
+      "max_inflight_submissions",
+      "max_inflight_submissions"
+    ],
+    [
+      "max_active_sequences",
+      "max_sequences"
+    ],
+    [
+      "max_input_rows",
+      "max_rows"
+    ],
+    [
+      "resident_sequence_capacity",
+      "max_sequences"
+    ],
+    [
+      "kv_logical_page_capacity",
+      "kv_logical_pages"
+    ],
+    [
+      "kv_physical_page_capacity",
+      "kv_physical_pages"
+    ],
+    [
+      "output_vocabulary",
+      "output_vocabulary"
+    ]
+  ],
+  "m_ds": [
+    [
+      "host",
+      "draft_host"
+    ],
+    [
+      "port",
+      "draft_port"
+    ],
+    [
+      "target_model",
+      "deepseek-v4.1-flash"
+    ],
+    [
+      "depth",
+      "draft_depth"
+    ],
+    [
+      "wait_ms",
+      "draft_wait_ms"
+    ],
+    [
+      "min_confidence",
+      "draft_min_confidence"
+    ]
+  ],
+  "k_rl": [
+    "max_inflight_submissions",
+    "max_active_sequences",
+    "max_input_rows",
+    "resident_sequence_capacity",
+    "kv_logical_page_capacity",
+    "kv_physical_page_capacity",
+    "output_vocabulary"
+  ],
+  "k_ds": [
+    "host",
+    "port",
+    "target_model",
+    "depth",
+    "wait_ms",
+    "min_confidence"
+  ],
+  "k_nd": [
+    "rank_index",
+    "stage_index",
+    "runtime_root",
+    "transport_host",
+    "kv_backing_directory",
+    "kv_backing_maximum_bytes",
+    "kv_snapshot_directory",
+    "control_endpoint"
+  ],
+  "k_ad": [
+    "stage_pack_path",
+    "tp_rank",
+    "max_sequences",
+    "resident_capacity",
+    "max_rows",
+    "kv_pages",
+    "state_memory_bytes"
+  ],
+  "rank_fields": [
+    "rank_index",
+    "user",
+    "tailscale_ip",
+    "roce_ip",
+    "control_port",
+    [
+      "force_100g_mgmt",
+      false
+    ]
+  ],
+  "spec_fields": [
+    "lane_name",
+    "api_port",
+    "hub_tunnel_port",
+    "control_port_base",
+    "ranks",
+    [
+      "pack_dir_name",
+      "dsv41flash-1214.mxfp4.tp4"
+    ],
+    [
+      "runtime_dir_name",
+      "sparkpipe-runtime-1214"
+    ],
+    [
+      "draft_host",
+      "172.30.0.36"
+    ],
+    [
+      "tap_host",
+      "10.10.201.201"
+    ],
+    [
+      "draft_port",
+      7712
+    ],
+    [
+      "tap_port",
+      7711
+    ],
+    [
+      "tap_entries",
+      "o36,o37,o38"
+    ],
+    [
+      "draft_depth",
+      15
+    ],
+    [
+      "draft_wait_ms",
+      12
+    ],
+    [
+      "draft_min_confidence",
+      0.01
+    ],
+    [
+      "max_sequences",
+      64
+    ],
+    [
+      "max_rows",
+      16384
+    ],
+    [
+      "kv_pages_per_seq",
+      1024
+    ],
+    [
+      "kv_physical_pages",
+      36608
+    ],
+    [
+      "kv_logical_pages",
+      65536
+    ],
+    [
+      "kv_backing_bytes",
+      137438953472
+    ],
+    [
+      "max_inflight_submissions",
+      32
+    ],
+    [
+      "allow_wan_drafter",
+      false
+    ],
+    [
+      "output_vocabulary",
+      129280
+    ]
+  ],
+  "cli_args": [
+    [
+      "--validate-bundle",
+      {
+        "default": ""
+      }
+    ],
+    [
+      "--expected-commit",
+      {
+        "default": ""
+      }
+    ],
+    [
+      "--materialize-lane",
+      {
+        "default": ""
+      }
+    ],
+    [
+      "--user-home",
+      {
+        "default": ""
+      }
+    ],
+    [
+      "--rank-index",
+      {
+        "default": -1,
+        "type": "int"
+      }
+    ],
+    [
+      "--update-router-json",
+      {
+        "default": ""
+      }
+    ],
+    [
+      "--include-replica-a",
+      {
+        "action": "store_true"
+      }
+    ]
+  ],
+  "forbidden_prefixes": [
+    "/mnt/dcraid5",
+    "/mnt/dc-raid5",
+    "/mnt/cold-raid5",
+    "/mnt/cold-raid6",
+    "/mnt/sneakerraid",
+    "/mnt/flychess",
+    "/mnt/model-warm"
+  ],
+  "required_bins": [
+    "bin/sparkpipe_weightd",
+    "bin/weightd_warm",
+    "bin/sparkpipe_model_residentd",
+    "bin/sparkpipe_model_api",
+    "bin/sparkpipe_tokenize_prompt"
+  ],
+  "required_libs": [
+    "lib/hidden_transport.so",
+    "lib/libdsv41_flash_tp4_serving_adapter.so",
+    "lib/runtime_libs/libsparkpipe_device_nvrm.so",
+    "lib/runtime_libs/sparkpipe_device_kernels/tensor_map_build.cubin",
+    "lib/runtime_libs/sparkpipe_device_kernels/program_ops.cubin"
+  ],
+  "stage_dirs": [
+    "bin",
+    "lib",
+    "config",
+    "tokenizer",
+    "kvcache",
+    "kvsnapshot",
+    "logs"
+  ],
+  "extra_copies": [
+    [
+      "lib/runtime_libs",
+      "bin/runtime_libs"
+    ],
+    [
+      "lib/runtime_libs/libsparkpipe_device_nvrm.so",
+      "lib/libsparkpipe_device_nvrm.so"
+    ]
+  ],
+  "stage_rels": [
+    "bin/sparkpipe_weightd",
+    "bin/weightd_warm",
+    "bin/sparkpipe_model_residentd",
+    "bin/sparkpipe_model_api",
+    "bin/sparkpipe_tokenize_prompt",
+    "lib/hidden_transport.so",
+    "lib/libdsv41_flash_tp4_serving_adapter.so",
+    "lib/runtime_libs",
+    "lib/libdsv41_flash_tp4_serving_adapter.so.kernels"
+  ],
+  "dsv41_aliases": [
+    "deepseek-v4.1-flash-1214",
+    "dsv41-flash-1214",
+    "dsv4.1-1214"
+  ],
+  "unit_tpl": "[Unit]\n{head}\n\n[Service]\nUser={user}\nGroup={user}\nEnvironment=LD_LIBRARY_PATH={ld}\n{body}Restart=always\nRestartSec=3\n\n[Install]\nWantedBy=multi-user.target\n",
+  "units": {
+    "weightd": [
+      "Description=SparkPipe Unified Weight Daemon (TP4 rank {rank})\nAfter=network-online.target spark-gpu-clock-cap.service",
+      "LimitMEMLOCK=infinity\nLimitNOFILE=1048576\nExecStartPre=/bin/rm -rf /tmp/spark_weightd.sock /tmp/weightd-mesh\nExecStartPre=/bin/mkdir -p /tmp/weightd-mesh\nExecStart={rt}/bin/sparkpipe_weightd --socket /tmp/spark_weightd.sock --device-bytes-max {dmax} --kv-reserve-bytes {kvr} --mesh-rank {rank} --mesh-rank-mask 0xf --mesh-interface {iface} --mesh-sgid-index 3 --mesh-traffic-class 0\n"
+    ],
+    "residentd": [
+      "Description=SparkPipe TP4 {lane} Residentd (rank {rank})\nAfter=sparkpipe-weightd.service\nRequires=sparkpipe-weightd.service",
+      "LimitMEMLOCK=infinity\nLimitNOFILE=1048576\nWorkingDirectory={lr}\nExecStart={lr}/bin/sparkpipe_model_residentd --deployment deployment.json --rank-index {rank}\n"
+    ],
+    "api": [
+      "Description=SparkPipe TP4 {lane} API (:{port})\nAfter=sparkpipe-tp4-{lane}-residentd.service\nWants=sparkpipe-tp4-{lane}-residentd.service",
+      "WorkingDirectory={lr}\nExecStart={lr}/bin/sparkpipe_model_api --deployment deployment.json --runtime-root . --port {port}\n"
+    ]
+  },
+  "adapter_static": {
+    "tp_degree": 4,
+    "world_size": 4,
+    "state_budget_bytes": 17179869184,
+    "hidden": 5120,
+    "device_collective": {
+      "wait_mode": "hardware",
+      "connect_timeout_milli": 300000,
+      "operation_timeout_milli": 30000,
+      "mesh_lane": 0,
+      "mesh_ranks": [
+        0,
+        1,
+        2,
+        3
+      ]
+    }
+  },
+  "node_static": {
+    "node_target": "cuda.sm121.dsv41_flash.stage_runner.linear_fp8.expert_mxfp4.kv_bf16",
+    "adapter_configuration_path": "config/adapter.json",
+    "kv_partition": "/"
+  },
+  "deploy_static": {
+    "schema_version": 2,
+    "eos_token_ids": [
+      1
+    ],
+    "coordinator_rank_index": 0,
+    "adapter": {
+      "shared_object_path": "lib/libdsv41_flash_tp4_serving_adapter.so"
+    },
+    "driver": {
+      "shared_object_path": "lib/libdsv41_flash_tp4_serving_adapter.so",
+      "program_name": "dsv41_flash"
+    },
+    "weightd": {
+      "socket_path": "/tmp/spark_weightd.sock"
+    },
+    "tokenizer": {
+      "path": "tokenizer/tokenizer.compiled",
+      "vocabulary_size": 129280,
+      "sha256": "3bbe031d05c81f60a90e07974bf0b61560cacb7b4dcbdb99c02e555d831b3d54"
+    }
+  },
+  "transport_static": {
+    "shared_object_path": "lib/hidden_transport.so",
+    "mode": "host-rdma"
+  },
+  "chat_template": {
+    "prefix": "<\uff5cbegin\u2581of\u2581sentence\uff5c>",
+    "thinking_prefix": "<\uff5cbegin\u2581of\u2581sentence\uff5c>",
+    "system": "<\uff5cSystem\uff5c>",
+    "system_thinking": "<\uff5cSystem\uff5c>Reasoning Effort: 75 (range 1-100, the higher the value, the more thorough the reasoning)\n\n",
+    "user": "<\uff5cUser\uff5c>",
+    "observation": null,
+    "assistant": "<\uff5cAssistant\uff5c></think>",
+    "assistant_thinking": "<\uff5cAssistant\uff5c></think>",
+    "assistant_suffix": "<\uff5cend\u2581of\u2581sentence\uff5c>",
+    "turn_suffix": "",
+    "generation": "<\uff5cAssistant\uff5c></think>",
+    "generation_thinking": "<\uff5cAssistant\uff5c><think>",
+    "stop_markers": [
+      "<\uff5cend\u2581of\u2581sentence\uff5c>"
+    ],
+    "control_markers": [
+      "<\uff5cbegin\u2581of\u2581sentence\uff5c>",
+      "<\uff5cend\u2581of\u2581sentence\uff5c>",
+      "<\uff5cUser\uff5c>",
+      "<\uff5cAssistant\uff5c>",
+      "<\uff5cSystem\uff5c>"
+    ]
+  },
+  "a": {
+    "api": 8622,
+    "hub": 18912,
+    "ports": [
+      64240,
+      23240
+    ],
+    "rows": [
+      [
+        "spark78",
+        "100.106.87.106",
+        28
+      ],
+      [
+        "spark79",
+        "100.78.8.52",
+        29
+      ],
+      [
+        "spark7a",
+        "100.122.101.31",
+        30
+      ],
+      [
+        "spark7b",
+        "100.105.179.40",
+        31,
+        true
+      ]
+    ]
+  },
+  "b": {
+    "api": 8619,
+    "hub": 18919,
+    "ports": [
+      64260,
+      23260
+    ],
+    "rows": [
+      [
+        "spark3a",
+        "100.74.52.32",
+        10
+      ],
+      [
+        "spark65",
+        "100.114.10.95",
+        17
+      ],
+      [
+        "spark68",
+        "100.117.136.7",
+        19
+      ],
+      [
+        "spark69",
+        "100.80.86.53",
+        20
+      ]
+    ]
+  },
+  "c": {
+    "api": 8620,
+    "hub": 18910,
+    "ports": [
+      64270,
+      23270
+    ],
+    "rows": [
+      [
+        "spark7c",
+        "100.80.52.66",
+        32
+      ],
+      [
+        "spark7d",
+        "100.82.176.39",
+        33
+      ],
+      [
+        "spark7e",
+        "100.93.109.27",
+        34
+      ],
+      [
+        "spark7f",
+        "100.84.189.109",
+        35
+      ]
+    ]
+  },
+  "d": {
+    "api": 8621,
+    "hub": 18911,
+    "ports": [
+      64280,
+      23280
+    ],
+    "rows": [
+      [
+        "spark80",
+        "100.117.149.18",
+        36
+      ],
+      [
+        "spark81",
+        "100.125.20.7",
+        37
+      ],
+      [
+        "spark82",
+        "100.123.71.71",
+        38
+      ],
+      [
+        "spark83",
+        "100.70.179.68",
+        39
+      ]
+    ]
+  },
+  "e": {
+    "api": 8623,
+    "hub": 18913,
+    "ports": [
+      64290,
+      23290
+    ],
+    "rows": [
+      [
+        "spark74",
+        "100.75.14.87",
+        24
+      ],
+      [
+        "spark75",
+        "100.67.199.88",
+        25,
+        true
+      ],
+      [
+        "spark76",
+        "100.74.137.5",
+        26,
+        true
+      ],
+      [
+        "spark77",
+        "100.95.140.69",
+        27,
+        true
+      ]
+    ]
+  },
+  "rep_sets": [
+    [
+      "b",
+      "c",
+      "d",
+      "e"
+    ],
+    [
+      "a",
+      "b",
+      "c",
+      "d"
+    ]
+  ]
+}
