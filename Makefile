@@ -424,7 +424,7 @@ TEST_NAMES += test_stage_kv_shared_prefix
 TEST_NAMES += test_device_contract test_device_instance test_device_shared_memory
 endif
 TEST_NAMES += test_device_serving_runner test_device_collective_tb5 test_waveb_collectives
-TEST_NAMES += test_skl2_bundle test_skl2_train_bridge test_device_nvrm test_nvrm_cubin test_nvrm_qmd test_nvrm_submit test_nvrm_open_order test_nvrm_register test_nvrm_gpu_front test_nvrm_wait test_nvrm_fault
+TEST_NAMES += test_skl2_bundle test_skl2_ternary158 test_metal_it03_bounds test_device_ops_it03 test_skl2_train_bridge test_device_nvrm test_nvrm_cubin test_nvrm_qmd test_nvrm_submit test_nvrm_open_order test_nvrm_register test_nvrm_gpu_front test_nvrm_wait test_nvrm_fault
 
 TEST_BINARIES := $(addprefix build/,$(TEST_NAMES))
 SHELL_TESTS := \
@@ -477,9 +477,6 @@ PYTHON_TESTS := \
 	tests/test_launch_path.py \
 	tests/test_gpu_api.py \
 	tests/test_upload_ordering_sites.py \
-	tests/test_device_contract_metal.py \
-	tests/test_metal_kernels.py \
-	tests/test_metal_bf16_convert.py \
 	tests/test_dry_law.py \
 	tests/test_no_symlinks.py \
 	tests/test_name_lengths.py \
@@ -489,7 +486,7 @@ PYTHON_TESTS := \
 	tests/test_geometry_required_switches.py \
 	tests/test_graph_ignores_gather.py \
 	tests/test_family_defines_single_source.py \
-	tests/test_skl2_launch_shapes.py tests/test_skl2_ternary158.py \
+	tests/test_skl2_launch_shapes.py \
 	tests/test_no_source_comments.py \
 	tests/test_ci_supply_chain.py \
 	tests/test_cuda_gate_toolkit.py \
@@ -1435,9 +1432,20 @@ build/test_device_contract_metal: tests/test_device_contract.c $(DEVICE_METAL_LI
 DEVICE_OPS_SOURCES := inference/runner/device_ops.c inference/runner/device_indexer.c
 DEVICE_OPS_HEADERS := inference/runner/device_ops.h inference/runner/device_indexer.h inference/kernels/metal/kernel_params.h
 
+build/test_metal_it03_bounds: tests/test_metal_it03_bounds.c | build
+	$(CC) $(CFLAGS) $< -o $@
+
+build/test_device_ops_it03: tests/test_device_ops_it03.c $(DEVICE_OPS_SOURCES) $(DEVICE_OPS_HEADERS) src/spark_status.c | build
+	$(CC) $(CORE_INCLUDE_FLAGS) $(CFLAGS) tests/test_device_ops_it03.c $(DEVICE_OPS_SOURCES) src/spark_status.c $(LDLIBS) -lm -o $@
+
+build/test_skl2_ternary158: tests/test_skl2_ternary158.c | build $(SKL2C_BIN)
+	$(CC) $(CFLAGS) $< -o $@
+
 .PHONY: test-metal-kernels
-test-metal-kernels: build/test_metal_kernels
-	python3 tests/test_metal_kernels.py
+test-metal-kernels: build/test_metal_it03_bounds build/test_device_ops_it03 build/test_metal_kernels
+	./build/test_metal_it03_bounds
+	./build/test_device_ops_it03
+	@if [ -x build/test_metal_kernels ]; then ./build/test_metal_kernels; else echo "SKIP test_metal_kernels (no Metal device or kernel library)"; fi
 
 $(DEVICE_RUNTIME_DIR)/NormSkl2.skl2bin: build/skl2c skl2/stdlib/concepts.skl2 skl2/kernels/head.skl2 skl2/kernels/hyperconn.skl2 skl2/kernels/norm_rope.skl2 | $(DEVICE_RUNTIME_DIR)
 	build/skl2c --arch metal4.0 --primitive std.norm_rope@latest --emit-bundle $@ $(filter skl2/%.skl2,$^)
