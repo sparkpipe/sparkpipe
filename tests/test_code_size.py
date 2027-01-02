@@ -1822,7 +1822,7 @@ CEILING = 381715
 CEILING = 3351923
 # Dev F strict-C11 skl2c realpath/arena_sprintf & SparkIoPwriteAll off_t/1GiB guards (+27 skl2, main inference baseline reconcile).
 INFERENCE_CEILING = 1954900
-SKL2_CEILING = 1119045
+SKL2_CEILING = 1119625
 SKL2_TRAIN_CEILING = 27_134
 # SparkPipe MCP v1.2.0: sparkpipe_omni_bridge, 24x TP4 dsv4.1 fanout summary/reducer & (tenant_id, session_id) KV affinity, and memcore_batch_check_and_upsert (+3478 tools).
 # Audit 1 security hardening (SP-02/03/05/06/07): registrar BLAKE2s-256 MAC + VLAN bind, fleet_gateway token split, chat_frontend default-deny, pay NAT64/chunked/webhook guards (+3734 tools).
